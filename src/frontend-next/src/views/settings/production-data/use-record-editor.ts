@@ -7,9 +7,7 @@ import {
   updateProductionDataRecord,
   uploadProductColorImage
 } from '@/api/productionData';
-import { fetchAllInventoryRawMaterials } from '@/api/rawMaterials';
 import type { ProductColor, ProductionDataRecord } from '@/types/productionData';
-import type { RawMaterialInformation } from '@/types/rawMaterial';
 import { fieldErrorMessage, responseStatus } from '@/views/products/shared/field-error';
 import { emptyRecordForm, itemTypeOptions, recordCategories, recordPayload, validateRecord } from './record-fields';
 import type { ChoiceSource, RecordForm } from './record-fields';
@@ -21,17 +19,15 @@ const unitSuffix = (unit?: string | null) => (unit ? `（${unit}）` : '（单�
 
 /** 新增、编辑一条资料 */
 export function useRecordEditor(nav: ProductionNav, list: ProductionRecords) {
-  const { can, selectedCategory, selectedKey } = nav;
+  const { selectedCategory, selectedKey } = nav;
   const dialogVisible = ref(false);
   const saving = ref(false);
   const saveError = ref('');
   const editingId = ref('');
   const form = ref<RecordForm>({ description: '' });
   const sortOrder = ref(0);
-  const inventoryRawMaterials = ref<RawMaterialInformation[]>([]);
   const image = useColorImage();
   let currentEtag = '';
-  let rawMaterialsRequest: Promise<void> | undefined;
 
   const dialogTitle = computed(() => `${editingId.value ? '编辑' : '新增'}${selectedCategory.value?.title ?? ''}`);
   const fields = computed(() => recordCategories[selectedKey.value]?.fields ?? []);
@@ -45,34 +41,13 @@ export function useRecordEditor(nav: ProductionNav, list: ProductionRecords) {
     accessoryNames: list.accessoryProductNames.value.map(item => ({
       value: item.id,
       label: `${item.product_name}${unitSuffix(item.unit_name)}`
-    })),
-    rawMaterials: inventoryRawMaterials.value.map(item => ({
-      value: item.id,
-      label: `${item.material_name}｜${item.specification}（${item.unit_name}）`
     }))
   }));
-
-  /** 库存原料较多，成功读过一次就不再读 */
-  async function fetchRawMaterials() {
-    try {
-      inventoryRawMaterials.value = await fetchAllInventoryRawMaterials();
-    } catch (error) {
-      rawMaterialsRequest = undefined;
-      ElMessage.error(fieldErrorMessage(error, '库存原料加载失败，请稍后重试。'));
-    }
-  }
-
-  async function loadRawMaterials() {
-    if (!can('products.view_rawmaterialinformation')) return;
-    rawMaterialsRequest ??= fetchRawMaterials();
-    await rawMaterialsRequest;
-  }
 
   async function loadChoices() {
     const sources = fields.value.map(field => field.choices);
     if (sources.includes('productCategories')) await list.loadCategoryChoices();
     if (sources.includes('accessoryNames')) await list.loadAccessoryNameChoices();
-    if (sources.includes('rawMaterials')) await loadRawMaterials();
   }
 
   function resetForm(id: string, etag: string) {
@@ -175,9 +150,6 @@ export function useRecordEditor(nav: ProductionNav, list: ProductionRecords) {
     sortOrder,
     fields,
     choices,
-    rawMaterialsEmptyText: computed(() =>
-      can('products.view_rawmaterialinformation') ? '暂无可用材料原料' : '无原料信息查看权限'
-    ),
     openCreate,
     openEdit,
     saveRecord

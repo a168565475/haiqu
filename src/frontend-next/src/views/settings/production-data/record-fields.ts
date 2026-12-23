@@ -1,6 +1,6 @@
 import type { ProductItemType } from '@/types/productionData';
 
-export type ChoiceSource = 'itemTypes' | 'productCategories' | 'accessoryNames' | 'rawMaterials';
+export type ChoiceSource = 'itemTypes' | 'productCategories' | 'accessoryNames';
 
 export interface RecordField {
   key: string;
@@ -39,13 +39,6 @@ const text = (key: string, label: string, limit: Pick<RecordField, 'maxlength' |
   ...limit
 });
 
-const rawMaterial: RecordField = {
-  key: 'inventory_raw_material',
-  label: '库存原料',
-  choices: 'rawMaterials',
-  placeholder: '请选择明确对应的库存原料',
-  hint: '不按名称自动匹配；未关联时，相关 BOM 会在领料和委外发料前安全阻断。'
-};
 const accessoryName = (kind: string): RecordField => ({
   key: 'product_name',
   label: `${kind}所属品名`,
@@ -59,14 +52,6 @@ const accessoryName = (kind: string): RecordField => ({
 const single = (field: RecordField, column: string, missing: string): RecordCategory => ({
   fields: [field],
   columns: [{ key: field.key, label: column, minWidth: 320 }],
-  missing
-});
-const materialWithStock = (missing: string): RecordCategory => ({
-  fields: [text('material_name', '材质', { maxlength: 150 }), rawMaterial],
-  columns: [
-    { key: 'material_name', label: '材质', minWidth: 180 },
-    { key: 'inventory_raw_material', label: '库存原料', minWidth: 320 }
-  ],
   missing
 });
 
@@ -126,7 +111,7 @@ export const recordCategories: Record<string, RecordCategory> = {
     ],
     missing: '请填写货号并选择产品类别。'
   },
-  'fabric-material': materialWithStock('请填写面料材质。'),
+  'fabric-material': single(text('material_name', '材质', { maxlength: 150 }), '材质', '请填写面料材质。'),
   'fabric-specification': single(text('specification_name', '规格', { maxlength: 150 }), '规格', '请填写面料规格。'),
   'fabric-width': single(
     text('width_value', '门幅', { maxlength: 50, placeholder: '例如：1.7' }),
@@ -154,7 +139,7 @@ export const recordCategories: Record<string, RecordCategory> = {
     ],
     missing: '请选择颜色所属品名并填写颜色。'
   },
-  'accessory-material': materialWithStock('请填写辅料材质。'),
+  'accessory-material': single(text('material_name', '材质', { maxlength: 150 }), '材质', '请填写辅料材质。'),
   'tube-thickness': single(
     text('thickness_value', '厚度', { maxlength: 50, placeholder: '例如：1.2' }),
     '厚度',
@@ -186,10 +171,6 @@ export function validateRecord(categoryKey: string, form: RecordForm, sortOrder:
 }
 
 export function recordPayload(categoryKey: string, form: RecordForm, sortOrder: number): Record<string, unknown> {
-  const values = recordCategories[categoryKey].fields.map(field => {
-    const value = (form[field.key] ?? '').trim();
-    // 没选库存原料要明确传空，后端据此解除关联
-    return [field.key, field.choices === 'rawMaterials' ? value || null : value];
-  });
+  const values = recordCategories[categoryKey].fields.map(field => [field.key, (form[field.key] ?? '').trim()]);
   return { sort_order: sortOrder, description: form.description.trim(), ...Object.fromEntries(values) };
 }

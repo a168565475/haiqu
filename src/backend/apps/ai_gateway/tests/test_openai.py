@@ -98,6 +98,7 @@ class OpenAIClientTests(SimpleTestCase):
     def test_permanent_errors_are_not_retried(self):
         cases = [
             (http_error(429, "insufficient_quota"), "QUOTA_EXCEEDED"),
+            (http_error(402, "credit_balance_exhausted"), "QUOTA_EXCEEDED"),
             (http_error(401, "invalid_api_key"), "AUTH_FAILED"),
             (http_error(404, "model_not_found"), "MODEL_NOT_FOUND"),
             (http_error(400, "invalid_request_error"), "HTTP_400"),
@@ -221,6 +222,7 @@ class SearchBackgroundTests(SimpleTestCase):
     def test_failed_search_reports_the_reason(self):
         cases = [
             ({"code": "insufficient_quota", "message": "quota"}, "QUOTA_EXCEEDED"),
+            ({"code": "credit_balance_exhausted", "message": "no credits"}, "QUOTA_EXCEEDED"),
             ({"code": "server_error", "message": "The server had an error"}, "SEARCH_FAILED"),
         ]
         for error, code in cases:

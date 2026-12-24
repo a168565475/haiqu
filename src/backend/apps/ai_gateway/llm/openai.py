@@ -19,7 +19,7 @@ from typing import Any
 
 from django.conf import settings
 
-from .base import LLMError, LLMFile, LLMRequest, LLMResponse, WebSearchOptions, missing_required_keys
+from .base import QUOTA_CODES, LLMError, LLMFile, LLMRequest, LLMResponse, WebSearchOptions, missing_required_keys
 from .chat import ChatRequest, ChatResponse
 from .openai_chat import stream_chat
 
@@ -79,7 +79,7 @@ class OpenAIClient:
     def _http_error(self, exc: urllib.error.HTTPError) -> tuple[LLMError, bool]:
         """换成我们的错误码；第二个值表示是不是临时错误（可以重试）。"""
         code, message = _error_code_from_body(exc.read())
-        if code == "insufficient_quota":
+        if code in QUOTA_CODES:
             return LLMError("QUOTA_EXCEEDED", "OpenAI 额度已用完，请到 OpenAI 后台充值。"), False
         if exc.code == 401:
             return LLMError("AUTH_FAILED", "OpenAI API Key 无效或已被停用。"), False
@@ -187,7 +187,7 @@ class OpenAIClient:
         if body.get("status") == "failed":
             error = body.get("error") or {}
             code, message = str(error.get("code") or ""), str(error.get("message") or "")[:300]
-            if code == "insufficient_quota":
+            if code in QUOTA_CODES:
                 raise LLMError("QUOTA_EXCEEDED", "OpenAI 额度已用完，请到 OpenAI 后台充值。")
             raise LLMError("SEARCH_FAILED", f"OpenAI 搜索失败：{message or code or '原因不明'}")
         if body.get("status") == "cancelled":

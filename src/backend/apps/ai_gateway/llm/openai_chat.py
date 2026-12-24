@@ -12,7 +12,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from .base import LLMError
+from .base import QUOTA_CODES, LLMError
 from .chat import AssistantMessage, ChatMessage, ChatRequest, ChatResponse, ToolCall, ToolMessage, UserMessage
 
 FINAL_EVENTS = {"response.completed", "response.incomplete", "response.failed"}
@@ -55,7 +55,7 @@ def parse_final(event: dict[str, Any], *, model: str) -> tuple[AssistantMessage,
     body = event.get("response") or {}
     if event["type"] == "response.failed":
         error = body.get("error") or {}
-        if error.get("code") == "insufficient_quota":
+        if error.get("code") in QUOTA_CODES:
             raise LLMError("QUOTA_EXCEEDED", "OpenAI 额度已用完，请到 OpenAI 后台充值。")
         raise LLMError("MODEL_FAILED", f"OpenAI 没有答完：{str(error.get('message') or '原因不明')[:300]}")
     if event["type"] == "response.incomplete":

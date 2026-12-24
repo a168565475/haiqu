@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { Refresh } from '@element-plus/icons-vue';
+import { computed, defineAsyncComponent } from 'vue';
+import { Guide, Refresh } from '@element-plus/icons-vue';
 import { focusTableInputBelow } from '@/utils/tableInputFocus';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import MetalReceiptTable from '@/components/inventory/MetalReceiptTable.vue';
@@ -10,6 +10,7 @@ import ReceiptSetInput from '@/components/inventory/ReceiptSetInput.vue';
 import FactList from '@/components/page/fact-list.vue';
 import PageState from '@/components/page/page-state.vue';
 import StatusTag from '@/components/list/status-tag.vue';
+import { useGuideSwitch } from '@/views/workshop/guide/guide-start';
 import DirectReceiptZoneFields from '../../DirectReceiptZoneFields.vue';
 import { capacity, format, missingReason } from '../metal-receipt-view';
 import type { ReceiptRow } from '../metal-receipt-view';
@@ -17,7 +18,12 @@ import { useMetalReceipt } from '../use-metal-receipt';
 import MetalBasisDialog from './metal-basis-dialog.vue';
 import '../receipt-form.scss';
 
+/** 点了引导才加载 */
+const ReceiptGuide = defineAsyncComponent(() => import('../receipt-guide.vue'));
+
 const props = defineProps<{ warehouseDirect?: boolean }>();
+const { guiding, closeGuide } = useGuideSwitch(() => !props.warehouseDirect);
+const receiptForm = useMetalReceipt(props);
 const {
   router,
   wholeTask,
@@ -62,7 +68,7 @@ const {
   closeDialog,
   load,
   save
-} = useMetalReceipt(props);
+} = receiptForm;
 
 const warnings = computed(() => {
   const blockers = futureBlockers.value.length ? futureBlockers.value : pageBlockers.value;
@@ -103,7 +109,14 @@ function placeholder(row: ReceiptRow) {
       <header class="flex-y-center shrink-0 gap-12px">
         <h1 class="text-20px font-600 leading-28px">{{ warehouseDirect ? '金工直接入库' : '半成品入库' }}</h1>
         <StatusTag tone="neutral" label="厂内金工" />
-        <ElButton class="ml-auto" :disabled="saving" @click="router.push({ name: 'semi-receipt-records' })">
+        <ElButton v-if="!warehouseDirect && !guiding" class="ml-auto" :icon="Guide" @click="guiding = true">
+          教我填
+        </ElButton>
+        <ElButton
+          :class="{ 'ml-auto': warehouseDirect || guiding }"
+          :disabled="saving"
+          @click="router.push({ name: 'semi-receipt-records' })"
+        >
           入库记录
         </ElButton>
       </header>
@@ -318,10 +331,11 @@ function placeholder(row: ReceiptRow) {
       </div>
       <template #footer>
         <ElButton :disabled="saving" @click="dialog = ''">返回修改</ElButton>
-        <ElButton type="primary" :loading="saving" @click="save">
+        <ElButton type="primary" :loading="saving" data-testid="confirm-receipt" @click="save">
           {{ warehouseDirect ? '确认入库' : '提交申请' }}
         </ElButton>
       </template>
     </AppWindowDialog>
+    <ReceiptGuide v-if="guiding" :metal="receiptForm" @close="closeGuide" />
   </section>
 </template>

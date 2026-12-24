@@ -43,7 +43,8 @@ export function useStepGuide(steps: () => GuideStep[], running: () => boolean) {
   function focusStep(step: GuideStep | undefined) {
     const input = inputOf(step?.target?.());
     if (!input || input === document.activeElement) return;
-    input.focus();
+    // 滚到眼前由亮框负责，浏览器自带的滚动只露出光标，还会打断它
+    input.focus({ preventScroll: true });
     if (step?.hold === 'typing') input.select();
   }
 

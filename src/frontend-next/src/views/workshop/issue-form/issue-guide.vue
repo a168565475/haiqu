@@ -3,10 +3,11 @@ import { computed, ref, watch } from 'vue';
 import { usePageActive } from '@/composables/usePageActive';
 import { useStepGuide } from '@/hooks/use-step-guide';
 import type { PlanCategory } from '@/types/productionScheduling';
+import { closeOpenedColors } from '../guide/color-counts';
 import { leaveField, useGuideFinish } from '../guide/guide-finish';
 import PageGuide from '../guide/page-guide.vue';
 import { followFocusedRow } from '../guide/table-rows';
-import { issuePhases, issueSteps, issueTables, openedColors } from './issue-steps';
+import { issuePhases, issueSteps, issueTables } from './issue-steps';
 import type { MaterialPicker } from './issue-steps';
 import type { IssueForm } from './use-issue-form';
 
@@ -45,8 +46,7 @@ const { current, focused } = useStepGuide(
         closeColors: (key, area) => {
           settle(key);
           leaveField();
-          // 浮层点外面才收起
-          if (openedColors(area)) document.querySelector<HTMLElement>(`${area} .color-count-trigger`)?.click();
+          closeOpenedColors(area);
         },
         takeDirect: rows => {
           rows.forEach(row => {

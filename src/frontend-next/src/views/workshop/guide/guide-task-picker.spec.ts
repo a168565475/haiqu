@@ -1,11 +1,20 @@
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PlanCategory } from '@/types/productionScheduling';
 import type { GuideTopic } from './guide-topics';
 import GuideTaskPicker from './guide-task-picker.vue';
 
 const api = vi.hoisted(() => ({ items: vi.fn(), categories: vi.fn(), wages: vi.fn(), push: vi.fn() }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: api.push }) }));
+const identity = vi.hoisted(() => ({
+  user: { id: 7 },
+  initialized: true,
+  identityReady: true,
+  identityGeneration: 0,
+  identityRequestGeneration: 0
+}));
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => identity }));
 vi.mock('@/api/productionScheduling', () => ({
   fetchScheduleItems: api.items,
   fetchSchedulePlanCategories: api.categories
@@ -16,6 +25,7 @@ const item = (id: string, task: string, craft: string) => ({
   id,
   production_task_id: task,
   task_number: task,
+  schedule_id: `schedule-${task}`,
   schedule_number: 'PC-1',
   product: { product_name: '扶手椅', specification: '50*50*80' },
   planned_quantity: 100,
@@ -39,7 +49,7 @@ const page = new DOMWrapper(document.body);
 const tasks = () => page.findAll('[data-testid="guide-task"]');
 let wrapper: ReturnType<typeof mount>;
 
-async function render(category?: 'METAL' | 'ASSEMBLY', topic: GuideTopic = 'wage') {
+async function render(category?: PlanCategory, topic: GuideTopic = 'wage') {
   wrapper = mount(GuideTaskPicker, {
     props: { modelValue: true, category, topic },
     global: { plugins: [ElementPlus] }
@@ -56,6 +66,7 @@ beforeEach(() => {
 afterEach(() => {
   wrapper.unmount();
   document.body.innerHTML = '';
+  sessionStorage.clear();
   vi.useRealTimers();
 });
 
@@ -119,7 +130,7 @@ describe('选任务单', () => {
     });
     api.wages.mockResolvedValue([
       wage('a', 'craft-1', 'scheme-1', 'APPROVED', { can_report: true, plan_status: 'IN_PROGRESS' }),
-      wage('b', 'craft-1', 'scheme-2', 'APPROVED', { can_report: true, plan_status: 'COMPLETED' }),
+      wage('b', 'craft-1', 'scheme-2', 'APPROVED', { can_report: false, plan_status: 'COMPLETED' }),
       wage('c', 'craft-1', 'scheme-3', 'PENDING_APPROVAL', { can_report: false })
     ]);
     await render('METAL', 'report');
@@ -156,5 +167,57 @@ describe('选任务单', () => {
         }
       })
     );
+  });
+
+  it('半成品入库不列装配；裁剪按排产单进，金工要工价批准了才列', async () => {
+    api.categories.mockResolvedValue(['METAL', 'CUTTING', 'ASSEMBLY']);
+    await render('CUTTING', 'semi');
+    expect(page.findAll('.el-radio-button').map(tab => tab.text())).toEqual(['金工计划', '裁剪计划']);
+    await tasks()[0]!.trigger('click');
+    expect(api.push).toHaveBeenLastCalledWith({
+      name: 'internal-semi-receipt',
+      query: { schedule_id: 'schedule-HT1', plan_category: 'CUTTING' },
+      state: { guide: true }
+    });
+    wrapper.unmount();
+    api.wages.mockResolvedValue([
+      wage('a', 'craft-1', 'scheme-1', 'APPROVED', { can_report: true, progress_percent: 12 })
+    ]);
+    await render('METAL', 'semi');
+    expect(tasks().map(row => row.get('strong').text())).toEqual(['HT1']);
+    await tasks()[0]!.trigger('click');
+    expect(api.push.mock.lastCall![0].query).toEqual({ schedule_product_id: 'a', plan_category: 'METAL' });
+  });
+
+  it('金工上次提交还没核对时，仍从原来的来源进去，不另开一张', async () => {
+    api.items.mockResolvedValue({ data: [item('a', 'HT1', '管材'), item('b', 'HT1', '管材')], meta: { total: 1 } });
+    api.wages.mockResolvedValue([
+      wage('a', 'craft-1', 'scheme-1', 'APPROVED', { can_report: true, progress_percent: 12 })
+    ]);
+    sessionStorage.setItem('internal-receipt-pending:b:METAL:user:7', '{}');
+    await render('METAL', 'semi');
+    await tasks()[0]!.trigger('click');
+    expect(api.push.mock.lastCall![0].query).toEqual({ schedule_product_id: 'b', plan_category: 'METAL' });
+  });
+
+  it('成品入库只有装配，点了在装配计划里打开入库窗口', async () => {
+    vi.useFakeTimers();
+    // 报完的不能再报工，但正等着入库
+    api.wages.mockResolvedValue([
+      wage('a', 'craft-1', 'scheme-2', 'APPROVED', { can_report: true, progress_percent: 0 }),
+      wage('b', 'craft-1', 'scheme-1', 'APPROVED', { can_report: false, progress_percent: 100 })
+    ]);
+    await render('METAL', 'finished');
+    expect(page.find('.el-radio-button').exists()).toBe(false);
+    expect(tasks().map(row => row.get('strong').text())).toEqual(['HT2']);
+    await tasks()[0]!.trigger('click');
+    expect(api.push).toHaveBeenLastCalledWith({
+      name: 'workshop-assembly-plan',
+      query: { receipt_plan_id: 'b' },
+      state: { guide: true }
+    });
+    await page.get('input[aria-label="生产任务单号"]').setValue('HT');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(tasks()[0]!.text()).toContain('还没报工');
   });
 });

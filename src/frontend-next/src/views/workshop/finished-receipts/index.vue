@@ -8,6 +8,8 @@ import ListTable from '@/components/list/list-table.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import ReceiptBatchColors from '@/views/inventory/ReceiptBatchColors.vue';
 import type { FinishedRecord } from '@/types/finishedReceipts';
+import GuideEntry from '../guide/guide-entry.vue';
+import { usePlanAccess } from '../plan-list/use-plan-access';
 import { batchProduct, locationText, quantity, receiptNumbers, statusTag, warehouseText } from './finished-display';
 import BatchDialog from './modules/batch-dialog.vue';
 import RecordDialog from './modules/record-dialog.vue';
@@ -15,6 +17,7 @@ import { useFinishedDetail } from './use-finished-detail';
 import { useFinishedRecords } from './use-finished-records';
 
 /** 车间只读查看；待入库的确认、分配库位和删除由仓库办理 */
+const { canReceiveFinished } = usePlanAccess();
 const detailState = useFinishedDetail();
 const { visible, detail, detailLoading, detailError, batchVisible, batchTarget, show, open, closeAll } = detailState;
 const list = useFinishedRecords(closeAll);
@@ -27,6 +30,8 @@ onMounted(load);
 
 <template>
   <ListPage title="成品入库记录">
+    <template v-if="canReceiveFinished" #actions><GuideEntry :topics="['finished']" /></template>
+
     <template v-if="scoped" #notice>
       <div class="flex-y-center shrink-0 gap-12px text-secondary" role="status">
         只显示所选计划或任务的入库记录

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, defineAsyncComponent, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Refresh } from '@element-plus/icons-vue';
 import EmployeeAssignmentsDialog from '@/components/workshop/EmployeeAssignmentsDialog.vue';
@@ -21,6 +21,9 @@ import { usePlanAccess } from './use-plan-access';
 import { usePlanActions } from './use-plan-actions';
 import { usePlanList } from './use-plan-list';
 import { usePlanReceipts } from './use-plan-receipts';
+
+/** 点了引导才加载 */
+const FinishedGuide = defineAsyncComponent(() => import('./finished-guide.vue'));
 
 /** 金工、裁剪、车缝、装配计划共用本页，车间由路由名决定 */
 const route = useRoute();
@@ -55,7 +58,11 @@ const {
   changePlan
 } = list;
 
-const { finishedReceiptPlanId, closeFinishedReceipt } = useFinishedReceipt(config, access.canReceiveFinished);
+const { finishedReceiptPlanId, receiptSubmitted, guiding, closeGuide, closeFinishedReceipt } = useFinishedReceipt(
+  config,
+  access.canReceiveFinished
+);
+const finishedReceipt = ref<InstanceType<typeof AssemblyFinishedReceiptDialog>>();
 const receipts = usePlanReceipts(pending, config, finishedReceiptPlanId);
 const { wageDetailVisible, wageDetailSchemeId, actionsForTask } = usePlanActions(list, access, receipts);
 const { canViewWorkReport } = access;
@@ -64,6 +71,9 @@ const guides = computed(() => {
   if (access.canCreateWageScheme.value) topics.push('wage');
   if (access.canCreateWorkReport.value) topics.push('report');
   if (access.canCreateMaterialIssue.value) topics.push('issue');
+  const assembly = config.value.category === 'ASSEMBLY';
+  if (assembly && access.canReceiveFinished.value) topics.push('finished');
+  if (!assembly && access.canReceiveSemi.value) topics.push('semi');
   return topics;
 });
 
@@ -181,8 +191,17 @@ const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boole
     <AssemblyFinishedReceiptDialog
       v-if="finishedReceiptPlanId"
       :key="finishedReceiptPlanId"
+      ref="finishedReceipt"
       :schedule-product-id="finishedReceiptPlanId"
+      @submitted="receiptSubmitted = true"
       @closed="closeFinishedReceipt"
+    />
+    <FinishedGuide
+      v-if="guiding && finishedReceipt"
+      :key="`guide:${finishedReceiptPlanId}`"
+      :receipt="finishedReceipt"
+      :submitted="receiptSubmitted"
+      @close="closeGuide"
     />
   </ListPage>
 </template>

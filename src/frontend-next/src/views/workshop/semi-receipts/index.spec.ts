@@ -9,6 +9,7 @@ import * as api from '@/api/internalReceipts';
 import type { SemiReceiptRecord } from '@/types/internalReceipt';
 import SemiReceipts from './index.vue';
 
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: {}, hasPermission: () => false }) }));
 vi.mock('@/api/internalReceipts', () => ({ fetchSemiReceiptRecords: vi.fn(), fetchSemiReceiptRecord: vi.fn() }));
 
 const record: SemiReceiptRecord = {

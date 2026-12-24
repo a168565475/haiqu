@@ -6,6 +6,7 @@ import { workshopPlanTasks } from '../workshopPlanTasks';
 import { planTabs } from '../plan-list/plan-config';
 import { readWageStatuses } from '../plan-list/plan-wage';
 import type { WageStatuses } from '../plan-list/plan-wage';
+import { usePendingReceipt } from '../plan-list/use-pending-receipt';
 import { guideTopics } from './guide-topics';
 import type { GuideTopic } from './guide-topics';
 
@@ -22,15 +23,22 @@ export function useGuideTasks(topic: () => GuideTopic, preferred: () => PlanCate
   const statuses = ref<WageStatuses>({});
   const loading = ref(false);
   const error = ref('');
+  const pending = usePendingReceipt();
   let latest = 0;
 
-  const tabs = computed(() => planTabs.filter(tab => categories.value.includes(tab.category)));
+  const tabs = computed(() => {
+    const { categories: wanted } = guideTopics[topic()];
+    return planTabs.filter(
+      tab => categories.value.includes(tab.category) && (!wanted || wanted.includes(tab.category))
+    );
+  });
+  const source = computed(() => ({ statuses: statuses.value, category: category.value!, pending }));
   const tasks = computed(() =>
     workshopPlanTasks(rows.value)
       .map(task => ({
         task,
-        targets: guideTopics[topic()].targets(task, statuses.value, category.value!),
-        status: guideTopics[topic()].status(task, statuses.value)
+        targets: guideTopics[topic()].targets(task, source.value),
+        status: guideTopics[topic()].status(task, source.value)
       }))
       .filter(item => item.targets.length || appliedKeyword.value)
   );

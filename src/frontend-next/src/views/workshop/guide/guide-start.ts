@@ -10,12 +10,18 @@ const startsWithGuide = () => window.history.state?.guide === true;
 
 /** 填写页的引导开关；关掉后只是不再显示，已填的内容不动 */
 export function useGuideSwitch(allowed: () => boolean) {
-  const guiding = ref(allowed() && startsWithGuide());
+  const guiding = ref(false);
+
+  /** 同一个页面里换了单子，要重新看这次是不是带着引导打开的 */
+  function readGuide() {
+    guiding.value = allowed() && startsWithGuide();
+  }
+  readGuide();
 
   function closeGuide() {
     guiding.value = false;
     if (startsWithGuide()) window.history.replaceState({ ...window.history.state, guide: false }, '');
   }
 
-  return { guiding, closeGuide };
+  return { guiding, readGuide, closeGuide };
 }

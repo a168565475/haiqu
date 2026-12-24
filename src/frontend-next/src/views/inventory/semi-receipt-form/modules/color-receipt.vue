@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { defineAsyncComponent, ref } from 'vue';
 import type { SelectInstance } from 'element-plus';
-import { Refresh } from '@element-plus/icons-vue';
+import { Guide, Refresh } from '@element-plus/icons-vue';
 import { receiptLineUnit as lineUnit, receiptQuantityError as quantityError } from '@/composables/useSemiReceiptColors';
 import { focusTableInputBelow } from '@/utils/tableInputFocus';
 import CutPiecePicker from '@/components/common/CutPiecePicker.vue';
@@ -13,16 +13,22 @@ import SewingColorQuantities from '@/components/workshop/SewingColorQuantities.v
 import FactList from '@/components/page/fact-list.vue';
 import PageState from '@/components/page/page-state.vue';
 import StatusTag from '@/components/list/status-tag.vue';
+import { useGuideSwitch } from '@/views/workshop/guide/guide-start';
 import DirectReceiptZoneFields from '../../DirectReceiptZoneFields.vue';
 import { lineSpecification, number, remainingTitle } from '../color-receipt-view';
 import { useColorReceipt } from '../use-color-receipt';
 import type { ColorReceiptProps } from '../use-color-receipt';
 import '../receipt-form.scss';
 
+/** 点了引导才加载 */
+const ReceiptGuide = defineAsyncComponent(() => import('../receipt-guide.vue'));
+
 const props = defineProps<ColorReceiptProps>();
+const { guiding, closeGuide } = useGuideSwitch(() => !props.warehouseDirect);
 const colorSelect = ref<SelectInstance>();
 const colorInput = ref<InstanceType<typeof SewingColorQuantities>>();
 
+const receiptForm = useColorReceipt(props, { colorSelect, colorInput });
 const {
   router,
   title,
@@ -76,7 +82,7 @@ const {
   applyColors,
   pickColors,
   submit
-} = useColorReceipt(props, { colorSelect, colorInput });
+} = receiptForm;
 
 function emptyText() {
   if (!ids.value.length) return '请先选择颜色';
@@ -106,7 +112,14 @@ function submitDisabled() {
       <header class="flex-y-center shrink-0 gap-12px">
         <h1 class="text-20px font-600 leading-28px">{{ title }}</h1>
         <StatusTag tone="neutral" :label="`厂内${categoryLabel}`" />
-        <ElButton class="ml-auto" :disabled="saving" @click="router.push({ name: 'semi-receipt-records' })">
+        <ElButton v-if="!warehouseDirect && !guiding" class="ml-auto" :icon="Guide" @click="guiding = true">
+          教我填
+        </ElButton>
+        <ElButton
+          :class="{ 'ml-auto': warehouseDirect || guiding }"
+          :disabled="saving"
+          @click="router.push({ name: 'semi-receipt-records' })"
+        >
           入库记录
         </ElButton>
       </header>
@@ -213,6 +226,7 @@ function submitDisabled() {
                 v-if="isCutting"
                 type="primary"
                 plain
+                data-testid="pick-pieces"
                 :disabled="!canPickPieces || !!pieceDraft || changed"
                 @click="openPieces"
               >
@@ -361,5 +375,6 @@ function submitDisabled() {
         </ElButton>
       </div>
     </footer>
+    <ReceiptGuide v-if="guiding" :color="receiptForm" @close="closeGuide" />
   </section>
 </template>

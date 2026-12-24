@@ -1,9 +1,11 @@
 import { watch } from 'vue';
 import type { Ref } from 'vue';
 
+const bodies = ':is(.el-table__body, .metal-receipt-table, .assembly-receipt-table)';
+
 /** 某个明细表里的全部数据行，按显示顺序 */
 export const tableRows = (selector: string) => [
-  ...document.querySelectorAll<HTMLTableRowElement>(`${selector} .el-table__body tbody > tr`)
+  ...document.querySelectorAll<HTMLTableRowElement>(`${selector} ${bodies} > tbody > tr`)
 ];
 
 /** 把用户正在填的行号记到 row；光标离开表格后保持原值 */

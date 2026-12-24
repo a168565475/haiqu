@@ -31,6 +31,9 @@ class ActorContext:
     tester_id: Any = None  # 管理员切换成这个员工来测试时，是哪位管理员
     said: Any = None  # 本人在这次对话里说过的话，只有“记住”用
     turn_id: Any = None
+    conversation_id: Any = None
+    files: tuple = ()  # 这个对话里上传过的文件
+    disabled: tuple = ()  # 管理员关掉的工具，导出时也不能绕过
     parser_context: dict = field(default_factory=dict)
     query_params: dict = field(default_factory=dict)
     data: dict = field(default_factory=dict)

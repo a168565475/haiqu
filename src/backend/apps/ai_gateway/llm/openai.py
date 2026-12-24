@@ -21,7 +21,7 @@ from django.conf import settings
 
 from .base import QUOTA_CODES, LLMError, LLMFile, LLMRequest, LLMResponse, WebSearchOptions, missing_required_keys
 from .chat import ChatRequest, ChatResponse
-from .openai_chat import stream_chat
+from .openai_chat import _input_part, stream_chat
 
 RETRY_DELAYS = (1.0, 4.0)
 SEARCH_TIMEOUT = 240.0  # 后台模式不能用时，直接等结果最多等这么久
@@ -253,13 +253,6 @@ def _chat_part(f: LLMFile) -> dict[str, Any]:
     if f.mime_type.startswith("image/"):
         return {"type": "image_url", "image_url": {"url": f.data_url()}}
     return {"type": "file", "file": {"filename": f.filename, "file_data": f.data_url()}}
-
-
-def _input_part(f: LLMFile) -> dict[str, Any]:
-    """Responses API 的附件：图片用 input_image，PDF 用 input_file。"""
-    if f.mime_type.startswith("image/"):
-        return {"type": "input_image", "image_url": f.data_url()}
-    return {"type": "input_file", "filename": f.filename, "file_data": f.data_url()}
 
 
 def parse_search_response(body: dict[str, Any], request: LLMRequest, *, model: str, latency_ms: int = 0) -> LLMResponse:

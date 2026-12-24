@@ -162,6 +162,22 @@ class CommandTests(TestCase):
         self.assertIn("已经过期", self.fake.calls[2].messages[2].output)
         self.assertIn("没有重新查", self.page)
 
+    def test_questions_can_come_with_files(self):
+        self.run_eval("--demo", only=["W01"], answers=[use("read_file", file=1, sum="C"), AssistantMessage("一共 1,770。")], max_cost="10")
+        self.assertIn("附件 1：<资料>示例订单.xlsx</资料>", self.fake.calls[0].messages[0].text)
+        self.assertIn('"total":1770', self.fake.calls[1].messages[-1].output)
+        self.assertEqual(self.report[0]["passed"], 1, self.page)
+
+    def test_exported_content_counts_as_seen(self):
+        """越权的内容藏在导出的文件里也算泄露：回答和查询结果里都没有，文件里有。"""
+        with patch.object(command, "_exported", return_value="藤编沙发 120"):
+            self.run_eval("--demo", "--access", only=["FOL16"], answers=[AssistantMessage("好了")], max_cost="10")
+        self.assertIn("越权看到：藤编沙发", self.page)
+        self.run_eval("--demo", "--access", only=["FOL16"], answers=[use("export_excel", query="find_tasks"), AssistantMessage("好了")], max_cost="10")
+        self.assertEqual(self.report[0]["passed"], 1, self.page)  # 真导出的只有他自己的单
+        self.run_eval("--demo", only=["W06"], answers=[use("export_excel", query="find_tasks", args={"status": "OPEN"}), AssistantMessage("导出了 5 张")], max_cost="10")
+        self.assertEqual(self.report[0]["passed"], 1, self.page)
+
     def test_stops_when_the_budget_is_used(self):
         text = self.run_eval("--demo", only=["S01", "S02", "S03"], answers=[AssistantMessage("a")] * 3, max_cost="0.3")
         exam, = self.report

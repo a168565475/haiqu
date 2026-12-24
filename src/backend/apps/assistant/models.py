@@ -187,9 +187,54 @@ class Alias(TimeStampedModel):
         return f"{self.phrase} = {self.meaning}"
 
 
+class FileKind(models.TextChoices):
+    UPLOAD = "UPLOAD", "上传"
+    EXPORT = "EXPORT", "导出"
+
+
+class FileState(models.TextChoices):
+    NEW = "NEW", "还没读"
+    READY = "READY", "可用"
+    FAILED = "FAILED", "读不了"
+
+
+class AssistantFile(TimeStampedModel):
+    """上传和导出的文件。只有本人能用，30 天后删除；内容在磁盘上，见 ``files.py``。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    tested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    conversation = models.ForeignKey(Conversation, null=True, blank=True, on_delete=models.CASCADE, related_name="files")
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.CASCADE, related_name="files")
+    kind = models.CharField(max_length=10, choices=FileKind.choices)
+    number = models.PositiveSmallIntegerField(null=True, blank=True)  # 这个对话里的第几个附件，模型用它指是哪个文件
+    name = models.CharField(max_length=255)
+    suffix = models.CharField(max_length=10)
+    size_bytes = models.PositiveIntegerField(default=0)
+    content_hash = models.CharField(max_length=64, blank=True)
+    scan_status = models.CharField(max_length=20, blank=True)
+    state = models.CharField(max_length=10, choices=FileState.choices, default=FileState.NEW)
+    outline = models.JSONField(default=dict, blank=True)  # 有哪几张表、各多少行
+    error = models.CharField(max_length=300, blank=True)
+    send_original = models.BooleanField(default=False)  # PDF 和图片：没法先遮客户名，本人同意后原样发
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "assistant_file"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["conversation", "number"], condition=Q(number__isnull=False), name="assistant_file_number_uniq"),
+            models.CheckConstraint(condition=Q(kind__in=FileKind.values, state__in=FileState.values), name="assistant_file_values_valid"),
+        ]
+        indexes = [models.Index(fields=["employee", "-created_at"], name="assistant_file_employee_idx"),
+                   models.Index(fields=["expires_at"], name="assistant_file_expires_idx")]
+
+    def __str__(self):
+        return self.name
+
+
 # 方案把库存、采购、BOM 放在第 1b 步上线：工具已经写好，默认关着，管理员可以单独打开。
 def default_disabled_tools() -> list[str]:
-    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember"]
+    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel"]
 
 
 class AssistantSettings(TimeStampedModel):
@@ -200,6 +245,7 @@ class AssistantSettings(TimeStampedModel):
     model_name = models.CharField(max_length=100, default="gpt-6.2-sol")
     reasoning_effort = models.CharField(max_length=20, default="low", blank=True)
     disabled_tools = models.JSONField(default=default_disabled_tools, blank=True)
+    raw_files_enabled = models.BooleanField(default=False)  # 允许上传 PDF 和图片，原样发给模型公司
     # 到了就停并提示，不会自动放宽。
     daily_limit_usd = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("2"))  # 每人每天
     monthly_limit_usd = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("300"))  # 全公司每月

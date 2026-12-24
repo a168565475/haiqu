@@ -4,7 +4,7 @@ import ElementPlus, { ElMessageBox } from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/assistant';
 import { useAssistantStore } from '@/store/modules/assistant';
-import type { AssistantAlias } from '@/types/assistant';
+import type { AssistantAlias, AssistantFile } from '@/types/assistant';
 import MinePage from './index.vue';
 
 vi.mock('@/api/assistant');
@@ -40,6 +40,7 @@ describe('记住了什么', () => {
     document.body.innerHTML = '';
     setActivePinia(createPinia());
     mocked.fetchMine.mockResolvedValue({ habits: [habit], aliases: [alias, shared], limit: 100 });
+    mocked.fetchFiles.mockResolvedValue([]);
   });
 
   it('列出叫法和习惯，全厂的不算自己的条数、也不能删', async () => {
@@ -77,6 +78,26 @@ describe('记住了什么', () => {
     await useAssistantStore().undoRemembered('t1', { id: 'h1', kind: 'HABIT', text: habit.text });
     await flushPromises();
     expect(wrapper.text()).not.toContain('先说超期的');
+  });
+
+  it('文件可以下载和删除', async () => {
+    const file: AssistantFile = {
+      id: 'f1',
+      kind: 'EXPORT',
+      name: '库存.xlsx',
+      size_bytes: 2048,
+      state: 'READY',
+      error: '',
+      created_at: '2026-12-24T06:00:00Z',
+      expires_at: '2027-01-23T06:00:00Z'
+    };
+    mocked.fetchFiles.mockResolvedValue([file]);
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never);
+    const { press } = await open();
+    await press('下载');
+    expect(mocked.downloadFile).toHaveBeenCalledWith(file);
+    await press('删除', 2);
+    expect(mocked.deleteFile).toHaveBeenCalledWith('f1');
   });
 
   it('加载失败可以重试', async () => {

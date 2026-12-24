@@ -5,9 +5,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from apps.ai_gateway.llm.base import LLMError
+from apps.ai_gateway.llm.base import LLMError, LLMFile
 from apps.ai_gateway.llm.chat import AssistantMessage, ChatCancelled, ChatClient, ChatMessage, ChatRequest, ToolMessage, UserMessage
 
+from . import files
 from .actor import ActorDenied, actor_for
 from .grounding import unverified
 from .history import CUT_NOTE
@@ -81,16 +82,20 @@ class AgentRunner:
 
     def __init__(self, client: ChatClient, employee_id, *, redactor: Redactor, limits: RunLimits = RunLimits(),
                  cost: Callable[[int, int, int], Decimal | None] | None = None, task: str = "assistant.chat",
-                 tester_id=None, disabled_tools=(), observer: Observer | None = None, turn_id=None):
+                 tester_id=None, disabled_tools=(), observer: Observer | None = None, turn_id=None, conversation_id=None,
+                 attachments=()):
         self.client, self.employee_id, self.redactor = client, employee_id, redactor
         self.limits, self.cost, self.task = limits, cost, task
         self.tester_id, self.disabled, self.observer = tester_id, frozenset(disabled_tools), observer or Observer()
-        self.turn_id, self.said = turn_id, None
+        self.turn_id, self.conversation_id, self.said = turn_id, conversation_id, None
+        self.attachments = tuple(attachments)  # 这个对话里上传过的，按编号
 
-    def ask(self, question: str, history: tuple[ChatMessage, ...] = (), *, page_path: str = "") -> RunResult:
+    def ask(self, question: str, history: tuple[ChatMessage, ...] = (), *, page_path: str = "", attached=()) -> RunResult:
+        """``attached`` 是跟着这一问一起发来的文件。"""
         started = time.monotonic()
         result, remembered = RunResult(), Recall()
-        new: list[ChatMessage] = [UserMessage(self.redactor.mask(question))]
+        originals = tuple(LLMFile(file.name, files.RAW_TYPES[file.suffix][0], files.source(file).read_bytes()) for file in attached if file.send_original)
+        new: list[ChatMessage] = [UserMessage(self.redactor.mask(question + files.attachment_note(attached, now=True)), originals)]
         self.said = self._said(history, new[0].text)
         try:
             actor = actor_for(self.employee_id, self.tester_id)
@@ -127,7 +132,8 @@ class AgentRunner:
         except LLMError as exc:
             result.stop_reason, result.error = "model_error", exc.code
         result.latency_ms = int((time.monotonic() - started) * 1000)
-        result.messages = tuple(AssistantMessage(item.text, item.tool_calls) if isinstance(item, AssistantMessage) else item
+        result.messages = tuple(AssistantMessage(item.text, item.tool_calls) if isinstance(item, AssistantMessage)
+                                else UserMessage(item.text) if isinstance(item, UserMessage) else item
                                 for item in (*history, *new))
         if result.text:
             seen = [item.text if isinstance(item, UserMessage) else item.output for item in (*history, *new)
@@ -137,9 +143,9 @@ class AgentRunner:
         return result
 
     def _said(self, history, question: str) -> Said:
-        words = [item.text for item in history if isinstance(item, UserMessage) and item.text != CUT_NOTE]
+        words = [item.text.split(files.MARK)[0] for item in history if isinstance(item, UserMessage) and item.text != CUT_NOTE]
         shown = next((item.text for item in reversed(history) if isinstance(item, AssistantMessage) and item.text), "")
-        return Said(self.redactor.mask, (*words, question), shown)
+        return Said(self.redactor.mask, (*words, question.split(files.MARK)[0]), shown)
 
     def _check_stop(self):
         if self.observer.should_stop():
@@ -177,7 +183,7 @@ class AgentRunner:
         except ValueError:
             arguments = call.arguments  # 不是合法 JSON，由工具层报给模型
         outcome = execute_tool(self.employee_id, call.name, arguments, tester_id=self.tester_id, disabled=self.disabled,
-                               said=self.said, turn_id=self.turn_id)
+                               said=self.said, turn_id=self.turn_id, conversation_id=self.conversation_id, files=self.attachments)
         step = Step(call.name, arguments, outcome.result, int((time.monotonic() - started) * 1000),
                     call_id=call.id, round=result.rounds, links=outcome.links, action=outcome.action)
         result.steps.append(step)

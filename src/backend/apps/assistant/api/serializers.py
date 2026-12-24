@@ -3,7 +3,9 @@ import json
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from ..models import Alias, AliasStatus, AssistantSettings, Conversation, IssueKind, Memory, Step, Turn, TurnStatus
+from ..models import (
+    Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, FileKind, IssueKind, Memory, Step, Turn, TurnStatus,
+)
 from ..services import QUESTION_CHARS
 from ..tools import TOOLS
 
@@ -38,7 +40,21 @@ class RememberedSerializer(serializers.Serializer):
     text = serializers.CharField()
 
 
+class FileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AssistantFile
+        fields = ["id", "kind", "name", "size_bytes", "state", "error", "created_at", "expires_at"]
+        read_only_fields = fields
+
+
+class FileUploadSerializer(serializers.Serializer):
+    file = serializers.FileField()
+    consent = serializers.BooleanField(default=False, help_text="同意把 PDF、图片原样发给模型公司")
+
+
 class TurnSerializer(serializers.ModelSerializer):
+    uploads = serializers.SerializerMethodField(help_text="跟着这一问发来的文件")
+    exports = serializers.SerializerMethodField(help_text="这一问导出的文件")
     memories = serializers.SerializerMethodField(help_text="这一问记下、还没撤销的")
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     steps = StepSerializer(many=True, read_only=True)
@@ -49,8 +65,16 @@ class TurnSerializer(serializers.ModelSerializer):
     class Meta:
         model = Turn
         fields = ["id", "conversation_id", "number", "question", "status", "status_label", "active", "queue_ahead", "answer", "error",
-                  "links", "actions", "warnings", "steps", "memories", "reported", "report_note", "created_at", "finished_at"]
+                  "links", "actions", "warnings", "steps", "memories", "uploads", "exports", "reported", "report_note", "created_at", "finished_at"]
         read_only_fields = fields
+
+    @extend_schema_field(FileSerializer(many=True))
+    def get_uploads(self, obj):
+        return FileSerializer([file for file in obj.files.all() if file.kind == FileKind.UPLOAD], many=True).data
+
+    @extend_schema_field(FileSerializer(many=True))
+    def get_exports(self, obj):
+        return FileSerializer([file for file in obj.files.all() if file.kind == FileKind.EXPORT], many=True).data
 
     @extend_schema_field(RememberedSerializer(many=True))
     def get_memories(self, obj):
@@ -89,6 +113,7 @@ class AskSerializer(serializers.Serializer):
     question = serializers.CharField(max_length=QUESTION_CHARS)
     conversation_id = serializers.UUIDField(required=False, allow_null=True)
     page = serializers.CharField(max_length=300, required=False, allow_blank=True, help_text="正开着的页面地址，只作线索")
+    file_ids = serializers.ListField(child=serializers.UUIDField(), required=False, max_length=20)
 
 
 class ReportSerializer(serializers.Serializer):
@@ -106,6 +131,8 @@ class StatusSerializer(serializers.Serializer):
     enabled = serializers.BooleanField()
     testing = serializers.BooleanField(help_text="管理员正以员工身份测试")
     remembers = serializers.BooleanField(help_text="开放了“记住习惯和叫法”")
+    reads_files = serializers.BooleanField(help_text="可以上传文件")
+    reads_originals = serializers.BooleanField(help_text="可以上传 PDF 和图片")
     reason = serializers.CharField(allow_blank=True)
 
 
@@ -116,7 +143,7 @@ class SettingsSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AssistantSettings
-        fields = ["enabled", "model_name", "reasoning_effort", "disabled_tools", "daily_limit_usd", "monthly_limit_usd"]
+        fields = ["enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "daily_limit_usd", "monthly_limit_usd"]
 
 
 class IssueSerializer(serializers.ModelSerializer):

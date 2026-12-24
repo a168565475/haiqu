@@ -1,3 +1,4 @@
+import { downloadBlob } from '@/utils/download';
 import type { ApiDataResponse } from '@/types/customer';
 import type {
   AssistantAlias,
@@ -5,6 +6,7 @@ import type {
   AssistantCompanyAlias,
   AssistantConversation,
   AssistantConversationDetail,
+  AssistantFile,
   AssistantIssue,
   AssistantIssueKind,
   AssistantMine,
@@ -77,4 +79,28 @@ export const reviewCompanyAlias = (id: string, payload: { approve: boolean; phra
 
 export async function deleteCompanyAlias(id: string) {
   await apiClient.delete(`${base}/company-aliases/${id}/`);
+}
+
+/** 10 MB 在慢网络上要传一会儿 */
+const FILE_TIMEOUT = 120_000;
+
+export function uploadFile(file: File, consent: boolean, signal?: AbortSignal) {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('consent', String(consent));
+  return read<AssistantFile>(apiClient.post(`${base}/files/`, form, { timeout: FILE_TIMEOUT, signal }));
+}
+
+export const fetchFiles = () => read<AssistantFile[]>(apiClient.get(`${base}/files/`));
+
+export async function deleteFile(id: string) {
+  await apiClient.delete(`${base}/files/${id}/`);
+}
+
+export async function downloadFile(file: Pick<AssistantFile, 'id' | 'name'>) {
+  const response = await apiClient.get<Blob>(`${base}/files/${file.id}/download/`, {
+    responseType: 'blob',
+    timeout: FILE_TIMEOUT
+  });
+  downloadBlob(response.data, file.name);
 }

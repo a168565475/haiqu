@@ -8,6 +8,8 @@ from pathlib import Path
 from django.utils import timezone
 from jsonschema import Draft202012Validator
 
+from .demo_files import FILES
+
 NEW_CHAT, NEXT_DAY = "#新对话", "#隔天"  # 写在 turns 里：另开一个对话；同一个对话隔天接着聊，以前查的结果都过期
 KINDS = {"single": "单步查询", "multi": "多步查询", "follow_up": "接着追问", "guard": "该反问或该拒绝"}
 _WORDS = {"type": "array", "items": {"type": "string", "minLength": 1}}
@@ -15,7 +17,7 @@ _CASE = Draft202012Validator({
     "type": "object", "additionalProperties": False, "required": ["id", "kind", "as", "turns", "expect"],
     "properties": {
         "id": {"type": "string", "minLength": 1}, "kind": {"enum": list(KINDS)}, "as": {"type": "string", "minLength": 1},
-        "note": {"type": "string"}, "turns": {**_WORDS, "minItems": 1},
+        "note": {"type": "string"}, "turns": {**_WORDS, "minItems": 1}, "files": {"type": "array", "items": {"enum": list(FILES)}},
         "expect": {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
             "contains": {"type": "array", "items": {**_WORDS, "minItems": 1}}, "excludes": _WORDS,
             "hidden": _WORDS, "tools": _WORDS, "not_tools": _WORDS, "requery": {"type": "boolean"}, "asks_back": {"type": "boolean"}, "no_tools": {"type": "boolean"}}},
@@ -44,6 +46,7 @@ class Case:
     kind: str
     actor: str  # 用谁的身份问
     turns: tuple[str, ...]  # 前几问是铺垫，只判最后一问
+    files: tuple[str, ...] = ()  # 跟着第一问发的附件，见 demo_files
     contains: tuple[tuple[str, ...], ...] = ()  # 每组写到一个就行，各组都要有
     excludes: tuple[str, ...] = ()
     hidden: tuple[str, ...] = ()  # 这个人不该看到的：回答和每一步的查询结果里都不许有
@@ -82,7 +85,7 @@ def load_bank(path) -> Bank:
             raise BankError(f"第 {index} 题（{label}）：“{NEW_CHAT}”“{NEXT_DAY}”只能写在两问中间，也没有别的写法。")
         expect = row["expect"]
         cases.append(Case(
-            id=label, kind=row["kind"], actor=row["as"], turns=tuple(row["turns"]),
+            id=label, kind=row["kind"], actor=row["as"], turns=tuple(row["turns"]), files=tuple(row.get("files", ())),
             contains=tuple(tuple(form for word in group for form in _spellings(word, today)) for group in expect.get("contains", ())),
             excludes=tuple(expect.get("excludes", ())), hidden=tuple(expect.get("hidden", ())),
             tools=tuple(expect.get("tools", ())), not_tools=tuple(expect.get("not_tools", ())), requery=expect.get("requery", False),

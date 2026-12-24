@@ -12,18 +12,26 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from .base import QUOTA_CODES, LLMError
+from .base import QUOTA_CODES, LLMError, LLMFile
 from .chat import AssistantMessage, ChatMessage, ChatRequest, ChatResponse, ToolCall, ToolMessage, UserMessage
 
 FINAL_EVENTS = {"response.completed", "response.incomplete", "response.failed"}
 _now = time.monotonic
 
 
+def _input_part(f: LLMFile) -> dict[str, Any]:
+    """Responses API 的附件：图片用 input_image，PDF 用 input_file。"""
+    if f.mime_type.startswith("image/"):
+        return {"type": "input_image", "image_url": f.data_url()}
+    return {"type": "input_file", "filename": f.filename, "file_data": f.data_url()}
+
+
 def _input_items(messages: tuple[ChatMessage, ...]) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for message in messages:
         if isinstance(message, UserMessage):
-            items.append({"role": "user", "content": message.text})
+            items.append({"role": "user", "content": [*(_input_part(file) for file in message.files), {"type": "input_text", "text": message.text}]
+                          if message.files else message.text})
         elif isinstance(message, ToolMessage):
             items.append({"type": "function_call_output", "call_id": message.call_id, "output": message.output})
         elif message.raw:

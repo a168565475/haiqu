@@ -6,7 +6,8 @@ from django.utils import timezone
 
 from apps.ai_gateway.llm.chat import AssistantMessage, ChatMessage, ToolCall, ToolMessage, UserMessage
 
-from .models import Conversation, Turn, TurnStatus
+from .files import attachment_note
+from .models import Conversation, FileKind, Turn, TurnStatus
 from .redactor import Redactor
 
 FRESH = timedelta(minutes=30)  # 工具结果超过这么久就不再给模型看原文，要用得重查
@@ -18,14 +19,15 @@ CUT_NOTE = "（更早的对话没有列在这里。用户提到以前问过的�
 
 def _turn_messages(turn: Turn, redactor: Redactor, now) -> list[ChatMessage]:
     fresh = turn.finished_at is not None and now - turn.finished_at < FRESH
-    messages: list[ChatMessage] = [UserMessage(redactor.mask(turn.question))]
+    uploads = [file for file in turn.files.all() if file.kind == FileKind.UPLOAD]
+    messages: list[ChatMessage] = [UserMessage(redactor.mask(turn.question + attachment_note(uploads, now=False)))]
     steps = list(turn.steps.all())
     for number in dict.fromkeys(step.round for step in steps):
         group = [step for step in steps if step.round == number]
         messages.append(AssistantMessage(tool_calls=tuple(ToolCall(s.call_id, s.tool, redactor.mask(s.arguments)) for s in group)))
         for step in group:
-            # “记住了”不是会过期的数据；写成过期，它会以为没记成，再记一遍。
-            keep = (fresh or step.tool == "remember") and step.result is not None
+            # “记住了”“导出了”不是会过期的数据；写成过期，它会以为没做成，再做一遍。
+            keep = (fresh or step.tool in {"remember", "export_excel"}) and step.result is not None
             result = step.result if keep else {"error": EXPIRED}
             messages.append(ToolMessage(step.call_id, json.dumps(redactor.mask(result), ensure_ascii=False, separators=(",", ":"))))
     messages.append(AssistantMessage(redactor.mask(turn.answer or "（没有答完）")))
@@ -40,7 +42,7 @@ def _size(messages) -> int:
 def build_history(conversation: Conversation, before: Turn, redactor: Redactor) -> tuple[ChatMessage, ...]:
     now = timezone.now()
     turns = conversation.turns.filter(number__lt=before.number).exclude(
-        status__in=[TurnStatus.QUEUED, TurnStatus.RUNNING]).order_by("-number").prefetch_related("steps")
+        status__in=[TurnStatus.QUEUED, TurnStatus.RUNNING]).order_by("-number").prefetch_related("steps", "files")
     kept: list[list[ChatMessage]] = []
     used, cut = 0, turns.count() > MAX_TURNS
     for turn in turns[:MAX_TURNS]:

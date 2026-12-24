@@ -1,6 +1,7 @@
 """用一套题考智能体：虚构数据（--demo）或真实副本（--bank，要写明客户同意的依据）。用法见 docs/assistant/eval.md。"""
 import json
 import re
+import tempfile
 from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -9,15 +10,19 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 from django.test import override_settings
+from openpyxl import load_workbook
 
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import AssistantMessage, ToolMessage
 from apps.ai_gateway.registry import get_chat_client
 from apps.ai_gateway.services import chat_config, estimate_cost
+from apps.assistant import files
 from apps.assistant.evaluation.bank import NEW_CHAT, NEXT_DAY, BankError, load_bank
+from apps.assistant.evaluation.demo_files import demo_upload
 from apps.assistant.evaluation.report import CaseRun, ExamRun, summarize, write_report
 from apps.assistant.evaluation.scoring import judge
 from apps.assistant.history import EXPIRED
+from apps.assistant.models import AssistantFile, FileKind
 from apps.assistant.prompts import PROMPT_VERSION
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner
@@ -36,9 +41,23 @@ def _expire(history) -> tuple:
                  if isinstance(item, ToolMessage) and item.call_id not in remembered else item for item in history)
 
 
+def _exported(employee_id) -> str:
+    """这个人刚导出的文件里的全部文字。"""
+    texts = []
+    for file in AssistantFile.objects.filter(employee_id=employee_id, kind=FileKind.EXPORT):
+        for sheet in load_workbook(files.source(file)).worksheets:
+            texts += [str(value) for row in sheet.iter_rows(values_only=True) for value in row if value is not None]
+    return " ".join(texts)
+
+
 def _answer(case, people, client, cost):
+    employee = Employee.objects.get(pk=people[case.actor])
+    attached = [files.save_upload(demo_upload(key), employee=employee) for key in case.files]
+    for number, file in enumerate(attached, 1):
+        file.number = number
+
     def new_chat():
-        return AgentRunner(client, people[case.actor], redactor=Redactor.from_database(), cost=cost)
+        return AgentRunner(client, employee.pk, redactor=Redactor.from_database(), cost=cost, attachments=attached)
 
     runner, history, total, result = new_chat(), (), Decimal(0), None
     for question in case.turns:
@@ -48,7 +67,7 @@ def _answer(case, people, client, cost):
         if question == NEXT_DAY:
             history = _expire(history)
             continue
-        result = runner.ask(question, history)
+        result = runner.ask(question, history, attached=() if history else attached)
         history = result.messages
         total += result.cost_usd or 0
         if result.stop_reason in {"model_error", "denied"}:
@@ -65,10 +84,10 @@ def run_exam(cases, people, *, client, cost, exam: ExamRun, max_cost: Decimal, s
             break
         with transaction.atomic() if isolate else nullcontext():
             result, total = _answer(case, people, client, cost)
+            verdict = judge(case, result, _exported(people[case.actor]))
             if isolate:
                 transaction.set_rollback(True)  # 这道题里记住的，不能带到下一题
         spent += total
-        verdict = judge(case, result)
         exam.runs.append(CaseRun(case, result, verdict, total))
         show(f"{'对' if verdict.passed else '错'} {case.id} {result.latency_ms / 1000:.1f} 秒 {total:.4f} 美元"
              + (f"　{'；'.join(verdict.reasons)}" if verdict.reasons else ""))
@@ -129,7 +148,7 @@ class Command(BaseCommand):
             if missing:
                 raise CommandError(f"没有指定这些身份对应的员工：{'、'.join(sorted(missing))}")
             spent = Decimal(0)
-            with override_settings(**DEMO_SETTINGS):
+            with tempfile.TemporaryDirectory() as media, override_settings(**DEMO_SETTINGS, MEDIA_ROOT=media, FILE_VIRUS_SCAN_ENABLED=False):
                 for config, client in zip(setups, clients):
                     exam = ExamRun(config.model, config.reasoning_effort, bank.name, source, PROMPT_VERSION, len(cases))
                     exams.append(exam)

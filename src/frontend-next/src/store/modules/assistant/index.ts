@@ -4,13 +4,15 @@ import { isCancel } from 'axios';
 import {
   askAssistant,
   deleteConversation,
+  deleteFile,
   fetchAssistantStatus,
   fetchConversation,
   fetchConversations,
   forget,
   pollTurn,
   reportTurn,
-  stopTurn
+  stopTurn,
+  uploadFile
 } from '@/api/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
 import type { AssistantConversation, AssistantRemembered, AssistantStatus, AssistantTurn } from '@/types/assistant';
@@ -20,6 +22,16 @@ const SLOW_POLL = 1500;
 /** 等了这么久还没答完，就放慢 */
 const SLOW_AFTER = 30_000;
 const MAX_FAILURES = 5;
+
+/** 选好还没发出去的文件 */
+export interface Attachment {
+  key: number;
+  name: string;
+  size: number;
+  /** 传完才有 */
+  id: string;
+  error: string;
+}
 
 /** 企业智能体的对话。放在全局，换页面、切页签都不断。 */
 export const useAssistantStore = defineStore('assistant', () => {
@@ -34,11 +46,13 @@ export const useAssistantStore = defineStore('assistant', () => {
   const sending = ref(false);
   const loading = ref(false);
   const errorText = ref('');
-  /** 记住的内容变过几次；开着的“记住了什么”页面据此重新取 */
+  /** 记住的内容和文件变过几次；开着的“我的智能体”页面据此重新取 */
   const memoryChanges = ref(0);
+  const attachments = ref<Attachment[]>([]);
 
   /** 身份变化后，还在路上的旧请求一律作废 */
   let generation = 0;
+  let attachmentKey = 0;
   let owner = '';
   let polling: { turnId: string; controller: AbortController } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -47,6 +61,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   const activeTurn = computed(() => turns.value.find(turn => turn.active) ?? null);
   const visible = computed(() => Boolean(status.value?.can_use));
+  const uploading = computed(() => attachments.value.some(item => !item.id && !item.error));
   const usable = computed(() => Boolean(status.value?.can_use && status.value.enabled));
 
   function stopPolling() {
@@ -91,7 +106,7 @@ export const useAssistantStore = defineStore('assistant', () => {
         if (turn.active) next();
         else {
           polling = null;
-          if (turn.memories.length) memoryChanges.value += 1;
+          if (turn.memories.length || turn.exports.length) memoryChanges.value += 1;
         }
       } catch (error) {
         if (polling !== current || isCancel(error)) return;
@@ -125,6 +140,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     openedActions.clear();
     conversations.value = [];
     draft.value = '';
+    attachments.value = [];
     status.value = null;
     if (!key) return;
     try {
@@ -184,14 +200,51 @@ export const useAssistantStore = defineStore('assistant', () => {
     view.value = value;
   }
 
+  async function attach(file: File, consent: boolean) {
+    const current = generation;
+    attachmentKey += 1;
+    const key = attachmentKey;
+    attachments.value.push({ key, name: file.name, size: file.size, id: '', error: '' });
+    let result: Partial<Attachment>;
+    try {
+      result = { id: (await uploadFile(file, consent)).id };
+    } catch (error) {
+      result = { error: apiErrorMessage(error, { fallback: '没有传上去，请再试一次。' }) };
+    }
+    if (current !== generation) return;
+    const item = attachments.value.find(row => row.key === key);
+    if (item) Object.assign(item, result);
+    // 还在传的时候就点了不带：传完也要删掉
+    else if (result.id) discard(result.id);
+  }
+
+  /** 不发了的文件马上从服务器删掉；没删成也没关系，一天后会清理 */
+  function discard(id: string) {
+    deleteFile(id).catch(() => {});
+  }
+
+  function detach(key: number) {
+    const item = attachments.value.find(row => row.key === key);
+    attachments.value = attachments.value.filter(row => row.key !== key);
+    if (item?.id) discard(item.id);
+  }
+
   async function send(question: string, page: string) {
-    if (!question.trim() || sending.value || activeTurn.value) return false;
+    if (!question.trim() || sending.value || activeTurn.value || uploading.value) return false;
     const current = generation;
     const from = conversationId.value;
     sending.value = true;
     errorText.value = '';
     try {
-      const turn = await askAssistant({ question, conversation_id: from || undefined, page });
+      const fileIds = attachments.value.map(item => item.id).filter(Boolean);
+      const turn = await askAssistant({
+        question,
+        conversation_id: from || undefined,
+        page,
+        ...(fileIds.length ? { file_ids: fileIds } : {})
+      });
+      if (current === generation) attachments.value = [];
+      if (fileIds.length) memoryChanges.value += 1;
       if (current !== generation || conversationId.value !== from) return true;
       conversationId.value = turn.conversation_id;
       title.value ||= question.trim().slice(0, 30);
@@ -247,6 +300,8 @@ export const useAssistantStore = defineStore('assistant', () => {
     loading,
     errorText,
     memoryChanges,
+    attachments,
+    uploading,
     activeTurn,
     visible,
     usable,
@@ -256,6 +311,8 @@ export const useAssistantStore = defineStore('assistant', () => {
     loadConversations,
     openConversation,
     removeConversation,
+    attach,
+    detach,
     send,
     stop,
     stopPolling,

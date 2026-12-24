@@ -12,7 +12,10 @@ from apps.ai_gateway.services import MODELS, REASONING_EFFORTS
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 
-from .models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantSettings, Conversation, DailyUsage, IssueKind, Step, Turn, TurnStatus
+from . import files
+from .models import (
+    ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, FileKind, IssueKind, Step, Turn, TurnStatus,
+)
 
 CHANNEL = "assistant_turn"  # PostgreSQL 通知频道：有新问题时叫醒后台程序
 QUESTION_CHARS = 2000
@@ -83,7 +86,7 @@ def wake_worker() -> None:
 
 
 @transaction.atomic
-def ask(*, employee, question: str, conversation_id=None, page_path: str = "", tester=None) -> Turn:
+def ask(*, employee, question: str, conversation_id=None, page_path: str = "", tester=None, file_ids=()) -> Turn:
     question = question.strip()
     if not question:
         raise ValidationError({"question": "请输入问题。"})
@@ -114,8 +117,25 @@ def ask(*, employee, question: str, conversation_id=None, page_path: str = "", t
             turn = Turn.objects.create(conversation=conversation, number=number, question=question, page_path=page_path[:300])
     except IntegrityError:
         raise Conflict("上一问还没答完，请等它答完，或先停止。") from None
+    if file_ids:
+        _attach(turn, file_ids, employee=employee, tester=tester, config=config)
     wake_worker()
     return turn
+
+
+def _attach(turn: Turn, file_ids, *, employee, tester, config) -> None:
+    ids = list(dict.fromkeys(file_ids))
+    if len(ids) > files.MAX_PER_QUESTION:
+        raise ValidationError({"file_ids": f"一次最多带 {files.MAX_PER_QUESTION} 个文件。"})
+    rows = {row.pk: row for row in AssistantFile.objects.select_for_update().filter(
+        pk__in=ids, employee=employee, tested_by=tester, kind=FileKind.UPLOAD, turn=None, expires_at__gt=timezone.now())}
+    if len(rows) < len(ids):
+        raise ValidationError({"file_ids": "有附件不存在，或已经发过，请重新上传。"})
+    if "read_file" in config.disabled_tools or (not config.raw_files_enabled and any(row.send_original for row in rows.values())):
+        raise ValidationError({"file_ids": "管理员没有开放这类文件。"})
+    last = turn.conversation.files.aggregate(last=Max("number"))["last"] or 0
+    for number, pk in enumerate(ids, last + 1):
+        AssistantFile.objects.filter(pk=pk).update(conversation=turn.conversation, turn=turn, number=number, updated_at=timezone.now())
 
 
 @transaction.atomic
@@ -164,6 +184,7 @@ def delete_conversation(conversation: Conversation) -> None:
         settle(turn)
     if conversation.turns.filter(status=TurnStatus.RUNNING).exists():
         raise Conflict("正在回答，请先停止再删除。")
+    files.remove(list(conversation.files.all()))
     conversation.delete()
 
 
@@ -237,7 +258,7 @@ def delete_company_alias(alias: Alias, *, employee, request=None) -> None:
     alias.delete()
 
 
-SETTING_FIELDS = ("enabled", "model_name", "reasoning_effort", "disabled_tools", "daily_limit_usd", "monthly_limit_usd")
+SETTING_FIELDS = ("enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "daily_limit_usd", "monthly_limit_usd")
 
 
 @transaction.atomic
@@ -271,3 +292,4 @@ def clean_up(now=None) -> None:
     now = now or timezone.now()
     Step.objects.filter(created_at__lt=now - timedelta(days=RESULT_DAYS), result__isnull=False).update(result=None)
     Conversation.objects.filter(last_turn_at__lt=now - timedelta(days=CONVERSATION_DAYS)).exclude(turns__status__in=ACTIVE_STATUSES).delete()
+    files.clean_up(now)  # 放最后：上面删掉的对话，它们的文件也在这里从磁盘上清掉

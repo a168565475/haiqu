@@ -1,6 +1,8 @@
 """各查询工具的取数。只调用现有页面用的查询和权限判断，不另写一套口径；合计、差额、超期天数在这里算好。"""
 import re
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -9,7 +11,7 @@ from typing import Any
 from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.assistant_api.factory_sections import read_section
 from apps.boms.models import BomLine, BomStatus
@@ -24,7 +26,7 @@ from apps.procurement.tracking_selectors import arrival_rows, coverage_rows
 from apps.production_tasks.dashboard import source_context
 from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 
-from .models import Turn, TurnStatus
+from .models import AssistantFile, FileState, Turn, TurnStatus
 from .pages import outsourcing_path, purchase_path, resolve_page, task_path, visible_tasks
 from .prompts import as_material
 
@@ -45,15 +47,28 @@ class Found:
     action: dict | None = None  # 要页面打开的地址
 
 
+_every_row: ContextVar[int | None] = ContextVar("assistant_every_row", default=None)
+
+
+@contextmanager
+def full_rows(limit: int):
+    """导出时用：不按给模型看的行数截断，最多 ``limit`` 行。"""
+    token = _every_row.set(limit)
+    try:
+        yield
+    finally:
+        _every_row.reset(token)
+
+
 def _page(rows: list, *, warnings=(), total: int | None = None, links=None, limit: int | None = None, **extra) -> Found:
-    total, limit = len(rows) if total is None else total, limit or MAX_ROWS
+    total, limit = len(rows) if total is None else total, _every_row.get() or limit or MAX_ROWS
     data = {**extra, "rows": rows[:limit]} if extra else rows[:limit]
     return Found(data, total, total > limit, tuple(warnings), links or {})
 
 
 def _lines(rows: list[dict], **options) -> Found:
     """指明单号后的明细：一张单常有上百行，每行都一样的内容（单号、交期等）只写一次，省下的字数用来列全。"""
-    if len(rows) < 5:
+    if len(rows) < 5 or _every_row.get():
         return _page(rows, limit=MAX_LINES, **options)
     shared = {key: value for key, value in rows[0].items() if all(row[key] == value for row in rows)}
     rows = [{key: value for key, value in row.items() if key not in shared} for row in rows]
@@ -140,7 +155,7 @@ def find_tasks(actor, args) -> Found:
         tasks = tasks.filter(delivery_date__lte=args["due_to"])
     ids = tasks.order_by().values("pk").distinct()
     tasks = type(tasks)(tasks.model).filter(pk__in=ids).order_by("delivery_date", "task_number", "pk")
-    found = list(tasks.select_related("customer_account", "planner").prefetch_related("products__unit")[:MAX_ROWS])
+    found = list(tasks.select_related("customer_account", "planner").prefetch_related("products__unit")[:_every_row.get() or MAX_ROWS])
     rows = [{
         "task_number": task.task_number, "order_number": task.order_number, "status": task.get_status_display(),
         "customer": (task.customer_account.short_name or task.customer_account.account_name) if task.customer_account_id else None,
@@ -530,6 +545,23 @@ def bom_lines(actor, args) -> Found:
     return (_lines if wanted else _page)(
         rows, warnings=warnings, links={bom.production_task.task_number: task_path(bom.production_task_id) for bom in latest.values()},
         used_by_tasks=used[:MAX_ROWS], used_by_task_count=len(used))
+
+
+# ── 上传的文件 ──
+
+
+def read_file(actor, args) -> Found:
+    from . import files
+
+    file = next((item for item in actor.files if item.number == args["file"]), None)
+    if file is None or file.send_original:
+        raise ValidationError("没有这个附件，或者它是 PDF、图片，不能按行读。" if actor.files else "他没有上传文件。请他点输入框旁边的“选文件”。")
+    if not AssistantFile.objects.filter(pk=file.pk, employee=actor.employee, tested_by_id=actor.tester_id, expires_at__gt=timezone.now()).exists():
+        raise ValidationError("这个文件已经过期或删除，请他重新上传。")
+    file = files.prepare(file)
+    if file.state != FileState.READY:
+        raise ValidationError(file.error)
+    return Found(files.read_rows(file, sheet=args.get("sheet"), from_row=args.get("from_row", 1), find=args.get("find", ""), total=args.get("sum", "")))
 
 
 # ── 带路、翻查历史 ──

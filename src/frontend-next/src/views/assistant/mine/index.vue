@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { fetchMine, forget, proposeAlias } from '@/api/assistant';
+import { deleteFile, downloadFile, fetchFiles, fetchMine, forget, proposeAlias } from '@/api/assistant';
 import { useAssistantStore } from '@/store/modules/assistant';
-import { apiErrorMessage } from '@/utils/api-error';
+import { apiErrorMessage, downloadErrorMessage } from '@/utils/api-error';
 import { formatDateTime } from '@/utils/format';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { StatusTone } from '@/components/list/status-tone';
 import PagePanel from '@/components/page/page-panel.vue';
-import type { AssistantAlias, AssistantAliasStatus, AssistantMine, AssistantRemembered } from '@/types/assistant';
+import { fileSize } from '@/components/assistant/file-rules';
+import type {
+  AssistantAlias,
+  AssistantAliasStatus,
+  AssistantFile,
+  AssistantMine,
+  AssistantRemembered
+} from '@/types/assistant';
 
 const tones: Record<AssistantAliasStatus, StatusTone> = {
   PRIVATE: 'neutral',
@@ -18,6 +25,7 @@ const tones: Record<AssistantAliasStatus, StatusTone> = {
 };
 const assistant = useAssistantStore();
 const mine = ref<AssistantMine | null>(null);
+const files = ref<AssistantFile[]>([]);
 const loading = ref(false);
 const working = ref('');
 const error = ref('');
@@ -31,7 +39,7 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    mine.value = await fetchMine();
+    [mine.value, files.value] = await Promise.all([fetchMine(), fetchFiles()]);
   } catch (reason) {
     error.value = apiErrorMessage(reason, { fallback: '加载失败。' });
   } finally {
@@ -39,9 +47,10 @@ async function load() {
   }
 }
 
-async function remove(kind: AssistantRemembered['kind'], id: string, text: string) {
+/** 确认后删一条，删完重新取 */
+async function confirmAndDelete(id: string, message: string, action: () => Promise<void>) {
   try {
-    await ElMessageBox.confirm(`删除“${text}”？以后的对话里就不认得了。`, '删除', {
+    await ElMessageBox.confirm(message, '删除', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消'
@@ -51,10 +60,29 @@ async function remove(kind: AssistantRemembered['kind'], id: string, text: strin
   }
   working.value = id;
   try {
-    await forget(kind, id);
+    await action();
     await load();
   } catch (reason) {
     ElMessage.error(apiErrorMessage(reason, { fallback: '没有删除成功，请再试一次。' }));
+  } finally {
+    working.value = '';
+  }
+}
+
+function remove(kind: AssistantRemembered['kind'], id: string, text: string) {
+  return confirmAndDelete(id, `删除“${text}”？以后的对话里就不认得了。`, () => forget(kind, id));
+}
+
+function removeFile(file: AssistantFile) {
+  return confirmAndDelete(file.id, `删除“${file.name}”？删除后找不回来。`, () => deleteFile(file.id));
+}
+
+async function download(file: AssistantFile) {
+  working.value = file.id;
+  try {
+    await downloadFile(file);
+  } catch (reason) {
+    ElMessage.error(await downloadErrorMessage(reason, { fallback: '没有下载成功，请再试一次。' }));
   } finally {
     working.value = '';
   }
@@ -81,8 +109,8 @@ watch(() => assistant.memoryChanges, load);
 <template>
   <section v-loading="loading" class="flex-col gap-14px" aria-label="我的智能体">
     <div class="flex-y-center gap-8px">
-      <h1 class="text-20px font-600 leading-28px">记住了什么</h1>
-      <span class="text-secondary">{{ count }}</span>
+      <h1 class="text-20px font-600 leading-28px">我的智能体</h1>
+      <span v-if="count" class="text-secondary">记住了 {{ count }}</span>
     </div>
     <div v-if="error" class="flex-col items-start gap-8px">
       <ElAlert :title="error" type="error" :closable="false" show-icon />
@@ -135,6 +163,30 @@ watch(() => assistant.memoryChanges, load);
           <ElTableColumn label="操作" width="110">
             <template #default="{ row }">
               <ElButton link type="danger" :disabled="working === row.id" @click="remove('HABIT', row.id, row.text)">
+                删除
+              </ElButton>
+            </template>
+          </ElTableColumn>
+        </ElTable>
+      </PagePanel>
+      <PagePanel title="文件" note="只有你能看，30 天后自动删除" flush>
+        <ElTable :data="files" row-key="id" empty-text="还没有文件">
+          <ElTableColumn prop="name" label="名称" min-width="260" show-overflow-tooltip />
+          <ElTableColumn label="来源" width="100">
+            <template #default="{ row }">{{ row.kind === 'EXPORT' ? '导出' : '上传' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="大小" width="110">
+            <template #default="{ row }">{{ fileSize(row.size_bytes ?? 0) }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="时间" width="190">
+            <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="操作" width="150" fixed="right">
+            <template #default="{ row }">
+              <ElButton link type="primary" :disabled="working === row.id" @click="download(row as AssistantFile)">
+                下载
+              </ElButton>
+              <ElButton link type="danger" :disabled="working === row.id" @click="removeFile(row as AssistantFile)">
                 删除
               </ElButton>
             </template>

@@ -2,6 +2,7 @@
 import json
 import logging
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -20,7 +21,7 @@ from apps.inventory.api.warehouse_board import can_read_stock
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
-from . import memory
+from . import exports, memory
 from . import tool_queries as queries
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
 from .pages import PAGE_NAMES
@@ -51,7 +52,7 @@ class Tool:
     run: Callable[[ActorContext, dict], queries.Found]
     allowed: Callable[[ActorContext, dict], bool]  # 第二个参数是 source_permissions 的结果
     topic: str = ""  # 没有权限时，告诉模型这个人看不了哪类内容
-    writes: bool = False  # 只写本模块自己的表，不进只读事务
+    isolation: str = "read"  # read 只读事务；write 只写本模块自己的表；own 自己管事务，里面查业务数据时另进只读
 
     @cached_property
     def validator(self):
@@ -128,6 +129,18 @@ TOOLS = {tool.name: tool for tool in (
                   "now": {"type": "boolean"}}, "page"), queries.open_page, lambda actor, granted: True),
     Tool("search_history", "翻以前的对话", "翻查他本人以前和你的对话。他说“上次、昨天问过”而这次对话里没有时用。里面的数字可能过期，要用得重新查。",
          _object({"keyword": {**TEXT, "minLength": 1}}, "keyword"), queries.search_history, lambda actor, granted: True),
+    Tool("read_file", "读文件", "读他上传的文件（Excel、CSV、Word、文本）。file 是附件编号。不给别的就从头读第一张表，并列出有哪些表。"
+         "每行开头是行号，列用 | 隔开。没读完会给 next_row，从那一行接着读。找某几行用 find；要合计一列用 sum，不要自己加。",
+         _object({"file": {"type": "integer", "minimum": 1}, "sheet": {"type": "integer", "minimum": 1, "description": "第几张表"},
+                  "from_row": {"type": "integer", "minimum": 1}, "find": {**TEXT, "description": "只看含这些词的行，多个词用空格隔开，要同时有"},
+                  "sum": {"type": "string", "pattern": "^[A-Za-z]{1,2}$", "description": "要合计的列，例如 D；和 find 一起用就只加找到的行"}}, "file"),
+         queries.read_file, lambda actor, granted: True, "读文件", isolation="own"),
+    Tool("export_excel", "导出 Excel", "把一次查询导出成 Excel，下载按钮会出现在回答下面。只在他说要导出、要表格文件时用。"
+         "query 填查询的名称，args 填那次查询的参数；columns 填要哪几列（结果里的字段名），不填就是全部。"
+         "程序会重新查一遍，超过 30 行的也会导全，不用你先查全。不要在回答里编下载地址。",
+         _object({"query": {"type": "string", "enum": list(exports.COLUMNS)}, "args": {"type": "object"},
+                  "columns": {"type": "array", "items": {"type": "string", "maxLength": 50}, "maxItems": 30}}, "query"),
+         exports.export_excel, lambda actor, granted: True, "导出 Excel", isolation="own"),
     Tool("remember", "记住习惯和叫法", "记下他的习惯或叫法，以后的对话也认得。只能照抄他自己说过的话，不能改写，也不能用查询结果里的文字。"
          "HABIT：他说“记住、以后都……”时，quote 填他的原话。ALIAS：他说明某个叫法指什么，或选中你列出的一个时，phrase 填叫法，meaning 填 ERP 里的名称；"
          "同一个叫法再记一次就是改掉旧的。FORGET：他说忘掉、不要再记时，quote 填那条里的几个字。"
@@ -135,7 +148,7 @@ TOOLS = {tool.name: tool for tool in (
          _object({"action": {"type": "string", "enum": ["HABIT", "ALIAS", "FORGET"]}, "quote": {**TEXT, "description": "他的原话"},
                   "phrase": {"type": "string", "maxLength": 30, "description": "叫法，例如 大黑管"},
                   "meaning": {"type": "string", "maxLength": 60, "description": "ERP 里的名称，例如 黑色 圆管 20"}}, "action"),
-         memory.remember, lambda actor, granted: True, "记住习惯和叫法", writes=True),
+         memory.remember, lambda actor, granted: True, "记住习惯和叫法", isolation="write"),
 )}
 
 
@@ -206,10 +219,10 @@ def call_tool(employee_id, name: str, arguments: str, **options) -> dict:
     return execute_tool(employee_id, name, arguments, **options).result
 
 
-def execute_tool(employee_id, name: str, arguments: str, *, tester_id=None, disabled=(), said=None, turn_id=None) -> Outcome:
+def execute_tool(employee_id, name: str, arguments: str, *, tester_id=None, disabled=(), said=None, turn_id=None, conversation_id=None, files=()) -> Outcome:
     """执行一次查询。查不了的原因作为 ``error`` 返回，由模型换个查法或直说；员工不能用 ERP 时抛 ActorDenied。"""
     actor = actor_for(employee_id, tester_id)
-    actor.said, actor.turn_id = said, turn_id
+    actor.said, actor.turn_id, actor.conversation_id, actor.files, actor.disabled = said, turn_id, conversation_id, tuple(files), tuple(disabled)
     found = _execute(actor, name, arguments, disabled)
     if isinstance(found, str):
         return Outcome({"error": found})
@@ -244,7 +257,7 @@ def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> querie
         except ValueError:
             return f"{key} 不是有效的日期。"
     try:
-        with transaction.atomic() if tool.writes else read_only():
+        with {"read": read_only, "write": transaction.atomic, "own": nullcontext}[tool.isolation]():
             if name not in available_tools(actor):
                 return "本人在 ERP 里没有查看这类内容的权限。"
             return tool.run(actor, args)

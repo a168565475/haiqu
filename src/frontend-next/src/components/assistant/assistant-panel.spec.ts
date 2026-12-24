@@ -1,11 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { createPinia, setActivePinia } from 'pinia';
-import ElementPlus from 'element-plus';
+import ElementPlus, { ElMessageBox } from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/assistant';
 import { useAssistantStore } from '@/store/modules/assistant';
-import type { AssistantTurn } from '@/types/assistant';
+import type { AssistantFile, AssistantTurn } from '@/types/assistant';
 import AssistantPanel from './assistant-panel.vue';
 
 vi.mock('@/api/assistant');
@@ -30,10 +30,23 @@ const answered: AssistantTurn = {
     { position: 1, tool: 'outsourcing_status', label: '查外发', detail: 'HT90001', row_count: 1, succeeded: true }
   ],
   memories: [],
+  uploads: [],
+  exports: [],
   reported: false,
   report_note: '',
   created_at: '2026-12-24T06:00:00Z',
   finished_at: '2026-12-24T06:00:09Z'
+};
+
+const exported: AssistantFile = {
+  id: 'e1',
+  kind: 'EXPORT',
+  name: '库存.xlsx',
+  size_bytes: 2048,
+  state: 'READY',
+  error: '',
+  created_at: '2026-12-24T06:00:00Z',
+  expires_at: '2027-01-23T06:00:00Z'
 };
 
 async function mountPanel(status = {}) {
@@ -55,6 +68,8 @@ async function mountPanel(status = {}) {
     enabled: true,
     testing: false,
     remembers: true,
+    reads_files: true,
+    reads_originals: false,
     reason: '',
     ...status
   });
@@ -116,12 +131,58 @@ describe('对话栏', () => {
     expect(wrapper.text()).not.toContain('已记住');
   });
 
+  const pick = async (wrapper: Awaited<ReturnType<typeof mountPanel>>['wrapper'], ...files: File[]) => {
+    const input = wrapper.get<HTMLInputElement>('input[type="file"]');
+    Object.defineProperty(input.element, 'files', { value: files, configurable: true });
+    await input.trigger('change');
+    await flushPromises();
+  };
+
+  it('选了文件先上传，发问时带上；不能传的当场说明', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    mocked.uploadFile.mockResolvedValueOnce({ ...exported, id: 'f1', kind: 'UPLOAD', name: '订单.xlsx' });
+    mocked.uploadFile.mockRejectedValueOnce(new Error('断网'));
+    await pick(wrapper, new File(['x'], '订单.xlsx'), new File(['x'], '坏的.csv'), new File(['x'], '合同.pdf'));
+    expect(mocked.uploadFile).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain('没有传上去');
+    expect(document.body.textContent).toContain('合同.pdf：PDF 和图片还没有开放');
+    mocked.askAssistant.mockResolvedValue({ ...answered, conversation_id: 'c1' });
+    await assistant.send('合计多少？', '/');
+    expect(mocked.askAssistant).toHaveBeenCalledWith({
+      question: '合计多少？',
+      conversation_id: undefined,
+      page: '/',
+      file_ids: ['f1']
+    });
+    expect(assistant.attachments).toEqual([]);
+  });
+
+  it('PDF 要本人同意才上传', async () => {
+    const { wrapper } = await mountPanel({ reads_originals: true });
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel');
+    await pick(wrapper, new File(['x'], '合同.pdf'));
+    expect(mocked.uploadFile).not.toHaveBeenCalled();
+    confirm.mockResolvedValueOnce('confirm' as never);
+    mocked.uploadFile.mockResolvedValueOnce(exported);
+    await pick(wrapper, new File(['x'], '合同.pdf'));
+    expect(mocked.uploadFile).toHaveBeenCalledWith(expect.any(File), true);
+  });
+
+  it('导出的文件可以下载', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    assistant.conversationId = 'c1';
+    assistant.turns = [{ ...answered, exports: [exported] }];
+    await flushPromises();
+    await wrapper.get('button[title="下载 库存.xlsx"]').trigger('click');
+    expect(mocked.downloadFile).toHaveBeenCalledWith(exported);
+  });
+
   it('没开放记忆时不显示入口', async () => {
     const on = await mountPanel();
-    expect(on.wrapper.find('button[aria-label="记住了什么"]').exists()).toBe(true);
+    expect(on.wrapper.find('button[aria-label="我的智能体"]').exists()).toBe(true);
     on.wrapper.unmount();
-    const off = await mountPanel({ remembers: false });
-    expect(off.wrapper.find('button[aria-label="记住了什么"]').exists()).toBe(false);
+    const off = await mountPanel({ remembers: false, reads_files: false });
+    expect(off.wrapper.find('button[aria-label="我的智能体"]').exists()).toBe(false);
   });
 
   it('回车发送，选字时的回车和 Shift+回车不发送', async () => {

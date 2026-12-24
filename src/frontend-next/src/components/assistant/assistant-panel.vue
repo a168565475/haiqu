@@ -11,6 +11,7 @@ const assistant = useAssistantStore();
 const route = useRoute();
 const router = useRouter();
 const list = ref<HTMLElement>();
+const askBox = ref<InstanceType<typeof AskBox>>();
 let followBottom = true;
 
 /** 正在往上翻看时，不要被新文字拉回底部 */
@@ -41,6 +42,10 @@ watch(
   }
 );
 
+function onDrop(event: DragEvent) {
+  askBox.value?.add([...(event.dataTransfer?.files ?? [])]);
+}
+
 onMounted(() => {
   assistant.setPageOpener(path => router.push(path));
   scrollToBottom();
@@ -49,7 +54,7 @@ onBeforeUnmount(() => assistant.setPageOpener(() => {}));
 </script>
 
 <template>
-  <aside id="assistant-panel" class="assistant-panel" aria-label="企业智能体">
+  <aside id="assistant-panel" class="assistant-panel" aria-label="企业智能体" @dragover.prevent @drop.prevent="onDrop">
     <header class="panel-header">
       <ElButton
         v-if="assistant.view === 'history'"
@@ -73,11 +78,11 @@ onBeforeUnmount(() => assistant.setPageOpener(() => {}));
       />
       <ElButton text :icon="EditPen" aria-label="新对话" title="新对话" @click="assistant.newConversation()" />
       <ElButton
-        v-if="assistant.status?.remembers"
+        v-if="assistant.status?.remembers || assistant.status?.reads_files"
         text
         :icon="Memo"
-        aria-label="记住了什么"
-        title="记住了什么"
+        aria-label="我的智能体"
+        title="我的智能体：记住的内容和文件"
         @click="router.push({ name: 'assistant-mine' })"
       />
       <ElButton
@@ -101,7 +106,7 @@ onBeforeUnmount(() => assistant.setPageOpener(() => {}));
           <p v-else-if="!assistant.usable && assistant.status" class="text-secondary">{{ assistant.status.reason }}</p>
         </div>
       </div>
-      <AskBox />
+      <AskBox ref="askBox" />
     </template>
   </aside>
 </template>

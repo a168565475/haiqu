@@ -4,6 +4,7 @@ from datetime import timedelta
 from django.contrib.auth import SESSION_KEY
 from django.contrib.auth import get_user_model
 from django.db.models import Exists, OuterRef, Prefetch, Sum
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -18,21 +19,22 @@ from rest_framework.views import APIView
 from apps.access_control.module_policy import has_permission
 from apps.ai_gateway.services import MODELS, REASONING_EFFORTS
 from apps.core import identity_switch_services as identity
+from apps.core.api.exceptions import Conflict
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 
-from .. import services
+from .. import files, services
 from ..memory import MAX_ITEMS
-from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantSettings, Conversation, DailyUsage, Memory, Turn
+from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, FileKind, Memory, Turn
 from ..permissions import MANAGE, USE
 from ..tools import TOOLS
 from .serializers import (
     AliasSerializer, AskSerializer, CompanyAliasInputSerializer, CompanyAliasSerializer, CompanyAliasUpdateSerializer,
-    ConversationDetailSerializer, ConversationSerializer, IssueSerializer, IssueUpdateSerializer, MineSerializer, PollQuerySerializer,
+    ConversationDetailSerializer, ConversationSerializer, FileSerializer, FileUploadSerializer, IssueSerializer, IssueUpdateSerializer, MineSerializer, PollQuerySerializer,
     ProposeSerializer, ReportSerializer, SettingsSerializer, StatusSerializer, TurnSerializer,
 )
 
 PERMISSIONS = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
-TURN_PARTS = ("steps", "memories", "aliases")
+TURN_PARTS = ("steps", "memories", "aliases", "files")
 
 
 def acting_admin(request):
@@ -61,7 +63,8 @@ class AssistantStatusView(APIView):
         return Response({"data": StatusSerializer({
             "can_use": can_use, "can_manage": has_permission(request, MANAGE), "enabled": config.enabled,
             "testing": acting_admin(request) is not None, "reason": reason,
-            "remembers": can_use and "remember" not in config.disabled_tools}).data})
+            "remembers": can_use and "remember" not in config.disabled_tools, "reads_files": can_use and "read_file" not in config.disabled_tools,
+            "reads_originals": can_use and "read_file" not in config.disabled_tools and config.raw_files_enabled}).data})
 
 
 class ConversationViewSet(viewsets.GenericViewSet):
@@ -114,7 +117,8 @@ class TurnViewSet(viewsets.GenericViewSet):
         form = AskSerializer(data=request.data)
         form.is_valid(raise_exception=True)
         turn = services.ask(employee=request.employee, question=form.validated_data["question"], tester=acting_admin(request),
-                            conversation_id=form.validated_data.get("conversation_id"), page_path=form.validated_data.get("page", ""))
+                            conversation_id=form.validated_data.get("conversation_id"), page_path=form.validated_data.get("page", ""),
+                            file_ids=form.validated_data.get("file_ids", ()))
         return Response({"data": TurnSerializer(turn).data}, status=status.HTTP_201_CREATED)
 
     @extend_schema(request=None, responses=TurnSerializer)
@@ -180,6 +184,54 @@ class MineViewSet(viewsets.GenericViewSet):
         form.is_valid(raise_exception=True)
         alias = services.propose_alias(get_object_or_404(self._rows(Alias), pk=pk), on=form.validated_data["proposed"])
         return Response({"data": AliasSerializer(alias).data})
+
+
+class FileViewSet(viewsets.GenericViewSet):
+    """本人上传和导出的文件。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = dict.fromkeys(("list", "create", "destroy", "download"), USE)
+    serializer_class = FileSerializer
+    queryset = AssistantFile.objects.none()
+    lookup_value_converter = "uuid"
+
+    def get_queryset(self):
+        return AssistantFile.objects.filter(employee=self.request.employee, tested_by=acting_admin(self.request), expires_at__gt=timezone.now())
+
+    @extend_schema(responses=FileSerializer(many=True))
+    def list(self, request):
+        return Response({"data": FileSerializer(self.get_queryset().order_by("-created_at")[:200], many=True).data})
+
+    @extend_schema(request=FileUploadSerializer, responses={201: FileSerializer})
+    def create(self, request):
+        config = AssistantSettings.load()
+        if not config.enabled or "read_file" in config.disabled_tools:
+            raise PermissionDenied("现在不能上传文件，请联系管理员。")
+        form = FileUploadSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        file = files.save_upload(form.validated_data["file"], employee=request.employee, tester=acting_admin(request),
+                                 consent=form.validated_data["consent"])
+        return Response({"data": FileSerializer(file).data}, status=status.HTTP_201_CREATED)
+
+    @extend_schema(responses={204: None})
+    def destroy(self, request, pk=None):
+        file = get_object_or_404(self.get_queryset(), pk=pk)
+        if file.turn_id and file.turn.status in ACTIVE_STATUSES:
+            raise Conflict("正在回答，请等它答完再删。")
+        files.remove([file])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @extend_schema(responses={(200, files.XLSX): OpenApiTypes.BINARY})
+    @action(detail=True, methods=["get"])
+    def download(self, request, pk=None):
+        file = get_object_or_404(self.get_queryset(), pk=pk)
+        path = files.source(file)
+        if not path.is_file():
+            raise Http404
+        kind = files.XLSX if file.kind == FileKind.EXPORT else "application/octet-stream"
+        response = FileResponse(path.open("rb"), as_attachment=True, filename=file.name, content_type=kind)
+        response["X-Content-Type-Options"], response["Cache-Control"] = "nosniff", "private, no-store"
+        return response
 
 
 class CompanyAliasViewSet(viewsets.GenericViewSet):

@@ -6,6 +6,10 @@ export interface AssistantStatus {
   testing: boolean;
   /** 开放了“记住习惯和叫法” */
   remembers: boolean;
+  /** 可以上传表格、Word 和文本 */
+  reads_files: boolean;
+  /** 可以上传 PDF 和图片（原样发给模型公司） */
+  reads_originals: boolean;
   /** 关着时的说明 */
   reason: string;
 }
@@ -24,6 +28,18 @@ export interface AssistantAction {
   path: string;
   /** 用户明说要打开的，直接打开；其余只给按钮 */
   now: boolean;
+}
+
+export interface AssistantFile {
+  id: string;
+  kind: 'UPLOAD' | 'EXPORT';
+  name: string;
+  size_bytes: number;
+  state: 'NEW' | 'READY' | 'FAILED';
+  /** 读不了的原因 */
+  error: string;
+  created_at: string;
+  expires_at: string;
 }
 
 export interface AssistantRemembered {
@@ -51,6 +67,8 @@ export interface AssistantTurn {
   steps: AssistantStep[];
   /** 这一问记下、还没撤销的 */
   memories: AssistantRemembered[];
+  uploads: AssistantFile[];
+  exports: AssistantFile[];
   reported: boolean;
   report_note: string;
   created_at: string;
@@ -72,6 +90,7 @@ export interface AssistantAsk {
   question: string;
   conversation_id?: string;
   page?: string;
+  file_ids?: string[];
 }
 
 export interface AssistantSettings {
@@ -79,6 +98,7 @@ export interface AssistantSettings {
   model_name: string;
   reasoning_effort: string;
   disabled_tools: string[];
+  raw_files_enabled: boolean;
   daily_limit_usd: string;
   monthly_limit_usd: string;
 }

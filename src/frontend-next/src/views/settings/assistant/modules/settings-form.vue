@@ -15,6 +15,7 @@ const form = reactive({
   enabled: false,
   model_name: '',
   reasoning_effort: '',
+  raw_files_enabled: false,
   tools: [] as string[],
   daily_limit_usd: 0,
   monthly_limit_usd: 0
@@ -30,6 +31,7 @@ function fill(data: AssistantSettingsPage) {
     enabled: data.enabled,
     model_name: data.model_name,
     reasoning_effort: data.reasoning_effort,
+    raw_files_enabled: data.raw_files_enabled,
     tools: data.tools.map(tool => tool.name).filter(name => !data.disabled_tools.includes(name)),
     daily_limit_usd: Number(data.daily_limit_usd),
     monthly_limit_usd: Number(data.monthly_limit_usd)
@@ -117,10 +119,17 @@ onMounted(load);
           />
           <span class="ml-8px">美元，本月已用 {{ Number(page.month_cost_usd).toFixed(2) }}</span>
         </ElFormItem>
-        <ElFormItem label="开放的查询">
+        <ElFormItem label="开放的功能">
           <ElCheckboxGroup v-model="form.tools" class="tool-grid">
             <ElCheckbox v-for="tool in page.tools" :key="tool.name" :value="tool.name" :label="tool.label" />
           </ElCheckboxGroup>
+        </ElFormItem>
+        <ElFormItem label="PDF 和图片">
+          <ElCheckbox
+            v-model="form.raw_files_enabled"
+            :disabled="!form.tools.includes('read_file')"
+            label="允许上传。没法先遮掉客户名，会原样发给模型公司，每次上传要本人同意"
+          />
         </ElFormItem>
         <ElFormItem>
           <ElButton type="primary" native-type="submit" :loading="saving">保存</ElButton>

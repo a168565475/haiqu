@@ -8,6 +8,7 @@ import { apiErrorMessage } from '@/utils/api-error';
 import { formatDateTime } from '@/utils/format';
 import MarkdownText from '@/components/common/markdown-text.vue';
 import type { AssistantRemembered, AssistantTurn } from '@/types/assistant';
+import FileChip from './file-chip.vue';
 
 const props = defineProps<{ turn: AssistantTurn }>();
 const assistant = useAssistantStore();
@@ -77,6 +78,9 @@ async function report() {
 <template>
   <article class="flex-col gap-10px">
     <p class="question">{{ turn.question }}</p>
+    <div v-if="turn.uploads.length" class="flex flex-wrap justify-end gap-8px" aria-label="一起发的文件">
+      <FileChip v-for="file in turn.uploads" :key="file.id" :file="file" />
+    </div>
 
     <ul v-if="steps.length" class="steps" aria-label="查过的内容">
       <li v-for="step in steps" :key="step.position" :title="step.detail || undefined">
@@ -100,6 +104,10 @@ async function report() {
     >
       {{ stopText }}
     </p>
+
+    <div v-if="turn.exports.length" class="flex flex-wrap gap-8px" aria-label="导出的文件">
+      <FileChip v-for="file in turn.exports" :key="file.id" :file="file" />
+    </div>
 
     <ul v-if="turn.memories.length || undone.length" class="flex-col gap-4px text-13px" aria-label="记住的内容">
       <li v-for="item in turn.memories" :key="item.id" class="flex-y-center gap-4px">

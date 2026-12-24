@@ -22,7 +22,7 @@ from apps.inventory.api.warehouse_board import can_read_stock
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
-from . import action_tools, exports, forms, memory, work_tools
+from . import action_tools, exports, forms, memory, schedule_tools, work_tools
 from . import tool_queries as queries
 from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
@@ -177,6 +177,15 @@ TOOLS = {tool.name: tool for tool in (
                   "reason": {"type": "string", "maxLength": 500, "description": "照抄他说的原因"}}, "change", "task_number"),
          action_tools.change_task, lambda actor, granted: action_tools.can_change_task(actor), "暂停和恢复生产任务",
          actions=tuple(intent.action for intent in action_tools.CHANGES.values()), makes_card=True, isolation="own"),
+    Tool("create_schedule", "备好确认卡", "他要给一张生产任务建排产时用：放一张确认卡，他点“确认”才生成排产单。四个日期和工艺都要他说，缺的一次问全。"
+         "默认排全部产品、全部数量。只排其中几个产品、各产品日期不同，或要改已有的排产，用 open_page 带他去“计划排产”。",
+         _object({"task_number": {"type": "string", "maxLength": 50, "description": "完整生产任务单号"},
+                  "material_inbound_date": {**DATE, "description": "材料入库"}, "metal_return_date": {**DATE, "description": "金工回货"},
+                  "sewing_return_date": {**DATE, "description": "车缝回货"}, "finished_inbound_date": {**DATE, "description": "成品入库"},
+                  "crafts": {"type": "array", "items": TEXT, "maxItems": 20, "description": "他说的工艺，一项一个，例如 金工、喷塑、装配"},
+                  "quantity": {"type": "integer", "minimum": 1, "description": "他说了只排多少才填"}}, "task_number"),
+         schedule_tools.create_schedule, lambda actor, granted: schedule_tools.can_schedule(actor), "建排产", actions=("schedule-create",),
+         makes_card=True, isolation="own"),
     Tool("factory_work", "查安排的工作", "查他作为厂长安排给员工的工作：编号、内容、负责人、截止时间、接单没有、交上来的结果和遇到的阻碍。"
          "改安排、催办、验收之前先用它查出编号。不含生产任务的工序和排产。",
          _object({"status": {"type": "string", "enum": ["OPEN", *WORK_STATUS, "ALL"],

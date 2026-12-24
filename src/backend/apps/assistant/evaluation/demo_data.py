@@ -34,6 +34,7 @@ from apps.production_scheduling.models import (
 from apps.production_tasks.models import DeliveryMethod, OrderSource, ProductionTask, ProductionTaskProduct
 from apps.products.models import RawMaterialInformation
 from apps.reference_data.models import Currency, ProductCategory, ProductionUnit
+from apps.sales_orders.models import SalesOrder
 from apps.workflow.factory_services import feedback, plan_work
 from apps.workflow.models import BusinessTask
 from apps.workshop_config.models import Craft, CraftType, PlanCategory, Workshop
@@ -329,9 +330,23 @@ class _Demo:
                 feedback(worker, pk, action, note, f"demo-{pk}-{action}")
 
 
+    # ── 只有考办事时才加的单，免得改了普通题的答案 ──
+
+    def to_schedule(self):
+        """HT90006 能排产；HT90007 的定金还没登记到账。"""
+        for number, name, color, deposit in (("HT90006", "户外长凳", "灰色", False), ("HT90007", "躺椅", "白色", True)):
+            task, (line,) = self.task(number, 12, [(name, "1200*400*450", color, 90, "张")], customer=self.north, status="READY")
+            self.bom(line, [(BomSectionType.ACCESSORY, "五金件", [self.screw_line(8, 90)])])
+            if deposit:
+                task.sales_order = SalesOrder.objects.create(
+                    order_number="DEMO-SO-7", source_type="DIRECT", customer_account=self.north, salesperson=self.boss, order_date=self.day(-5),
+                    currency_code="CNY", status="CONFIRMED", deposit_required=True)
+                task.save(update_fields=["sales_order"])
+
+
 @transaction.atomic
-def build_demo() -> dict[str, uuid.UUID]:
-    """建一套虚构数据，返回题库里的身份名对应的员工。"""
+def build_demo(*, actions: bool = False) -> dict[str, uuid.UUID]:
+    """建一套虚构数据，返回题库里的身份名对应的员工。``actions`` 是考办事题时另加的几张单。"""
     PurchaseTrackingPolicy.objects.get_or_create(key="default")
     demo = _Demo()
     with override_settings(**DEMO_SETTINGS):
@@ -342,6 +357,8 @@ def build_demo() -> dict[str, uuid.UUID]:
         demo.purchases()
         demo.outsourcing()
         demo.works(people)
+        if actions:
+            demo.to_schedule()
     return people
 
 

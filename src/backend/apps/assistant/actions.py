@@ -4,7 +4,7 @@
 """
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from django.conf import settings
 from django.utils import timezone
@@ -13,10 +13,11 @@ from apps.access_control.module_policy import has_permission
 from apps.assistant_api.factory_work import perform_work
 from apps.assistant_api.write_actions import perform
 from apps.assistant_api.write_catalog import OPERATIONS
-from apps.production_tasks.models import ProductionTaskStatus
+from apps.production_tasks.models import ProductionTaskProduct, ProductionTaskStatus
 from apps.workflow.factory_access import is_manager
+from apps.workshop_config.models import Craft
 
-from .pages import as_page, task_path, work_path
+from .pages import as_page, schedule_path, task_path, work_path
 
 PRODUCTION_TASK, FACTORY_WORK = "PRODUCTION_TASK", "FACTORY_WORK"
 WORK_STATUS = {"PENDING": "待接单", "IN_PROGRESS": "进行中", "BLOCKED": "遇到阻碍", "SUBMITTED": "待厂长验收", "COMPLETED": "已完成"}
@@ -42,7 +43,7 @@ class Action:
     allowed: Callable[[object], bool]  # 本人在 ERP 里能不能做
     run: Callable[..., dict]  # 预览和执行都走它：（本人，操作，单据编号，表单，防重复的键，凭证）
     rows: Callable[[dict, dict, dict], list[dict]]  # 卡片上“现在 → 之后”的几行
-    path: Callable[[object], str]  # 单据页面的地址
+    path: Callable[[object, dict], str]  # 单据页面的地址：（单据编号，执行结果）
     undo: str = ""  # 反向操作；有的才给“撤回”
     vary: Callable[[dict], Wording | None] = lambda parameters: None  # 同一个操作，参数不同说法也不同
     supported: Callable[[], bool] = lambda: True  # 正式站可能没有打开这个模块
@@ -64,6 +65,10 @@ def _task_view():
     return ProductionTaskViewSet
 
 
+def _task_path(pk, result: dict) -> str:
+    return task_path(pk)
+
+
 def _on_task_page(page_action: str):
     """权限和范围照页面上做这件事的接口来。"""
     def run(actor, name, target_id, form, key, credential):
@@ -80,6 +85,42 @@ def _may(name: str):
 def _task_rows(before: dict, after: dict, parameters: dict) -> list[dict]:
     status = [ProductionTaskStatus(state["status"]).label for state in (after, before)]
     return [row("状态", *status), row("原因", parameters["reason"])]
+
+
+# ── 排产 ──
+
+MILESTONES = (("material_inbound_date", "材料入库"), ("metal_return_date", "金工回货"), ("sewing_return_date", "车缝回货"), ("finished_inbound_date", "成品入库"))
+
+
+def _schedule_facts(task_id, parameters: dict) -> dict:
+    """卡片上要写给人看的产品、工艺和交期；只给看，不进签名。"""
+    lines = {str(line.pk): line for line in ProductionTaskProduct.objects.filter(production_task_id=task_id).select_related("unit", "production_task")}
+    items = parameters["items"]
+    names = {str(pk): name for pk, name in Craft.objects.values_list("pk", "name")}
+    due = next(iter(lines.values())).production_task.delivery_date
+    return {
+        "products": [f"{' '.join(filter(None, (line.product_name_snapshot, line.specification_snapshot, line.color_name_snapshot)))}：{item['planned_quantity']}"
+                     f"{line.unit_name}" + (f"（订单 {line.quantity}{line.unit_name}）" if item["planned_quantity"] != line.quantity else "")
+                     for item in items for line in [lines[item["product_line_id"]]]],
+        "crafts": "、".join(names[pk] for pk in items[0]["craft_ids"]), "delivery_date": due.isoformat()}
+
+
+def _run_schedule(actor, name, target_id, form, key, credential):
+    from apps.production_scheduling.api.views import ProductionScheduleViewSet
+
+    with as_page(actor, ProductionScheduleViewSet, "create", f"本人没有{ACTIONS[name].label}的权限。"):
+        result = perform(actor, name, target_id, form, key, credential)
+    if form["phase"] == "preview":
+        result = {**result, "before": {**result["before"], **_schedule_facts(target_id, form["parameters"])}}
+    return result
+
+
+def _schedule_rows(before: dict, after: dict, parameters: dict) -> list[dict]:
+    dates = parameters["items"][0]
+    late = (date.fromisoformat(dates["finished_inbound_date"]) - date.fromisoformat(before["delivery_date"])).days
+    status = [ProductionTaskStatus(value).label for value in (after["task_status"], before["task_status"])]
+    return [row("任务状态", *status), *(row("产品", text) for text in before["products"]), *(row(label, dates[field]) for field, label in MILESTONES),
+            row("交期", before["delivery_date"] + (f"，成品入库比交期晚 {late} 天" if late > 0 else "")), row("工艺", before["crafts"])]
 
 
 # ── 厂长安排的工作 ──
@@ -143,15 +184,19 @@ def _work_supported() -> bool:
 
 
 def _work(name, label, impact, change_back, rows, **options) -> Action:
-    return Action(name, label, impact, change_back, FACTORY_WORK, lambda actor: is_manager(actor, write=True), _run_work, rows, work_path,
+    return Action(name, label, impact, change_back, FACTORY_WORK, lambda actor: is_manager(actor, write=True), _run_work, rows, lambda pk, result: work_path(pk),
                   supported=_work_supported, **options)
 
 
 ACTIONS = {action.name: action for action in (
     Action("task-pause", "暂停生产任务", "暂停期间这张任务不能领料、下采购、外发和成品入库；报工照常可以录。", "可以撤回，或到生产任务页面点“恢复任务”。",
-           PRODUCTION_TASK, _may("task-pause"), _on_task_page("pause"), _task_rows, task_path, undo="task-resume"),
+           PRODUCTION_TASK, _may("task-pause"), _on_task_page("pause"), _task_rows, _task_path, undo="task-resume"),
     Action("task-resume", "恢复生产任务", "任务回到暂停前的状态，领料、下采购、外发和入库都恢复。", "可以撤回，或到生产任务页面点“暂停任务”。",
-           PRODUCTION_TASK, _may("task-resume"), _on_task_page("resume"), _task_rows, task_path, undo="task-pause"),
+           PRODUCTION_TASK, _may("task-resume"), _on_task_page("resume"), _task_rows, _task_path, undo="task-pause"),
+    Action("schedule-create", "建排产", "生成一张排产单，任务变成“生产中”，车间的作业计划里会出现；按通知设置提醒车间主任。不代表已经开工或入库。",
+           "不能在这里撤回。要改回，到这张排产单的页面点“整单作废”，任务回到原来的状态。",
+           PRODUCTION_TASK, _may("schedule-create"), _run_schedule, _schedule_rows,
+           lambda pk, result: schedule_path(result["schedule_id"]) if result else task_path(pk)),
     _work("work-create", "派工作", "他会收到通知，要先接单，做完提交结果由你验收；到期没提交会提醒你们两个。不改生产任务和排产。",
           "派出去以后不能撤掉，只能改时间、换人，或等他提交后验收。", _create_rows),
     _work("work-update", "改安排", "他会收到通知，到期提醒按新的来。", "不能撤回。要改回来就再改一次，他会再收到一次通知。", _update_rows, vary=_update_wording),

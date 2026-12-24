@@ -145,7 +145,7 @@ class Command(BaseCommand):
             if options["demo"]:
                 from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo, seed_memories
 
-                people, source = build_demo(), "虚构数据"
+                people, source = build_demo(actions=options["actions"]), "虚构数据"
                 seed_memories(people)
                 AssistantSettings.load()
                 AssistantSettings.objects.update(enabled_actions=list(ACTIONS))

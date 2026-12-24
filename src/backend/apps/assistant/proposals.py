@@ -104,8 +104,9 @@ def _execute(actor, proposal: Proposal, item: ProposalItem) -> None:
     else:
         from .tools import clean
 
-        item.status, item.receipt = ProposalStatus.DONE, clean({key: receipt[key] for key in ("audit_id", "executed_at", "result")})
-        item.target_id = receipt["target_id"]  # 新建的单据执行后才有编号
+        item.status, item.target_id = ProposalStatus.DONE, receipt["target_id"]  # 新建的单据执行后才有编号
+        item.receipt = {**clean({key: receipt[key] for key in ("audit_id", "executed_at", "result")}),
+                        "path": ACTIONS[proposal.action].path(item.target_id, receipt["result"])}
     item.save()
 
 

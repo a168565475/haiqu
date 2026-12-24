@@ -19,26 +19,29 @@ _WEEK = "一二三四五六日"
 _CN = "[零一二两三四五六七八九十百千万]"
 
 
-def _requests(text: str, wants: re.Pattern) -> bool:
+def _requests(text: str, wants: re.Pattern, unless: re.Pattern | None) -> bool:
     """有一小句是明说要办的；“要不要停、停了吗”是在商量和问情况，不算。"""
+    if unless is not None and unless.search(plain(text)):
+        return False
     return any(wants.search(clause) and not _ASKS.search(clause) for clause in map(plain, _CLAUSE.split(text)))
 
 
-def asked(said: Said, wants: re.Pattern, *, verb: str = "", listed_only: bool = False, unless: re.Pattern | None = None) -> bool:
+def asked(said: Said, wants: re.Pattern, *, verb: str = "", listed_only: bool = False, unless: re.Pattern | None = None,
+          agreeing: bool = True) -> bool:
     """这一问里他明说了要办这件事；只答了“好、确认”的，要接着上一次的回答。
 
     ``verb`` 是只说动作不说办什么的词，例如“填上吧”。``listed_only`` 办事时用：提问和商量不算；“好”只认上一次回答里刚列出的，不翻他更早的话。
-    ``unless`` 是意思相反的说法，这一问里有就不算。
+    ``unless`` 是意思相反的说法，这一问里有就不算。``agreeing`` 为假时，只答“好、确认”不算。
     """
     now = plain(said.words[-1])
-    if unless is not None and unless.search(now):
-        return False
-    if _requests(said.words[-1], wants) if listed_only else wants.search(now):
+    if _requests(said.words[-1], wants, unless) if listed_only else wants.search(now):
         return True
-    if listed_only and (_DROPS.search(now) or _ASKS.search(now)):
+    if listed_only and (_DROPS.search(now) or _ASKS.search(now) or (unless is not None and unless.search(now))):
         return False
-    if listed_only and len(said.words) > 1 and _requests(said.words[-2], wants) and wants.search(said.shown):
+    if listed_only and len(said.words) > 1 and _requests(said.words[-2], wants, unless) and wants.search(said.shown):
         return True  # 上一问他说了要办，回答里问他缺的（例如原因），这一问是来补的
+    if not agreeing:
+        return False
     agrees = (verb and verb in now) or (len(now) <= _AGREE_CHARS and _AGREES.search(now))
     earlier = [said.shown] if listed_only else [*said.words, said.shown]
     return bool(agrees and wants.search(" ".join(earlier)))

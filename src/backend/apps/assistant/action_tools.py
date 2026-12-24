@@ -55,6 +55,14 @@ def check(actor, intent: Intent) -> None:
         raise ValidationError(f"他这一问没有明说要{intent.verb}，不能出确认卡。")
 
 
+def offer(actor, intent: Intent, target_id, title: str, parameters: dict) -> Found:
+    """拟一张卡。改不回来的事，他只回一句“好”不算：可能只是表示知道了，要他自己说出来。"""
+    final = ACTIONS[intent.action].wording(parameters).final
+    if final and not asked(actor.said, intent.wants, listed_only=True, unless=intent.unless, agreeing=False):
+        raise ValidationError(f"{intent.verb}以后改不回来，他只回“好”不算。请他明说要{intent.verb}，再出卡。")
+    return card(proposals.propose(actor, intent.action, [(target_id, title[:100], parameters)], turn_id=actor.turn_id))
+
+
 def said_reason(actor, text: str) -> str:
     reason = " ".join(text.split())
     if len(plain(reason)) < 2 or not actor.said.has(reason):
@@ -69,7 +77,7 @@ def change_task(actor, args) -> Found:
         raise ValidationError(f"他没有说过 {number}。请先告诉他是哪张单，等他确认。")
     reason = said_reason(actor, args.get("reason", ""))
     task = _task(actor, intent, number)
-    return card(proposals.propose(actor, intent.action, [(task.pk, task.task_number, {"reason": reason})], turn_id=actor.turn_id))
+    return offer(actor, intent, task.pk, task.task_number, {"reason": reason})
 
 
 def _task(actor, intent: Intent, number: str):

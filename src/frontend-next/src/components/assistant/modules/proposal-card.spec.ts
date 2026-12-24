@@ -108,6 +108,23 @@ describe('确认卡', () => {
     expect(wrapper.get('.text-danger').text()).toBe('验收通过后不能改回。');
   });
 
+  it('建排产有几个产品就列几行，执行后标题去排产单', async () => {
+    const plan = card({ label: '建排产' });
+    plan.items = [
+      {
+        ...plan.items[0],
+        changes: ['休闲桌：200张', '休闲椅：800把'].map(after => ({ name: '产品', before: '', after }))
+      }
+    ];
+    const { wrapper, press } = open(plan);
+    expect(wrapper.findAll('dd').map(row => row.text())).toEqual(['休闲桌：200张', '休闲椅：800把']);
+    const made = { ...plan.items[0], status: 'DONE' as const };
+    made.record = { ...made.record, path: '/workshop/scheduling/s1' };
+    mocked.pressProposal.mockResolvedValue({ ...plan, state: 'DONE', items: [made] });
+    await press('确认');
+    expect(refresh).toHaveBeenCalledWith([expect.objectContaining({ type: 'PRODUCTION_TASK', id: 'a1' })]);
+  });
+
   it('放过了 15 分钟自动变成已过期，不能再点确认', async () => {
     const { wrapper, buttons } = open(card());
     vi.advanceTimersByTime(16 * 60_000);

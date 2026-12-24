@@ -11,8 +11,7 @@ from rest_framework.exceptions import ValidationError
 from apps.workflow.factory_access import manager_work
 from apps.workflow.factory_selectors import OPEN, list_work, search_assignees, work_state
 
-from . import proposals
-from .action_tools import Intent, can_any, card, check, said_reason
+from .action_tools import Intent, can_any, check, offer, said_reason
 from .actions import WORK_STATUS
 from .memory import plain
 from .pages import work_path
@@ -30,7 +29,8 @@ ASSIGN = Intent("work-create", "派工作", re.compile("安排|派|让.{1,12}(�
 CHANGES = {
     "UPDATE": Intent("work-update", "改安排", re.compile("改|延|推迟|推后|提前|宽限|换|转给|交给|加急|优先|不急|调整"), re.compile("(不要|不用|先不|别|不能)(改|延|推|换|转)")),
     "REMIND": Intent("work-remind", "催办", re.compile("催|提醒"), re.compile("(不要|不用|先不|别)(再)?(催|提醒)")),
-    "APPROVE": Intent("work-verify", "验收通过", re.compile("验收|通过|没问题|没有问题|合格|算完成|确认完成"), _FAILS),
+    "APPROVE": Intent("work-verify", "验收通过", re.compile("验收|通过|没问题|没有问题|合格|算完成|确认完成"),
+                      re.compile(f"{_FAILS.pattern}|(等|待|要|让|叫)(我|你|他|厂长)?验收|(没|未|没有)验收")),
     "RETURN": Intent("work-verify", "退回工作", _FAILS),
 }
 
@@ -147,10 +147,6 @@ def _work(actor, number: str, *, submitted: bool):
 # ── 拟卡 ──
 
 
-def _propose(actor, intent: Intent, target_id, title: str, parameters: dict) -> Found:
-    return card(proposals.propose(actor, intent.action, [(target_id, title[:100], parameters)], turn_id=actor.turn_id))
-
-
 def assign_work(actor, args) -> Found:
     check(actor, ASSIGN)
     title = _his_words(actor, args["title"], "工作内容")
@@ -166,7 +162,7 @@ def assign_work(actor, args) -> Found:
         if not knows_task(actor.said, number):
             raise ValidationError(f"他没有说过 {number}，task_number 不要填。")
         parameters["task_number"] = number
-    return _propose(actor, ASSIGN, None, title, parameters)
+    return offer(actor, ASSIGN, None, title, parameters)
 
 
 def change_work(actor, args) -> Found:
@@ -192,7 +188,7 @@ def change_work(actor, args) -> Found:
         if not due:
             raise ValidationError("退回要有新的截止时间，先问他改到哪天。")
         parameters = {"decision": "return", "note": said_reason(actor, words), **due}
-    return _propose(actor, intent, work.pk, work.task.title, parameters)
+    return offer(actor, intent, work.pk, work.task.title, parameters)
 
 
 def can_see_work(actor) -> bool:

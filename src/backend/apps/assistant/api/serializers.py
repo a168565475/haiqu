@@ -120,8 +120,8 @@ class ProposalItemSerializer(serializers.ModelSerializer):
     @extend_schema_field(serializers.DictField(child=serializers.CharField()))
     def get_record(self, obj):
         action = ACTIONS.get(obj.proposal.action)
-        made = action and obj.target_id
-        return {"type": action.record if action else "", "id": str(obj.target_id or ""), "path": action.path(obj.target_id) if made else ""}
+        path = obj.receipt.get("path") or (action.path(obj.target_id, {}) if action and obj.target_id else "")
+        return {"type": action.record if action else "", "id": str(obj.target_id or ""), "path": path}
 
 
 class ProposalSerializer(serializers.ModelSerializer):

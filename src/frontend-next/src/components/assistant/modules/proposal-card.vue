@@ -66,7 +66,7 @@ async function press(action: 'confirm' | 'cancel' | 'refresh' | 'undo') {
       </ElButton>
       <b v-else class="font-600">{{ item.title }}</b>
       <dl class="changes">
-        <template v-for="row in item.changes" :key="row.name">
+        <template v-for="(row, index) in item.changes" :key="index">
           <dt>{{ row.name }}</dt>
           <dd>
             <template v-if="row.before">{{ `${row.before} → ` }}</template>

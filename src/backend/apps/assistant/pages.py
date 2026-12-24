@@ -65,6 +65,10 @@ def task_path(pk) -> str:
     return f"/production-tasks/{pk}"
 
 
+def schedule_path(pk) -> str:
+    return f"/workshop/scheduling/{pk}"
+
+
 def work_path(pk) -> str:
     return f"/factory-work/{pk}"
 

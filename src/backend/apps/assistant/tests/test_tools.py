@@ -21,10 +21,12 @@ from apps.procurement.tracking_selectors import arrival_rows
 
 @override_settings(**DEMO_SETTINGS)
 class DemoCase(TestCase):
+    with_actions = False  # 考办事才要的几张单
+
     @classmethod
     def setUpTestData(cls):
         with override_settings(**DEMO_SETTINGS):
-            cls.people = build_demo()
+            cls.people = build_demo(actions=cls.with_actions)
 
     def call(self, name, who="manager", **args):
         return call_tool(self.people[who], name, json.dumps(args, ensure_ascii=False))

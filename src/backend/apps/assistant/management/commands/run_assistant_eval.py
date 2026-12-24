@@ -22,6 +22,7 @@ from apps.organizations.models import Employee
 
 DEMO_BANK = Path(__file__).resolve().parents[2] / "evaluation" / "demo_bank.json"
 ACCESS_BANK = DEMO_BANK.with_name("demo_access_bank.json")
+FINAL_BANK = DEMO_BANK.with_name("demo_final_bank.json")
 DEMO_DATABASE = re.compile(r"^(hq_assistant_dev\w*|test_.+)$")
 
 
@@ -55,7 +56,8 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--demo", action="store_true", help="用虚构数据和自带题库；数据用完就撤回，不留在库里")
-        parser.add_argument("--access", action="store_true", help="和 --demo 一起用：改考越权题，5 种岗位各问 20 个不该看到的问题")
+        parser.add_argument("--access", action="store_true", help="和 --demo 一起用：改考越权题，6 种岗位各问 20 个不该看到的问题")
+        parser.add_argument("--final", action="store_true", help="和 --demo 一起用：改考验收专用的 20 题。只在一段做完时考，不照着它改说明文字")
         parser.add_argument("--bank", help="题库文件")
         parser.add_argument("--as", dest="people", action="append", default=[], metavar="身份=员工编号")
         parser.add_argument("--consent", default="", help="客户同意把数据发给模型公司的依据：谁、哪天、哪份文件")
@@ -72,7 +74,7 @@ class Command(BaseCommand):
             raise CommandError("--max-cost 要写数字。") from None
         self._check(options)
         try:
-            bank = load_bank(options["bank"] or (ACCESS_BANK if options["access"] else DEMO_BANK))
+            bank = load_bank(options["bank"] or (ACCESS_BANK if options["access"] else FINAL_BANK if options["final"] else DEMO_BANK))
         except BankError as exc:
             raise CommandError(str(exc)) from None
         cases = [case for case in bank.cases if not options["only"] or case.id in options["only"]]
@@ -123,6 +125,8 @@ class Command(BaseCommand):
         name = connection.settings_dict["NAME"]
         if settings.OUTREACH_ENVIRONMENT == "production":
             raise CommandError("正式环境不能考试。")
+        if options["access"] and options["final"]:
+            raise CommandError("--access 和 --final 一次只能考一套。")
         if options["demo"]:
             if options["bank"] or options["people"] or options["consent"]:
                 raise CommandError("--demo 用自带的题库和身份，不能同时给 --bank、--as、--consent。")

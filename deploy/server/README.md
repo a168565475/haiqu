@@ -7,7 +7,7 @@
 ### 发布步骤
 
 1. 在 ERP 服务器执行 `python3 -B /opt/haiqu-erp/release.py status`。确认健康正常、没有待处理的清理。第一项是当前版本号，第二、第三项是可回退的整站版本。按当前版本的运行镜像 ID 和 `releases/<版本号>/manifest.json` 准备增量。核查目标应用的源码、测试、迁移计划及私有资产。迁移、环境变更、增加服务等须先单独核对并按项目权限执行，镜像发布器不会做这些操作。
-   **智能体合并后第一次换后端镜像前，不管这次上线什么功能，都要先用新镜像跑 `python manage.py migrate assistant`**（只新增表）。不跑的话员工看不出异常，但每次打开页面 `/api/v1/assistant/status/` 都会报错并进日志。用 `showmigrations assistant` 看是否已经跑过。
+   **智能体有没跑过的迁移时，不管这次上线什么功能，换后端镜像前都要先用新镜像跑 `python manage.py migrate assistant`**，否则每次打开页面都会报错。`config/settings.py` 和 `apps/core/urls.py` 线上有意和主线不同，只能补行，不能覆盖，见 [智能体上线说明](../../docs/assistant/deploy.md)。
 2. 保持相同服务名和运行参数。构建后将镜像载入服务器，标签为 `haiqu-erp-server-web:<新版本号>` 或 `haiqu-erp-server-backend:<新版本号>`。上传经核验的 JSON 清单到 `/opt/haiqu-erp/incoming/<新版本号>/manifest.json`，其中包含对应提交、文件摘要和镜像来源。不要把凭据、业务数据放进清单。版本号形如 `20261217-feature-abc123`，不可重用。已有版本的目录和镜像都不能覆盖。
 3. 下面的命令在服务器执行。将 BASE、RID 换成本次实际编号。例子只更新网页。主后端与通知进程一起更新时改用 `--services backend notification-worker`。加入企业智能体后，三个要一起更新：`--services backend notification-worker assistant-worker`（第一次加入见 [上线步骤](../../docs/assistant/deploy.md)）。按实际改动选择 `web`、`factory-work-reminders`、`outreach-worker`。如有正在处理的任务，先确认有安全的切换窗口。不要把持久服务加进切换列表。
 

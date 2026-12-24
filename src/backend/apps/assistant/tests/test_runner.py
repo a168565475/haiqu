@@ -91,7 +91,7 @@ class RunnerTests(DemoCase):
         self.ask("有几张单？", say("没有权限"), who="nobody")
         self.assertEqual({tool.name for tool in self.client_.calls[0].tools}, {"open_page", "search_history"})
         self.assertIn("周示例", self.client_.calls[0].system)
-        self.assertIn("他没有权限看：生产任务和进度、缺料、外发加工、出勤和报工、库存、采购、BOM 用料。", self.client_.calls[0].system)
+        self.assertIn("他没有权限看：生产任务和进度、缺料、外发加工、出勤和报工、库存、采购、还没下单的料、BOM 用料。", self.client_.calls[0].system)
         self.ask("有几张单？", say("3 张"))
         self.assertNotIn("没有权限看：", self.client_.calls[0].system)
 

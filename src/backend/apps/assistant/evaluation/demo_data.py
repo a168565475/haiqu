@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.access_control.models import RoleActionGrant
+from apps.access_control.production_role_templates import DIRECTORS, templates
 from apps.boms.material_flow_calculations import pipe_plan, pipe_plan_for_line
 from apps.boms.models import Bom, BomCreationMethod, BomLine, BomSection, BomSectionType, BomStatus
 from apps.customers.models import CustomerAccount
@@ -54,25 +55,27 @@ class _Demo:
         self.follower = Employee.objects.create(user=follower_user, employee_code="DEMO-FOLLOWER", display_name="林示例")
         nobody = Employee.objects.create(user=users.create_user("demo-nobody"), employee_code="DEMO-NOBODY", display_name="周示例")
         self.role(self.follower, "跟单员", "FOLLOWED", "production_tasks.view_productiontask", "boms.view_bom", "procurement.view_purchaseorder")
-        others = {}
-        for key, title, name, code in (("keeper", "仓管", "吴示例", "inventory.view_materialinbound"),
-                                       ("outsourcer", "外协", "郑示例", "outsourcing.view_outsourcingorder"),
-                                       ("buyer", "采购", "王示例", "procurement.view_purchaseorder")):
+        # 这几种岗位用正式站的岗位模板，考出来的“看得到、看不到”才和真实的一样。
+        real, others = templates({workshop: uuid.uuid4() for workshop in DIRECTORS.values()}), {}
+        for key, title, name, code in (("keeper", "仓管", "吴示例", "WAREHOUSE_KEEPER"), ("outsourcer", "外协", "郑示例", "OUTSOURCING"),
+                                       ("buyer", "采购", "王示例", "PURCHASING"), ("planner", "PMC", "冯示例", "PMC")):
             employee = Employee.objects.create(user=users.create_user(f"demo-{key}"), employee_code=f"DEMO-{key.upper()}", display_name=name)
-            self.role(employee, title, "MODULE", code)
+            self.role(employee, title, "MODULE", *(row["permission"] for row in real[code]), code=code)
             others[key] = employee.pk
         return {"manager": self.boss.pk, "follower": self.follower.pk, "nobody": nobody.pk, **others}
 
-    def role(self, employee, title, scope, *codes):
-        key = employee.employee_code
-        group = Group.objects.create(name=key.lower())
-        role = RoleProfile.objects.create(auth_group=group, role_code=key.replace("-", "_"), display_name=title)
+    def role(self, employee, title, scope, *codes, code=""):
+        """``code`` 是正式站的岗位编号，有的权限认编号；库里已经有这个岗位就用它。"""
+        code = code or employee.employee_code.replace("-", "_")
+        role = RoleProfile.objects.filter(role_code=code).first() or RoleProfile.objects.create(
+            auth_group=Group.objects.create(name=employee.employee_code.lower()), role_code=code, display_name=title)
+        group = role.auth_group
         EmployeeRoleAssignment.objects.create(employee=employee, role_profile=role, effective_from=timezone.now() - timedelta(days=1))
         for code in codes:
             app, codename = code.split(".")
             permission = Permission.objects.get(content_type__app_label=app, codename=codename)
             group.permissions.add(permission)
-            RoleActionGrant.objects.create(role=role, permission=permission, scope=scope)
+            RoleActionGrant.objects.get_or_create(role=role, permission=permission, scope=scope)
 
     # ── 基础资料 ──
 
@@ -106,13 +109,14 @@ class _Demo:
         self.round_plain = self.material("管材", "圆管", "25*1.2*6000", "根", color="本色")
         self.square = self.material("管材", "方管", "25*25*1.2*6000", "根", color="黑色")
         self.screw = self.material("五金件", "六角螺丝", "M6*20", "个", material="碳钢")
+        self.cloth = self.material("面料", "户外防水布", "600D*150cm", "米", color="米白", material="涤纶")
         for raw, zone, quantity in ((self.round_black, self.zone_a, 260), (self.round_black, self.zone_b, 60),
                                     (self.round_plain, self.zone_a, 45), (self.square, self.zone_a, 80)):
             credit_public_stock(
                 identity=build_pipe_stock_identity(raw_material=raw, raw_bar_length_m=6, unit=self.units["根"]), zone=zone,
                 quantity=quantity, source_type="DEMO_OPENING", source_id=uuid.uuid4(), source_line_id=uuid.uuid4(),
                 actor_employee=self.boss)
-        MaterialStockBalance.objects.create(raw_material=self.screw, zone=self.zone_b, unit=self.units["个"], quality="AVAILABLE", quantity=5200)
+        MaterialStockBalance.objects.create(raw_material=self.screw, zone=self.zone_b, unit=self.units["个"], quality="AVAILABLE", quantity=5300)
 
     # ── 生产任务 ──
 
@@ -122,7 +126,7 @@ class _Demo:
             customer_account=customer, order_date=self.day(-40), delivery_date=self.day(due), salesperson=self.boss,
             currency=self.currency, includes_tax=True, order_tolerance_percent=Decimal(0), is_repeat_order=False,
             preproduction_sample_required=False, delivery_method=DeliveryMethod.SINGLE, status="READY", planner=self.boss,
-            created_by_employee=self.boss, planned_start_date=self.day(-30), planned_end_date=self.day(due - 1))
+            created_by_employee=self.boss, accepted_by_employee=self.boss, planned_start_date=self.day(-30), planned_end_date=self.day(due - 1))
         if follow:
             task.followers.add(self.follower)
         lines = [ProductionTaskProduct.objects.create(
@@ -196,7 +200,8 @@ class _Demo:
         # HT90002：4 天后交，没有排产，布没到。
         self.t2, (p2,) = self.task("HT90002", 4, [("藤编沙发", "1800*800*750", "米白", 120, "套")], customer=self.patio)
         self.bom(p2, [(fabric, "面料类", [dict(category="面料", part_name="坐垫布", material="涤纶", specification="600D*150cm",
-                                            raw_material="户外防水布", unit="米", unit_consumption="5", total_consumption="600")]),
+                                            raw_material="户外防水布", unit="米", unit_consumption="5", total_consumption="600",
+                                            raw_values={"source_inventory_material_id": str(self.cloth.pk)})]),
                       (accessory, "五金件", [self.screw_line(12, 120)])])
         # HT90003 分两单，-2 的 BOM 还没确认。
         self.t3, (p3,) = self.task("HT90003-1", 10, [("休闲桌", "900*900*740", "黑色", 200, "张")], customer=self.north)
@@ -206,14 +211,20 @@ class _Demo:
                       (accessory, "五金件", [self.screw_line(16, 200)])])
         self.t4, (p4,) = self.task("HT90003-2", 24, [("休闲桌", "900*900*740", "白色", 150, "张")], customer=self.north, status="READY")
         self.bom(p4, [(accessory, "五金件", [self.screw_line(16, 150)])], status=BomStatus.PENDING_CONFIRMATION)
-        self.task("HT90004", 15, [("吊篮椅", "1050*1050*1950", "灰色", 80, "套")], customer=self.patio, status="PAUSED")
+        # HT90004：暂停，45 种配件都还没下单，用来考“长 BOM 要列全”。
+        _, (p5,) = self.task("HT90004", 15, [("吊篮椅", "1050*1050*1950", "灰色", 80, "套")], customer=self.patio, status="PAUSED")
+        parts = [self.material("五金件", f"示例配件{n:02d}", f"PJ-{n:02d}", "个", material="碳钢") for n in range(1, 46)]
+        self.bom(p5, [(accessory, "五金件", [dict(
+            category="五金件", part_name=part.material_name, material=part.material, specification=part.specification,
+            raw_material=part.material_name, unit="个", unit_consumption="1", total_consumption="80",
+            raw_values={"source_inventory_material_id": str(part.pk)}) for part in parts])])
         self.task("HT90005", -20, [("铝合金折叠椅", "560*580*900", "银色", 300, "把")], customer=self.north, status="COMPLETED")
         for pk, status in self.status.items():
             ProductionTask.objects.filter(pk=pk).update(status=status)
 
     # ── 采购 ──
 
-    def purchase(self, number, task, supplier, part, specification, unit, quantity, due, *, section=("ACCESSORY", "五金件"), material=""):
+    def purchase(self, number, task, supplier, raw, part, specification, unit, quantity, due, *, section=("ACCESSORY", "五金件"), material=""):
         order = PurchaseOrder.objects.create(
             order_number=number, production_task=task, production_task_number_snapshot=task.task_number,
             sales_order_number_snapshot=task.order_number, customer_name_snapshot=task.customer_account.account_name,
@@ -228,15 +239,15 @@ class _Demo:
             part_name_snapshot=part, specification_snapshot=specification, raw_material_snapshot=part, required_quantity=quantity,
             source_quantity_text=str(quantity), source_unit_text=unit, quantity_parse_status="READY", supplier=supplier, supplier_number_snapshot=supplier.supplier_number,
             supplier_name_snapshot=supplier.supplier_name, supplier_type_snapshot=supplier.supplier_type, delivery_date=self.day(due),
-            actual_purchase_quantity=quantity, unit_price=Decimal("3.17"), amount=Decimal("3.17") * quantity)
+            calculation_snapshot={"raw_material_id": str(raw.pk)}, actual_purchase_quantity=quantity, unit_price=Decimal("3.17"), amount=Decimal("3.17") * quantity)
 
     def purchases(self):
         suppliers = [Supplier.objects.create(supplier_number=f"GYS9900{index}", supplier_type="MATERIAL", supplier_name=name,
                                              phone="13800000000", created_by_employee=self.boss)
                      for index, name in enumerate(("示例永固五金", "示例蓝海纺织", "示例恒通管材"), 1)]
-        self.purchase("CGDD2099010101", self.t1, suppliers[0], "六角螺丝", "M6*20", "个", 2000, -5, material="碳钢")
-        self.purchase("CGDD2099010102", self.t2, suppliers[1], "坐垫布", "600D*150cm", "米", 600, 2, section=("FABRIC", "面料类"), material="涤纶")
-        self.purchase("CGDD2099010103", self.t3, suppliers[0], "六角螺丝", "M6*20", "个", 3200, 6, material="碳钢")
+        self.purchase("CGDD2099010101", self.t1, suppliers[0], self.screw, "六角螺丝", "M6*20", "个", 2000, -5, material="碳钢")
+        self.purchase("CGDD2099010102", self.t2, suppliers[1], self.cloth, "坐垫布", "600D*150cm", "米", 600, 2, section=("FABRIC", "面料类"), material="涤纶")
+        self.purchase("CGDD2099010103", self.t3, suppliers[0], self.screw, "六角螺丝", "M6*20", "个", 3200, 6, material="碳钢")
 
     # ── 外发：走真实接口 ──
 

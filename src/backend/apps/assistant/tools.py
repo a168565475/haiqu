@@ -81,7 +81,7 @@ TOOLS = {tool.name: tool for tool in (
                   "status": {"type": "string", "enum": ["ALL", "OPEN", *ProductionTaskStatus.values],
                              "description": "OPEN 是没完成也没取消的；默认 ALL"},
                   "due_from": DATE, "due_to": DATE}), queries.find_tasks, _tasks, "生产任务和进度"),
-    Tool("production_progress", "查生产进度", "查生产进度：每个产品每道工序应做、已做、还差多少，外协工序的外发单，今天的产量。"
+    Tool("production_progress", "查生产进度", "查生产进度：每个产品排产了没有（scheduled），每道工序应做、已做、还差多少，外协工序的外发单，今天的产量。"
          "给单号就查这几张，有每道工序的数量；不给就列出全部生产中的，每道工序只有一句话。", _object({"task_numbers": TASK_NUMBERS}),
          queries.production_progress, _tasks, "生产任务和进度"),
     Tool("production_overview", "查今日总览", "查今天的生产总览：在产几张、今天到期、已超期、有交期风险的张数，今天计划和完成的产量。",
@@ -105,11 +105,15 @@ TOOLS = {tool.name: tool for tool in (
                   "kind": {"type": "string", "enum": ["ALL", "RAW", "SEMI"], "description": "RAW 原料，SEMI 半成品"}}, "keyword"),
          queries.find_stock, lambda actor, granted: can_read_stock(actor), "库存"),
     Tool("purchase_arrivals", "查采购到货", "查采购到货：订了多少、到了多少、还差多少、约定到货日、超期天数。"
-         "默认只看没到齐的；OVERDUE 只看超期没到的；ALL 连已到齐的一起看。",
+         "另有按单位的合计和按供应商的行数。默认只看没到齐的；OVERDUE 只看超期没到的；ALL 连已到齐的一起看。不含还没下单的料。",
          _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料名称或规格"},
                   "supplier": {**TEXT, "description": "供应商名称"},
                   "status": {"type": "string", "enum": ["OPEN", "OVERDUE", "ALL"]}, "due_from": DATE, "due_to": DATE}),
          queries.purchase_arrivals, lambda actor, granted: queries.can_read_purchases(actor), "采购"),
+    Tool("purchase_needs", "查没下单的料", "查还没下单的料：BOM 要买多少、已经下单多少、还差多少没下单，最迟哪天要买。问“还要买什么、哪些料没采购”用它；"
+         "已经下单但没到的用 purchase_arrivals。不给条件时每张单一行（几种料没下单、几种待核对）；给单号或材料才列出每种料。",
+         _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料名称或规格"}}),
+         queries.purchase_needs, lambda actor, granted: queries.can_read_purchases(actor), "还没下单的料"),
     Tool("bom_lines", "查 BOM 用料", "查 BOM 用料：给单号查这张单用哪些料、每件用多少、总共用多少；只给材料名就查哪些单用到它。",
          _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料、部件、规格或分区名称"}}),
          queries.bom_lines, lambda actor, granted: queries.can_read_boms(actor), "BOM 用料"),

@@ -10,17 +10,15 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 
-from apps.access_control import module_policy, sales_policy
+from apps.access_control import module_policy
 from apps.core.api.permissions import HasActiveEmployee
 from apps.production_tasks.models import ProductionTask
 
 from ..models import PurchaseScope
 from ..purchase_scope import PACKAGING_PERMISSION
-from ..tracking_permissions import (
-    VIEW_PERMISSION, accessible_packaging_tracking_task_ids, accessible_tracking_task_ids, can_read_packaging_as_pmc,
-)
+from ..tracking_permissions import VIEW_PERMISSION, accessible_tracking_task_ids, tracking_task_scopes
 from ..tracking_selectors import arrival_rows, coverage_rows
-from ..tracking_rules import beijing_today
+from ..tracking_rules import beijing_today, coverage_is_incomplete
 from ..workbench import COVERAGE_CATEGORIES, arrival_queues, coverage_queues, overdue_suppliers, purchase_spend
 from .workbench_serializers import (
     WorkbenchArrivalItemSerializer, WorkbenchCoverageItemSerializer, WorkbenchFilterSerializer,
@@ -59,16 +57,6 @@ def _arrival_is_incomplete(row):
         or unreceived > 0
         or row.get('return_pending')
         or (_decimal_value(row.get('return_quantity')) or Decimal('0')) > 0
-    )
-
-
-def _coverage_is_incomplete(row):
-    """采购覆盖量为零的行不展示；需求量未知时保留待核对提醒。"""
-    remaining = _decimal_value(row.get('remaining_quantity'))
-    if remaining is not None:
-        return remaining > 0
-    return not row.get('source_reliable') or any(
-        risk['code'] in {'DEMAND_UNKNOWN', 'DEMAND_CHANGED'} for risk in row.get('risks', [])
     )
 
 
@@ -160,20 +148,9 @@ class PurchaseTrackingViewSet(viewsets.GenericViewSet):
         return serializer.validated_data
 
     def _task_scopes(self, filters):
-        request = self.request
-        can_standard = module_policy.has_permission(request, VIEW_PERMISSION)
-        can_packaging = module_policy.has_permission(request, PACKAGING_PERMISSION) or (
-            can_standard and can_read_packaging_as_pmc(sales_policy.access_for(request)))
-        selected = filters.get('purchase_scope', PurchaseScope.STANDARD if can_standard else PurchaseScope.PACKAGING)
-        scopes = {}
-        if can_standard and selected in (PurchaseScope.STANDARD, 'ALL'):
-            scopes[PurchaseScope.STANDARD] = accessible_tracking_task_ids(request)
-        if can_packaging and selected in (PurchaseScope.PACKAGING, 'ALL'):
-            scopes[PurchaseScope.PACKAGING] = accessible_packaging_tracking_task_ids(request)
-        if not scopes:
-            raise PermissionDenied('当前账号无权查看所选采购范围。')
         task_id = filters.get('production_task_id')
-        return {scope: tasks.filter(pk=task_id) if task_id else tasks for scope, tasks in scopes.items()}
+        return {scope: tasks.filter(pk=task_id) if task_id else tasks
+                for scope, tasks in tracking_task_scopes(self.request, filters.get('purchase_scope')).items()}
 
     def _rows(self, selector, serializer_class, *, mode):
         filters = self._filters()
@@ -181,7 +158,7 @@ class PurchaseTrackingViewSet(viewsets.GenericViewSet):
         rows = [row for scope, tasks in self._task_scopes(filters).items()
                 for row in selector(task_ids=tasks, include_history=filters['include_history'], purchase_scope=scope,
                                     by_task=filters['by_task'])]
-        rows = [row for row in rows if _arrival_is_incomplete(row)] if mode == 'arrival' else [row for row in rows if _coverage_is_incomplete(row)]
+        rows = [row for row in rows if _arrival_is_incomplete(row)] if mode == 'arrival' else [row for row in rows if coverage_is_incomplete(row)]
         if filters.get('risk'):
             rows = [row for row in rows if any(risk['code'] == filters['risk'] for risk in row['risks'])]
         if filters.get('row_key'):

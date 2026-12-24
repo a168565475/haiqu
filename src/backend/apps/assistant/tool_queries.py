@@ -17,7 +17,9 @@ from apps.core.api.permissions import BusinessActionPermission
 from apps.inventory.api.warehouse_board import can_read_stock
 from apps.inventory.public_inventory_queries import public_raw_inventory_page, public_semi_inventory_page
 from apps.inventory.public_stock_mode import public_flow_enabled
-from apps.procurement.tracking_selectors import arrival_rows
+from apps.procurement.tracking_permissions import tracking_task_scopes
+from apps.procurement.tracking_rules import coverage_is_incomplete
+from apps.procurement.tracking_selectors import arrival_rows, coverage_rows
 from apps.production_tasks.dashboard import source_context
 from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 
@@ -25,6 +27,8 @@ from .models import Turn, TurnStatus
 from .pages import outsourcing_path, purchase_path, resolve_page, task_path, visible_tasks
 
 MAX_ROWS = 30
+MAX_LINES = 200  # 指明了单号时列一张单的明细：少一行就会答错“这张单用哪些料”。真实的单最多见过 128 行
+MAX_SUPPLIERS = 15
 READ_SIZE = 5000  # 和仓库看板一样整表读出再筛：现有查询的关键词不认颜色，也不支持多个词
 CLOSED = {ProductionTaskStatus.COMPLETED, ProductionTaskStatus.CANCELLED}
 
@@ -39,10 +43,19 @@ class Found:
     action: dict | None = None  # 要页面打开的地址
 
 
-def _page(rows: list, *, warnings=(), total: int | None = None, links=None, **extra) -> Found:
-    total = len(rows) if total is None else total
-    data = {**extra, "rows": rows[:MAX_ROWS]} if extra else rows[:MAX_ROWS]
-    return Found(data, total, total > MAX_ROWS, tuple(warnings), links or {})
+def _page(rows: list, *, warnings=(), total: int | None = None, links=None, limit: int | None = None, **extra) -> Found:
+    total, limit = len(rows) if total is None else total, limit or MAX_ROWS
+    data = {**extra, "rows": rows[:limit]} if extra else rows[:limit]
+    return Found(data, total, total > limit, tuple(warnings), links or {})
+
+
+def _lines(rows: list[dict], **options) -> Found:
+    """指明单号后的明细：一张单常有上百行，每行都一样的内容（单号、交期等）只写一次，省下的字数用来列全。"""
+    if len(rows) < 5:
+        return _page(rows, limit=MAX_LINES, **options)
+    shared = {key: value for key, value in rows[0].items() if all(row[key] == value for row in rows)}
+    rows = [{key: value for key, value in row.items() if key not in shared} for row in rows]
+    return _page(rows, limit=MAX_LINES, same_in_every_row=shared, **options)
 
 
 def _words(text: str) -> list[str]:
@@ -85,6 +98,10 @@ def _overdue(day, today: date, done=False) -> int:
         return 0
     day = date.fromisoformat(day) if isinstance(day, str) else day
     return max((today - day).days, 0)
+
+
+def _quantity(value) -> Decimal | None:
+    return None if value is None else Decimal(value)
 
 
 def _section(actor, name, params=None):
@@ -183,8 +200,11 @@ def production_progress(actor, args) -> Found:
         row["overdue_days"] = _overdue(row["delivery_date"], today, row["status"] in {"已完成", "已取消"})
         for product in row["products"]:
             _operations(product)
+            steps = product.get("operations")
+            # 生产单自己的计划开工、完工日不等于排产，要写明，否则会被当成已经排了。None 是没有看排产的权限。
+            product["scheduled"] = "本人没有看排产的权限" if steps is None else "已排产" if steps else "没有排产"
             if not wanted:
-                product["operations"] = "；".join(_step_text(step) for step in product.get("operations") or []) or "没有排产"
+                product["operations"] = "；".join(_step_text(step) for step in steps or []) or None
     return _page(rows, warnings=dict.fromkeys(warnings), links=links)
 
 
@@ -301,11 +321,11 @@ def find_stock(actor, args) -> Found:
 
 
 def purchase_scopes(actor) -> dict:
-    """和“采购跟踪”页同一个范围判断；第 1b 步抽成公共函数。"""
+    """和“采购跟踪”页同一个范围，也必须带上页面身份。"""
     from apps.procurement.api.tracking_views import PurchaseTrackingViewSet
 
-    with source_context(actor, PurchaseTrackingViewSet) as view:
-        return view._task_scopes({"purchase_scope": "ALL"})
+    with source_context(actor, PurchaseTrackingViewSet):
+        return tracking_task_scopes(actor, "ALL")
 
 
 def can_read_purchases(actor) -> bool:
@@ -341,16 +361,89 @@ def purchase_arrivals(actor, args) -> Found:
             rows.append({
                 "purchase_order": row["purchase_order_no"], "task_number": row["task_number"], "product": row["product_name"],
                 "material": row["material_name"], "specification": row["specification"], "supplier": row["supplier_name"],
-                "unit": row["unit"], "ordered": row["ordered_quantity"], "received": row["received_quantity"],
-                "not_received": waiting, "waiting_quality_check": row["pending_quality_quantity"],
+                "unit": row["unit"], "ordered": _quantity(row["ordered_quantity"]), "received": _quantity(row["received_quantity"]),
+                "not_received": _quantity(waiting), "waiting_quality_check": row["pending_quality_quantity"],
                 "due_date": row["delivery_date"], "overdue_days": overdue,
                 "notes": row["verification_notes"] or None,
             })
     rows.sort(key=lambda row: (row["due_date"] or "9999-12-31", row["task_number"], row["material"] or ""))
     scope_ids = [pk for tasks in scopes.values() for pk in tasks]
     nothing = "没有查到采购单。" if status == "ALL" else "没有还没到的采购；可能都到了，也可能还没下采购单，要分清请用 ALL 再查。"
-    warnings = _explain_missing(wanted, rows, ProductionTask.objects.filter(pk__in=scope_ids), nothing) if wanted else ()
-    return _page(rows, warnings=warnings, links=links, overdue_lines=sum(1 for row in rows if row["overdue_days"]))
+    warnings = _explain_missing(wanted, rows, ProductionTask.objects.filter(pk__in=scope_ids), nothing) if wanted else []
+    known = [row for row in rows if None not in (row["ordered"], row["received"], row["not_received"])]
+    if len(known) < len(rows):
+        warnings.append(f"有 {len(rows) - len(known)} 行的数量核对不出来，没有算进合计。")
+    suppliers = _by_supplier(rows)
+    if len(suppliers) > MAX_SUPPLIERS:
+        warnings.append(f"一共 {len(suppliers)} 家供应商，只列出前 {MAX_SUPPLIERS} 家。")
+    return _page(rows, warnings=warnings, links=links, overdue_lines=sum(1 for row in rows if row["overdue_days"]),
+                 total_by_unit=_total_by_unit(known, "ordered", "received", "not_received"), by_supplier=suppliers[:MAX_SUPPLIERS])
+
+
+def _total_by_unit(rows, *fields) -> list[dict]:
+    totals = defaultdict(lambda: dict.fromkeys(fields, Decimal(0)))
+    for row in rows:
+        for name in fields:
+            totals[row["unit"] or "单位不明"][name] += row[name]
+    return [{"unit": unit, **values} for unit, values in sorted(totals.items())]
+
+
+def _by_supplier(rows) -> list[dict]:
+    """每家还有几行、其中几行超期，超期多的在前。"""
+    found = defaultdict(lambda: [0, 0])
+    for row in rows:
+        found[row["supplier"] or "没有写供应商"][0] += 1
+        found[row["supplier"] or "没有写供应商"][1] += bool(row["overdue_days"])
+    return [{"supplier": name, "lines": lines, "overdue_lines": overdue}
+            for name, (lines, overdue) in sorted(found.items(), key=lambda item: (-item[1][1], -item[1][0], item[0]))]
+
+
+NEEDS_NOTE = "这里是要买的减去已经下单的，没有扣掉仓库现有库存。够不够用要再查库存。"
+
+
+def purchase_needs(actor, args) -> Found:
+    """还没下单的料，口径同“采购跟踪”页的采购缺料；已经人工完成的需求不算，和采购工作台一致。"""
+    today = timezone.localdate()
+    wanted, words = _numbers(args), _words(args.get("keyword", ""))
+    rows, links, scope_ids = [], {}, []
+    for scope, tasks in purchase_scopes(actor).items():
+        tasks = list(tasks)
+        scope_ids += tasks
+        for row in coverage_rows(task_ids=tasks, purchase_scope=scope):
+            if (not coverage_is_incomplete(row) or row["group_status"] == "人工完成需求" or not _number_matches(wanted, row["task_number"])
+                    or not _has_words(words, row["material_name"], row["material"], row["raw_material"], row["specification"])):
+                continue
+            left, bought = _quantity(row["remaining_quantity"]), _quantity(row["purchased_quantity"])
+            links[row["task_number"]] = task_path(row["production_task_id"])
+            rows.append({
+                "task_number": row["task_number"], "product": row["product_name"], "material": row["material_name"],
+                "raw_material": row["raw_material"] if row["raw_material"] != row["material_name"] else None,
+                "specification": row["specification"], "unit": row["unit"], "required": _quantity(row["required_quantity"]),
+                "ordered": bought, "not_ordered": left,
+                "status": "待核对" if left is None else "下了一部分" if bought else "还没下单",
+                "check_why": "；".join(row["verification_notes"]) or None, "needed_by": row["material_inbound_date"],
+                "buy_before": row["latest_purchase_date"] or (row["bom_purchase_due_at"] or "")[:10] or None,
+                "delivery_date": row["order_delivery_date"],
+            })
+    rows.sort(key=lambda row: (row["buy_before"] or "9999-12-31", row["delivery_date"] or "9999-12-31", row["task_number"], row["material"]))
+    warnings = [NEEDS_NOTE] if rows else []
+    if wanted:
+        warnings = [*_explain_missing(wanted, rows, ProductionTask.objects.filter(pk__in=scope_ids), "没有还没下单的料。"), *warnings]
+    if not wanted and not words:
+        return _page(_needs_by_task(rows, today), warnings=warnings, links=links, limit=MAX_LINES)
+    known = [row for row in rows if row["not_ordered"] is not None]
+    return (_lines if wanted else _page)(rows, warnings=warnings, links=links, total_by_unit=_total_by_unit(known, "not_ordered"))
+
+
+def _needs_by_task(rows, today) -> list[dict]:
+    """全厂常有上千行，先按单给几种料，要细看再给单号查。"""
+    tasks = {}
+    for row in rows:
+        task = tasks.setdefault(row["task_number"], {
+            "task_number": row["task_number"], "delivery_date": row["delivery_date"], "materials": 0, "to_check": 0,
+            "buy_before": row["buy_before"], "buy_overdue_days": _overdue(row["buy_before"], today)})
+        task["to_check" if row["not_ordered"] is None else "materials"] += 1
+    return list(tasks.values())
 
 
 # ── BOM ──
@@ -410,9 +503,10 @@ def bom_lines(actor, args) -> Found:
     pending = sorted({bom.production_task.task_number for bom in latest.values() if bom.status != BomStatus.VERIFIED}) if wanted else []
     if pending:
         warnings.append(f"{'、'.join(pending)} 的 BOM 还没有确认，用量可能会改。")
-    return _page(rows, warnings=warnings,
-                 links={bom.production_task.task_number: task_path(bom.production_task_id) for bom in latest.values()},
-                 used_by_tasks=list(dict.fromkeys(row["task_number"] for row in rows))[:MAX_ROWS])
+    used = list(dict.fromkeys(row["task_number"] for row in rows))
+    return (_lines if wanted else _page)(
+        rows, warnings=warnings, links={bom.production_task.task_number: task_path(bom.production_task_id) for bom in latest.values()},
+        used_by_tasks=used[:MAX_ROWS], used_by_task_count=len(used))
 
 
 # ── 带路、翻查历史 ──

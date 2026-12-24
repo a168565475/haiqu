@@ -1,18 +1,22 @@
 import json
 from dataclasses import replace
+from importlib import import_module
 from unittest.mock import patch
 
+from django.apps import apps
 from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from apps.assistant.actor import ActorDenied, actor_for
 from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
+from apps.assistant.models import AssistantSettings
 from apps.assistant.redactor import Redactor
-from apps.assistant.tool_queries import Found
+from apps.assistant.tool_queries import Found, _lines
 from apps.assistant.tools import TOOLS, available_tools, call_tool, clean
 from apps.material_issues.requirements import build_requirement_specs
 from apps.organizations.models import Employee
+from apps.procurement.tracking_selectors import arrival_rows
 
 
 @override_settings(**DEMO_SETTINGS)
@@ -51,6 +55,15 @@ class ToolDataTests(DemoCase):
         self.assertEqual(len(everything), 3)
         self.assertIn("示例喷塑 WF", everything[0]["products"][0]["operations"])  # 列全部时每道工序只有一句话
 
+    def test_planned_dates_are_not_taken_for_a_schedule(self):
+        def scheduled(who="manager", **args):
+            return {row["task_number"]: row["products"][0]["scheduled"] for row in self.rows("production_progress", who, **args)}
+
+        expected = {"HT90001": "已排产", "HT90002": "没有排产", "HT90003-1": "已排产"}
+        self.assertEqual(scheduled(), expected)
+        self.assertEqual(scheduled(task_numbers=list(expected)), expected)
+        self.assertEqual(scheduled("follower"), {"HT90001": "本人没有看排产的权限"})
+
     def test_risks_shortages_and_outsourcing_have_computed_gaps(self):
         self.assertEqual([row["task_number"] for row in self.rows("delivery_risks", days=7)], ["HT90001", "HT90002"])
         shortages = self.call("material_shortages", keyword="圆管")["data"]
@@ -80,7 +93,7 @@ class ToolDataTests(DemoCase):
                          ["HT90001", "HT90002", "HT90003-1", "HT90003-2"])
 
     def test_no_money_or_contacts_in_any_result(self):
-        arguments = {"open_page": {"page": "生产订单"}, "search_history": {"keyword": "圆管"}, "find_stock": {"keyword": "圆管"}, "bom_lines": {"keyword": "螺丝"}, "purchase_arrivals": {"status": "ALL"}}
+        arguments = {"open_page": {"page": "生产订单"}, "search_history": {"keyword": "圆管"}, "find_stock": {"keyword": "圆管"}, "bom_lines": {"keyword": "螺丝"}, "purchase_arrivals": {"status": "ALL"}, "purchase_needs": {"task_numbers": ["HT90001"]}}
         for name in TOOLS:
             with self.subTest(tool=name):
                 text = json.dumps(self.call(name, **arguments.get(name, {})), ensure_ascii=False)
@@ -106,7 +119,7 @@ class MissingNumberTests(DemoCase):
 
     def test_only_the_asked_tasks_are_calculated_with_the_same_result(self):
         everything = self.rows("material_shortages")
-        self.assertEqual({row["task_number"] for row in everything}, {"HT90001", "HT90003-1"})
+        self.assertEqual({row["task_number"] for row in everything}, {"HT90001", "HT90002", "HT90003-1"})
         with patch("apps.assistant_api.brief.build_requirement_specs", wraps=build_requirement_specs) as calculate:
             asked = self.rows("material_shortages", task_numbers=["ht90003"])
         self.assertEqual(asked, [row for row in everything if row["task_number"].startswith("HT90003")])
@@ -121,6 +134,98 @@ class MissingNumberTests(DemoCase):
         result = self.call("workforce_today", "nobody")
         self.assertIsNone(result["data"])
         self.assertIn("算不出来", result["warnings"][0])
+
+
+class PurchaseAndBomTests(DemoCase):
+    def test_one_tasks_bom_is_listed_in_full(self):
+        result = self.call("bom_lines", task_numbers=["HT90004"])
+        self.assertEqual((len(result["data"]["rows"]), result["total"]), (45, 45))
+        self.assertNotIn("truncated", result)
+        self.assertEqual(result["data"]["same_in_every_row"]["task_number"], "HT90004")  # 每行一样的只写一次
+        self.assertNotIn("task_number", result["data"]["rows"][0])
+
+    def test_the_longest_real_bom_fits(self):
+        """正式站最长的一张单有 128 行。"""
+        rows = [{"task_number": "HT90004", "product": "吊篮椅" if n % 2 else "配套茶几", "color": "灰色", "bom_status": "已确认", "section": "五金件",
+                 "part": f"示例配件{n:03d}", "material": "碳钢", "specification": "M6*20*1.5 镀锌", "per_product": "4", "total": "3200", "unit": "个"} for n in range(128)]
+        found = replace(TOOLS["bom_lines"], run=lambda actor, args: _lines(rows))
+        with patch.dict(TOOLS, {"bom_lines": found}):
+            result = self.call("bom_lines", task_numbers=["HT90004"])
+        self.assertEqual(len(result["data"]["rows"]), 128)
+        self.assertNotIn("truncated", result)
+
+    def test_bom_by_material_stays_short_and_counts_every_task(self):
+        with patch("apps.assistant.tool_queries.MAX_ROWS", 2):
+            result = self.call("bom_lines", keyword="六角螺丝")
+        self.assertEqual((len(result["data"]["rows"]), result["total"], result["data"]["used_by_task_count"]), (2, 4, 4))
+        self.assertIn("一共 4 条", result["truncated"])
+
+    def test_arrivals_add_up_by_unit_and_supplier(self):
+        data = self.call("purchase_arrivals")["data"]
+        self.assertEqual(data["total_by_unit"], [
+            {"unit": "个", "ordered": 5200, "received": 0, "not_received": 5200},
+            {"unit": "米", "ordered": 600, "received": 0, "not_received": 600}])
+        self.assertEqual(data["by_supplier"], [{"supplier": "示例永固五金", "lines": 2, "overdue_lines": 1},
+                                               {"supplier": "示例蓝海纺织", "lines": 1, "overdue_lines": 0}])
+
+    def test_unknown_quantities_are_not_added_up(self):
+        from apps.assistant import tool_queries
+
+        def rows(**options):
+            found = arrival_rows(**options)
+            for row in found:
+                if row["unit"] == "米":
+                    row["unreceived_quantity"] = None
+            return found
+
+        with patch.object(tool_queries, "arrival_rows", rows):
+            result = self.call("purchase_arrivals")
+        self.assertEqual([row["unit"] for row in result["data"]["total_by_unit"]], ["个"])
+        self.assertTrue(any("1 行" in text and "核对" in text for text in result["warnings"]))
+
+    def test_needs_without_a_number_are_one_row_per_task(self):
+        result = self.call("purchase_needs")
+        rows = {row["task_number"]: row for row in result["data"]}
+        self.assertEqual({number: (row["materials"], row["to_check"]) for number, row in rows.items()},
+                         {"HT90001": (1, 0), "HT90002": (1, 0), "HT90003-1": (1, 0), "HT90003-2": (0, 1), "HT90004": (45, 0)})
+        self.assertEqual(result["data"][0]["task_number"], "HT90001")  # 最迟采购日最早的排最前
+        self.assertGreater(result["data"][0]["buy_overdue_days"], 0)
+        self.assertTrue(any("库存" in text for text in result["warnings"]))
+
+    def test_needs_of_one_task_list_every_material(self):
+        result = self.call("purchase_needs", task_numbers=["HT90004"])
+        self.assertEqual((len(result["data"]["rows"]), result["total"]), (45, 45))
+        row, = self.rows("purchase_needs", task_numbers=["HT90002"])
+        self.assertEqual((row["material"], row["required"], row["ordered"], row["not_ordered"], row["unit"], row["status"]),
+                         ("六角螺丝", 1440, 0, 1440, "个", "还没下单"))
+
+    def test_needs_that_cannot_be_checked_say_so(self):
+        row, = self.rows("purchase_needs", task_numbers=["HT90003-2"])
+        self.assertEqual(row["status"], "待核对")
+        self.assertNotIn("not_ordered", {key for key, value in row.items() if value is not None})
+        self.assertIn("BOM", row["check_why"])
+
+    def test_needs_by_material_add_up(self):
+        data = self.call("purchase_needs", keyword="螺丝")["data"]
+        self.assertEqual(data["total_by_unit"], [{"unit": "个", "not_ordered": 1440}])
+        self.assertEqual([row["task_number"] for row in data["rows"]], ["HT90002"])
+
+    def test_needs_explain_a_number_with_nothing_left(self):
+        result = self.call("purchase_needs", task_numbers=["HT99999", "HT90005"])
+        self.assertIn("没有查到生产任务 HT99999", result["warnings"][0])
+        self.assertIn("HT90005 已经完成或取消", result["warnings"][1])
+
+    def test_needs_are_the_same_rows_as_the_page(self):
+        for who in ("manager", "follower", "buyer", "planner"):
+            with self.subTest(who=who):
+                client = APIClient()
+                client.force_authenticate(Employee.objects.get(pk=self.people[who]).user)
+                page = client.get("/api/v1/purchase-tracking/coverage/", {"purchase_scope": "ALL", "page_size": 100})
+                self.assertEqual(page.status_code, 200)
+                expected = sorted((row["task_number"], row["material_name"]) for row in page.data["data"])
+                numbers = sorted({number for number, _ in expected})
+                rows = self.rows("purchase_needs", who, task_numbers=numbers)
+                self.assertEqual(sorted((row["task_number"], row["material"]) for row in rows), expected)
 
 
 class ToolAccessTests(DemoCase):
@@ -145,8 +250,8 @@ class ToolAccessTests(DemoCase):
     def test_tool_list_follows_permissions(self):
         self.assertEqual(set(available_tools(actor_for(self.people["manager"]))), set(TOOLS))
         self.assertEqual(set(available_tools(actor_for(self.people["follower"]))),
-                         {"find_tasks", "production_progress", "production_overview", "delivery_risks", "purchase_arrivals", "bom_lines",
-                          "open_page", "search_history"})
+                         {"find_tasks", "production_progress", "production_overview", "delivery_risks", "purchase_arrivals", "purchase_needs",
+                          "bom_lines", "open_page", "search_history"})
         self.assertEqual(set(available_tools(actor_for(self.people["nobody"]))), {"open_page", "search_history"})
 
     def test_calling_a_tool_without_permission_is_refused(self):
@@ -217,3 +322,17 @@ class ToolContractTests(DemoCase):
     def test_redactor_reads_real_customer_records(self):
         redactor = Redactor.from_database()
         self.assertEqual(redactor.mask("北岸花园和 Lakeview Patio 的单"), "客户#1和 客户#2 的单")
+
+
+class UpgradeTests(TestCase):
+    def test_new_query_is_off_in_settings_saved_before_it_existed(self):
+        migration = import_module("apps.assistant.migrations.0002_purchase_needs_off")
+        config = AssistantSettings.load()
+        AssistantSettings.objects.filter(pk=config.pk).update(enabled=True, disabled_tools=["find_stock"])
+        migration.turn_off(apps, None)
+        migration.turn_off(apps, None)
+        config.refresh_from_db()
+        self.assertEqual((config.enabled, config.disabled_tools), (True, ["find_stock", "purchase_needs"]))
+        migration.forget(apps, None)
+        config.refresh_from_db()
+        self.assertEqual(config.disabled_tools, ["find_stock"])

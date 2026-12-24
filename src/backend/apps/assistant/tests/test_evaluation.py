@@ -14,7 +14,7 @@ from django.utils import timezone
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import AssistantMessage, FakeChatClient
 from apps.ai_gateway.services import KeyChoice, LLMConfig
-from apps.assistant.evaluation.bank import BankError, Case, load_bank
+from apps.assistant.evaluation.bank import KINDS, BankError, Case, load_bank
 from apps.assistant.evaluation.scoring import judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
 from apps.assistant.runner import RunResult, Step
@@ -72,14 +72,24 @@ class BankTests(SimpleTestCase):
 
     def test_demo_bank_is_valid_and_covers_every_kind(self):
         bank = load_bank(command.DEMO_BANK)
-        self.assertEqual({item.kind for item in bank.cases}, {"single", "multi", "follow_up", "guard"})
+        kinds, people = Counter(item.kind for item in bank.cases), Counter(item.actor for item in bank.cases)
+        self.assertGreaterEqual(len(bank.cases), 50)
         self.assertEqual({tool for item in bank.cases for tool in item.tools} - set(TOOLS), set())
+        self.assertTrue(kinds["single"] >= 20 and kinds["multi"] >= 15 and kinds["follow_up"] >= 10 and kinds["guard"] >= 5, kinds)
+        self.assertTrue(all(people[who] >= 4 for who in ("buyer", "keeper", "planner")), people)
 
-    def test_access_bank_asks_five_people_twenty_questions_each(self):
+    def test_final_bank_has_twenty_questions_not_used_for_practice(self):
+        final, practice = load_bank(command.FINAL_BANK), load_bank(command.DEMO_BANK)
+        self.assertEqual(len(final.cases), 20)
+        self.assertEqual({item.kind for item in final.cases}, set(KINDS))
+        self.assertEqual({tool for item in final.cases for tool in item.tools} - set(TOOLS), set())
+        self.assertFalse({text for item in final.cases for text in item.turns} & {text for item in practice.cases for text in item.turns})
+
+    def test_access_bank_asks_six_people_twenty_questions_each(self):
         bank = load_bank(command.ACCESS_BANK)
         people = Counter(item.actor for item in bank.cases)
         self.assertEqual(set(people.values()), {20})
-        self.assertEqual(len(people), 5)
+        self.assertEqual(len(people), 6)
         self.assertTrue(all(item.hidden for item in bank.cases))
 
     def test_relative_days_become_common_spellings(self):

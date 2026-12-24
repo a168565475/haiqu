@@ -125,6 +125,26 @@ afterEach(() => {
 });
 
 describe('产品总表', () => {
+  it('同一主品类、同一品名只写一次', async () => {
+    api.fetchProductCatalogs.mockResolvedValue(
+      page([
+        product('p1'),
+        product('p2'),
+        product('p3', { name_id: 'n2', name: '餐桌' }),
+        product('p4', { name_id: 'n3', name: '桌布', category_id: 'cat2', category_name: '配件' })
+      ])
+    );
+    await setup();
+    const cells = wrapper.findAll('td.merged-cell').map(cell => [cell.text(), cell.attributes('rowspan')]);
+    expect(cells).toEqual([
+      ['家具', '3'],
+      ['桌子', '2'],
+      ['餐桌', '1'],
+      ['配件', '1'],
+      ['桌布', '1']
+    ]);
+  });
+
   it('进来就列出全部品类的产品，关键词和主品类一起查', async () => {
     await setup();
     expect(api.fetchProductCatalogs).toHaveBeenCalledWith({
@@ -255,6 +275,13 @@ describe('新增产品', () => {
       category_id: 'cat1',
       name: '椅子',
       products: [expect.objectContaining({ specification: '60×60' })]
+    });
+    // 新产品排在自己的主品类里，列表切过去才看得到
+    expect(api.fetchProductCatalogs).toHaveBeenLastCalledWith({
+      q: undefined,
+      category_id: 'cat1',
+      page: 1,
+      page_size: 50
     });
   });
 

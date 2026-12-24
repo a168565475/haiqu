@@ -146,6 +146,11 @@ class ProductCatalogNameViewSet(CatalogViewSet):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+# 同一主品类、同一品名的产品排在一起，主品类顺序与下拉选项一致。
+PRODUCT_LIST_ORDER = ("name__category__sort_order", "name__category__name", "name__category_id", "name__name", "name_id",
+                      "item_number", "specification", "created_at", "id")
+
+
 class ProductCatalogViewSet(CatalogViewSet):
     serializer_class = ProductSummarySerializer
     queryset = ProductCatalog.objects.none()
@@ -174,7 +179,7 @@ class ProductCatalogViewSet(CatalogViewSet):
     def list(self, request):
         query = ProductListQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        page = self.paginate_queryset(selectors.product_list(**query.validated_data).order_by("-created_at", "-id"))
+        page = self.paginate_queryset(selectors.product_list(**query.validated_data).order_by(*PRODUCT_LIST_ORDER))
         return self.get_paginated_response([selectors.product_summary(product) for product in page])
 
     @extend_schema(request=ProductCreateSerializer, parameters=[ETAG], responses={201: ProductDetailResponseSerializer, **ERRORS})

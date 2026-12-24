@@ -15,7 +15,6 @@ import type {
   ProductCatalogOptions
 } from '@/types/productCatalog';
 import { useRecordForm } from '../shared/use-record-form';
-import type { RecordFormEmit } from '../shared/use-record-form';
 import { emptyRow, rowIssues, toRow, trimChangedLists } from './draft';
 
 export interface ProductForm extends ProductCatalogEditorRow {
@@ -34,6 +33,11 @@ export interface ProductFormTarget {
   product: () => ProductCatalog | undefined;
 }
 
+export interface ProductFormEmit {
+  (event: 'saved', categoryId: string): void;
+  (event: 'update:modelValue', value: boolean): void;
+}
+
 export const productRules: FormRules<ProductForm> = {
   category_id: [{ required: true, message: '请选择主品类', trigger: 'change' }],
   name: [{ required: true, whitespace: true, message: '请输入品名', trigger: 'blur' }]
@@ -48,7 +52,7 @@ function rowOf({ category_id: _category, name: _name, ...row }: ProductForm): Pr
 /** 品名和产品一起保存：同一主品类下已有这个品名就加进去，没有就新建品名 */
 export function useProductForm(
   target: ProductFormTarget,
-  emit: RecordFormEmit,
+  emit: ProductFormEmit,
   formRef: Ref<FormInstance | undefined>
 ) {
   /** 打开时读到的内容，用来判断哪些改过 */
@@ -87,7 +91,7 @@ export function useProductForm(
 
   const record = useRecordForm<ProductForm, LoadedProduct, ProductCatalogOptions>(
     { visible: target.visible, recordId: () => target.product()?.id },
-    emit,
+    notify,
     {
       noun: '产品',
       optionsFailed: '主品类和单位选项加载失败，请重试。',
@@ -102,6 +106,12 @@ export function useProductForm(
     }
   );
   const { form, options, loaded, editing } = record;
+
+  /** 保存后带上主品类，列表好定位到这条产品 */
+  function notify(event: 'saved' | 'update:modelValue', value = false) {
+    if (event === 'saved') emit(event, form.value.category_id);
+    else emit(event, value);
+  }
 
   function check(): Record<string, string> {
     const old = loaded.value && toRow(loaded.value.product);

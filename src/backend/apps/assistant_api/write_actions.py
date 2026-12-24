@@ -83,21 +83,38 @@ def preview_query(execute, sql, params, many, context):
     return execute(sql, params, many, context)
 
 
+class TokenCredential:
+    """外部连接的凭证：开放名单看环境变量，执行时锁住并核对访问令牌。ERP 站内的见 apps/assistant/proposals.py。"""
+    source = 'factory_mcp'
+    trace = {}
+
+    def __init__(self, request):
+        self.request, self.issued_at = request, request.auth.issued_at
+
+    def require_open(self, action):
+        enabled = settings.ASSISTANT_FACTORY_WRITE_OPERATIONS
+        if '*' not in enabled and action not in enabled:
+            raise PermissionDenied('本环境尚未开放该操作。')
+
+    def lock(self):
+        if not AssistantToken.objects.select_for_update().filter(
+                pk=self.request.auth.pk, digest=self.request.auth.digest, revoked_at=None, can_act=True).first():
+            raise AuthenticationFailed('凭据已失效。')
+
+
 @transaction.atomic
-def perform(request, action, pk, form, key):
+def perform(request, action, pk, form, key, credential=None):
     from .write_catalog import OPERATIONS
-    enabled = settings.ASSISTANT_FACTORY_WRITE_OPERATIONS
-    if '*' not in enabled and action not in enabled:
-        raise PermissionDenied('本环境尚未开放该操作。')
+    credential = credential or TokenCredential(request)
+    credential.require_open(action)
     permission, bind = OPERATIONS[action]
     if not has_permission(request, permission):
         raise PermissionDenied('本人没有该 ERP 操作权限。')
     executing = form['phase'] == 'execute'
-    if executing and not AssistantToken.objects.select_for_update().filter(
-            pk=request.auth.pk, digest=request.auth.digest, revoked_at=None, can_act=True).first():
-        raise AuthenticationFailed('凭据已失效。')
+    if executing:
+        credential.lock()
     params = form['parameters']
-    identity = digest([str(request.employee.pk), request.auth.issued_at.isoformat(), key, action, str(pk), params])
+    identity = digest([str(request.employee.pk), credential.issued_at.isoformat(), key, action, str(pk), params])
     request_id = uuid5(NAMESPACE_URL, SALT + identity)
     with connection.execute_wrapper(preview_query):
         entry = bind(request, action, pk, params, request_id)
@@ -131,7 +148,7 @@ def perform(request, action, pk, form, key):
     outcome = entry.run(preview=False)
     log = write_audit_log(object_type='MUSE_FACTORY_OPERATION', object_id=pk, action=action,
         actor_employee=request.employee, before_data=entry.before,
-        after_data={'source': 'factory_mcp', 'parameters': params, 'result': outcome}, request=request)
+        after_data={'source': credential.source, 'parameters': params, 'result': outcome, **credential.trace}, request=request)
     receipt = {'operation': action, 'target_id': str(pk), 'applied': True, 'replayed': False,
                'audit_id': str(log.pk), 'executed_at': log.occurred_at.isoformat(), 'result': outcome}
     ActionReceipt.objects.create(actor=request.employee, key=key, confirmation_hash=digest(proof), receipt=receipt)

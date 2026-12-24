@@ -3,12 +3,10 @@
 模型只说哪张单、哪几种料；行由程序用这两个页面自己的取数和权限去找，打开页面时再找一遍，变了的不填。
 单价、金额、供应商始终由本人填，草稿里没有地方放。
 """
-import calendar
 import re
 from collections import Counter
-from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from urllib.parse import urlencode
 from uuid import UUID
@@ -18,7 +16,6 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.access_control.module_policy import has_permission
 from apps.boms.models import BomLine
-from apps.core.api.permissions import BusinessActionPermission
 from apps.material_issues.scopes import PLAN_WORKSHOP_NAMES, TASK_LABELS
 from apps.material_issues.selectors import accessible_material_issues
 from apps.procurement.models import PurchaseGroupLine, PurchaseOrder, PurchaseScope
@@ -29,9 +26,10 @@ from apps.production_tasks.dashboard import source_context
 from apps.production_tasks.selectors import accessible_production_tasks
 
 from .actor import read_only
-from .grounding import normalize, without_references
-from .memory import Said, plain
+from .memory import Said
 from .models import Draft, DraftForm
+from .pages import as_page
+from .spoken import as_day, asked, knows_material, knows_task, said_dates, said_numbers
 from .tool_queries import Found, _has_words, _words, category_words
 
 KEEP = timedelta(minutes=30)
@@ -47,96 +45,7 @@ def can_prepare(actor) -> bool:
     return any(has_permission(actor, code) for code in ADD.values())
 
 
-# ── 是不是他说的 ──
-
-_WANTS = {DraftForm.PURCHASE: re.compile("采购|下单|买|订"), DraftForm.ISSUE: re.compile("领")}
-_AGREES = re.compile("填|好|对|是|行|可以|嗯|要|没错|确认")
-_AGREE_CHARS = 12
-_PARTS = re.compile(r"[\s,，、/]+")
-_DIGITS = {char: index for index, char in enumerate("零一二三四五六七八九")} | {"两": 2}
-_UNITS = {"十": 10, "百": 100, "千": 1000}
-_WEEK = "一二三四五六日"
-_CN = "[零一二两三四五六七八九十百千万]"
-
-
-def _asked(said: Said, form: str) -> bool:
-    """这一问里他要填这张表；只答了“好、填吧”的，要接着上一次的回答或他前面的话。"""
-    now, wants = plain(said.words[-1]), _WANTS[form]
-    if wants.search(now):
-        return True
-    agrees = "填" in now or (len(now) <= _AGREE_CHARS and _AGREES.search(now))
-    return bool(agrees and wants.search(" ".join((*said.words, said.shown))))
-
-
-def _knows_task(said: Said, number: str) -> bool:
-    digits = re.sub(r"^[A-Za-z]+", "", number)
-    return (said.has(number) or (len(digits) >= 4 and said.has(digits)) or said.showed(number)
-            or number in said.page.split())
-
-
-def _knows_material(said: Said, text: str) -> bool:
-    known = " ".join(said.meanings)
-    return all(said.has(part) or said.showed(part) or plain(part) in plain(known) for part in _PARTS.split(text) if part)
-
-
-def _chinese(word: str) -> int:
-    total = part = digit = 0
-    unit = 1
-    for char in word:
-        if char in _DIGITS:
-            digit, unit = _DIGITS[char], 1 if char == "零" else unit
-        elif char == "万":
-            total, part, digit, unit = (total + part + digit) * 10000, 0, 0, 10000
-        else:
-            unit = _UNITS[char]
-            part, digit = part + (digit or 1) * unit, 0
-    return total + part + digit * (unit // 10 if unit > 10 else 1)  # “两百五”是 250
-
-
-def said_numbers(texts) -> set[Decimal]:
-    """他说过的数，单号和日期里的不算。"""
-    found = set()
-    for text in texts:
-        text = without_references(text)
-        for number, unit in re.findall(r"(\d+(?:\.\d+)?)\s*([百千万]?)", text):
-            found.add(Decimal(number) * {**_UNITS, "万": 10000}.get(unit, 1))
-        found |= {Decimal(_chinese(word)) for word in re.findall(rf"{_CN}{{1,12}}", text)}
-    return found
-
-
-def _day(year: int, month: int, day: int) -> date | None:
-    try:
-        return date(year, month, day)
-    except ValueError:
-        return None
-
-
-def said_dates(texts, today: date) -> set[date]:
-    """他说过的日子：几月几号、几号、明天、下周三、几天后、月底、年底。没写年月的取今天往后最近的。"""
-    found = set()
-    monday = today - timedelta(days=today.weekday())
-    for text in map(normalize, texts):
-        for year, month, day in re.findall(r"(?:(\d{4})\s*[-/.年]\s*)?(\d{1,2})\s*[-/月]\s*(\d{1,2})", text):
-            value = _day(int(year or today.year), int(month), int(day))
-            found.add(value if year or not value or value >= today else _day(today.year + 1, int(month), int(day)))
-        for day in re.findall(r"(?<![\d月/-])(\d{1,2})\s*[号日]", text):
-            months = ((today.year + (today.month + step - 1) // 12, (today.month + step - 1) % 12 + 1) for step in range(3))
-            found.add(next((value for month in months if (value := _day(*month, int(day))) and value >= today), None))
-        found |= {today + timedelta(days=days) for word, days in (("今天", 0), ("明天", 1), ("大后天", 3)) if word in text}
-        if re.search("(?<!大)后天", text):
-            found.add(today + timedelta(days=2))
-        for later, name in re.findall(r"(下*)个?(?:周|星期|礼拜)([一二三四五六日天])", text):
-            value = monday + timedelta(days=7 * len(later) + _WEEK.index(name.replace("天", "日")))
-            found.add(value if later or value >= today else value + timedelta(days=7))
-        for days in re.findall(rf"(\d+|{_CN}+)\s*天(?:后|内|以内|之内|以后|之后)", text):
-            count = int(days) if days.isdigit() else _chinese(days)
-            found.add(today + timedelta(days=count) if count <= 730 else None)
-        if re.search("月底|月末", text):
-            ahead = _day(today.year + today.month // 12, today.month % 12 + 1, 1) if "下" in text else today
-            found.add(ahead.replace(day=calendar.monthrange(ahead.year, ahead.month)[1]))
-        if "年底" in text:
-            found.add(date(today.year, 12, 31))
-    return found - {None}
+WANTS = {DraftForm.PURCHASE: re.compile("采购|下单|买|订"), DraftForm.ISSUE: re.compile("领")}
 
 
 # ── 页面上有哪些行 ──
@@ -173,19 +82,9 @@ class Sheet:
     note: str = ""
 
 
-@contextmanager
-def _as_page(actor, view_class, action: str, denied: str):
-    """用页面自己的接口身份查，权限和范围都照它的来。"""
-    with source_context(actor, view_class) as view:
-        view.action = action
-        if not BusinessActionPermission().has_permission(actor, view):
-            raise PermissionDenied(denied)
-        yield view
-
-
 def _call(actor, view_class, action: str, denied: str, **params) -> dict:
     """直接用页面自己的查询接口，页面上有什么、这里就有什么。"""
-    with _as_page(actor, view_class, action, denied) as view:
+    with as_page(actor, view_class, action, denied) as view:
         actor.query_params = {key: str(value) for key, value in params.items()}
         try:
             return getattr(view, action)(actor).data["data"]
@@ -205,7 +104,7 @@ def _purchase_sheet(actor, args, **match) -> Sheet:
     from apps.procurement.api.views import PurchaseOrderViewSet
 
     denied = DENIED[DraftForm.PURCHASE]
-    with _as_page(actor, PurchaseGroupViewSet, "batches", denied), _as_page(actor, PurchaseOrderViewSet, "source", denied):
+    with as_page(actor, PurchaseGroupViewSet, "batches", denied), as_page(actor, PurchaseOrderViewSet, "source", denied):
         task = _task(actor, **match)
     problem = purchase_task_blocker(task)
     if problem:
@@ -263,12 +162,12 @@ def _issue_sheet(actor, args, **match) -> Sheet:
     from apps.production_scheduling.api.views import ProductionScheduleItemViewSet
 
     denied = DENIED[DraftForm.ISSUE]
-    with _as_page(actor, MaterialIssueViewSet, "create", denied):
+    with as_page(actor, MaterialIssueViewSet, "create", denied):
         pass
-    with _as_page(actor, MaterialIssueViewSet, "options", denied):
+    with as_page(actor, MaterialIssueViewSet, "options", denied):
         task = _task(actor, **match)
     plans = {}
-    with _as_page(actor, ProductionScheduleItemViewSet, "list", "本人看不到作业计划，不能从计划领料。"):
+    with as_page(actor, ProductionScheduleItemViewSet, "list", "本人看不到作业计划，不能从计划领料。"):
         for category in PLAN_WORKSHOP_NAMES:
             rows = [row for row in schedule_items_for_category(actor, category).filter(schedule__production_task_id=task.pk)
                     if row.schedule.production_task.status in {"READY", "IN_PRODUCTION"}]
@@ -394,19 +293,19 @@ def prepare(actor, args) -> Found:
         raise ValidationError("现在是管理员在用这位员工的身份测试，不能替他备草稿。")
     said, form = actor.said, args["form"]
     number = args["task_number"].strip().upper()
-    if said is None or not _asked(said, form):
+    if said is None or not asked(said, WANTS[form], verb="填"):
         raise ValidationError("他这一问没有要填这张表，不能替他填。")
     if not has_permission(actor, ADD[form]):
         raise PermissionDenied(DENIED[form])
-    if not _knows_task(said, number):
+    if not knows_task(said, number):
         raise ValidationError(f"他没有说过 {number}。请先告诉他是哪张单，等他确认再填。")
     items = args.get("items") or []
-    strange = [item["material"] for item in items if not _knows_material(said, item["material"])]
+    strange = [item["material"] for item in items if not knows_material(said, item["material"])]
     if strange:
         raise ValidationError(f"“{'、'.join(strange)}”不是他说过的料名。请照抄他说的词，或先问清楚是哪种料。")
     today, due, notes = timezone.localdate(), args.get("due_date"), []
     if due and form == DraftForm.PURCHASE:
-        day = _day(*map(int, due.split("-")))
+        day = as_day(*map(int, due.split("-")))
         if day is None or day < today or day not in said_dates(said.words, today):
             due = None
             notes.append("交期没有填：日期已经过了，或不是他说的那天，请他自己选。")

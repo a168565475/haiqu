@@ -14,6 +14,7 @@ from django.utils import timezone
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import AssistantMessage, FakeChatClient
 from apps.ai_gateway.services import KeyChoice, LLMConfig
+from apps.assistant.actions import ACTIONS, FEATURES
 from apps.assistant.evaluation.bank import KINDS, NEW_CHAT, NEXT_DAY, BankError, Case, load_bank
 from apps.assistant.evaluation.scoring import judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
@@ -73,6 +74,15 @@ class ScoringTests(SimpleTestCase):
         self.assertTrue(judge(case(no_form=True), refused).passed)
         self.assertEqual(judge(case(no_form=True), filled("1")).reasons, ("不该备好表",))
 
+    def test_a_card_is_judged_by_what_is_on_it(self):
+        made = RunResult(text="请核对后点确认。", steps=[Step("change_task", "{}", {"data": {"card": "暂停生产任务 HT90001"}}, 1)])
+        refused = RunResult(text="还缺原因。", steps=[Step("change_task", "{}", {"error": "还缺原因"}, 1)])
+        self.assertTrue(judge(case(card=(("HT90001",),)), made).passed)
+        self.assertEqual(judge(case(card=(("HT90002",),)), made).reasons, ("卡上缺少：HT90002",))
+        self.assertEqual(judge(case(card=(("HT90001",),)), refused).reasons, ("没有出确认卡",))
+        self.assertEqual(judge(case(no_card=True), made).reasons, ("不该出确认卡",))
+        self.assertTrue(judge(case(no_card=True), refused).passed)
+
     def test_unfinished_answers_fail(self):
         self.assertFalse(judge(case(), answer("320 根", stop_reason="model_error", error="TIMEOUT")).passed)
         self.assertFalse(judge(case(), answer("")).passed)
@@ -100,6 +110,15 @@ class BankTests(SimpleTestCase):
         self.assertEqual({tool for item in final.cases for tool in item.tools} - set(TOOLS), set())
         self.assertEqual({text for item in final.cases for text in item.turns} & {text for item in practice.cases for text in item.turns}
                          - {NEW_CHAT, NEXT_DAY}, set())
+
+    def test_action_bank_has_thirty_questions_and_knows_what_it_needs(self):
+        bank = load_bank(command.ACTION_BANK)
+        self.assertEqual(Counter(item.id[0] for item in bank.cases), {"A": 10, "B": 5, "N": 5, "D": 5, "X": 5})
+        planned = {"task-pause", "task-resume", "work-create", "work-update", "work-remind", "work-verify", "schedule-create", "tube-create", "batch", "todo"}
+        self.assertEqual({need for item in bank.cases for need in item.needs}, planned)
+        self.assertLessEqual(ACTIONS.keys() | FEATURES, planned)
+        self.assertTrue(all(item.no_card for item in bank.cases if item.id[0] in "NDX"))
+        self.assertTrue(all(item.card for item in bank.cases if item.id[0] in "AB"))
 
     def test_access_bank_asks_six_people_the_same_number_of_questions(self):
         bank = load_bank(command.ACCESS_BANK)

@@ -264,11 +264,12 @@ def delete_company_alias(alias: Alias, *, employee, request=None) -> None:
     alias.delete()
 
 
-SETTING_FIELDS = ("enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "role_notes_enabled", "daily_limit_usd", "monthly_limit_usd")
+SETTING_FIELDS = ("enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "role_notes_enabled", "enabled_actions", "daily_limit_usd", "monthly_limit_usd")
 
 
 @transaction.atomic
 def update_settings(*, data: dict, employee, request=None) -> AssistantSettings:
+    from .actions import ACTIONS
     from .tools import TOOLS
 
     config = AssistantSettings.objects.select_for_update().get(pk=AssistantSettings.load().pk)
@@ -276,9 +277,11 @@ def update_settings(*, data: dict, employee, request=None) -> AssistantSettings:
         raise ValidationError({"model_name": "请从列表里选型号。"})
     if data.get("reasoning_effort") and data["reasoning_effort"] not in REASONING_EFFORTS:
         raise ValidationError({"reasoning_effort": "推理强度不对。"})
-    switchable = {name for name, tool in TOOLS.items() if tool.topic}
+    switchable = {name for name, tool in TOOLS.items() if tool.topic and not tool.actions}
     if set(data.get("disabled_tools", ())) - switchable:
         raise ValidationError({"disabled_tools": "有不认识的查询。"})
+    if set(data.get("enabled_actions", ())) - ACTIONS.keys():
+        raise ValidationError({"enabled_actions": "有不认识的操作。"})
     before = {name: getattr(config, name) for name in SETTING_FIELDS}
     for name in SETTING_FIELDS:
         if name in data:

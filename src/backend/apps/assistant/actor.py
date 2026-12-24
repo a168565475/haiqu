@@ -39,6 +39,7 @@ class ActorContext:
     data: dict = field(default_factory=dict)
     headers: dict = field(default_factory=dict)
     META: dict = field(default_factory=dict)
+    request_id: Any = None  # 审计用
 
 
 def actor_for(employee_id, tester_id=None) -> ActorContext:
@@ -53,6 +54,14 @@ def actor_for(employee_id, tester_id=None) -> ActorContext:
     if waiting_for_role(user):
         raise ActorDenied("这个员工还没有分配岗位。")
     return ActorContext(user=user, employee=current, tester_id=tester_id)
+
+
+@contextmanager
+def quick_locks(*, seconds: int = 5):
+    """拟卡和执行要锁单据：别人正在改就尽快放弃，不能一直等。"""
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("SELECT set_config('lock_timeout', %s, true), set_config('statement_timeout', %s, true)", [f"{seconds}s", "15s"])
+        yield
 
 
 @contextmanager

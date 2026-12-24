@@ -18,6 +18,7 @@ const form = reactive({
   raw_files_enabled: false,
   role_notes_enabled: false,
   tools: [] as string[],
+  enabled_actions: [] as string[],
   daily_limit_usd: 0,
   monthly_limit_usd: 0
 });
@@ -35,6 +36,7 @@ function fill(data: AssistantSettingsPage) {
     raw_files_enabled: data.raw_files_enabled,
     role_notes_enabled: data.role_notes_enabled,
     tools: data.tools.map(tool => tool.name).filter(name => !data.disabled_tools.includes(name)),
+    enabled_actions: [...data.enabled_actions],
     daily_limit_usd: Number(data.daily_limit_usd),
     monthly_limit_usd: Number(data.monthly_limit_usd)
   });
@@ -125,6 +127,18 @@ onMounted(load);
           <ElCheckboxGroup v-model="form.tools" class="tool-grid">
             <ElCheckbox v-for="tool in page.tools" :key="tool.name" :value="tool.name" :label="tool.label" />
           </ElCheckboxGroup>
+        </ElFormItem>
+        <ElFormItem v-if="page.actions.length" label="能办的事">
+          <ElCheckboxGroup v-model="form.enabled_actions" class="tool-grid">
+            <ElCheckbox
+              v-for="item in page.actions"
+              :key="item.name"
+              :value="item.name"
+              :label="item.label"
+              :title="item.impact"
+            />
+          </ElCheckboxGroup>
+          <p class="text-secondary">智能体只备好确认卡，本人点“确认”才执行，还要本人在 ERP 里有这个权限。</p>
         </ElFormItem>
         <ElFormItem label="岗位知识">
           <ElCheckbox v-model="form.role_notes_enabled" label="提问时带上本岗位的约定和叫法，内容在“岗位知识”里维护" />

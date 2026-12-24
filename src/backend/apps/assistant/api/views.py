@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from django.contrib.auth import SESSION_KEY
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Exists, OuterRef, Prefetch, Sum
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
@@ -24,22 +24,23 @@ from apps.core.api.exceptions import Conflict
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.organizations.models import RoleProfile
 
-from .. import files, forms, role_notes, services
+from .. import files, forms, proposals, role_notes, services
+from ..actions import ACTIONS
 from ..actor import ActorDenied, actor_for
 from ..memory import MAX_ITEMS
-from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, Draft, FileKind, Memory, RoleNote, RoleNoteStatus, Turn
+from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, Draft, FileKind, Memory, Proposal, RoleNote, RoleNoteStatus, Turn
 from ..permissions import MANAGE, USE
 from ..tools import TOOLS
 from .serializers import (
     AskSerializer, CompanyAliasInputSerializer, CompanyAliasSerializer, CompanyAliasUpdateSerializer,
     ConversationDetailSerializer, ConversationSerializer, DraftContentSerializer, DraftSerializer, FileSerializer, FileUploadSerializer, IssueSerializer,
-    IssueUpdateSerializer, MemorySerializer, MineSerializer, OwnAliasSerializer, PollQuerySerializer, RoleNoteCreateSerializer, RoleNoteInputSerializer,
+    IssueUpdateSerializer, MemorySerializer, MineSerializer, OwnAliasSerializer, PollQuerySerializer, ProposalSerializer, RoleNoteCreateSerializer, RoleNoteInputSerializer,
     RoleNoteListSerializer, RoleNoteSerializer,
     ProposeSerializer, ReportSerializer, SettingsSerializer, StatusSerializer, TurnSerializer,
 )
 
 PERMISSIONS = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
-TURN_PARTS = ("steps", "memories", "aliases", "files", "drafts")
+TURN_PARTS = ("steps", "memories", "aliases", "files", "drafts", "proposals__items", "proposals__reversals")
 
 
 def acting_admin(request):
@@ -251,6 +252,57 @@ class DraftViewSet(viewsets.GenericViewSet):
         return Response({"data": DraftSerializer(draft).data})
 
 
+class ProposalViewSet(viewsets.GenericViewSet):
+    """确认卡上的按钮。只收卡的编号，不收参数；执行用本人现在的权限重查一遍。管理员切换成某员工时不能点。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = dict.fromkeys(("confirm", "cancel", "refresh", "undo"), USE)
+    serializer_class = ProposalSerializer
+    queryset = Proposal.objects.none()
+    lookup_value_converter = "uuid"
+
+    def _run(self, request, pk, action):
+        if acting_admin(request) is not None:
+            raise PermissionDenied(proposals.TESTING)
+        if not AssistantSettings.load().enabled:
+            raise PermissionDenied(services.CLOSED)
+        get_object_or_404(Proposal, pk=pk, employee=request.employee)
+        try:
+            actor = actor_for(request.employee.pk)
+        except ActorDenied as exc:
+            raise PermissionDenied(str(exc)) from None
+        actor.META, actor.request_id = request.META, getattr(request, "request_id", None)
+        try:
+            proposal = action(actor, pk)
+        except DatabaseError:
+            raise Conflict(proposals.BUSY) from None
+        proposal = Proposal.objects.prefetch_related("items", "reversals").get(pk=proposal.pk)
+        return Response({"data": ProposalSerializer(proposal).data})
+
+    @extend_schema(request=None, responses=ProposalSerializer)
+    @action(detail=True, methods=["post"])
+    def confirm(self, request, pk=None):
+        """本人点了确认：执行。重复点返回同一个结果。"""
+        return self._run(request, pk, proposals.confirm)
+
+    @extend_schema(request=None, responses=ProposalSerializer)
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        return self._run(request, pk, proposals.cancel)
+
+    @extend_schema(request=None, responses=ProposalSerializer)
+    @action(detail=True, methods=["post"])
+    def refresh(self, request, pk=None):
+        """过期了或单据变了，按原来的参数重新准备。"""
+        return self._run(request, pk, proposals.refresh)
+
+    @extend_schema(request=None, responses=ProposalSerializer)
+    @action(detail=True, methods=["post"])
+    def undo(self, request, pk=None):
+        """返回一张反向的确认卡，仍要本人确认。"""
+        return self._run(request, pk, proposals.undo)
+
+
 class FileViewSet(viewsets.GenericViewSet):
     """本人上传和导出的文件。"""
 
@@ -404,7 +456,8 @@ class ManageViewSet(viewsets.GenericViewSet):
             **SettingsSerializer(config).data, "month_cost_usd": str(services.spending()), "updated_at": config.updated_at,
             "updated_by": config.updated_by_employee.display_name if config.updated_by_employee_id else "",
             "models": [{"value": key, "label": price.name} for key, price in MODELS.items()], "efforts": REASONING_EFFORTS,
-            "tools": [{"name": name, "label": tool.label} for name, tool in TOOLS.items() if tool.topic],
+            "tools": [{"name": name, "label": tool.label} for name, tool in TOOLS.items() if tool.topic and not tool.actions],
+            "actions": [{"name": action.name, "label": action.label, "impact": action.impact} for action in ACTIONS.values()],
         }
 
     @extend_schema(responses=OpenApiTypes.OBJECT)

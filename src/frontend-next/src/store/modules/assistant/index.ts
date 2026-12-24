@@ -11,6 +11,7 @@ import {
   forget,
   pollTurn,
   reportTurn,
+  pressProposal as sendPress,
   stopTurn,
   uploadFile
 } from '@/api/assistant';
@@ -18,6 +19,7 @@ import { apiErrorMessage } from '@/utils/api-error';
 import type {
   AssistantConversation,
   AssistantDraft,
+  AssistantProposal,
   AssistantRemembered,
   AssistantStatus,
   AssistantTurn
@@ -294,6 +296,28 @@ export const useAssistantStore = defineStore('assistant', () => {
     for (const turn of turns.value) turn.drafts = turn.drafts.map(row => (row.id === saved.id ? saved : row));
   }
 
+  /** 点了确认卡上的按钮；撤回会多出一张卡，接在后面 */
+  async function pressProposal(turnId: string, id: string, action: Parameters<typeof sendPress>[1]) {
+    const saved: AssistantProposal = await sendPress(id, action);
+    const turn = turns.value.find(row => row.id === turnId);
+    if (!turn) return saved;
+    const known = turn.proposals.some(row => row.id === saved.id);
+    turn.proposals = known
+      ? turn.proposals.map(row => (row.id === saved.id ? saved : row))
+      : [...turn.proposals, saved];
+    // 撤回执行以后，原来那张就不能再撤回了
+    if (saved.state === 'DONE' && saved.reverses_id) await reloadTurn(turnId);
+    return saved;
+  }
+
+  async function reloadTurn(turnId: string) {
+    try {
+      putTurn(await pollTurn(turnId));
+    } catch {
+      // 取不到就保持现在显示的，下次打开对话会重新取
+    }
+  }
+
   function setPageOpener(opener: (path: string) => void) {
     openPage = opener;
   }
@@ -330,6 +354,8 @@ export const useAssistantStore = defineStore('assistant', () => {
     report,
     undoRemembered,
     updateDraft,
+    pressProposal,
+    reloadTurn,
     setPageOpener
   };
 });

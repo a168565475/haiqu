@@ -18,6 +18,7 @@ from apps.access_control.production_role_templates import DIRECTORS, templates
 from apps.assistant.models import Alias, AliasStatus, Memory, RoleNote, RoleNoteKind, RoleNoteStatus
 from apps.boms.material_flow_calculations import pipe_plan, pipe_plan_for_line
 from apps.boms.models import Bom, BomCreationMethod, BomLine, BomSection, BomSectionType, BomStatus
+from apps.core.api.concurrency import etag_for_instance
 from apps.customers.models import CustomerAccount
 from apps.inventory.models import MaterialStockBalance, Warehouse, WarehouseZone
 from apps.inventory.public_stock_identity import build_pipe_stock_identity
@@ -232,7 +233,10 @@ class _Demo:
             raw_values={"source_inventory_material_id": str(part.pk)}) for part in parts])])
         self.task("HT90005", -20, [("铝合金折叠椅", "560*580*900", "银色", 300, "把")], customer=self.north, status="COMPLETED")
         for pk, status in self.status.items():
-            ProductionTask.objects.filter(pk=pk).update(status=status)
+            ProductionTask.objects.filter(pk=pk).update(status="IN_PRODUCTION" if status == "PAUSED" else status)
+            if status == "PAUSED":  # 走真实接口暂停，留下暂停前的状态，才恢复得了
+                self.api("post", f"/api/v1/production-tasks/{pk}/pause/", {"reason": "客户在改颜色"},
+                         HTTP_IF_MATCH=etag_for_instance(ProductionTask.objects.get(pk=pk)))
 
     # ── 采购 ──
 

@@ -1,5 +1,6 @@
 """带路：智能体能打开的页面都在这里登记。模型只能按名字选，给不了任意地址；没权限的不下发。"""
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import urlencode
 from uuid import UUID
@@ -7,6 +8,7 @@ from uuid import UUID
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.access_control.module_policy import has_permission
+from apps.core.api.permissions import BusinessActionPermission
 from apps.outsourcing.models import TubeOutsourcingOrder
 from apps.outsourcing.unified_selectors import unified_order_sources
 from apps.procurement.models import PurchaseOrder
@@ -68,6 +70,16 @@ def outsourcing_path(pk) -> str:
 
 def purchase_path(pk) -> str:
     return f"/purchase-orders/{pk}/details"
+
+
+@contextmanager
+def as_page(actor, view_class, action: str, denied: str):
+    """用页面自己的接口身份查，权限和范围都照它的来。"""
+    with source_context(actor, view_class) as view:
+        view.action = action
+        if not BusinessActionPermission().has_permission(actor, view):
+            raise PermissionDenied(denied)
+        yield view
 
 
 def visible_tasks(actor):

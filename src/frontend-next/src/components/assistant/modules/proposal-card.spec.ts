@@ -1,0 +1,139 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import ElementPlus, { ElMessage } from 'element-plus';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as api from '@/api/assistant';
+import { useAssistantStore } from '@/store/modules/assistant';
+import type { AssistantProposal, AssistantTurn } from '@/types/assistant';
+import ProposalCard from './proposal-card.vue';
+
+const refresh = vi.hoisted(() => vi.fn());
+vi.mock('@/api/assistant');
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('../use-record-refresh', () => ({ useRecordRefresh: () => refresh }));
+const mocked = vi.mocked(api);
+
+const card = (values: Partial<AssistantProposal> = {}): AssistantProposal => ({
+  id: 'p1',
+  label: '暂停生产任务',
+  impact: '暂停期间不能领料。',
+  change_back: '可以撤回。',
+  state: 'WAITING',
+  can_undo: false,
+  reverses_id: null,
+  expires_at: '2026-12-24T13:15:00Z',
+  finished_at: null,
+  items: [
+    {
+      number: 1,
+      title: 'HT90001',
+      changes: [
+        { name: '状态', before: '生产中', after: '已暂停' },
+        { name: '原因', before: '', after: '等客户确认颜色' }
+      ],
+      status: 'WAITING',
+      error: '',
+      record: { type: 'PRODUCTION_TASK', id: 'a1', path: '/production-tasks/a1' }
+    }
+  ],
+  ...values
+});
+const done = card({ state: 'DONE', can_undo: true, finished_at: '2026-12-24T13:01:00Z' });
+done.items = [{ ...done.items[0], status: 'DONE' }];
+
+function open(proposal: AssistantProposal) {
+  const store = useAssistantStore();
+  store.conversationId = 'c1';
+  store.turns = [{ id: 't1', conversation_id: 'c1', proposals: [proposal] } as unknown as AssistantTurn];
+  const wrapper = mount(
+    {
+      components: { ProposalCard },
+      setup: () => ({ store }),
+      template: '<ProposalCard v-for="card in store.turns[0].proposals" :key="card.id" :proposal="card" turn-id="t1" />'
+    },
+    { global: { plugins: [ElementPlus] } }
+  );
+  const press = async (text: string) => {
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === text)!
+      .trigger('click');
+    await flushPromises();
+  };
+  const buttons = () => wrapper.findAll('footer button').map(button => button.text());
+  return { wrapper, press, buttons, store };
+}
+
+describe('确认卡', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-12-24T13:00:00Z') });
+    vi.resetAllMocks();
+    setActivePinia(createPinia());
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('写清改什么和影响，点确认只带卡的编号，执行后刷新开着的页面', async () => {
+    const { wrapper, press, buttons } = open(card());
+    expect(wrapper.text()).toContain('生产中 → 已暂停');
+    expect(wrapper.text()).toContain('等客户确认颜色');
+    expect(wrapper.text()).toContain('暂停期间不能领料。');
+    mocked.pressProposal.mockResolvedValue(done);
+    await press('确认');
+    expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm');
+    expect(refresh).toHaveBeenCalledWith([
+      { type: 'PRODUCTION_TASK', id: 'a1', path: '/production-tasks/a1', title: 'HT90001' }
+    ]);
+    expect(wrapper.text()).toContain('已执行');
+    expect(buttons()).toEqual(['撤回']);
+  });
+
+  it('没有执行成时写明原因，可以重新准备，不刷新页面', async () => {
+    const { wrapper, press, buttons } = open(card());
+    const failed = card({ state: 'FAILED' });
+    failed.items = [{ ...failed.items[0], status: 'FAILED', error: '业务资料已有更新，请重新预览。' }];
+    mocked.pressProposal.mockResolvedValue(failed);
+    await press('确认');
+    expect(wrapper.get('[role="alert"]').text()).toContain('业务资料已有更新');
+    expect(refresh).toHaveBeenCalledWith([]);
+    expect(buttons()).toEqual(['重新准备']);
+  });
+
+  it('放过了 15 分钟自动变成已过期，不能再点确认', async () => {
+    const { wrapper, buttons } = open(card());
+    vi.advanceTimersByTime(16 * 60_000);
+    await flushPromises();
+    expect(wrapper.text()).toContain('已过期');
+    expect(buttons()).toEqual(['重新准备']);
+  });
+
+  it('撤回多出一张卡，执行后原来那张不能再撤回', async () => {
+    const { wrapper, press, store } = open(done);
+    vi.spyOn(ElMessage, 'info').mockReturnValue(undefined as never);
+    const reverse = card({ id: 'p2', label: '恢复生产任务', reverses_id: 'p1' });
+    mocked.pressProposal.mockResolvedValueOnce(reverse);
+    await press('撤回');
+    expect(wrapper.text()).toContain('恢复生产任务');
+    mocked.pressProposal.mockResolvedValueOnce({ ...reverse, state: 'DONE' });
+    mocked.pollTurn.mockResolvedValue({
+      ...store.turns[0],
+      proposals: [
+        { ...done, can_undo: false },
+        { ...reverse, state: 'DONE', can_undo: false }
+      ]
+    });
+    await press('确认');
+    expect(mocked.pressProposal).toHaveBeenLastCalledWith('p2', 'confirm');
+    expect(wrapper.findAll('button').map(button => button.text())).not.toContain('撤回');
+  });
+
+  it('出错时提示，并以服务器为准', async () => {
+    const { wrapper, press, store } = open(card());
+    const tip = vi.spyOn(ElMessage, 'error').mockReturnValue(undefined as never);
+    mocked.pressProposal.mockRejectedValue(new Error('x'));
+    mocked.pollTurn.mockResolvedValue({ ...store.turns[0], proposals: [card({ state: 'CANCELLED' })] });
+    await press('确认');
+    expect(tip).toHaveBeenCalled();
+    expect(wrapper.text()).toContain('已取消');
+    expect(refresh).not.toHaveBeenCalled();
+  });
+});

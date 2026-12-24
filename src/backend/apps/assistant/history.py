@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from apps.ai_gateway.llm.chat import AssistantMessage, ChatMessage, ToolCall, ToolMessage, UserMessage
 
+from . import proposals
 from .files import attachment_note
 from .forms import told_later
 from .models import Conversation, FileKind, Turn, TurnStatus
@@ -23,19 +24,35 @@ def _turn_messages(turn: Turn, redactor: Redactor, now) -> list[ChatMessage]:
     uploads = [file for file in turn.files.all() if file.kind == FileKind.UPLOAD]
     messages: list[ChatMessage] = [UserMessage(redactor.mask(turn.question + attachment_note(uploads, now=False)))]
     steps, drafts = list(turn.steps.all()), iter(turn.drafts.all())
+    cards = iter([card for card in turn.proposals.all() if card.reverses_id is None])
     for number in dict.fromkeys(step.round for step in steps):
         group = [step for step in steps if step.round == number]
         messages.append(AssistantMessage(tool_calls=tuple(ToolCall(s.call_id, s.tool, redactor.mask(s.arguments)) for s in group)))
         for step in group:
             # “记住了”“导出了”不是会过期的数据；写成过期，它会以为没做成，再做一遍。
-            keep = (fresh or step.tool in {"remember", "export_excel", "prepare_form"}) and step.result is not None
+            keep = (fresh or step.tool in {"remember", "export_excel", "prepare_form"} or _is_action(step.tool)) and step.result is not None
             result = step.result if keep else {"error": EXPIRED}
             draft = next(drafts, None) if step.tool == "prepare_form" and step.succeeded else None
             if draft is not None:
                 result = {**result, "later": told_later(draft)}
+            card = next(cards, None) if step.succeeded and _is_action(step.tool) else None
+            if card is not None:
+                result = {**result, "later": "；".join(proposals.told_later(row) for row in [card, *_reversals(turn, card)])}
             messages.append(ToolMessage(step.call_id, json.dumps(redactor.mask(result), ensure_ascii=False, separators=(",", ":"))))
     messages.append(AssistantMessage(redactor.mask(turn.answer or "（没有答完）")))
     return messages
+
+
+def _is_action(name: str) -> bool:
+    from .tools import TOOLS
+
+    return name in TOOLS and bool(TOOLS[name].actions)
+
+
+def _reversals(turn: Turn, card) -> list:
+    """撤回它的卡，再撤回撤回的，按先后。"""
+    rows = [row for row in turn.proposals.all() if row.reverses_id == card.pk]
+    return [later for row in rows for later in (row, *_reversals(turn, row))]
 
 
 def _size(messages) -> int:
@@ -46,7 +63,7 @@ def _size(messages) -> int:
 def build_history(conversation: Conversation, before: Turn, redactor: Redactor) -> tuple[ChatMessage, ...]:
     now = timezone.now()
     turns = conversation.turns.filter(number__lt=before.number).exclude(
-        status__in=[TurnStatus.QUEUED, TurnStatus.RUNNING]).order_by("-number").prefetch_related("steps", "files", "drafts")
+        status__in=[TurnStatus.QUEUED, TurnStatus.RUNNING]).order_by("-number").prefetch_related("steps", "files", "drafts", "proposals__items")
     kept: list[list[ChatMessage]] = []
     used, cut = 0, turns.count() > MAX_TURNS
     for turn in turns[:MAX_TURNS]:

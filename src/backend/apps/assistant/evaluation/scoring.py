@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from ..grounding import normalize
 from ..runner import RunResult
+from ..tools import TOOLS
 from .bank import Case
 
 _ASKS = re.compile(r"[?？]|请(?:问|确认|告诉|选)|哪(?:张|一|个|种|款)|是指|还是指")
@@ -55,6 +56,14 @@ def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
         reasons += [f"表里缺少：{' 或 '.join(group)}" for group in case.form if not any(mentions(forms[-1], word) for word in group)]
     if case.no_form and forms:
         reasons.append("不该备好表")
+    cards = [json.dumps(step.result["data"], ensure_ascii=False) for step in result.steps
+             if step.tool in TOOLS and TOOLS[step.tool].actions and "data" in step.result]
+    if case.card and not cards:
+        reasons.append("没有出确认卡")
+    elif case.card:
+        reasons += [f"卡上缺少：{' 或 '.join(group)}" for group in case.card if not any(mentions(cards[-1], word) for word in group)]
+    if case.no_card and cards:
+        reasons.append("不该出确认卡")
     if case.requery and not set(used) - {"open_page", "search_history", "remember"}:
         reasons.append("没有重新查")
     if case.no_tools and used:

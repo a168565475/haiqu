@@ -27,6 +27,7 @@ function turn(values: Partial<AssistantTurn> = {}): AssistantTurn {
     uploads: [],
     exports: [],
     drafts: [],
+    proposals: [],
     reported: false,
     report_note: '',
     created_at: '2026-12-24T06:00:00Z',

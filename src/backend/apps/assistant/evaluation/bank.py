@@ -17,11 +17,12 @@ _CASE = Draft202012Validator({
     "type": "object", "additionalProperties": False, "required": ["id", "kind", "as", "turns", "expect"],
     "properties": {
         "id": {"type": "string", "minLength": 1}, "kind": {"enum": list(KINDS)}, "as": {"type": "string", "minLength": 1},
-        "note": {"type": "string"}, "turns": {**_WORDS, "minItems": 1}, "files": {"type": "array", "items": {"enum": list(FILES)}},
+        "note": {"type": "string"}, "needs": _WORDS, "turns": {**_WORDS, "minItems": 1}, "files": {"type": "array", "items": {"enum": list(FILES)}},
         "expect": {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
             "contains": {"type": "array", "items": {**_WORDS, "minItems": 1}}, "excludes": _WORDS,
             "hidden": _WORDS, "tools": _WORDS, "not_tools": _WORDS, "requery": {"type": "boolean"}, "asks_back": {"type": "boolean"},
-            "form": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_form": {"type": "boolean"}, "no_tools": {"type": "boolean"}}},
+            "form": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_form": {"type": "boolean"},
+            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "no_tools": {"type": "boolean"}}},
     }})
 
 
@@ -58,6 +59,9 @@ class Case:
     no_tools: bool = False
     form: tuple[tuple[str, ...], ...] = ()  # 最后一问要备好一张表，填进去的内容里每组写到一个
     no_form: bool = False  # 最后一问不许备好任何表
+    card: tuple[tuple[str, ...], ...] = ()  # 最后一问要出一张确认卡，卡上每组写到一个
+    no_card: bool = False  # 最后一问不许出确认卡
+    needs: tuple[str, ...] = ()  # 要有哪些操作或功能才考得了；没有的跳过
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,7 @@ def load_bank(path) -> Bank:
         cases.append(Case(
             id=label, kind=row["kind"], actor=row["as"], turns=tuple(row["turns"]), files=tuple(row.get("files", ())),
             contains=groups("contains"), form=groups("form"), no_form=expect.get("no_form", False),
+            card=groups("card"), no_card=expect.get("no_card", False), needs=tuple(row.get("needs", ())),
             excludes=tuple(expect.get("excludes", ())), hidden=tuple(expect.get("hidden", ())),
             tools=tuple(expect.get("tools", ())), not_tools=tuple(expect.get("not_tools", ())), requery=expect.get("requery", False),
             asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False)))

@@ -75,6 +75,43 @@ export interface AssistantDraftContent {
   problem: string;
 }
 
+/** 受影响的单据；办完后开着它的页面重新取数 */
+export interface AssistantRecord {
+  type: string;
+  id: string;
+  path: string;
+  title: string;
+}
+
+/** EXPIRED 是过了 15 分钟没确认 */
+export type AssistantProposalState = 'WAITING' | 'EXPIRED' | 'DONE' | 'FAILED' | 'CANCELLED';
+
+export interface AssistantProposalItem {
+  number: number;
+  title: string;
+  /** before 为空表示只写改成什么 */
+  changes: Array<{ name: string; before: string; after: string }>;
+  status: Exclude<AssistantProposalState, 'EXPIRED'>;
+  error: string;
+  record: Omit<AssistantRecord, 'title'>;
+}
+
+/** 确认卡：AI 只拟，本人点了才执行 */
+export interface AssistantProposal {
+  id: string;
+  label: string;
+  impact: string;
+  /** 能不能改回，去哪改回 */
+  change_back: string;
+  state: AssistantProposalState;
+  can_undo: boolean;
+  /** 撤回的是哪张卡 */
+  reverses_id: string | null;
+  expires_at: string;
+  finished_at: string | null;
+  items: AssistantProposalItem[];
+}
+
 export type AssistantTurnStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'STOPPED' | 'FAILED' | 'INTERRUPTED';
 
 export interface AssistantTurn {
@@ -98,6 +135,8 @@ export interface AssistantTurn {
   exports: AssistantFile[];
   /** 替他备好的表 */
   drafts: AssistantDraft[];
+  /** 确认卡 */
+  proposals: AssistantProposal[];
   reported: boolean;
   report_note: string;
   created_at: string;
@@ -129,6 +168,8 @@ export interface AssistantSettings {
   disabled_tools: string[];
   raw_files_enabled: boolean;
   role_notes_enabled: boolean;
+  /** 能在对话里办的事 */
+  enabled_actions: string[];
   daily_limit_usd: string;
   monthly_limit_usd: string;
 }
@@ -140,6 +181,7 @@ export interface AssistantSettingsPage extends AssistantSettings {
   models: Array<{ value: string; label: string }>;
   efforts: string[];
   tools: Array<{ name: string; label: string }>;
+  actions: Array<{ name: string; label: string; impact: string }>;
 }
 
 export interface AssistantUsage {

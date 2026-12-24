@@ -22,11 +22,12 @@ from apps.inventory.api.warehouse_board import can_read_stock
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
-from . import exports, forms, memory
+from . import action_tools, exports, forms, memory
 from . import tool_queries as queries
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
 from .models import DraftForm
 from .pages import PAGE_NAMES
+from .proposals import enabled_actions
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ class Tool:
     run: Callable[[ActorContext, dict], queries.Found]
     allowed: Callable[[ActorContext, dict], bool]  # 第二个参数是 source_permissions 的结果
     topic: str = ""  # 没有权限时，告诉模型这个人看不了哪类内容
+    actions: tuple[str, ...] = ()  # 办事的工具：对应哪些操作，由“能办的事”名单开关，不在功能清单里
     isolation: str = "read"  # read 只读事务；write 只写本模块自己的表；own 自己管事务，里面查业务数据时另进只读
 
     @cached_property
@@ -70,8 +72,10 @@ def _tasks(actor, granted):
 
 
 def blocked_topics(tools, disabled=()) -> list[str]:
-    """本人看不了的内容。不说清楚，模型只会说“查不到”，员工会以为是 ERP 里没有。"""
-    return list(dict.fromkeys(tool.topic for name, tool in TOOLS.items() if tool.topic and name not in tools and name not in disabled))
+    """本人看不了的内容。不说清楚，模型只会说“查不到”，员工会以为是 ERP 里没有。管理员还没开放的操作不算没有权限。"""
+    opened = set(enabled_actions())
+    return list(dict.fromkeys(tool.topic for name, tool in TOOLS.items() if tool.topic and name not in tools and name not in disabled
+                              and (not tool.actions or opened & set(tool.actions))))
 
 
 def closed_topics(disabled) -> list[str]:
@@ -162,6 +166,13 @@ TOOLS = {tool.name: tool for tool in (
                   "workshop": {"type": "string", "enum": ["METAL", "CUTTING", "SEWING", "ASSEMBLY"], "description": "领料才用：金工、裁剪、车缝、装配。他没说就不给"}},
                  "form", "task_number"),
          forms.prepare, lambda actor, granted: forms.can_prepare(actor), "开采购单、领料单", isolation="own"),
+    Tool("change_task", "备好确认卡", "他要暂停（PAUSE）或恢复（RESUME）一张生产任务时用：在回答下面放一张确认卡，他自己点“确认”才会执行。一次一张单。"
+         "只是问停没停、为什么停，不要用它。原因必须照抄他说的话；他没说原因就先问，不要替他编。",
+         _object({"change": {"type": "string", "enum": list(action_tools.CHANGES)},
+                  "task_number": {"type": "string", "maxLength": 50, "description": "完整生产任务单号"},
+                  "reason": {"type": "string", "maxLength": 500, "description": "照抄他说的原因"}}, "change", "task_number"),
+         action_tools.change_task, lambda actor, granted: action_tools.can_change_task(actor), "暂停和恢复生产任务",
+         actions=tuple(action_tools.CHANGES.values()), isolation="own"),
 )}
 
 

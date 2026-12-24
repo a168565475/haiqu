@@ -1,12 +1,13 @@
 from django.urls import path
 from rest_framework.routers import SimpleRouter
 
-from .views import AssistantStatusView, CompanyAliasViewSet, ConversationViewSet, DraftViewSet, FileViewSet, ManageViewSet, MineViewSet, PollView, RoleNoteViewSet, TurnViewSet
+from .views import AssistantStatusView, CompanyAliasViewSet, ConversationViewSet, DraftViewSet, FileViewSet, ManageViewSet, MineViewSet, PollView, ProposalViewSet, RoleNoteViewSet, TurnViewSet
 
 router = SimpleRouter()
 router.register("conversations", ConversationViewSet, basename="assistant-conversation")
 router.register("turns", TurnViewSet, basename="assistant-turn")
 router.register("drafts", DraftViewSet, basename="assistant-draft")
+router.register("proposals", ProposalViewSet, basename="assistant-proposal")
 router.register("files", FileViewSet, basename="assistant-file")
 router.register("role-notes", RoleNoteViewSet, basename="assistant-role-note")
 router.register("company-aliases", CompanyAliasViewSet, basename="assistant-company-alias")

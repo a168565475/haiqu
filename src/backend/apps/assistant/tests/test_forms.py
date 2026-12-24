@@ -13,13 +13,14 @@ from django.utils import timezone
 from apps.access_control.models import RoleActionGrant
 from apps.ai_gateway.llm.chat import FakeChatClient
 from apps.assistant.actor import actor_for
-from apps.assistant.forms import Row, _amounts, open_draft, said_dates, said_numbers
+from apps.assistant.forms import Row, _amounts, open_draft
 from apps.assistant.history import build_history
 from apps.assistant.memory import Said
 from apps.assistant.models import AssistantSettings, Draft, Turn
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner
 from apps.assistant.services import clean_up
+from apps.assistant.spoken import said_dates, said_numbers
 from apps.assistant.tools import execute_tool
 from apps.boms.models import Bom, BomLine, BomSection, BomSectionType
 from apps.inventory.models import PublicStockBalance

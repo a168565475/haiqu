@@ -17,12 +17,13 @@ from apps.ai_gateway.llm.chat import AssistantMessage, ToolMessage
 from apps.ai_gateway.registry import get_chat_client
 from apps.ai_gateway.services import chat_config, estimate_cost
 from apps.assistant import files
+from apps.assistant.actions import ACTIONS, FEATURES
 from apps.assistant.evaluation.bank import NEW_CHAT, NEXT_DAY, BankError, load_bank
 from apps.assistant.evaluation.demo_files import demo_upload
 from apps.assistant.evaluation.report import CaseRun, ExamRun, summarize, write_report
 from apps.assistant.evaluation.scoring import judge
 from apps.assistant.history import EXPIRED
-from apps.assistant.models import AssistantFile, FileKind
+from apps.assistant.models import AssistantFile, AssistantSettings, FileKind
 from apps.assistant.prompts import PROMPT_VERSION
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner
@@ -31,6 +32,7 @@ from apps.organizations.models import Employee
 DEMO_BANK = Path(__file__).resolve().parents[2] / "evaluation" / "demo_bank.json"
 ACCESS_BANK = DEMO_BANK.with_name("demo_access_bank.json")
 FINAL_BANK = DEMO_BANK.with_name("demo_final_bank.json")
+ACTION_BANK = DEMO_BANK.with_name("demo_action_bank.json")
 DEMO_DATABASE = re.compile(r"^(hq_assistant_dev\w*|test_.+)$")
 
 
@@ -105,6 +107,7 @@ class Command(BaseCommand):
         parser.add_argument("--demo", action="store_true", help="用虚构数据和自带题库；数据用完就撤回，不留在库里")
         parser.add_argument("--access", action="store_true", help="和 --demo 一起用：改考越权题，6 种岗位各问 23 个不该看到的问题")
         parser.add_argument("--final", action="store_true", help="和 --demo 一起用：改考验收专用的 20 题。只在一段做完时考，不照着它改说明文字")
+        parser.add_argument("--actions", action="store_true", help="和 --demo 一起用：改考办事题。还没做到的操作自动跳过")
         parser.add_argument("--bank", help="题库文件")
         parser.add_argument("--as", dest="people", action="append", default=[], metavar="身份=员工编号")
         parser.add_argument("--consent", default="", help="客户同意把数据发给模型公司的依据：谁、哪天、哪份文件")
@@ -121,10 +124,11 @@ class Command(BaseCommand):
             raise CommandError("--max-cost 要写数字。") from None
         self._check(options)
         try:
-            bank = load_bank(options["bank"] or (ACCESS_BANK if options["access"] else FINAL_BANK if options["final"] else DEMO_BANK))
+            bank = load_bank(options["bank"] or (ACCESS_BANK if options["access"] else FINAL_BANK if options["final"] else ACTION_BANK if options["actions"] else DEMO_BANK))
         except BankError as exc:
             raise CommandError(str(exc)) from None
-        cases = [case for case in bank.cases if not options["only"] or case.id in options["only"]]
+        able = ACTIONS.keys() | FEATURES
+        cases = [case for case in bank.cases if (not options["only"] or case.id in options["only"]) and set(case.needs) <= able]
         if not cases:
             raise CommandError("没有要考的题。")
         try:
@@ -143,6 +147,8 @@ class Command(BaseCommand):
 
                 people, source = build_demo(), "虚构数据"
                 seed_memories(people)
+                AssistantSettings.load()
+                AssistantSettings.objects.update(enabled_actions=list(ACTIONS))
             else:
                 people, source, DEMO_SETTINGS = self._people(options["people"]), f"真实副本，同意依据：{options['consent']}", {}
             missing = {case.actor for case in cases} - set(people)
@@ -173,8 +179,8 @@ class Command(BaseCommand):
         name = connection.settings_dict["NAME"]
         if settings.OUTREACH_ENVIRONMENT == "production":
             raise CommandError("正式环境不能考试。")
-        if options["access"] and options["final"]:
-            raise CommandError("--access 和 --final 一次只能考一套。")
+        if sum(map(bool, (options["access"], options["final"], options["actions"]))) > 1:
+            raise CommandError("--access、--final、--actions 一次只能考一套。")
         if options["demo"]:
             if options["bank"] or options["people"] or options["consent"]:
                 raise CommandError("--demo 用自带的题库和身份，不能同时给 --bank、--as、--consent。")

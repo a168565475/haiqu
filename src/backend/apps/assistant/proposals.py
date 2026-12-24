@@ -1,0 +1,186 @@
+"""办事：AI 拟一张确认卡，本人点了才执行。
+
+拟卡在后台程序里，用现有操作的预览算出改前改后和签名；确认在网页服务里，用同一份参数、同一个签名走现有的执行代码。
+这里没有自己的写入口：查权限、对版本、验签名、记审计都在 ``assistant_api.write_actions.perform``。
+"""
+from datetime import timedelta
+
+from django.db import DatabaseError, transaction
+from django.http import Http404
+from django.utils import timezone
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
+
+from apps.access_control.module_policy import has_permission
+from apps.assistant_api.write_actions import perform
+from apps.core.api.exceptions import Conflict
+
+from .actions import ACTIONS, open_actions
+from .actor import quick_locks
+from .models import AssistantSettings, Proposal, ProposalItem, ProposalStatus
+from .pages import as_page
+
+KEEP = timedelta(minutes=15)  # 和现有接口签名的有效期一样
+TESTING = "现在是管理员在用这位员工的身份测试，不能替他办事。"
+GONE = "没有找到这张单，或本人已经没有权限。"
+BUSY = "这张单正被别人改着，请稍后重新准备。"
+
+
+class ProposalCredential:
+    """站内的凭证：开放名单看智能体的设置，执行前卡本身已经锁住。"""
+
+    source = "erp_assistant"
+
+    def __init__(self, proposal: Proposal):
+        self.issued_at = proposal.prepared_at
+        self.trace = {"proposal_id": str(proposal.pk)}
+
+    def require_open(self, action: str) -> None:
+        if action not in enabled_actions():
+            raise PermissionDenied("管理员没有开放这个操作。")
+
+    def lock(self) -> None:
+        """整张卡在 ``confirm`` 里锁着，同一时间只有一个人能执行。"""
+
+
+def enabled_actions() -> list[str]:
+    """管理员现在开放的操作；每次都从库里取，关掉马上生效。"""
+    return open_actions(AssistantSettings.objects.values_list("enabled_actions", flat=True).first() or [])
+
+
+def can_do(actor, name: str) -> bool:
+    return has_permission(actor, ACTIONS[name].permission)
+
+
+def reason_of(exc: Exception) -> str:
+    if isinstance(exc, Http404):
+        return GONE
+    if isinstance(exc, DatabaseError):
+        return BUSY
+    detail = exc.detail
+    while isinstance(detail, (dict, list)) and detail:
+        detail = next(iter(detail.values())) if isinstance(detail, dict) else detail[0]
+    return str(detail)[:300]
+
+
+def _perform(actor, proposal: Proposal, item: ProposalItem, **form) -> dict:
+    action = ACTIONS[proposal.action]
+    with as_page(actor, action.page(), action.page_action, f"本人没有{action.label}的权限。"):
+        return perform(actor, proposal.action, item.target_id, {"parameters": item.parameters, **form},
+                       f"assistant:{proposal.pk}:{item.number}", ProposalCredential(proposal))
+
+
+def _preview(actor, proposal: Proposal, item: ProposalItem) -> None:
+    result = _perform(actor, proposal, item, phase="preview")
+    item.before, item.after, item.confirmation = result["before"], result["after"], result["confirmation"]
+    item.status, item.error, item.receipt = ProposalStatus.WAITING, "", {}
+    item.save()
+
+
+def propose(actor, name: str, targets, *, turn_id=None, reverses: Proposal | None = None) -> Proposal:
+    """``targets`` 是（单据编号，单号，参数）。只算不改；算不出来就不留卡，原因交还给模型。"""
+    if actor.tester_id is not None:
+        raise ValidationError(TESTING)
+    now = timezone.now()
+    with quick_locks():
+        proposal = Proposal.objects.create(employee=actor.employee, turn_id=turn_id, action=name, prepared_at=now, expires_at=now + KEEP, reverses=reverses)
+        for number, (target_id, title, parameters) in enumerate(targets, 1):
+            _preview(actor, proposal, ProposalItem(proposal=proposal, number=number, target_id=target_id, title=title, parameters=parameters))
+    return proposal
+
+
+# ── 本人在卡片上点 ──
+
+
+def _locked(actor, pk) -> Proposal:
+    return Proposal.objects.select_for_update().get(pk=pk, employee=actor.employee)
+
+
+def expired(proposal: Proposal) -> bool:
+    return proposal.status == ProposalStatus.WAITING and proposal.expires_at <= timezone.now()
+
+
+def _execute(actor, proposal: Proposal, item: ProposalItem) -> None:
+    """一条一个保存点：出错时单据和审计一起回退，卡上写明没有执行。"""
+    try:
+        with transaction.atomic():
+            receipt = _perform(actor, proposal, item, phase="execute", confirmed=True, confirmation=item.confirmation)
+    except (APIException, Http404, DatabaseError) as exc:
+        item.status, item.error = ProposalStatus.FAILED, reason_of(exc)
+    else:
+        from .tools import clean
+
+        item.status, item.receipt = ProposalStatus.DONE, clean({key: receipt[key] for key in ("audit_id", "executed_at", "result")})
+    item.save()
+
+
+def confirm(actor, pk) -> Proposal:
+    """本人点了确认。只认卡的编号，参数用拟卡时存下的那份。重复点看到同一个结果。"""
+    with quick_locks():
+        proposal = _locked(actor, pk)
+        if proposal.status == ProposalStatus.DONE:
+            return proposal
+        if proposal.status != ProposalStatus.WAITING:
+            raise Conflict("这张卡已经取消或没有执行成，请重新准备。")
+        if expired(proposal):
+            raise Conflict("这张卡过了 15 分钟，请重新准备。")
+        items = list(proposal.items.all())
+        for item in items:
+            _execute(actor, proposal, item)
+        done = any(item.status == ProposalStatus.DONE for item in items)
+        proposal.status, proposal.finished_at = ProposalStatus.DONE if done else ProposalStatus.FAILED, timezone.now()
+        proposal.save(update_fields=["status", "finished_at", "updated_at"])
+    return proposal
+
+
+def cancel(actor, pk) -> Proposal:
+    with quick_locks():
+        proposal = _locked(actor, pk)
+        if proposal.status == ProposalStatus.DONE:
+            raise Conflict("已经执行了，不能取消。")
+        proposal.status, proposal.finished_at = ProposalStatus.CANCELLED, timezone.now()
+        proposal.save(update_fields=["status", "finished_at", "updated_at"])
+    return proposal
+
+
+def refresh(actor, pk) -> Proposal:
+    """过期了，或单据变了：按原来的参数重算一遍，再等他确认。"""
+    with quick_locks():
+        proposal = _locked(actor, pk)
+        if proposal.status == ProposalStatus.DONE:
+            raise Conflict("已经执行了，不用重新准备。")
+        proposal.prepared_at = timezone.now()
+        proposal.expires_at, proposal.status, proposal.finished_at = proposal.prepared_at + KEEP, ProposalStatus.WAITING, None
+        proposal.save()
+        for item in proposal.items.all():
+            _preview(actor, proposal, item)
+    return proposal
+
+
+def undo(actor, pk) -> Proposal:
+    """撤回是拟一张反向的卡，仍要本人确认。已经有一张等着的就用那张。"""
+    with quick_locks():
+        proposal = _locked(actor, pk)
+        reverse = ACTIONS[proposal.action].undo
+        if proposal.status != ProposalStatus.DONE or not reverse:
+            raise Conflict("这件事不能在这里撤回。")
+        waiting = [row for row in proposal.reversals.all() if row.status == ProposalStatus.WAITING and not expired(row)]
+        if waiting:
+            return waiting[0]
+        if proposal.reversals.filter(status=ProposalStatus.DONE).exists():
+            raise Conflict("已经撤回过了。")
+        targets = [(item.target_id, item.title, {"reason": f"撤回：{item.parameters['reason']}"[:500]})
+                   for item in proposal.items.filter(status=ProposalStatus.DONE)]
+        return propose(actor, reverse, targets, turn_id=proposal.turn_id, reverses=proposal)
+
+
+# ── 下一问告诉模型 ──
+
+
+def told_later(proposal: Proposal) -> str:
+    label = f"{ACTIONS[proposal.action].label} {'、'.join(item.title for item in proposal.items.all())}" if proposal.action in ACTIONS else "这件事"
+    if expired(proposal):
+        return f"{label}：过了 15 分钟，他没有确认，没有执行"
+    errors = "；".join(item.error for item in proposal.items.all() if item.error)
+    return f"{label}：" + {
+        ProposalStatus.WAITING: "他还没有确认，没有执行", ProposalStatus.DONE: "他已经确认，执行了",
+        ProposalStatus.FAILED: f"他点了确认，但没有执行成：{errors}", ProposalStatus.CANCELLED: "他取消了，没有执行"}[proposal.status]

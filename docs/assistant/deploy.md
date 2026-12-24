@@ -21,6 +21,9 @@
 - **“岗位知识”**：新表 `assistant_role_note`、`assistant_role_note_role`，设置表加一列，迁移 `0006`。开关默认关，关着时不带岗位内容，管理员可以先把内容写好。
 - **打开“岗位知识”之前，提醒用户备份的事。** 记忆、叫法和岗位知识只存在 ERP 数据库里，库现在没有自动备份（用户以前定过先不做）。
 
+- **“能办的事”（第 2a 步）**：新表 `assistant_proposal`、`assistant_proposal_item`，设置表加一列，迁移 `0007`。每个操作单独开关，默认一个都不开。`backend` 和 `assistant-worker` 必须是同一个镜像版本：拟卡和确认在两个进程里算签名，版本不同会对不上，点确认时报“请重新准备”。
+- 上线前只读核对正式站的 `PRODUCTION_TASK_PMC_APPROVAL_ENABLED` 和 `FACTORY_WORK_ENABLED`，动正式站前先问用户。
+
 ## 启用前要让客户知道
 
 - **会发给 OpenAI 的**：单号、数量、日期、产品、材料，还有**供应商名、加工厂名、员工姓名，都是原样发出**。

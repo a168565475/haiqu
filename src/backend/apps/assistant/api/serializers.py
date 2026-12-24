@@ -3,10 +3,12 @@ import json
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from .. import role_notes
+from .. import proposals, role_notes
+from ..actions import ACTIONS
 from ..forms import draft_state
 from ..models import (
-    Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, Draft, FileKind, IssueKind, Memory, RoleNote, RoleNoteKind, Step, Turn, TurnStatus,
+    Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, Draft, FileKind, IssueKind, Memory, Proposal, ProposalItem, ProposalStatus, RoleNote,
+    RoleNoteKind, Step, Turn, TurnStatus,
 )
 from ..services import QUESTION_CHARS
 from ..tools import TOOLS
@@ -95,8 +97,71 @@ class DraftContentSerializer(serializers.Serializer):
     problem = serializers.CharField(allow_blank=True, help_text="整份都没填的原因")
 
 
+class ChangeRowSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    before = serializers.CharField(allow_blank=True, help_text="空表示只写改成什么")
+    after = serializers.CharField(allow_blank=True)
+
+
+class ProposalItemSerializer(serializers.ModelSerializer):
+    changes = serializers.SerializerMethodField(help_text="会改什么")
+    record = serializers.SerializerMethodField(help_text="受影响的单据，办完后页面按它刷新")
+
+    class Meta:
+        model = ProposalItem
+        fields = ["number", "title", "changes", "status", "error", "record"]
+        read_only_fields = fields
+
+    @extend_schema_field(ChangeRowSerializer(many=True))
+    def get_changes(self, obj):
+        action = ACTIONS.get(obj.proposal.action)
+        return action.rows(obj.before, obj.after, obj.parameters) if action else []
+
+    @extend_schema_field(serializers.DictField(child=serializers.CharField()))
+    def get_record(self, obj):
+        action = ACTIONS.get(obj.proposal.action)
+        return {"type": action.record if action else "", "id": str(obj.target_id), "path": action.path(obj.target_id) if action else ""}
+
+
+class ProposalSerializer(serializers.ModelSerializer):
+    """确认卡。内容全由程序给，不用模型写的字。"""
+
+    label = serializers.SerializerMethodField(help_text="例如“暂停生产任务”")
+    impact = serializers.SerializerMethodField()
+    change_back = serializers.SerializerMethodField(help_text="能不能改回，去哪改回")
+    state = serializers.SerializerMethodField(help_text="WAITING、DONE、FAILED、CANCELLED，另加 EXPIRED 过期")
+    can_undo = serializers.SerializerMethodField()
+    items = ProposalItemSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Proposal
+        fields = ["id", "label", "impact", "change_back", "state", "can_undo", "reverses_id", "expires_at", "finished_at", "items"]
+        read_only_fields = fields
+
+    def _action(self, obj):
+        return ACTIONS.get(obj.action)
+
+    def get_label(self, obj) -> str:
+        return self._action(obj).label if self._action(obj) else "已不支持的操作"
+
+    def get_impact(self, obj) -> str:
+        return self._action(obj).impact if self._action(obj) else ""
+
+    def get_change_back(self, obj) -> str:
+        return self._action(obj).change_back if self._action(obj) else ""
+
+    def get_state(self, obj) -> str:
+        return "EXPIRED" if proposals.expired(obj) else obj.status
+
+    def get_can_undo(self, obj) -> bool:
+        action = self._action(obj)
+        return bool(action and action.undo and obj.status == ProposalStatus.DONE
+                    and not any(row.status == ProposalStatus.DONE for row in obj.reversals.all()))
+
+
 class TurnSerializer(serializers.ModelSerializer):
     drafts = DraftSerializer(many=True, read_only=True)
+    proposals = ProposalSerializer(many=True, read_only=True)
     uploads = serializers.SerializerMethodField(help_text="跟着这一问发来的文件")
     exports = serializers.SerializerMethodField(help_text="这一问导出的文件")
     memories = serializers.SerializerMethodField(help_text="这一问记下、还没撤销的")
@@ -109,7 +174,7 @@ class TurnSerializer(serializers.ModelSerializer):
     class Meta:
         model = Turn
         fields = ["id", "conversation_id", "number", "question", "status", "status_label", "active", "queue_ahead", "answer", "error",
-                  "links", "actions", "warnings", "steps", "memories", "uploads", "exports", "drafts", "reported", "report_note", "created_at", "finished_at"]
+                  "links", "actions", "warnings", "steps", "memories", "uploads", "exports", "drafts", "proposals", "reported", "report_note", "created_at", "finished_at"]
         read_only_fields = fields
 
     @extend_schema_field(FileSerializer(many=True))
@@ -181,13 +246,14 @@ class StatusSerializer(serializers.Serializer):
 
 
 class SettingsSerializer(serializers.ModelSerializer):
+    enabled_actions = serializers.ListField(child=serializers.CharField(max_length=50), required=False)
     disabled_tools = serializers.ListField(child=serializers.CharField(max_length=50), required=False)
     daily_limit_usd = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=0, max_value=1000, required=False)
     monthly_limit_usd = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=0, max_value=100000, required=False)
 
     class Meta:
         model = AssistantSettings
-        fields = ["enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "role_notes_enabled", "daily_limit_usd", "monthly_limit_usd"]
+        fields = ["enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "role_notes_enabled", "enabled_actions", "daily_limit_usd", "monthly_limit_usd"]
 
 
 class RoleSerializer(serializers.Serializer):

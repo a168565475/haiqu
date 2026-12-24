@@ -13,6 +13,7 @@ import type {
   AssistantIssueKind,
   AssistantMine,
   AssistantOwnAlias,
+  AssistantProposal,
   AssistantRemembered,
   AssistantRoleNote,
   AssistantRoleNoteInput,
@@ -69,6 +70,10 @@ export const updateAssistantIssue = (
 export const fetchDraft = (id: string) => read<AssistantDraftContent>(apiClient.get(`${base}/drafts/${id}/`));
 
 export const reportDraftSaved = (id: string) => read<AssistantDraft>(apiClient.post(`${base}/drafts/${id}/saved/`));
+
+/** 确认卡上的按钮；不带任何参数，服务器只认拟卡时存下的那份 */
+export const pressProposal = (id: string, action: 'confirm' | 'cancel' | 'refresh' | 'undo') =>
+  read<AssistantProposal>(apiClient.post(`${base}/proposals/${id}/${action}/`));
 
 export const fetchMine = () => read<AssistantMine>(apiClient.get(`${base}/memories/`));
 

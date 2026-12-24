@@ -296,6 +296,52 @@ class Draft(TimeStampedModel):
         return f"{self.get_form_display()} {self.task_number}"
 
 
+class ProposalStatus(models.TextChoices):
+    WAITING = "WAITING", "等他确认"
+    DONE = "DONE", "已执行"
+    FAILED = "FAILED", "没有执行"
+    CANCELLED = "CANCELLED", "已取消"
+
+
+class Proposal(TimeStampedModel):
+    """一张确认卡：AI 只拟，本人点了才执行，见 ``proposals.py``。过期不另存状态，看 ``expires_at``。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.CASCADE, related_name="proposals")
+    action = models.CharField(max_length=30)  # 见 actions.py
+    status = models.CharField(max_length=10, choices=ProposalStatus.choices, default=ProposalStatus.WAITING)
+    prepared_at = models.DateTimeField()  # 签名里用它，拟卡和确认在两个进程里算，必须一字不差
+    expires_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True, blank=True)
+    reverses = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="reversals")  # 撤回的是哪张
+
+    class Meta:
+        db_table = "assistant_proposal"
+        ordering = ["created_at", "id"]
+        constraints = [models.CheckConstraint(condition=Q(status__in=ProposalStatus.values), name="assistant_proposal_status_valid")]
+
+
+class ProposalItem(TimeStampedModel):
+    """卡上的一条。单条的确认卡也存一条，两种卡走同一套代码。"""
+
+    proposal = models.ForeignKey(Proposal, on_delete=models.CASCADE, related_name="items")
+    number = models.PositiveSmallIntegerField()
+    target_id = models.UUIDField()
+    title = models.CharField(max_length=100)  # 单号
+    parameters = models.JSONField(default=dict)  # 拟卡时原样存下，确认时只用这一份
+    before = models.JSONField(default=dict)
+    after = models.JSONField(default=dict)
+    confirmation = models.TextField(blank=True)  # 现有接口给的签名
+    status = models.CharField(max_length=10, choices=ProposalStatus.choices, default=ProposalStatus.WAITING)
+    receipt = models.JSONField(default=dict, blank=True)  # 不含价格
+    error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "assistant_proposal_item"
+        ordering = ["proposal", "number"]
+        constraints = [models.UniqueConstraint(fields=["proposal", "number"], name="assistant_proposal_item_uniq")]
+
+
 # 方案把库存、采购、BOM 放在第 1b 步上线：工具已经写好，默认关着，管理员可以单独打开。
 def default_disabled_tools() -> list[str]:
     return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel", "prepare_form"]
@@ -310,6 +356,7 @@ class AssistantSettings(TimeStampedModel):
     reasoning_effort = models.CharField(max_length=20, default="low", blank=True)
     disabled_tools = models.JSONField(default=default_disabled_tools, blank=True)
     raw_files_enabled = models.BooleanField(default=False)  # 允许上传 PDF 和图片，原样发给模型公司
+    enabled_actions = models.JSONField(default=list, blank=True)  # 能在对话里办的事，默认一个都不开
     role_notes_enabled = models.BooleanField(default=False)  # 提问时带上本岗位的约定和叫法
     # 到了就停并提示，不会自动放宽。
     daily_limit_usd = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("2"))  # 每人每天

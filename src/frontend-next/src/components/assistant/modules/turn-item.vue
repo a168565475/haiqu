@@ -9,6 +9,7 @@ import MarkdownText from '@/components/common/markdown-text.vue';
 import type { AssistantDraft, AssistantRemembered, AssistantTurn } from '@/types/assistant';
 import { usePageOpener } from '../use-page-opener';
 import FileChip from './file-chip.vue';
+import ProposalCard from './proposal-card.vue';
 
 const props = defineProps<{ turn: AssistantTurn }>();
 const assistant = useAssistantStore();
@@ -110,6 +111,8 @@ async function report() {
     >
       {{ stopText }}
     </p>
+
+    <ProposalCard v-for="card in turn.proposals" :key="card.id" :proposal="card" :turn-id="turn.id" />
 
     <div v-if="turn.exports.length" class="flex flex-wrap gap-8px" aria-label="导出的文件">
       <FileChip v-for="file in turn.exports" :key="file.id" :file="file" />

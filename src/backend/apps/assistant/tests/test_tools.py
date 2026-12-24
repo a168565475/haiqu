@@ -269,7 +269,7 @@ class ToolAccessTests(DemoCase):
         self.assertEqual([row["material"] for row in rows], ["桌腿"])
 
     def test_tool_list_follows_permissions(self):
-        self.assertEqual(set(available_tools(actor_for(self.people["manager"]))), set(TOOLS))
+        self.assertEqual(set(available_tools(actor_for(self.people["manager"]))), {name for name, tool in TOOLS.items() if not tool.actions})
         self.assertEqual(set(available_tools(actor_for(self.people["follower"]))),
                          {"find_tasks", "production_progress", "production_overview", "delivery_risks", "purchase_arrivals", "purchase_needs",
                           "bom_lines", "open_page", "search_history", "remember", "read_file",

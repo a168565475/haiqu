@@ -65,6 +65,8 @@ export function useColorReceipt(props: ColorReceiptProps, { colorSelect, colorIn
   const categoryLabel = isCutting ? '裁剪' : '车缝';
   const loading = ref(false);
   const saving = ref(false);
+  /** 刚成功交上去一张 */
+  const submitted = ref(false);
   const error = ref('');
   const previewReady = ref(false);
   const receiptDate = ref('');
@@ -369,6 +371,7 @@ export function useColorReceipt(props: ColorReceiptProps, { colorSelect, colorIn
     if (changed.value || pieceDraft.value || !checkStorage() || loading.value || saving.value) return;
     if (!pending.value && !createPending()) return;
     error.value = '';
+    submitted.value = false;
     saving.value = true;
     try {
       owned.assertCurrent();
@@ -387,6 +390,7 @@ export function useColorReceipt(props: ColorReceiptProps, { colorSelect, colorIn
         draft.remark = '';
       }
       for (const id of cache.keys()) if (!ids.value.includes(id)) cache.delete(id);
+      submitted.value = true;
       ElMessage.success(`${props.warehouseDirect ? '已入库' : '已提交待入库'}：${result.receipt_number}`);
       if (props.warehouseDirect) router.push({ name: 'semi-receipt-records' });
       await load();
@@ -469,6 +473,7 @@ export function useColorReceipt(props: ColorReceiptProps, { colorSelect, colorIn
     categoryLabel,
     loading,
     saving,
+    submitted,
     error,
     previewReady,
     receiptDate,

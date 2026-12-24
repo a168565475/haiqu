@@ -47,6 +47,8 @@ export function useReturnForm() {
   /** 已发出的登记。结果不明时原样保留，只能用同一编号和内容重试 */
   const submitted = ref<{ payload: ReturnRegistration; etag: string }>();
   const locked = computed(() => saving.value || Boolean(submitted.value));
+  /** 已经登记成功 */
+  const registered = ref(false);
 
   const { markSaved } = useUnsavedChanges(() => ({
     task: taskId.value,
@@ -137,6 +139,7 @@ export function useReturnForm() {
       const result = await registerMaterialReturn(submitted.value.payload, submitted.value.etag);
       ElMessage.success(`退料已入库，退料单号 ${result.return_number}。`);
       markSaved();
+      registered.value = true;
       await router.replace({ name: 'material-returns' });
     } catch (cause) {
       await handleRejected(cause, isAxiosError(cause) ? cause.response?.status : undefined);
@@ -154,6 +157,7 @@ export function useReturnForm() {
     error,
     lines,
     submitted,
+    registered,
     locked,
     loadSources,
     changeTask,

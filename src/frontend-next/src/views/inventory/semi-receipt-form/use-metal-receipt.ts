@@ -51,6 +51,8 @@ export function useMetalReceipt(props: { warehouseDirect?: boolean }) {
   const rows = ref<ReceiptRow[]>([]);
   const loading = ref(true);
   const saving = ref(false);
+  /** 刚成功交上去一张 */
+  const submitted = ref(false);
   const error = ref('');
   const forbidden = ref(false);
   const storageError = ref(false);
@@ -241,9 +243,9 @@ export function useMetalReceipt(props: { warehouseDirect?: boolean }) {
       checkPreview(data);
       preview.value = data;
       setCount.value = '';
-      const submitted = new Map(pending.value?.payload.lines.map(line => [line.bom_line_id, line.quantity]));
+      const pendingLines = new Map(pending.value?.payload.lines.map(line => [line.bom_line_id, line.quantity]));
       rows.value = data.lines.map(line =>
-        receiptRow(line, String(submitted.get(line.bom_line_id) ?? quantities.get(line.bom_line_id) ?? ''))
+        receiptRow(line, String(pendingLines.get(line.bom_line_id) ?? quantities.get(line.bom_line_id) ?? ''))
       );
       if (!receiptDate.value) receiptDate.value = data.receipt_date;
     } catch (cause) {
@@ -286,6 +288,7 @@ export function useMetalReceipt(props: { warehouseDirect?: boolean }) {
     });
     clearQuantities();
     markSaved();
+    submitted.value = true;
     if (props.warehouseDirect) router.push({ name: 'semi-receipt-records' });
     await load(false);
   }
@@ -445,6 +448,7 @@ export function useMetalReceipt(props: { warehouseDirect?: boolean }) {
     const retrying = Boolean(pending.value);
     if (!retrying && !createPending()) return;
     error.value = '';
+    submitted.value = false;
     await runSaving(() => (retrying ? recoverPending(true) : postPending()));
   }
 
@@ -492,6 +496,7 @@ export function useMetalReceipt(props: { warehouseDirect?: boolean }) {
     rows,
     loading,
     saving,
+    submitted,
     error,
     forbidden,
     storageError,

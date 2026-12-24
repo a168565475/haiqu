@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Plus, Refresh } from '@element-plus/icons-vue';
 import { onPageReturn } from '@/composables/usePageActive';
 import { formatDate } from '@/utils/format';
 import { canOpenPage } from '@/router/pageAccess';
 import { useAuthStore } from '@/stores/auth';
+import DocGuideEntry from '@/components/guide/doc-guide-entry.vue';
 import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListSearch from '@/components/list/list-search.vue';
@@ -15,12 +16,16 @@ import StatusTag from '@/components/list/status-tag.vue';
 import type { SemiReceiptRecord } from '@/types/internalReceipt';
 import { receiptNumbers } from '@/views/workshop/semi-receipts/receipt-display';
 import DirectSemiReceiptPicker from '../DirectSemiReceiptPicker.vue';
+import { semiConfirmGuide } from './confirm-docs';
 import DetailDialog from './modules/detail-dialog.vue';
 import InboundColumns from './modules/inbound-columns.vue';
 import OutboundColumns from './modules/outbound-columns.vue';
 import { recordStatus } from './record-display';
 import { useRecordDetail } from './use-record-detail';
 import { useSemiRecords } from './use-semi-records';
+
+/** 点了引导才加载 */
+const ConfirmGuide = defineAsyncComponent(() => import('./confirm-guide.vue'));
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -43,6 +48,16 @@ const searchLabel = computed(() =>
 const sources = computed(() =>
   outgoing.value ? { INTERNAL: '生产领用出库', EXTERNAL: '其他出库' } : { INTERNAL: '厂内入库', EXTERNAL: '外发入库' }
 );
+
+const guiding = ref(false);
+function startGuide(row: SemiReceiptRecord) {
+  guiding.value = true;
+  open(row);
+}
+// 引导只管这一次打开的窗口
+watch(visible, shown => {
+  if (!shown) guiding.value = false;
+});
 
 /** 待入库单把“确认入库”放在外面，其余收进菜单 */
 function rowActions(row: SemiReceiptRecord) {
@@ -78,6 +93,7 @@ onPageReturn(() => {
     <template #actions>
       <ElButton v-if="outgoing" @click="router.push({ name: 'material-inventory' })">材料汇总</ElButton>
       <ElButton :icon="Refresh" :loading="loading" @click="refresh">刷新</ElButton>
+      <DocGuideEntry v-if="!outgoing && canConfirm" :guides="[semiConfirmGuide]" @pick="startGuide" />
       <ElButton v-if="canDirect" type="primary" :icon="Plus" @click="directPicker = true">直接入库</ElButton>
     </template>
 
@@ -164,6 +180,7 @@ onPageReturn(() => {
     </ListTable>
 
     <DirectSemiReceiptPicker v-if="directPicker && canDirect" v-model="directPicker" />
+    <ConfirmGuide v-if="guiding" :record="recordDetail" @pick="startGuide" @close="guiding = false" />
     <DetailDialog :state="recordDetail" :outgoing="outgoing" :can-confirm="canConfirm" />
   </ListPage>
 </template>

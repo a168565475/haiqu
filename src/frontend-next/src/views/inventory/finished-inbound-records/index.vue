@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { formatDate } from '@/utils/format';
 import { useAuthStore } from '@/stores/auth';
 import ListFilters from '@/components/list/list-filters.vue';
@@ -25,6 +25,9 @@ import { useInboundRecords } from './use-inbound-records';
 import type { WarehouseStatus } from './use-inbound-records';
 import { usePlacement } from './use-placement';
 
+/** 点了引导才加载 */
+const PlacementGuide = defineAsyncComponent(() => import('./placement-guide.vue'));
+
 /** 成品入库记录（已入库），也作为成品汇总里“待确认入库”一栏（待入库） */
 const props = defineProps<{ warehouseStatus: WarehouseStatus }>();
 defineSlots<{ actions?: () => unknown; tabs?: () => unknown }>();
@@ -49,6 +52,16 @@ const placementState = usePlacement({
   }
 });
 const { placementVisible, confirming, deleting, actionError, openPlacement, remove } = placementState;
+
+const guiding = ref(false);
+function startGuide(row: FinishedRecord) {
+  guiding.value = true;
+  openPlacement(row);
+}
+// 引导只管这一次打开的窗口
+watch(placementVisible, shown => {
+  if (!shown) guiding.value = false;
+});
 
 const batchProducts = (row: FinishedRecord) => (row.batch_items ?? []).map(batchProduct);
 
@@ -81,7 +94,7 @@ onMounted(() => {
   load();
   list.loadOptions();
 });
-defineExpose({ load, loadOptions: list.loadOptions });
+defineExpose({ load, loadOptions: list.loadOptions, startGuide });
 </script>
 
 <template>
@@ -201,6 +214,7 @@ defineExpose({ load, loadOptions: list.loadOptions });
       </template>
     </ListTable>
 
+    <PlacementGuide v-if="guiding" :state="placementState" @pick="startGuide" @close="guiding = false" />
     <PlacementDialog :state="placementState" :read-only="!pending" :can-confirm="canConfirm" @show="show" />
     <RecordDialog v-model="visible" :detail="detail" :loading="detailLoading" :error="detailError" />
   </ListPage>

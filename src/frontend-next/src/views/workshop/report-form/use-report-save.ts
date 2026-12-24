@@ -108,6 +108,10 @@ export function useReportSave(
     };
   }
 
+  const filledLines = () => form.lines.filter(item => !isBlankOrZeroQuantity(item));
+  /** 现在提交会遇到的第一条问题，没有问题返回空 */
+  const submitProblem = () => (scheme.value ? linesProblem(filledLines()) : '请先取得适用工价方案。');
+
   async function save() {
     const currentScheme = scheme.value;
     const product = scheduleProduct.value;
@@ -115,7 +119,7 @@ export function useReportSave(
       ElMessage.warning('请先取得适用工价方案。');
       return;
     }
-    const submittedLines = form.lines.filter(item => !isBlankOrZeroQuantity(item));
+    const submittedLines = filledLines();
     const problem = linesProblem(submittedLines);
     if (problem) {
       ElMessage.warning(problem);
@@ -149,5 +153,5 @@ export function useReportSave(
     }
   }
 
-  return { saving, save, back: () => router.back() };
+  return { saving, filledLines, submitProblem, save, back: () => router.back() };
 }

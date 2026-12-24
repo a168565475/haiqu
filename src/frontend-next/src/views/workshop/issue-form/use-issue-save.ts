@@ -46,6 +46,8 @@ export function useIssueSave(
   const directPreview = ref(false);
   const directError = ref('');
   const directResultId = ref('');
+  /** 已提交仓库审核 */
+  const submitted = ref(false);
 
   const directSummary = computed(() =>
     [
@@ -207,9 +209,10 @@ export function useIssueSave(
 
   async function submitSaved(issueId: string, etag: string) {
     try {
-      const submitted = await submitMaterialIssue(issueId, etag);
+      const { data } = await submitMaterialIssue(issueId, etag);
+      submitted.value = true;
       ElMessage.success('领料单已提交仓库审核。');
-      await openDetail(submitted.data.id);
+      await openDetail(data.id);
     } catch (error) {
       // 草稿已建好、只是提交失败：转到这张草稿继续改，避免再建一张
       if (!editing.value) {
@@ -280,6 +283,7 @@ export function useIssueSave(
 
   return {
     saving,
+    submitted,
     directPreview,
     directError,
     directResultId,

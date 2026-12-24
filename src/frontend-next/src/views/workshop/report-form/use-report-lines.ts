@@ -193,6 +193,7 @@ export function useReportLines(source: ReportSource) {
     unavailableEmployees,
     currentSubmitted,
     baseCumulative,
+    remainingQuantity,
     overReportMessage,
     progressPercent,
     willCompletePlan,

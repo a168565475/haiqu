@@ -35,6 +35,13 @@ const IDENTITY_ATTRIBUTES: Record<string, string[]> = {
   AUXILIARY_GENERAL: ['specification']
 };
 
+/** 不选就保存不了的属性 */
+export const mustChoose = (row: TransferRow, key: string) =>
+  (REQUIRED_ATTRIBUTES[row.catalog?.template_key ?? ''] ?? []).includes(key);
+
+/** 几项里至少选一项才能保存的属性 */
+export const identityFields = (row: TransferRow) => IDENTITY_ATTRIBUTES[row.catalog?.template_key ?? ''] ?? [];
+
 /** 原料管理里没配全、这里没法选的属性 */
 export function configurationError(row: TransferRow, categories: CatalogCategory[]): string {
   if (!row.catalog || !row.selectionOptions || row.selectionLoading) return '';
@@ -46,7 +53,7 @@ export function configurationError(row: TransferRow, categories: CatalogCategory
     .filter(key => key !== 'section_size' || valuesFor(row, 'shape').includes(row.attributes.shape || ''))
     .filter(key => !valuesFor(row, key).length)
     .map(labelOf);
-  const identityKeys = IDENTITY_ATTRIBUTES[template] ?? [];
+  const identityKeys = identityFields(row);
   const choices = fields.filter(field => identityKeys.includes(field.key));
   if (
     choices.length &&

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import type { SelectInstance } from 'element-plus';
-import { Plus } from '@element-plus/icons-vue';
+import { Guide, Plus } from '@element-plus/icons-vue';
 import { useGuidedFields } from '@/hooks/use-guided-start';
 import { focusTableInputBelow } from '@/utils/tableInputFocus';
+import { useGuideSwitch } from '@/components/guide/guide-start';
 import FormActions from '@/components/page/form-actions.vue';
 import PagePanel from '@/components/page/page-panel.vue';
 import SourceColumns from '../material-return-list/modules/source-columns.vue';
@@ -13,11 +14,16 @@ import { requiresWeight, selectZone, zoneKey, zoneLabel } from './return-line';
 import type { ReturnDraftLine } from './return-line';
 import { useReturnForm, useReturnTasks } from './use-return-form';
 
+/** 点了引导才加载 */
+const ReturnGuide = defineAsyncComponent(() => import('./return-guide.vue'));
+
 const router = useRouter();
+const { guiding, closeGuide } = useGuideSwitch(() => true);
 const taskSelect = ref<SelectInstance>();
 const picker = ref<InstanceType<typeof SourcePicker>>();
 
 const { tasks, searchingTasks, taskError, searchTasks } = useReturnTasks();
+const returnForm = useReturnForm();
 const {
   taskId,
   sources,
@@ -33,7 +39,7 @@ const {
   applySelection,
   removeLine,
   submit
-} = useReturnForm();
+} = returnForm;
 
 const showWeight = computed(() => lines.value.some(requiresWeight));
 const submitText = computed(() => (submitted.value && !saving.value ? '重试登记' : '确认退料入库'));
@@ -52,9 +58,12 @@ onMounted(() => searchTasks());
 </script>
 
 <template>
-  <section class="h-full flex-col" aria-label="登记退料">
+  <section class="h-full flex-col" aria-label="登记退料" data-testid="return-form">
     <div class="min-h-0 flex-col flex-1 gap-12px overflow-auto pb-12px">
-      <h1 class="shrink-0 text-20px font-600 leading-28px">登记退料</h1>
+      <header class="flex-y-center shrink-0 gap-12px">
+        <h1 class="text-20px font-600 leading-28px">登记退料</h1>
+        <ElButton v-if="!guiding" :icon="Guide" @click="guiding = true">教我填</ElButton>
+      </header>
 
       <PagePanel class="shrink-0" title="基本信息">
         <div class="flex-y-center gap-12px">
@@ -83,9 +92,16 @@ onMounted(() => searchTasks());
 
       <PagePanel v-loading="loading" class="shrink-0" title="退料明细" :note="`共 ${lines.length} 项`" flush>
         <template #actions>
-          <ElButton :icon="Plus" :disabled="!taskId || !etag || locked" @click="openPicker">添加退料材料</ElButton>
+          <ElButton
+            :icon="Plus"
+            :disabled="!taskId || !etag || locked"
+            data-testid="add-return-lines"
+            @click="openPicker"
+          >
+            添加退料材料
+          </ElButton>
         </template>
-        <div @keydown.down="focusTableInputBelow">
+        <div data-testid="return-lines" @keydown.down="focusTableInputBelow">
           <ElTable
             :data="lines"
             row-key="source_id"
@@ -156,5 +172,6 @@ onMounted(() => searchTasks());
     />
 
     <SourcePicker ref="picker" :sources="sources" @confirm="applySelection" />
+    <ReturnGuide v-if="guiding" :form="returnForm" :picker="picker" @close="closeGuide" />
   </section>
 </template>

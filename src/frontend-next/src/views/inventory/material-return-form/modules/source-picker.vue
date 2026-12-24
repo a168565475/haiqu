@@ -69,7 +69,7 @@ function completeSelection() {
   visible.value = false;
 }
 
-defineExpose({ open });
+defineExpose({ open, visible, checked, completeSelection });
 </script>
 
 <template>

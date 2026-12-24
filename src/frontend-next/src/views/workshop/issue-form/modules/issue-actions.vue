@@ -35,7 +35,13 @@ const summary = computed(() => {
     <ElButton v-if="direct" type="primary" :loading="saving" @click="emit('save', true)">出库预览</ElButton>
     <template v-else>
       <ElButton v-if="canSave" :loading="saving" @click="emit('save', false)">保存草稿</ElButton>
-      <ElButton v-if="canSubmit" type="primary" :loading="saving" @click="emit('save', true)">
+      <ElButton
+        v-if="canSubmit"
+        type="primary"
+        data-testid="submit-issue"
+        :loading="saving"
+        @click="emit('save', true)"
+      >
         {{ editing ? '重新提交审核' : '提交仓库审核' }}
       </ElButton>
     </template>

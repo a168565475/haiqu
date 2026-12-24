@@ -2,18 +2,14 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { isAxiosError, isCancel } from 'axios';
 import { fetchScheduleItems, fetchSchedulePlanCategories } from '@/api/productionScheduling';
-import { fetchPlanWageStatuses } from '@/api/workshopReporting';
 import { onPageReturn } from '@/composables/usePageActive';
-import { formatDate } from '@/utils/format';
 import type { PlanCategory, ScheduleItem } from '@/types/productionScheduling';
-import type { PlanWageStatus } from '@/types/workshopReporting';
 import { workshopPlanTasks } from '../workshopPlanTasks';
 import { planConfigs, planTabs } from './plan-config';
+import { readWageStatuses } from './plan-wage';
+import type { WageStatuses } from './plan-wage';
 import { IDENTITY_CHANGED } from './use-pending-receipt';
 import type { PendingReceipt } from './use-pending-receipt';
-
-/** 工价状态接口一次最多查这么多个排产产品 */
-const WAGE_BATCH = 100;
 
 const queryText = (value: unknown) => (typeof value === 'string' ? value : '');
 
@@ -29,7 +25,7 @@ export function usePlanList(owned: PendingReceipt['owned']) {
 
   const rows = ref<ScheduleItem[]>([]);
   const tasks = computed(() => workshopPlanTasks(rows.value));
-  const wageStatuses = ref<Record<string, PlanWageStatus>>({});
+  const wageStatuses = ref<WageStatuses>({});
   const loading = ref(false);
   const total = ref(0);
   const page = ref(1);
@@ -76,22 +72,10 @@ export function usePlanList(owned: PendingReceipt['owned']) {
   async function loadWageStatuses(items: ScheduleItem[], request: number) {
     try {
       owned.assertCurrent();
-      const productionDate = formatDate(new Date().toISOString());
-      const batches = Array.from({ length: Math.ceil(items.length / WAGE_BATCH) }, (_, index) =>
-        items.slice(index * WAGE_BATCH, (index + 1) * WAGE_BATCH)
-      );
-      const statuses = await Promise.all(
-        batches.map(batch =>
-          fetchPlanWageStatuses({
-            schedule_product_ids: batch.map(item => item.id).join(','),
-            production_date: productionDate,
-            plan_category: config.value.category
-          })
-        )
-      );
+      const statuses = await readWageStatuses(items, config.value.category);
       owned.assertCurrent();
       if (request !== latest) return;
-      wageStatuses.value = Object.fromEntries(statuses.flat().map(item => [item.schedule_product_id, item]));
+      wageStatuses.value = statuses;
       wageStatusError.value = '';
     } catch (cause) {
       if (isCancel(cause) || outdated(request)) return;

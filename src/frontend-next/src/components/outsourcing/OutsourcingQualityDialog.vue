@@ -17,6 +17,8 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const needsRefresh = ref(false)
+// 刚确认完这一批
+const finished = ref(false)
 let active = true
 let reopenPromptOpen = false
 const editable = computed(() => !props.readOnly && props.edit && detail.value?.can_confirm && detail.value.status === 'PENDING')
@@ -96,7 +98,7 @@ async function submit(action: 'confirm' | 'reopen') {
         defect_reason: decimalUnits(row.defective) === 0n ? '' : row.reason.trim(), target_zone_id: destination(row) ? row.zone : null }))
       await confirmOutsourcingQuality(props.id, lines, receipt.etag)
     }
-    if (active) { ElMessage.success(action === 'confirm' ? '外发品质确认完成。' : '已撤回检验，回货已转回待检。'); emit('updated') }
+    if (active) { finished.value = action === 'confirm'; ElMessage.success(action === 'confirm' ? '外发品质确认完成。' : '已撤回检验，回货已转回待检。'); emit('updated') }
   } catch (cause) {
     if (!active || cause === 'cancel' || cause === 'close') return
     const response = responseError(cause)
@@ -108,6 +110,8 @@ async function submit(action: 'confirm' | 'reopen') {
   }
 }
 function close() { if (!saving.value) emit('close') }
+// 新前端的操作引导按这些状态说明还差什么，只读不改
+defineExpose({ detail, rows, loading, saving, error, needsRefresh, editable, canSubmit, finished, accepted, destination })
 onMounted(load)
 onBeforeUnmount(() => { active = false; if (reopenPromptOpen) ElMessageBox.close() })
 </script>
@@ -133,7 +137,7 @@ onBeforeUnmount(() => { active = false; if (reopenPromptOpen) ElMessageBox.close
             <div><dt>检验时间</dt><dd>{{ formatTime(detail.checked_at) }}</dd></div>
           </template>
         </dl>
-        <ElTable :data="rows" row-key="id" border>
+        <ElTable :data="rows" row-key="id" border data-testid="outsourcing-quality-lines">
           <ElTableColumn prop="product_name" label="产品" min-width="138" show-overflow-tooltip />
           <ElTableColumn prop="part_name" label="部件" min-width="130" show-overflow-tooltip />
           <ElTableColumn prop="factory_name" label="加工厂" min-width="145" show-overflow-tooltip />

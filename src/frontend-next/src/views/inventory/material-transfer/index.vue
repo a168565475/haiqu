@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, defineAsyncComponent, ref } from 'vue';
 import type { SelectInstance } from 'element-plus';
-import { Plus } from '@element-plus/icons-vue';
+import { Guide, Plus } from '@element-plus/icons-vue';
 import { useGuidedFields } from '@/hooks/use-guided-start';
 import PagePanel from '@/components/page/page-panel.vue';
 import AttributeCell from './modules/attribute-cell.vue';
@@ -10,7 +10,11 @@ import { CATEGORY_LABELS, catalogKey, displayedFields, fieldLabel, mergeFields }
 import type { TransferRow } from './transfer-row';
 import { localToday, useTransferForm } from './use-transfer-form';
 
+/** 点了引导才加载 */
+const TransferGuide = defineAsyncComponent(() => import('./transfer-guide.vue'));
+
 const transfer = useTransferForm();
+const guiding = ref(false);
 const { canEdit, operatorName, direction, sectionFilter, form, rows, options, categories, loading } = transfer;
 const { submitting, blocked, submitError, draftDisabled, canAddRow, catalogs, categoryLoading } = transfer;
 const { zonesFor, unitsFor, loadCategory, chooseMaterial, chooseColor, attributeChanged } = transfer;
@@ -40,7 +44,12 @@ useGuidedFields(
 <template>
   <section class="h-full flex-col" data-testid="material-transfers-page">
     <div class="min-h-0 flex-col flex-1 gap-12px overflow-auto pb-12px">
-      <h1 class="shrink-0 text-20px font-600 leading-28px">材料收发</h1>
+      <header class="flex-y-center shrink-0 gap-12px">
+        <h1 class="text-20px font-600 leading-28px">材料收发</h1>
+        <ElButton v-if="canEdit && !guiding" :icon="Guide" :disabled="draftDisabled" @click="guiding = true">
+          教我收发材料
+        </ElButton>
+      </header>
       <ElAlert
         v-if="!canEdit"
         class="shrink-0"
@@ -125,7 +134,9 @@ useGuidedFields(
 
       <PagePanel class="shrink-0" title="收发明细" :note="`共 ${rows.length} 行`" flush>
         <template #actions>
-          <ElButton :icon="Plus" :disabled="!canAddRow" @click="addRow">添加一行</ElButton>
+          <ElButton :icon="Plus" :disabled="!canAddRow" data-testid="add-transfer-row" @click="addRow">
+            添加一行
+          </ElButton>
         </template>
         <ElTable v-loading="loading" class="transfer-table" :data="rows" row-key="key">
           <ElTableColumn type="index" label="序号" width="56" fixed="left" />
@@ -260,10 +271,17 @@ useGuidedFields(
     </div>
 
     <footer class="flex shrink-0 justify-end border-t-1 border-line border-solid bg-surface px-16px py-8px">
-      <ElButton type="primary" :loading="submitting" :disabled="draftDisabled" @click="submit">
+      <ElButton
+        type="primary"
+        :loading="submitting"
+        :disabled="draftDisabled"
+        data-testid="save-transfer"
+        @click="submit"
+      >
         保存{{ actionName }}
       </ElButton>
     </footer>
+    <TransferGuide v-if="guiding" :form="transfer" @close="guiding = false" />
   </section>
 </template>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { isAxiosError } from 'axios';
@@ -13,6 +13,7 @@ import { useListPage } from '@/hooks/use-list-page';
 import { apiErrorMessage } from '@/utils/api-error';
 import { formatOutsourcingMoney } from '@/utils/outsourcingPrices';
 import { unifiedProductAttribute } from '@/utils/unifiedOutsourcingDisplay';
+import DocGuideEntry from '@/components/guide/doc-guide-entry.vue';
 import CellLink from '@/components/list/cell-link.vue';
 import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
@@ -29,7 +30,12 @@ import type { OutsourcingPrintKind } from '@/types/outsourcingPrint';
 import type { UnifiedOutsourcingOptions, UnifiedOutsourcingOrder } from '@/types/unifiedOutsourcing';
 import { outsourcingStatusTag } from '../outsourcing-labels';
 import ProgressCell from './modules/progress-cell.vue';
-import { factoryName, productName, productNote } from './order-display';
+import { factoryName, offersWarehouseAction, productName, productNote } from './order-display';
+import type { WarehouseAction } from './order-display';
+import { outsourcingGuides } from './outsourcing-docs';
+
+/** 点了引导才加载 */
+const OutsourcingGuide = defineAsyncComponent(() => import('./outsourcing-guide.vue'));
 
 const newFilters = () => ({ search: '', source_group: '', status: '', craft_id: '', factory_id: '' });
 
@@ -120,15 +126,20 @@ const printCommands = {
   'pdf-processing': { kind: 'processing', previewOnly: true },
   'pdf-spray': { kind: 'spray', previewOnly: true }
 } as const satisfies Record<string, { kind: OutsourcingPrintKind; previewOnly: boolean }>;
-type WarehouseAction = 'dispatch' | 'return';
 type ActionKey = 'detail' | WarehouseAction | keyof typeof printCommands;
 
 const warehouseRequest = ref<{ row: UnifiedOutsourcingOrder; action: WarehouseAction } | null>(null);
-/** 厂里没有待交的货时不能办理入库 */
-function offersWarehouseAction(row: UnifiedOutsourcingOrder, action: WarehouseAction) {
-  if (!row.warehouse_actions?.includes(action)) return false;
-  const remaining = row.plan_summary?.receivable_quantity;
-  return action !== 'return' || remaining === undefined || Number(remaining) > 0;
+const warehouseDialog = ref<InstanceType<typeof WarehouseOutsourcingActionDialog>>();
+const guides = computed(() => (warehouse ? outsourcingGuides : []));
+const guiding = ref(false);
+function startGuide(row: UnifiedOutsourcingOrder, action: string) {
+  guiding.value = true;
+  warehouseRequest.value = { row, action: action as WarehouseAction };
+}
+function closeWarehouseDialog() {
+  // 引导只管这一次打开的窗口
+  guiding.value = false;
+  warehouseRequest.value = null;
 }
 
 function warehouseActions(row: UnifiedOutsourcingOrder): Array<RowAction<ActionKey>> {
@@ -180,6 +191,7 @@ watch(
   <ListPage v-else :title="pageTitle">
     <template #actions>
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
+      <DocGuideEntry :guides="guides" @pick="startGuide" />
       <ElButton v-if="canViewFactories" @click="router.push('/workshop/outsourcing/factories')">加工厂管理</ElButton>
       <template v-if="canCreateOriginal">
         <ElButton type="primary" :icon="Plus" :disabled="cannotCreate" @click="openTubeCreate()">
@@ -306,10 +318,19 @@ watch(
     <WarehouseOutsourcingActionDialog
       v-if="warehouseRequest"
       :key="`${warehouseRequest.row.row_key}:${warehouseRequest.action}`"
+      ref="warehouseDialog"
       :record="warehouseRequest.row"
       :action="warehouseRequest.action"
-      @closed="warehouseRequest = null"
+      @closed="closeWarehouseDialog"
       @updated="load"
+    />
+    <OutsourcingGuide
+      v-if="guiding && warehouseRequest && warehouseDialog"
+      :key="`guide:${warehouseRequest.row.row_key}:${warehouseRequest.action}`"
+      :dialog="warehouseDialog"
+      :action="warehouseRequest.action"
+      @pick="startGuide($event, warehouseRequest.action)"
+      @close="guiding = false"
     />
   </ListPage>
 </template>

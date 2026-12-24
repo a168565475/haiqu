@@ -40,11 +40,15 @@ async function openInbound() {
         teleport: true,
         ElTable: true,
         ElPagination: true,
+        ElDropdown: true,
         AppWindowDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot/></div>' }
       }
     }
   });
-  await wrapper.get('[data-testid="consumable-actions"] button').trigger('click');
+  await wrapper
+    .findAll('[data-testid="consumable-actions"] button')
+    .find(item => item.text() === '耗材入库')!
+    .trigger('click');
   await flushPromises();
   const inputs = wrapper.findAll<HTMLInputElement>('form input');
   const choices = async (index: number, expected: string[]) => {
@@ -197,6 +201,7 @@ it('左侧展示汇总并默认选中首条，点击行或查看明细在右侧�
       stubs: {
         teleport: true,
         ElPagination: true,
+        ElDropdown: true,
         AppWindowDialog: { props: ['modelValue', 'title'], template: '<div v-if="modelValue"><slot/></div>' }
       }
     }

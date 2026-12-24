@@ -42,6 +42,7 @@ class Said:
     shown: str = ""
     page: str = ""
     meanings: tuple[str, ...] = ()
+    listed: tuple[str, ...] = ()  # 上一次回答的待办卡上列出的，按先后；只用来认是哪几条，不当成他同意办事
 
     def _in(self, text: str, sources: Sequence[str]) -> bool:
         text = plain(self.mask(text))

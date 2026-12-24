@@ -10,6 +10,7 @@ import type { AssistantDraft, AssistantRemembered, AssistantTurn } from '@/types
 import { usePageOpener } from '../use-page-opener';
 import FileChip from './file-chip.vue';
 import ProposalCard from './proposal-card.vue';
+import TodoCard from './todo-card.vue';
 
 const props = defineProps<{ turn: AssistantTurn }>();
 const assistant = useAssistantStore();
@@ -35,6 +36,8 @@ const draftText = ({ title, state, saved_numbers: numbers }: AssistantDraft) =>
   })[state];
 const undone = ref<AssistantRemembered[]>([]);
 const undoing = ref('');
+const todoCards = computed(() => props.turn.actions.filter(action => action.todos?.length));
+const buttons = computed(() => props.turn.actions.filter(action => !action.todos));
 const answered = computed(() => !props.turn.active && Boolean(props.turn.answer));
 
 async function copyAnswer() {
@@ -134,8 +137,10 @@ async function report() {
       <li v-for="item in undone" :key="item.id" class="text-secondary">已撤销：{{ item.text }}</li>
     </ul>
 
-    <div v-if="turn.actions.length" class="flex flex-wrap gap-8px">
-      <ElButton v-for="action in turn.actions" :key="action.path" @click="openPage(action.path)">
+    <TodoCard v-for="card in todoCards" :key="card.title" :groups="card.todos!" />
+
+    <div v-if="buttons.length" class="flex flex-wrap gap-8px">
+      <ElButton v-for="action in buttons" :key="action.path" @click="openPage(action.path)">
         {{ action.title }}
         <ElIcon class="ml-6px"><Right /></ElIcon>
       </ElButton>

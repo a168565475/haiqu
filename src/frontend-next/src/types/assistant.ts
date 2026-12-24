@@ -28,6 +28,20 @@ export interface AssistantAction {
   path: string;
   /** 用户明说要打开的，直接打开；其余只给按钮 */
   now: boolean;
+  /** 有这一项的是待办卡，不是按钮 */
+  todos?: AssistantTodoGroup[];
+}
+
+/** 一类待办：条数和菜单角标是同一个数，只列前几条 */
+export interface AssistantTodoGroup {
+  label: string;
+  count: number;
+  /** “去办”打开的页面 */
+  path: string;
+  /** 本人看不到的单据没有地址 */
+  rows: Array<{ number: string; title: string; note: string; path: string }>;
+  /** 接着可以怎么说；本人不能在对话里办的是空的 */
+  hint: string;
 }
 
 export interface AssistantFile {

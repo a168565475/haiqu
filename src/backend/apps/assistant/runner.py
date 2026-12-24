@@ -8,7 +8,7 @@ from decimal import Decimal
 from apps.ai_gateway.llm.base import LLMError, LLMFile
 from apps.ai_gateway.llm.chat import AssistantMessage, ChatCancelled, ChatClient, ChatMessage, ChatRequest, ToolMessage, UserMessage
 
-from . import files
+from . import files, todos
 from .actor import ActorDenied, actor_for
 from .grounding import unverified
 from .history import CUT_NOTE
@@ -148,7 +148,20 @@ class AgentRunner:
     def _said(self, history, question: str) -> Said:
         words = [item.text.split(files.MARK)[0] for item in history if isinstance(item, UserMessage) and item.text != CUT_NOTE]
         shown = next((item.text for item in reversed(history) if isinstance(item, AssistantMessage) and item.text), "")
-        return Said(self.redactor.mask, (*words, question.split(files.MARK)[0]), shown)
+        return Said(self.redactor.mask, (*words, question.split(files.MARK)[0]), shown, listed=self._listed(history))
+
+    @staticmethod
+    def _listed(history) -> tuple[str, ...]:
+        """上一次回答的待办卡列了哪几条。隔久了工具结果会过期，这里也就没有了。"""
+        listed, todo_calls = (), set()
+        for item in history:
+            if isinstance(item, UserMessage):
+                listed, todo_calls = (), set()  # 只看最近一问的
+            elif isinstance(item, AssistantMessage):
+                todo_calls |= {call.id for call in item.tool_calls if call.name == "my_todos"}
+            elif item.call_id in todo_calls:
+                listed = (*listed, *todos.listed_in(item.output))
+        return listed
 
     def _check_stop(self):
         if self.observer.should_stop():

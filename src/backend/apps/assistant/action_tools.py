@@ -12,10 +12,10 @@ from apps.production_tasks.selectors import accessible_production_tasks
 
 from . import proposals
 from .actions import ACTIONS, RESULT
-from .batch import Target, check_together, names_number
+from .batch import Entry, Target, check_one, check_together, names_number, numbers_in
 from .memory import plain
 from .models import ProposalStatus
-from .pages import as_page
+from .pages import as_page, visible_tasks
 from .spoken import asked, knows_task
 from .tool_queries import Found
 
@@ -79,13 +79,22 @@ def said_reason(actor, text: str) -> str:
 def change_task(actor, args) -> Found:
     intent, numbers = CHANGES[args["change"]], one_each(args["task_numbers"])
     check(actor, intent)
-    if len(numbers) == 1 and not knows_task(actor.said, numbers[0]):
+    said = actor.said
+    if len(numbers) == 1 and not (knows_task(said, numbers[0]) or names_number(" ".join(said.listed), numbers[0])):
         raise ValidationError(f"他没有说过 {numbers[0]}。请先告诉他是哪张单，等他确认。")
-    if len(numbers) > 1:
-        check_together(actor.said, intent.wants, intent.unless, [
-            Target(number, partial(names_number, number=number), names_number(actor.said.shown, number)) for number in numbers])
+    targets = [Target(Entry(number), partial(names_number, number=number)) for number in numbers]
+    known = [Entry(number) for number in _existing(actor, numbers_in(said.shown, *said.listed))]
+    if len(targets) == 1:
+        check_one(said, targets[0], known)
+    else:
+        check_together(said, intent.wants, intent.unless, targets, known)
     reason = said_reason(actor, args.get("reason", ""))
     return offer(actor, intent, [(task.pk, task.task_number) for task in _tasks(actor, intent, numbers)], {"reason": reason})
+
+
+def _existing(actor, numbers: set[str]) -> list[str]:
+    """上一次列出的里面，哪些真是他看得到的生产任务。"""
+    return sorted(visible_tasks(actor).filter(task_number__in=numbers).values_list("task_number", flat=True)) if numbers else []
 
 
 def one_each(numbers: list[str]) -> list[str]:

@@ -22,7 +22,7 @@ from apps.inventory.api.warehouse_board import can_read_stock
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
-from . import action_tools, exports, forms, memory, schedule_tools, tube_tools, work_tools
+from . import action_tools, exports, forms, memory, schedule_tools, todos, tube_tools, work_tools
 from . import tool_queries as queries
 from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
@@ -130,6 +130,9 @@ TOOLS = {tool.name: tool for tool in (
     Tool("bom_lines", "查 BOM 用料", "查 BOM 用料：给单号查这张单用哪些料、每件用多少、总共用多少；只给材料名就查哪些单用到它。",
          _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料、部件、规格或分区名称"}}),
          queries.bom_lines, lambda actor, granted: queries.can_read_boms(actor), "BOM 用料"),
+    Tool("my_todos", "查我的待办", "查他自己现在有哪些事等着办：每一类几件、是哪几张单。问“我今天要办什么、手上还有什么没处理、有哪些等我验收或排产”时用它。"
+         "回答下面会自动放一张待办卡，列出这些单和“去办”，所以回答只说一共几类、哪几件最急，不要把整张清单再抄一遍。只查，不能替他办。",
+         _object({}), todos.my_todos, lambda actor, granted: True, "待办"),
     Tool("open_page", "打开页面", "打开 ERP 页面：一张单据（要完整单号），或一个列表（有的能带搜索词）。用户说“打开、去、看看那个页面”时 now 填 true；"
          "只是顺带给他一个入口时 now 填 false，他会看到一个按钮。答案里提到的单号本来就能点，不用再为它们调用。",
          _object({"page": {"type": "string", "enum": list(PAGE_NAMES)},

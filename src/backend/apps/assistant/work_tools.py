@@ -14,7 +14,7 @@ from apps.workflow.factory_selectors import OPEN, list_work, search_assignees, w
 
 from .action_tools import Intent, can_any, check, offer, one_each, said_reason
 from .actions import WORK_STATUS
-from .batch import Target, check_together, names_number
+from .batch import Entry, Target, check_one, check_together, names_number
 from .memory import plain
 from .pages import work_path
 from .prompts import as_material
@@ -137,9 +137,11 @@ def _named_work(rows, work, text: str) -> bool:
 
 
 def _works(actor, intent: Intent, numbers: list[str], *, submitted: bool) -> list:
-    if len(numbers) == 1:
-        return [_work(actor, numbers[0], submitted=submitted)]
     said, mine = actor.said, manager_work(actor).select_related("task__assignee_employee")
+    if len(numbers) == 1:
+        work = _work(actor, numbers[0], submitted=submitted)
+        check_one(said, _target(list(mine.exclude(task__status="COMPLETED")), work), [_entry(row) for row in mine])
+        return [work]
     found = {work.task.task_number: work for work in mine.filter(task__task_number__in=numbers)}
     missing = [number for number in numbers if number not in found]
     if missing:
@@ -147,10 +149,17 @@ def _works(actor, intent: Intent, numbers: list[str], *, submitted: bool) -> lis
     works = [found[number] for number in numbers]
     states = ("SUBMITTED",) if submitted else OPEN
     likely = [row for row in mine.exclude(task__status="COMPLETED") if row in works or work_state(row) in states]
-    check_together(said, intent.wants, intent.unless, [
-        Target(work.task.title, partial(_named_work, likely, work), names_number(said.shown, work.task.task_number) or said.showed(work.task.title),
-               work.task.assignee_employee.display_name) for work in works], names={row.task.assignee_employee.display_name for row in likely})
+    check_together(said, intent.wants, intent.unless, [_target(likely, work) for work in works], [_entry(row) for row in mine],
+                   names={row.task.assignee_employee.display_name for row in likely})
     return works
+
+
+def _entry(work) -> Entry:
+    return Entry(work.task.task_number, work.task.title)
+
+
+def _target(likely, work) -> Target:
+    return Target(_entry(work), partial(_named_work, likely, work), work.task.assignee_employee.display_name)
 
 
 def _work(actor, number: str, *, submitted: bool):
@@ -160,7 +169,8 @@ def _work(actor, number: str, *, submitted: bool):
     if work is None:
         raise ValidationError(f"没有查到他安排的工作 {number}。先用 factory_work 查出编号。")
     task = work.task
-    if said.has(task.task_number) or said.showed(task.task_number) or said.showed(task.title) or task.task_number in said.page.split():
+    if (said.has(task.task_number) or said.showed(task.task_number) or said.showed(task.title) or task.task_number in said.page.split()
+            or names_number(" ".join(said.listed), task.task_number)):
         return work
     states = ("SUBMITTED",) if submitted else OPEN
     likely = [row for row in rows.exclude(task__status="COMPLETED") if row.pk == work.pk or work_state(row) in states]

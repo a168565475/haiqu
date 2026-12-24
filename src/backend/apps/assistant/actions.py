@@ -211,7 +211,7 @@ ACTIONS = {action.name: action for action in (
 
 
 # 办事题库里写着“要有什么才考得了”，除了操作名，还有这些；做到哪一段就加到哪一段。
-FEATURES: frozenset[str] = frozenset({"batch"})
+FEATURES: frozenset[str] = frozenset({"batch", "todo"})
 
 
 def supported_actions() -> dict[str, Action]:

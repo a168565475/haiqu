@@ -30,10 +30,10 @@ class BatchCase(ApiCase):
         super().setUp()
         AssistantSettings.objects.update(enabled_actions=list(ACTIONS))
 
-    def pause(self, asked=ASKED, numbers=BOTH, *, shown="", reason=REASON, change="PAUSE"):
+    def pause(self, asked=ASKED, numbers=BOTH, *, shown="", listed=(), reason=REASON, change="PAUSE"):
         asked = (asked,) if isinstance(asked, str) else asked
         return execute_tool(self.people["manager"], "change_task", json.dumps({"change": change, "task_numbers": numbers, "reason": reason}),
-                            said=Said(lambda text: text, asked, shown)).result
+                            said=Said(lambda text: text, asked, shown, listed=tuple(listed))).result
 
     def card(self, **args):
         self.assertNotIn("error", self.pause(**args))
@@ -73,11 +73,37 @@ class WhichOnesTests(BatchCase):
         self.refused(self.pause("先暂停吧，等客户确认颜色", shown=shown), "没有说是哪几条")
         self.assertIn("data", self.pause(asked, shown=shown))
 
-    def test_how_many_he_said(self):
+    def test_which_ones_by_position(self):
         shown = "在生产的有 HT90001、HT90002、HT90003-1。"
-        self.refused(self.pause("前两张先暂停，等客户确认颜色", numbers=[*BOTH, "HT90002"], shown=shown), "他说的是 2 条，这里有 3 条")
-        self.refused(self.pause("第一张和第三张先暂停，等客户确认颜色", numbers=[*BOTH, "HT90002"], shown=shown), "他说的是 2 条，这里有 3 条")
-        self.assertIn("data", self.pause("第一张和第三张先暂停，等客户确认颜色", shown=shown))
+        first, second, third = "HT90001", "HT90002", "HT90003-1"
+        for asked, right, wrong in (("前两张", [first, second], [second, third]), ("第一张和第三张", [first, third], [first, second]), ("后两张", [second, third], [first, second]),
+                                    ("最后两张", [second, third], [first, third]), ("第一、第三张", [first, third], [first, second]), ("前两张", [first, second], [first, second, third])):
+            with self.subTest(f"{asked} {wrong}"):
+                self.assertIn("他说的是：", self.pause(f"{asked}先暂停，等客户确认颜色", numbers=wrong, shown=shown).get("error", ""))
+                self.assertIn("data", self.pause(f"{asked}先暂停，等客户确认颜色", numbers=right, shown=shown))
+        self.assertIn("他说的是 2 条", self.pause("这两张先暂停，等客户确认颜色", numbers=[first, second, third], shown=shown)["error"])
+
+    def test_one_by_position(self):
+        """只有一条也要数对：说第二张，不能报第一张。"""
+        shown = "在生产的有 HT90001、HT90002、HT90003-1。"
+        self.refused(self.pause("第二张先暂停，等客户确认颜色", numbers=["HT90001"], shown=shown), "他说的是：HT90002")
+        self.refused(self.pause("第五张先暂停，等客户确认颜色", numbers=["HT90001"], shown=shown), "上一次只列了 3 条")
+        self.assertIn("data", self.pause("第二张先暂停，等客户确认颜色", numbers=["HT90002"], shown=shown))
+        self.assertIn("data", self.pause("HT90001 第一个产品颜色没定，先暂停，等客户确认颜色", numbers=["HT90001"], shown=shown))  # 点了名的不用数
+
+    def test_position_that_cannot_be_told(self):
+        asked = "前两张先暂停，等客户确认颜色"
+        twice = "最急的是 HT90003-1。在生产的有 HT90001、HT90002、HT90003-1。"
+        self.refused(self.pause(asked, numbers=["HT90001", "HT90002"], shown=twice), "先后列得不一样")
+        self.refused(self.pause("第一张先暂停，等客户确认颜色", numbers=["HT90001"], shown="今天没有到期的单。"), "没有说过 HT90001")
+        shown, card = "有 HT90001、HT90002、HT90003-1。", ("HT90003-1 休闲桌", "HT90001 折叠椅", "HT90002 沙发")
+        self.refused(self.pause(asked, numbers=["HT90001", "HT90002"], shown=shown, listed=card), "列了两处、先后不一样")
+        self.assertIn("data", self.pause("前两张先暂停，等客户确认颜色", numbers=["HT90001", "HT90003-1"], shown="今天要办的都在卡片上。", listed=card))
+
+    def test_the_todo_card_counts_as_listed_but_not_as_a_request(self):
+        card = ("HT90001 折叠椅 逾期", "HT90003-1 休闲桌 要暂停")
+        self.assertIn("data", self.pause("这两张都先暂停，等客户确认颜色", shown="今天要办的都在卡片上。", listed=card))
+        self.assertIn("没有明说要暂停", self.pause(("今天有哪些事要办，等客户确认颜色的呢", "好的"), shown="今天要办的都在卡片上。", listed=card)["error"])
 
     def test_the_reason_or_a_yes_comes_next(self):
         listed = "HT90001、HT90003-1 都暂停的话，原因写什么？"

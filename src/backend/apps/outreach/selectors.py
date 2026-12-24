@@ -6,8 +6,8 @@ from django.db.models.functions import Coalesce
 
 from apps.mailer.models import InboundCategory, OutboundMessage, OutboundStatus, Suppression
 
-from .models import (Draft, EmailStatus, GenerateStep, InboundLink, LeadCompany, LeadContact, LetterStage, Sequence,
-                     VerifyStatus)
+from .models import (CandidateResult, Draft, EmailStatus, GenerateStep, InboundLink, LeadCompany, LeadContact, LetterStage,
+                     SearchCandidate, SearchKind, SearchMethod, SearchTrigger, Sequence, VerifyStatus)
 
 
 def has_letter(company_ref="pk"):
@@ -37,9 +37,21 @@ def with_letter_stage(queryset):
     )
 
 
+def with_search_method(queryset):
+    """怎么搜来的、用的哪个方向：看是哪次搜索把它加进来的。导入、手工新建的为空。"""
+    found = SearchCandidate.objects.filter(company=OuterRef("pk"), result=CandidateResult.CREATED).order_by("created_at")
+    method = Case(When(run__kind=SearchKind.GUIDED, then=Value(SearchMethod.GUIDED)),
+                  When(run__kind=SearchKind.LOOKALIKE, then=Value(SearchMethod.LOOKALIKE)),
+                  When(run__trigger=SearchTrigger.AUTO, then=Value(SearchMethod.AUTO)),
+                  default=Value(SearchMethod.NORMAL), output_field=CharField())
+    return queryset.annotate(
+        search_method=Coalesce(Subquery(found.annotate(method=method).values("method")[:1]), Value("")),
+        search_direction=Coalesce(Subquery(found.values("run__direction")[:1]), Value("")))
+
+
 def lead_companies(*, keyword="", grade="", status="", country_code="", include_archived=False, verify_status="",
                    import_batch="", owner="", company_type="", source_channel="", developed="", ordering="",
-                   letter_stage=""):
+                   letter_stage="", search_method=""):
     queryset = LeadCompany.objects.select_related("owner_employee", "import_batch", "source_channel").annotate(
         contact_count=Count("contacts", filter=Q(contacts__archived_at__isnull=True), distinct=True))
     if not include_archived:
@@ -72,7 +84,9 @@ def lead_companies(*, keyword="", grade="", status="", country_code="", include_
         queryset = queryset.filter(grade="")
     if developed in ("true", "false"):
         queryset = queryset.filter(has_letter()) if developed == "true" else queryset.exclude(has_letter())
-    queryset = with_letter_stage(queryset)
+    queryset = with_search_method(with_letter_stage(queryset))
+    if search_method in SearchMethod.values:
+        queryset = queryset.filter(search_method=search_method)
     if letter_stage == "NONE":
         queryset = queryset.filter(letter_stage="")
     elif letter_stage in LetterStage.values:

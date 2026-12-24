@@ -315,3 +315,38 @@ class GuidedApiTests(APITestCase):
         SearchCandidate.objects.create(run=run, name="Theirs", result=CandidateResult.DUPLICATE, company=theirs)
         row = self.client.get(f"{BASE}/search/runs/{run.pk}/").data["data"]["candidates"][0]
         self.assertEqual((row["company_id"], row["result_label"]), (None, "已有，归其他人负责"))
+
+
+class CompanySearchMethodTests(APITestCase):
+    """客户列表：分得出是哪种搜索找来的。"""
+
+    def setUp(self):
+        user = get_user_model().objects.create_user(username=f"method_{uuid4().hex[:6]}")
+        self.employee = Employee.objects.create(user=user, employee_code=f"W{uuid4().hex[:5].upper()}", display_name="业务")
+        grant(user, "outreach.view_leadcompany")
+        self.client.force_login(user)
+        runs = [("普通", {}), ("指令", {"kind": "GUIDED", "direction": "BRAND_LIST"}), ("同类", {"kind": "LOOKALIKE"}), ("自动", {"trigger": "AUTO"})]
+        for name, values in runs:
+            run = SearchRun.objects.create(channel=search.search_channel(), market="DE", product="x", status="DONE", **values)
+            company_row = LeadCompany.objects.create(name=name, country_code="DE", owner_employee=self.employee)
+            SearchCandidate.objects.create(run=run, name=name, result=CandidateResult.CREATED, company=company_row)
+        # 后来又被指令搜索搜到一次：仍算第一次加进来的那种
+        later = SearchRun.objects.get(kind="GUIDED")
+        SearchCandidate.objects.create(run=later, name="普通", result=CandidateResult.DUPLICATE, company=LeadCompany.objects.get(name="普通"))
+        LeadCompany.objects.create(name="手工", country_code="DE", owner_employee=self.employee)
+
+    def rows(self, **query):
+        response = self.client.get(f"{BASE}/companies/", query)
+        self.assertEqual(response.status_code, 200, response.data)
+        return {row["name"]: (row["search_method_label"], row["search_direction_label"]) for row in response.data["data"]}
+
+    def test_method_shown_and_filtered(self):
+        self.assertEqual(self.rows(), {"普通": ("普通搜索", ""), "指令": ("指令搜索", "品牌榜单"), "同类": ("找同类", ""),
+                                       "自动": ("自动搜索", ""), "手工": ("", "")})
+        self.assertEqual(list(self.rows(search_method="GUIDED")), ["指令"])
+        self.assertEqual(list(self.rows(search_method="NORMAL")), ["普通"])
+        self.assertEqual(len(self.rows(search_method="WRONG")), 5)  # 不认识的条件不筛
+        options = self.client.get(f"{BASE}/companies/options/").data["data"]["search_methods"]
+        self.assertEqual([item["label"] for item in options], ["普通搜索", "指令搜索", "找同类", "自动搜索"])
+        company_id = LeadCompany.objects.get(name="指令").pk
+        self.assertEqual(self.client.get(f"{BASE}/companies/{company_id}/").data["data"]["search_method"], "GUIDED")

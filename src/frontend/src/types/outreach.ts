@@ -50,6 +50,10 @@ export interface LeadCompany {
   import_batch_id: string | null
   import_file_name: string
   source_channel_name: string
+  /** 哪种搜索找来的；导入、手工新建的为空 */
+  search_method: '' | 'NORMAL' | 'GUIDED' | 'LOOKALIKE' | 'AUTO'
+  search_method_label: string
+  search_direction_label: string
   letter_stage: '' | 'QUEUED' | 'RESEARCHING' | 'GENERATING' | 'FAILED' | 'GENERATED' | 'SENT' | 'REPLIED' | 'NO_EMAIL'
   letter_stage_label: string
   letter_error: string | null
@@ -120,6 +124,7 @@ export interface LeadCompanyOptions {
   letter_stages: OutreachChoice[]
   owners: OutreachChoice[]
   source_channels: OutreachChoice[]
+  search_methods: OutreachChoice[]
   contact_finders: { code: string; name: string }[]
 }
 

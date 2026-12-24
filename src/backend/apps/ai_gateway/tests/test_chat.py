@@ -138,6 +138,7 @@ class OpenAIChatTests(SimpleTestCase):
         cases = [
             (done(status="incomplete", incomplete_details={"reason": "max_output_tokens"}), "TRUNCATED"),
             (done(status="failed", error={"code": "insufficient_quota", "message": "x"}), "QUOTA_EXCEEDED"),
+            (done(status="failed", error={"code": "credit_balance_exhausted", "message": "You have no credits remaining."}), "QUOTA_EXCEEDED"),
             (done(status="failed", error={"code": "server_error", "message": "x"}), "MODEL_FAILED"),
             (done({"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}), "REFUSED"),
         ]
@@ -149,6 +150,7 @@ class OpenAIChatTests(SimpleTestCase):
     def test_http_errors_match_existing_client(self):
         for error, code, attempts in [
             (http_error(401), "AUTH_FAILED", 1), (http_error(429, "insufficient_quota"), "QUOTA_EXCEEDED", 1),
+            (http_error(429, "credit_balance_exhausted"), "QUOTA_EXCEEDED", 1),
             (http_error(404), "MODEL_NOT_FOUND", 1), (http_error(400), "HTTP_400", 1),
         ]:
             stream = Stream(error)

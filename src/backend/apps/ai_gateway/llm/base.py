@@ -8,6 +8,9 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Protocol
 
+# 账号没钱了，接口在不同时候给的几种代码。认得出才会自动换下一个 Key，漏一个就会一直报“没有答完”。
+QUOTA_CODES = frozenset({"insufficient_quota", "credit_balance_exhausted", "billing_hard_limit_reached"})
+
 
 @dataclass(frozen=True)
 class LLMFile:

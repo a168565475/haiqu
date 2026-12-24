@@ -11,6 +11,7 @@ import {
 import { decimalUnits } from '@/utils/outsourcingQuantities';
 import type { MaterialRequirement } from '@/types/materialIssue';
 import { openedColors } from '@/components/guide/color-counts';
+import { labelled } from '@/components/guide/guide-targets';
 import { fromRow, tableRows } from '@/components/guide/table-rows';
 import { specificationValue } from '../material-issues/materialIssueDisplay';
 import { omittedQuantity } from './issue-lines';
@@ -55,7 +56,7 @@ export const issueTables = '.issue-partitions';
 
 const find = (selector: string) => () => document.querySelector(selector);
 // 展开的选项列表也带同样的名称，只认输入框
-const select = (label: string) => () => document.querySelector(`input[aria-label="${label}"]`)?.closest('.el-select');
+const select = (label: string) => () => document.querySelector(`input${labelled(label)}`)?.closest('.el-select');
 const pickerButton = () =>
   document
     .querySelector('.selector-content')

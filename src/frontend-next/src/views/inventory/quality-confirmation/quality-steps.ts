@@ -1,6 +1,6 @@
 import type { GuideStep } from '@/hooks/use-step-guide';
 import type { GuideContext } from '@/components/guide/guide-context';
-import { find } from '@/components/guide/guide-targets';
+import { find, firstInput } from '@/components/guide/guide-targets';
 import { blockedStep } from '@/components/guide/quantity-steps';
 import { hasReturn, materialTitle, quantityHint, receivedInput, validRow } from './quality-line';
 import type { QualityRow } from './quality-line';
@@ -72,6 +72,7 @@ export function qualitySteps(form: QualityForm, guide: GuideContext): GuideStep[
       text: '一样一样看质量。有坏的，在那一行填「退货数量」。',
       tip: returned.length ? `现在有 ${returned.length} 样要退。` : '好的不用填。',
       target: find(area),
+      reveal: firstInput('退货数量', area),
       done: guide.settled.has(CHECKED),
       action: { label: returned.length ? '都看完了' : '全部合格', run: () => guide.settle(CHECKED) }
     },

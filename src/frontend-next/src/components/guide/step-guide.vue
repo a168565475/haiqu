@@ -31,6 +31,13 @@ let needsReveal = false;
 /** 平滑滚动会被打字打断，过一会儿还没露全就直接滚到位 */
 let recheckAt = 0;
 
+function showTarget(behavior: ScrollBehavior) {
+  if (!target) return;
+  const field = props.step.reveal?.();
+  if (field) reveal(field, targetFrame(field), behavior);
+  else reveal(target, around, behavior);
+}
+
 function findTarget() {
   const found = props.step.target?.() ?? null;
   if (found && found === target) return;
@@ -40,7 +47,7 @@ function findTarget() {
   around = target ? targetFrame(target) : { parents: [] };
   if (!target || !needsReveal) return;
   needsReveal = false;
-  reveal(target, around);
+  showTarget('smooth');
   recheckAt = performance.now() + RECHECK_TIME;
 }
 
@@ -54,7 +61,7 @@ function follow(now: number) {
   }
   if (recheckAt && now >= recheckAt) {
     recheckAt = 0;
-    if (target) reveal(target, around, 'auto');
+    showTarget('auto');
   }
   const box = target && visibleBox(target, around);
   const size = { width: bubble.value.offsetWidth, height: bubble.value.offsetHeight };

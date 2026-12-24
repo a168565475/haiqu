@@ -1,6 +1,6 @@
 import type { GuideStep } from '@/hooks/use-step-guide';
 import type { GuideContext } from '@/components/guide/guide-context';
-import { find, inputBox, selectBox } from '@/components/guide/guide-targets';
+import { find, firstInput, selectBox } from '@/components/guide/guide-targets';
 import { blockedStep, countText, pendingStep } from '@/components/guide/quantity-steps';
 
 /** 两种外发窗口（单张、合单）都公开的状态 */
@@ -27,7 +27,22 @@ export const outsourcingPhases = ['选外发单', '填数量', '核对提交'];
 
 const area = '.plan-action-dialog';
 const COUNTED = 'counted';
+const QUANTITY = '本次';
 const submitButton = find(`${area} .el-dialog__footer .el-button--primary`);
+
+const nameOf = (input: Element) => input.getAttribute('aria-label') ?? '';
+const inputs = () => [...document.querySelectorAll<HTMLInputElement>(`${area} input[aria-label]`)];
+const wrongQuantity = () => {
+  const wrong = inputs().find(input => nameOf(input).endsWith('本次数量') && /[^\d\s]/.test(input.value));
+  return wrong?.closest('.el-input') ?? wrong;
+};
+/** 合单的几款可能有同名部位，名称前还可能带着产品名：找还没选的那一个 */
+const emptySelect = (label: string) => () => {
+  const boxes = inputs()
+    .filter(input => nameOf(input) === label || nameOf(input).endsWith(` ${label}`))
+    .map(input => input.closest('.el-select'));
+  return boxes.find(box => box?.querySelector('.is-transparent')) ?? boxes[0];
+};
 
 const questions: Record<string, string> = {
   来源丝印厂: '裁片现在在哪家丝印厂？',
@@ -74,8 +89,9 @@ export function outsourcingSteps(entry: OutsourcingEntry, guide: GuideContext): 
       text: sending
         ? '这次发出去多少？一样一样点，填「本次」那一列。'
         : '这次收回来多少？一样一样点，填「本次」那一列。',
-      tip: `没有就空着。填完一个按回车到下一行。${sourceTip}`,
+      tip: issue || `没有就空着。填完一个按回车到下一行。${sourceTip}`,
       target: find(`${area} .tube-detail-table-wrap`),
+      reveal: firstInput(QUANTITY, area),
       done: filled && guide.settled.has(COUNTED),
       action: filled ? { label: '都填好了', run: () => guide.settle(COUNTED) } : undefined
     },
@@ -85,7 +101,7 @@ export function outsourcingSteps(entry: OutsourcingEntry, guide: GuideContext): 
         key: `quantity:${row.id}`,
         phase: 1,
         text: `「${row.name}」只能填整数，比如 50。`,
-        target: inputBox(`${row.name}本次数量`, area),
+        target: wrongQuantity,
         done: false,
         hold: 'typing'
       })),
@@ -95,7 +111,7 @@ export function outsourcingSteps(entry: OutsourcingEntry, guide: GuideContext): 
         key: `place:${row.id}`,
         phase: 1,
         text: sending ? `「${row.name}」从哪里拿的？` : `「${row.name}」放在哪个库区？`,
-        target: selectBox(row.missing, area),
+        target: emptySelect(row.missing),
         done: false
       })),
     {

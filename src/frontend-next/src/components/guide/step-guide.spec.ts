@@ -51,6 +51,17 @@ describe('引导的亮框和气泡', () => {
     expect(scroll).toHaveBeenCalledTimes(2);
   });
 
+  it('亮的是整张表时，把要填的那一格滚出来', () => {
+    const field = document.createElement('input');
+    field.getBoundingClientRect = () => box(window.innerWidth + 300, 100, 80, 32);
+    const scroll = vi.fn();
+    field.scrollIntoView = scroll;
+    button.scrollIntoView = vi.fn();
+    render({ reveal: () => field });
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(button.scrollIntoView).not.toHaveBeenCalled();
+  });
+
   it('写明第几步和要做什么，亮框套住目标', async () => {
     render({ tip: '只填数字', list: ['订中皮：0.5 元'] });
     await nextFrame();

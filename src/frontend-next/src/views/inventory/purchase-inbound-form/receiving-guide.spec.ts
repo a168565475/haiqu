@@ -141,6 +141,21 @@ describe('教我收货', () => {
     expect(bubble().exists()).toBe(false);
   });
 
+  it('打样的料要全部到齐才能收，不让去掉勾', async () => {
+    Object.assign(route, { name: 'material-purchase-inbound', params: { purchaseOrderId: 'po' }, query: {} });
+    vi.mocked(api.fetchEligibleMaterialPurchaseOrders).mockResolvedValue([
+      { id: 'po', order_number: 'CG1', source_type: 'SAMPLE' }
+    ] as never);
+    vi.mocked(api.fetchEligibleMaterialLinesWithVersion).mockResolvedValue({
+      etag: '"v1"',
+      data: [line('a', '螺丝', { suggested_warehouse_id: 'w' })]
+    } as never);
+    await open();
+    expect(bubble().text()).toContain('打样的材料要全部到齐才能入库');
+    await guideAction('都到齐了');
+    await sayGuide('「螺丝」放在哪个库区？');
+  });
+
   it('按采购单收：没到的去掉勾，多收的要写原因', async () => {
     Object.assign(route, { name: 'material-purchase-inbound', params: { purchaseOrderId: 'po' }, query: {} });
     vi.mocked(api.fetchEligibleMaterialPurchaseOrders).mockResolvedValue([

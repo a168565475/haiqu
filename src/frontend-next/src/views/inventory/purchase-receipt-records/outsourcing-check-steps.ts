@@ -1,6 +1,6 @@
 import type { GuideStep } from '@/hooks/use-step-guide';
 import type { GuideContext } from '@/components/guide/guide-context';
-import { find } from '@/components/guide/guide-targets';
+import { find, firstInput, labelled } from '@/components/guide/guide-targets';
 import { blockedStep, countText } from '@/components/guide/quantity-steps';
 import { tableRows } from '@/components/guide/table-rows';
 import type { DispositionKind, OutsourcingQualityDetail, OutsourcingQualityLine } from '@/types/outsourcingQuality';
@@ -29,7 +29,9 @@ const CHECKED = 'checked';
 
 const nameOf = (row: CheckRow) => row.part_name || row.product_name;
 const field = (index: number, label: string, box: string) => () =>
-  tableRows(area)[index]?.querySelector(`input[aria-label="${label}"]`)?.closest(box);
+  tableRows(area)
+    [index]?.querySelector(`input${labelled(label)}`)
+    ?.closest(box);
 
 function rowSteps({ rows, detail, accepted, destination }: OutsourcingCheck): GuideStep[] {
   return rows.flatMap<GuideStep>((row, index) => {
@@ -84,6 +86,7 @@ export function outsourcingCheckSteps(check: OutsourcingCheck, guide: GuideConte
       text: '一样一样看质量。有坏的，在那一行填「不良数」。',
       tip: bad.length ? `现在有 ${bad.length} 样有坏的。` : '好的不用填。',
       target: find(area),
+      reveal: firstInput('不良数量', area),
       done: guide.settled.has(CHECKED),
       action: { label: bad.length ? '都看完了' : '全部合格', run: () => guide.settle(CHECKED) }
     },

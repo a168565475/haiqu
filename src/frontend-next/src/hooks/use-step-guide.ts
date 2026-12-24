@@ -11,6 +11,8 @@ export interface GuideStep {
   list?: string[];
   /** 亮起来的位置；没有时气泡放在屏幕下方 */
   target?: () => Element | null | undefined;
+  /** 亮的是整张表时，要填的是哪一格；表太宽就先滚到这一格 */
+  reveal?: () => Element | null | undefined;
   done: boolean;
   /** 正在打字或多选时停在原处，离开后才去下一步；打字的可以按回车离开 */
   hold?: 'typing' | 'choosing';

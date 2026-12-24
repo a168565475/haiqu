@@ -1,6 +1,7 @@
 import type { GuideStep } from '@/hooks/use-step-guide';
 import { formatWageMoney } from '@/utils/wageMoney';
 import type { WageSchemeLine } from '@/types/workshopReporting';
+import { labelled } from '@/components/guide/guide-targets';
 import { fromRow, tableRows } from '@/components/guide/table-rows';
 import { quantityText } from '../report-list/report-format';
 import { countUnit, isBlankOrZeroQuantity, isPositiveInteger } from './report-rows';
@@ -25,7 +26,7 @@ export const reportPhases = ['选任务单', '填谁做了多少', '核对提交
 export const reportTable = '.wr-work-report-table';
 
 const field = (label: string) => () =>
-  document.querySelector(`[data-testid="report-scope"] input[aria-label="${label}"]`)?.closest('.el-select');
+  document.querySelector(`[data-testid="report-scope"] input${labelled(label)}`)?.closest('.el-select');
 const cell = (index: number, selector: string) => () => tableRows(reportTable)[index]?.querySelector(selector);
 
 /** 部位和工序；装配等车间两者同名，只说一次 */

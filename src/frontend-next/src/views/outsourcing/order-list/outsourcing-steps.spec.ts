@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { currentStep, guideContext } from '@/test/guide';
 import { outsourcingSteps } from './outsourcing-steps';
 import type { OutsourcingEntry } from './outsourcing-steps';
@@ -28,7 +28,27 @@ const entry = (extra: Partial<OutsourcingEntry> = {}): OutsourcingEntry => ({
 const say = (value: OutsourcingEntry, ...settled: string[]) =>
   currentStep(outsourcingSteps(value, guideContext(...settled)));
 
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+
 describe('教我委外发料和收货', () => {
+  it('合单几款有同名部位时，指向还没选来源、填错数量的那一个', () => {
+    const select = (id: string, chosen: boolean) =>
+      `<div class="el-select" id="${id}"><input aria-label="前脚管发料来源"><span class="${chosen ? '' : 'is-transparent'}"></span></div>`;
+    const quantity = (id: string, value: string) =>
+      `<div class="el-input" id="${id}"><input aria-label="前脚管本次数量" value="${value}"></div>`;
+    document.body.innerHTML = `<div class="plan-action-dialog">${quantity('a', '5')}${select('one', true)}${quantity('b', '1.5')}${select('two', false)}</div>`;
+    const rows = [row('A椅 前脚管', '5'), row('B椅 前脚管', '1.5', { invalid: true })];
+    expect(say(entry({ filled: true, rows }), 'counted').target?.()?.id).toBe('b');
+    rows[1] = row('B椅 前脚管', '2', { missing: '前脚管发料来源' });
+    expect(say(entry({ filled: true, rows }), 'counted').target?.()?.id).toBe('two');
+  });
+
+  it('填多了当场说最多能发多少', () => {
+    expect(say(entry({ issue: '前脚管：本次最多可发 20 支。' })).tip).toBe('前脚管：本次最多可发 20 支。');
+  });
+
   it('发料：填好数量，没选来源的那一行要补，再核对提交', () => {
     expect(say(entry()).text).toContain('这次发出去多少？');
     expect(say(entry()).action).toBeUndefined();

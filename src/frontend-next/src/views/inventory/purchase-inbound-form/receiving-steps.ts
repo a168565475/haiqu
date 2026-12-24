@@ -1,7 +1,7 @@
 import type { GuideStep } from '@/hooks/use-step-guide';
 import { materialSpecificationValue } from '@/utils/materialAttributes';
 import type { GuideContext } from '@/components/guide/guide-context';
-import { find, inputBox, selectBox } from '@/components/guide/guide-targets';
+import { find, firstInput, inputBox, selectBox } from '@/components/guide/guide-targets';
 import { blockedStep } from '@/components/guide/quantity-steps';
 import { missingOverReceiptRemark, validQuantity } from './receiving-line';
 import type { ReceivingRow } from './receiving-line';
@@ -63,6 +63,7 @@ function countSteps(form: InboundForm, views: RowView[], guide: GuideContext): G
         text: '这次到了哪几样？到了的，把数量填上。',
         tip: `没到的空着，不会入库。已填 ${views.length} 样，填完一个按回车到下一行。`,
         target: table,
+        reveal: firstInput('到货数量', receivingArea),
         done: guide.settled.has(COUNTED) && views.length > 0,
         action: views.length ? { label: '都填好了', run: () => guide.settle(COUNTED) } : undefined
       }

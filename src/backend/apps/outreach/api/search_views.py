@@ -75,7 +75,8 @@ class SearchSettingsSerializer(serializers.ModelSerializer):
         model = SearchSettings
         fields = ["markets", "products", "buyer_types", "exclude_domains", "companies_per_search", "max_markets_per_search",
                   "auto_enabled", "guided_presets",
-                  "auto_searches_per_day", "repeat_after_days", "research_daily_limit", "active_customers", "owner_id", "updated_at"]
+                  "auto_searches_per_day", "repeat_after_days", "research_daily_limit",
+                  "research_auto_enabled", "research_auto_daily_limit", "active_customers", "owner_id", "updated_at"]
         read_only_fields = ["updated_at"]
 
     def validate_markets(self, value):

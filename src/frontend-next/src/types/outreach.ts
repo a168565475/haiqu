@@ -896,6 +896,9 @@ export interface SearchSettings {
   guided_presets: GuidedPreset[]
   /** 背调卡：每个业务员每天最多几家 */
   research_daily_limit: number
+  /** 新进来的 A 级客户自动背调：开关、每天最多几家 */
+  research_auto_enabled: boolean
+  research_auto_daily_limit: number
   /** 在合作客户的网站：不能写超级开发信 */
   active_customers: string[]
   updated_at: string
@@ -1283,6 +1286,8 @@ export interface ResearchCard {
   searched: Record<'owner' | 'sourcing' | 'scale' | 'insolvency' | 'lawsuits' | 'complaints' | 'growth', boolean>
   refs: Record<string, { label: string; url: string }>
   finished_at: string
+  /** 系统自动查的，没有发起人 */
+  auto: boolean
   requested_by_name: string
 }
 
@@ -1290,6 +1295,8 @@ export interface ResearchCardPage {
   card: ResearchCard | null
   /** 正在查时的进度，空 = 没在查 */
   running: string
+  /** 自动排着、还没轮到；业务员可以自己点，马上查 */
+  auto_waiting: boolean
   error: string
   blocked_reason: string
   material: { label: string; text: string; url: string }[]

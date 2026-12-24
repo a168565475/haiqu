@@ -43,6 +43,9 @@ const materialCount = computed(() => {
 });
 const materialOpen = ref<string[]>([]);
 
+/** 谁查的：业务员的名字；系统自动查的写“自动” */
+const madeBy = computed(() => (card.value?.auto ? '自动' : card.value?.requested_by_name));
+
 const askAi = () =>
   router.push({ name: 'outreach-assistant', query: { scenario: 'research', company: props.companyId } });
 </script>
@@ -52,8 +55,9 @@ const askAi = () =>
     <div class="mb-8px flex flex-wrap items-center gap-8px">
       <h3 class="text-15px font-600">背调</h3>
       <span v-if="card" class="text-12px text-secondary">
-        {{ formatDateTime(card.finished_at) }}{{ card.requested_by_name ? ` · ${card.requested_by_name}` : '' }}
+        {{ formatDateTime(card.finished_at) }}{{ madeBy ? ` · ${madeBy}` : '' }}
       </span>
+      <span v-if="page?.auto_waiting" class="text-12px text-secondary">已排自动背调</span>
       <div class="ml-auto flex gap-8px">
         <ElButton v-if="canAssist" @click="askAi">接着问 AI</ElButton>
         <ElButton

@@ -18,6 +18,7 @@ from apps.boms.models import BomLine, BomStatus
 from apps.boms.selectors import accessible_boms, order_by_task_number
 from apps.core.api.permissions import BusinessActionPermission
 from apps.inventory.api.warehouse_board import can_read_stock
+from apps.inventory.bom_inventory_sections import RAW_SECTIONS
 from apps.inventory.public_inventory_queries import public_raw_inventory_page, public_semi_inventory_page
 from apps.inventory.public_stock_mode import public_flow_enabled
 from apps.procurement.tracking_permissions import tracking_task_scopes
@@ -87,6 +88,12 @@ def _words(text: str) -> list[str]:
 def _has_words(words: list[str], *values) -> bool:
     haystack = _spec(" ".join(str(value) for value in values if value)).lower()
     return all(word in haystack for word in words)
+
+
+def category_words(key: str | None) -> str:
+    """料的分类怎么叫：说“管材、五金”也要找得到圆管和螺丝。"""
+    label, aliases = RAW_SECTIONS.get("TUBE" if key == "PROFILE" else key or "", ("", ()))
+    return " ".join((label, *aliases))
 
 
 def _numbers(args) -> list[str]:
@@ -449,7 +456,8 @@ def purchase_needs(actor, args) -> Found:
         scope_ids += tasks
         for row in coverage_rows(task_ids=tasks, purchase_scope=scope):
             if (not coverage_is_incomplete(row) or row["group_status"] == "人工完成需求" or not _number_matches(wanted, row["task_number"])
-                    or not _has_words(words, row["material_name"], row["material"], row["raw_material"], row["specification"])):
+                    or not _has_words(words, row["material_name"], row["material"], row["raw_material"], row["specification"],
+                                      category_words(row["material_category_key"]))):
                 continue
             left, bought = _quantity(row["remaining_quantity"]), _quantity(row["purchased_quantity"])
             links[row["task_number"]] = task_path(row["production_task_id"])

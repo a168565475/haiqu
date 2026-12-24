@@ -1,6 +1,7 @@
 """智能体能用的工具清单：按本人权限给出、校验参数、只读执行、统一返回格式。"""
 import json
 import logging
+import re
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -245,9 +246,21 @@ def execute_tool(employee_id, name: str, arguments: str, *, tester_id=None, disa
     if found.truncated or shown is not None:
         listed = shown if shown is not None else len(_rows(result["data"]) or [])
         result["truncated"] = f"一共 {found.total} 条，只列出前 {listed} 条，请缩小范围。"
-    if found.warnings:
-        result["warnings"] = list(found.warnings)
+    warnings = [*found.warnings, *_misplaced_number(TOOLS[name], arguments, result["data"])]
+    if warnings:
+        result["warnings"] = warnings
     return Outcome(result, {str(key): path for key, path in found.links.items() if key}, found.action)
+
+
+_LIKE_A_NUMBER = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{1,8}-?\d{5,}(?:-\d+)?(?![A-Za-z0-9])")
+
+
+def _misplaced_number(tool: Tool, arguments: str, data) -> list[str]:
+    """单号写进了材料关键词，当然查不到；不提醒，模型会答成“没有这种料”。"""
+    if not {"keyword", "task_numbers"} <= tool.parameters["properties"].keys() or _rows(data):
+        return []
+    found = _LIKE_A_NUMBER.search(str(json.loads(arguments or "{}").get("keyword", "")))
+    return [f"keyword 是找材料用的。{found[0]} 像是单号，请放到 task_numbers 里再查一次。"] if found else []
 
 
 def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> queries.Found | str:

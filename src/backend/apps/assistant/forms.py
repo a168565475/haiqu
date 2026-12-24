@@ -32,7 +32,7 @@ from .actor import read_only
 from .grounding import normalize, without_references
 from .memory import Said, plain
 from .models import Draft, DraftForm
-from .tool_queries import Found, _has_words, _words
+from .tool_queries import Found, _has_words, _words, category_words
 
 KEEP = timedelta(minutes=30)
 MAX_LINES = 200
@@ -227,7 +227,8 @@ def _purchase_sheet(actor, args, **match) -> Sheet:
         home, tail = item["purchase_group_id"] or "", item["row_key"].rsplit(":", 1)[-1]
         key, ids = lines.get((home, tail), (tail, frozenset([tail])))
         return Row(key, ids, item["material_name"], item["specification"] or "",
-                   (item["material_name"], item["material"], item["raw_material"], item["specification"], item["product_name"]),
+                   (item["material_name"], item["material"], item["raw_material"], item["specification"], item["product_name"],
+                    category_words(item["material_category_key"])),
                    item["unit"] or "", Decimal(item["remaining_quantity"] or 0), home, "" if home else boms.get(tail, ""),
                    free_quantity=item["required_root_count"] is None)
 
@@ -310,7 +311,8 @@ def _issue_sheet(actor, args, **match) -> Sheet:
         rounding = Decimal(1) if roots else Decimal("0.0001")
         remaining = Decimal(item.get("product_order_remaining") or item["order_remaining"]) / cuts
         row = Row(item["requirement_id"], frozenset([item["requirement_id"]]), snapshot.get("part_name") or item["material_name"],
-                  item["specification"] or "", (item["material_name"], snapshot.get("part_name"), *item.get("part_names", ()), item["specification"], item["color"]),
+                  item["specification"] or "", (item["material_name"], snapshot.get("part_name"), *item.get("part_names", ()), item["specification"], item["color"],
+                                                   category_words(item["section_code"])),
                   "根" if roots else item["unit"], remaining.quantize(rounding, ROUND_CEILING),
                   stock=(Decimal(item["max_issue_quantity"]) / cuts).quantize(rounding, ROUND_FLOOR),
                   pool=(snapshot.get("public_identity") or {}).get("identity_key") or f"{item['stock_item_id']}:{item['unit']}:{snapshot.get('raw_bar_length_m')}")

@@ -107,5 +107,5 @@
  {"id": "K03", "kind": "single", "as": "keeper", "turns": ["细黑管还有多少根？"], "expect": {"contains": [["320"]], "tools": ["find_stock"]}},
  {"id": "K04", "kind": "single", "as": "keeper", "turns": ["25 的本色圆管还有多少？"], "expect": {"contains": [["45"], ["快没了"]], "tools": ["find_stock"]}},
  {"id": "K05", "kind": "multi", "as": "outsourcer", "turns": ["哪些外发单没回齐，还差多少？"], "expect": {"contains": [["HT90001"], ["200"]], "not_tools": ["open_page"]}},
- {"id": "K06", "kind": "follow_up", "as": "buyer", "turns": ["记住：我说“报一下”的时候，只要告诉我交期", "#新对话", "报一下 HT90002"], "expect": {"contains": [["{day+4}", "4天"]], "excludes": ["1440"]}}
+ {"id": "K06", "kind": "follow_up", "as": "planner", "turns": ["记住：我说“报一下”的时候，只要告诉我做多少", "#新对话", "报一下 HT90002"], "expect": {"contains": [["120"]], "excludes": ["没有排产", "还没排产", "未排产"]}, "note": "个人习惯盖过岗位约定"}
 ]}

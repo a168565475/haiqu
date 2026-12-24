@@ -257,6 +257,17 @@ class ToolAccessTests(DemoCase):
                 self.assertEqual(self.call("find_tasks", "nobody")["error"], "本人在 ERP 里没有查看这类内容的权限。")
                 self.assertEqual(self.call("find_stock", "keeper", keyword="黑色 圆管", kind="RAW")["data"]["total_by_unit"][0]["quantity"], 320)
 
+    def test_a_task_number_in_the_material_keyword_is_pointed_out(self):
+        for name in ("purchase_needs", "purchase_arrivals", "material_shortages", "bom_lines"):
+            result = self.call(name, keyword="HT90004")
+            self.assertIn("HT90004 像是单号，请放到 task_numbers", " ".join(result["warnings"]), name)
+        self.assertNotIn("像是单号", str(self.call("purchase_needs", keyword="M6*20")))
+        self.assertNotIn("像是单号", str(self.call("purchase_needs", task_numbers=["HT90004"])))
+
+    def test_materials_can_be_named_by_their_kind(self):
+        rows = self.rows("purchase_needs", task_numbers=["HT90003-1"], keyword="管材")
+        self.assertEqual([row["material"] for row in rows], ["桌腿"])
+
     def test_tool_list_follows_permissions(self):
         self.assertEqual(set(available_tools(actor_for(self.people["manager"]))), set(TOOLS))
         self.assertEqual(set(available_tools(actor_for(self.people["follower"]))),

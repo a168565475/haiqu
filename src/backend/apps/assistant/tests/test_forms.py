@@ -175,6 +175,12 @@ class IssueDraftTests(FormCase):
         self.assertIn("schedule_product_id=", page["path"])
         self.assertEqual(MaterialIssue.objects.count(), before)
 
+    def test_kinds_of_material_are_understood(self):
+        page = self.pipes("HT90001 金工的管材帮我开个领料单", items=[{"material": "管材"}]).result["data"]
+        self.assertEqual([row["material"] for row in page["rows"]], ["前脚管 20*1.0*6000"])
+        page = self.screws("HT90002 的五金件开采购单", items=[{"material": "五金件"}]).result["data"]
+        self.assertEqual([row["material"] for row in page["rows"]], ["六角螺丝 M6*20"])
+
     def test_never_more_than_the_stock(self):
         words = "HT90001 金工领料，前脚管领 300 根"
         self.refused(self.pipes(words, items=[{"material": "前脚管", "quantity": 300}]), "可领的只有 260 根")

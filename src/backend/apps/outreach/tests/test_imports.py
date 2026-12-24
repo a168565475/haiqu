@@ -102,7 +102,7 @@ class EmailCheckTests(SimpleTestCase):
     @override_settings(OUTREACH_ENVIRONMENT="production")
     def test_rules(self):
         lookup = {"good.com": "MX", "aonly.com": "A_ONLY", "gone.com": "NXDOMAIN", "nomail.com": "NONE", "slow.com": "UNKNOWN"}.get
-        cases = {"anna@good.com": ("VALID", False), "info@good.com": ("VALID", True), "x@aonly.com": ("RISKY", False),
+        cases = {"anna@good.com": ("UNVERIFIED", False), "info@good.com": ("UNVERIFIED", True), "x@aonly.com": ("RISKY", False),
                  "x@gone.com": ("INVALID", False), "x@nomail.com": ("INVALID", False), "x@slow.com": ("UNVERIFIED", False),
                  "x@mailinator.com": ("INVALID", False), "not an email": ("INVALID", False)}
         for email, expected in cases.items():

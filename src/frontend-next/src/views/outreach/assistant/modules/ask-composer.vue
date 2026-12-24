@@ -1,12 +1,17 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import { Right } from '@element-plus/icons-vue';
 import type { AssistantState } from '../use-assistant';
 import QuestionForm from './question-form.vue';
+import ReactivateForm from './reactivate-form.vue';
 
-/** 新对话：先选要做的事，再写问题 */
+/** 新对话：先选现在是什么情况，再选要哪一条，然后按这一条要的东西填 */
 const props = defineProps<{ assistant: AssistantState }>();
 const {
   canAsk,
-  groupedScenarios,
+  meta,
+  situation,
+  situationItems,
   scenarioId,
   scenario,
   pasteFirst,
@@ -15,9 +20,17 @@ const {
   companyLoading,
   ask,
   pickScenario,
+  pickSituation,
   searchCompanies,
-  submit
+  submit,
+  submitReactivation
 } = props.assistant;
+
+const needsCompany = computed(() => scenario.value?.need === 'COMPANY');
+const placeholder = computed(() => {
+  if (scenario.value?.hint) return scenario.value.hint;
+  return needsCompany.value ? '想重点看什么（可不写）' : '补充（可不写）';
+});
 
 function loadCompanies() {
   if (!companyOptions.value.length) searchCompanies('');
@@ -26,28 +39,38 @@ function loadCompanies() {
 
 <template>
   <main class="min-h-0 min-w-0 flex-col gap-12px overflow-auto">
-    <section class="border-1 border-line rounded-8px border-solid bg-surface px-16px py-12px" aria-label="选要做的事">
-      <h2 class="mb-8px text-15px font-600">1. 选要做的事</h2>
-      <div
-        v-for="block in groupedScenarios"
-        :key="block.group"
-        class="flex gap-12px py-6px"
-        role="group"
-        :aria-label="block.group"
-      >
-        <h3 class="w-80px shrink-0 text-secondary leading-32px">{{ block.group }}</h3>
-        <div class="min-w-0 flex flex-1 flex-wrap gap-8px">
+    <section class="border-1 border-line rounded-8px border-solid bg-surface px-16px py-14px" aria-label="选情况">
+      <h2 class="mb-12px text-16px font-600">1. 现在是什么情况</h2>
+      <div class="picker">
+        <div class="situations" role="group" aria-label="情况">
           <button
-            v-for="item in block.items"
+            v-for="item in meta?.scenario_groups"
+            :key="item"
+            type="button"
+            class="situation"
+            :class="{ 'is-active': item === situation }"
+            :aria-pressed="item === situation"
+            @click="pickSituation(item)"
+          >
+            {{ item }}
+          </button>
+        </div>
+        <div class="cards" role="group" :aria-label="situation">
+          <button
+            v-for="item in situationItems"
             :key="item.id"
             type="button"
-            class="scenario"
+            class="card"
             :class="{ 'is-active': item.id === scenarioId }"
             :aria-pressed="item.id === scenarioId"
             @click="pickScenario(item.id)"
           >
-            {{ item.title }}
-            <span v-if="item.web" class="text-12px text-secondary">可联网</span>
+            <strong class="card-title">{{ item.title }}</strong>
+            <span class="card-flow">
+              {{ item.give }}
+              <ElIcon class="shrink-0" aria-label="得到"><Right /></ElIcon>
+              {{ item.get }}
+            </span>
           </button>
         </div>
       </div>
@@ -55,22 +78,21 @@ function loadCompanies() {
 
     <section
       v-if="canAsk"
-      class="border-1 border-line rounded-8px border-solid bg-surface px-16px py-12px"
-      aria-label="写问题"
+      class="border-1 border-line rounded-8px border-solid bg-surface px-16px py-14px"
+      :aria-label="scenario?.give"
       @paste="ask.onPaste"
     >
-      <header class="mb-10px flex flex-wrap items-center gap-12px">
-        <h2 class="text-15px font-600">2. 写问题</h2>
-        <span class="text-secondary">{{ scenario?.title }}</span>
+      <header class="mb-12px flex flex-wrap items-center gap-12px">
+        <h2 class="text-16px font-600">2. {{ scenario?.give }}</h2>
         <ElSelect
           v-model="companyId"
-          class="ml-auto w-280px!"
+          :class="needsCompany ? 'w-360px!' : 'ml-auto w-280px!'"
           filterable
           remote
           clearable
           :remote-method="searchCompanies"
           :loading="companyLoading"
-          placeholder="关联客户（可不选）"
+          :placeholder="needsCompany ? '搜公司名' : '关联客户（可不选）'"
           aria-label="关联客户"
           @focus="loadCompanies"
         >
@@ -84,13 +106,22 @@ function loadCompanies() {
           </ElOption>
         </ElSelect>
       </header>
+      <ReactivateForm
+        v-if="scenarioId === 'reactivate' && meta"
+        :options="meta.reactivation"
+        :has-company="Boolean(companyId)"
+        :sending="ask.sending.value"
+        :error="ask.errorText.value"
+        @submit="submitReactivation"
+      />
       <QuestionForm
+        v-else
         :state="ask"
         :can-web="Boolean(scenario?.web)"
         :always-paste="pasteFirst"
-        placeholder="写要问的问题"
+        :placeholder="placeholder"
         submit-text="提问"
-        :rows="{ paste: 7, min: 3, max: 8 }"
+        :rows="{ paste: 7, min: pasteFirst ? 2 : 3, max: 8 }"
         @submit="submit"
       />
     </section>
@@ -98,15 +129,58 @@ function loadCompanies() {
 </template>
 
 <style scoped lang="scss">
-.scenario {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
+.picker {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: 128px minmax(0, 1fr);
+}
+
+.situations {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 16px;
+  border-right: 1px solid var(--erp-color-border);
+}
+
+.situation {
+  height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--erp-color-border);
   border-radius: 6px;
+  color: var(--erp-color-text-primary);
+  font-size: 14px;
+  text-align: left;
+  white-space: nowrap;
+
+  &:hover {
+    background: var(--erp-color-hover);
+  }
+
+  &.is-active {
+    background: var(--erp-color-selected);
+    color: var(--erp-color-selected-text);
+    font-weight: 600;
+  }
+}
+
+.cards {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+}
+
+.card {
+  display: flex;
+  min-height: 68px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--erp-color-border-strong);
+  border-radius: 8px;
   background: var(--erp-color-surface);
+  text-align: left;
 
   &:hover {
     border-color: var(--erp-color-brand);
@@ -115,8 +189,36 @@ function loadCompanies() {
   &.is-active {
     border-color: var(--erp-color-brand);
     background: var(--erp-color-selected);
-    color: var(--erp-color-selected-text);
-    font-weight: 600;
+    box-shadow: inset 0 0 0 1px var(--erp-color-brand);
+  }
+}
+
+.card-title {
+  color: var(--erp-color-text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.card-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  color: var(--erp-color-text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+@media (max-width: 1100px) {
+  .picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .situations {
+    flex-flow: row wrap;
+    padding-right: 0;
+    border-right: 0;
   }
 }
 </style>

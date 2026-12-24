@@ -10,7 +10,7 @@ from dataclasses import dataclass
 class Scenario:
     id: str
     title: str
-    group: str
+    group: str  # 方法的分类；页面按 CARDS 的情况分组
     task: str
     prompt: str
     source: str = ""
@@ -55,6 +55,8 @@ SCENARIOS = [
     Scenario("followup", "客户不回复怎么跟进", "邮件与跟进", "followup",
              "根据已发内容和客户情况，判断沉默原因，给出下一次跟进的时机、角度和草稿，避免重复和施压。", company=True,
              deal=(3, 6, 8), phrases=("已读不回", "报价后跟进", "考虑一下", "节日季节", "问候开场", "老客户维护")),
+    Scenario("reactivate", "激活沉睡客户", "邮件与跟进", "followup",
+             "激活以前成交过、已经停下来的老客户。按业务员填的上次成交情况，写两条可以直接发的消息。", company=True),
     Scenario("linkedin", "LinkedIn 开发", "邮件与跟进", "linkedin",
              "规划在 LinkedIn 上找到并接触决策人：画像、搜索方式、加好友话术、后续跟进节奏。"),
     Scenario("whatsapp", "WhatsApp 沟通", "邮件与跟进", "whatsapp",
@@ -85,4 +87,42 @@ SCENARIOS = [
              "评估账期和信用风险，规划催款步骤和沟通草稿，语气专业、不伤关系。"),
 ]
 BY_ID = {item.id: item for item in SCENARIOS}
-GROUP_ORDER = ["客户开发", "邮件与跟进", "报价与成交", "订单与回款"]
+
+
+@dataclass(frozen=True)
+class Card:
+    """页面上怎么写：业务员遇到的情况，不是方法的名字。Scenario.title 是给 AI 看的，挑方法也靠它，不跟着改。"""
+    id: str
+    situation: str
+    label: str
+    give: str  # 业务员要给什么
+    get: str  # 会得到什么
+    need: str  # PASTE 贴资料 / COMPANY 选客户 / WRITE 写情况 / FORM 填表
+    hint: str = ""  # 输入框里的例子
+
+
+SITUATIONS = ["客户来信了", "客户没动静", "报价和样品", "开发新客户", "市场和计划", "订单和收款"]
+CARDS = [
+    Card("inquiry", "客户来信了", "客户来信，怎么回", "贴来信", "回复草稿", "PASTE"),
+    Card("negotiation", "客户来信了", "客户嫌贵、要让步", "贴他说的话", "怎么谈、回复草稿", "PASTE"),
+    Card("whatsapp", "客户来信了", "WhatsApp 下一条发什么", "贴聊天记录或截图", "下一条消息", "PASTE"),
+    Card("deal", "客户来信了", "谈着谈着卡住了", "贴聊天记录", "八大模型诊断、回复", "PASTE"),
+    Card("followup", "客户没动静", "客户不回复", "选客户，写发过什么", "跟进草稿", "COMPANY", "例如：报价发了 10 天没回，之前要过样品图"),
+    Card("deals", "客户没动静", "快谈成了，推他下单", "选客户，写谈到哪", "推进步骤、草稿", "COMPANY", "例如：价格谈好了，客户说再考虑一下"),
+    Card("reactivate", "客户没动静", "激活沉睡老客户", "填上次成交", "两条消息、海报", "FORM"),
+    Card("quote", "报价和样品", "准备报价", "贴客户要求", "还缺什么、报价说明", "PASTE"),
+    Card("sample", "报价和样品", "样品寄不寄、怎么收费", "写情况", "寄不寄、怎么跟到下单", "WRITE", "例如：德国进口商要 2 把椅子样品，还没谈大货"),
+    Card("research", "开发新客户", "这家值不值得做", "选客户", "背调结论、从哪个产品切入", "COMPANY"),
+    Card("contacts", "开发新客户", "找这家的采购负责人", "选客户", "名字、职位、联系方式", "COMPANY"),
+    Card("outreach", "开发新客户", "单独写一封开发信", "选客户", "开发信、跟进计划", "COMPANY"),
+    Card("alignment", "开发新客户", "给客户打分", "选客户", "匹配度、等级建议", "COMPANY"),
+    Card("vip", "开发新客户", "大客户怎么拿下", "选客户", "开发方案", "COMPANY"),
+    Card("linkedin", "开发新客户", "领英上找人、开口", "写要找谁", "找法、加好友的话", "WRITE", "例如：英国做露营椅的品牌，想找采购经理"),
+    Card("exhibition", "开发新客户", "展会前后联系客户", "写展会和客户", "邀约和跟进草稿", "WRITE", "例如：1 月的德国展会，想约 10 家进口商见面"),
+    Card("intelligence", "市场和计划", "查某一类买家", "写国家和产品", "买家和采购信号", "WRITE", "例如：波兰，进口折叠床的批发商"),
+    Card("market", "市场和计划", "比较几个市场", "写国家和产品", "哪个更值得做", "WRITE", "例如：露营椅，德国和波兰哪个更值得做"),
+    Card("prepare", "市场和计划", "开发前要准备什么", "写国家和产品", "准备清单", "WRITE", "例如：下周开始开发西班牙，主推沙滩椅"),
+    Card("newcomer", "市场和计划", "新人每天做什么", "写新人情况", "每天的计划", "WRITE", "例如：刚来两周，英语可以，没做过户外产品"),
+    Card("orders", "订单和收款", "交期、质量出问题", "写情况", "处理办法、给客户的说明", "WRITE", "例如：客户收到 500 把椅子，说有 30 把焊点开裂"),
+    Card("collection", "订单和收款", "客户拖着不付款", "写欠款情况", "催款步骤、草稿", "WRITE", "例如：尾款拖了 40 天，催过两次没回"),
+]

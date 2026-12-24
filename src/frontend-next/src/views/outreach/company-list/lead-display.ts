@@ -6,6 +6,7 @@ const letterTones: Record<string, StatusTone> = {
   GENERATED: 'waiting',
   SENT: 'active',
   REPLIED: 'done',
+  UNDELIVERED: 'danger',
   NO_EMAIL: 'danger',
   FAILED: 'danger'
 };

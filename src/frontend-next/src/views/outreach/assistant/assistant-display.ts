@@ -1,8 +1,5 @@
 import type { AssistantMessage } from '@/types/outreach';
 
-/** 这几类问题要先有客户来信或资料，资料框一直开着 */
-export const PASTE_FIRST = ['deal', 'inquiry', 'negotiation'];
-
 const languages: Record<string, string> = {
   en: 'English',
   de: 'Deutsch',

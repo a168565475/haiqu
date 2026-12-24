@@ -63,7 +63,7 @@ onMounted(() => {
             <ElAlert :title="message.error || '没有答完'" type="error" show-icon :closable="false" />
             <ElButton v-if="canAsk" size="small" @click="retry(message)">重新提问</ElButton>
           </div>
-          <AnswerResult v-else :message="message" @method="emit('method', $event)" />
+          <AnswerResult v-else :message="message" :thread-id="active.id" @method="emit('method', $event)" />
         </article>
       </div>
     </div>

@@ -43,6 +43,11 @@ import type {
   SequenceValuesInput,
   Suppression,
   SuppressionInput,
+  SequencePosterInput,
+  SequenceResult,
+  SuperLetterInput,
+  SuperLetterPage,
+  SuperPainList,
   Versioned,
   SearchChannelInput,
   SearchChannelKind,
@@ -379,6 +384,31 @@ export async function fetchSequence(id: string): Promise<Versioned<SequenceDetai
   return versioned(await apiClient.get<ApiDataResponse<SequenceDetail>>(sequenceUrl(id)))
 }
 
+/** 没发成：换这家别的联系人重新写一组 */
+export async function resendToAnother(companyId: string): Promise<string> {
+  return (await apiClient.post<{ message: string }>(`${base}/companies/${companyId}/resend/`)).data.message
+}
+
+const superLetterUrl = (companyId: string) => `${base}/companies/${encodeURIComponent(companyId)}/super-letter/`
+
+/** 超级开发信的指令窗口 */
+export async function fetchSuperLetter(companyId: string, contactId: string): Promise<SuperLetterPage> {
+  return (await apiClient.get<ApiDataResponse<SuperLetterPage>>(superLetterUrl(companyId), { params: { contact: contactId } })).data.data
+}
+
+export async function findSuperPains(companyId: string, force = false): Promise<SuperPainList> {
+  return (await apiClient.post<ApiDataResponse<SuperPainList>>(`${superLetterUrl(companyId)}pains/`, { force })).data.data
+}
+
+/** 「自己写一句」：认成表单上的选项，没说到的不返回 */
+export async function readSuperSentence(companyId: string, text: string): Promise<Partial<SuperLetterInput>> {
+  return (await apiClient.post<ApiDataResponse<Partial<SuperLetterInput>>>(`${superLetterUrl(companyId)}sentence/`, { text }, { timeout: 60000 })).data.data
+}
+
+export async function startSuperLetter(companyId: string, contactId: string, payload: SuperLetterInput): Promise<string> {
+  return (await apiClient.post<{ message: string }>(`${superLetterUrl(companyId)}start/`, { ...payload, contact_id: contactId })).data.message
+}
+
 /** 单个「生成开发信」：排到后台，先网上背调再写信。返回提示语。 */
 export async function queueSequence(contactId: string): Promise<string> {
   return (await apiClient.post<{ message: string }>(`${base}/sequences/queue/`, { contact_id: contactId })).data.message
@@ -390,6 +420,23 @@ export async function updateSequenceValues(id: string, payload: SequenceValuesIn
 
 export async function editSequenceLetter(id: string, step: number, payload: { subject: string; body: string }, etag: string): Promise<Versioned<SequenceDetail>> {
   return versioned(await apiClient.patch<ApiDataResponse<SequenceDetail>>(`${sequenceUrl(id)}letters/${step}/`, payload, { headers: { 'If-Match': etag } }))
+}
+
+export async function fetchSequenceResults(): Promise<SequenceResult[]> {
+  return (await apiClient.get<ApiDataResponse<SequenceResult[]>>(`${base}/sequences/results/`)).data.data
+}
+
+/** 海报图片地址；version 变了浏览器才会重新取图 */
+export function sequencePosterUrl(id: string, options: { version: string; local?: boolean; tall?: boolean; download?: boolean }): string {
+  const query = new URLSearchParams({ v: options.version })
+  if (options.local) query.set('local', '1')
+  if (options.tall) query.set('shape', 'tall')
+  if (options.download) query.set('download', '1')
+  return `${(apiClient.defaults.baseURL || '').replace(/\/$/, '')}${sequenceUrl(id)}poster/?${query}`
+}
+
+export async function editSequencePoster(id: string, payload: SequencePosterInput, etag: string): Promise<Versioned<SequenceDetail>> {
+  return versioned(await apiClient.patch<ApiDataResponse<SequenceDetail>>(`${sequenceUrl(id)}poster/`, payload, { headers: { 'If-Match': etag }, timeout: 120000 }))
 }
 
 export async function sequenceAction(
@@ -532,6 +579,14 @@ export async function askAssistant(payload: AssistantAsk): Promise<AssistantThre
 
 export async function followUpAssistant(id: string, payload: AssistantAsk): Promise<AssistantThreadDetail> {
   return (await apiClient.post<ApiDataResponse<AssistantThreadDetail>>(`${base}/assistant/${id}/follow_up/`, payload)).data.data
+}
+
+/** 激活沉睡客户的海报 */
+export function assistantPosterUrl(threadId: string, messageId: string, options: { tall?: boolean; download?: boolean } = {}): string {
+  const query = new URLSearchParams()
+  if (options.tall) query.set('shape', 'tall')
+  if (options.download) query.set('download', '1')
+  return `${(apiClient.defaults.baseURL || '').replace(/\/$/, '')}${base}/assistant/${threadId}/messages/${messageId}/poster/?${query}`
 }
 
 export async function fetchWeeklyReport(week = ''): Promise<WeeklyReportPage> {

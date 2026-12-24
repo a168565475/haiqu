@@ -26,6 +26,7 @@ DISPOSABLE_DOMAINS = {
     "mailinator.com", "guerrillamail.com", "10minutemail.com", "tempmail.com", "temp-mail.org", "yopmail.com",
     "trashmail.com", "sharklasers.com", "getnada.com", "dispostable.com", "maildrop.cc", "throwawaymail.com", "fakeinbox.com",
 }
+DOMAIN_ONLY = "域名能收信，邮箱没验过"
 TEST_SUFFIXES = (".test", ".example", ".invalid", ".localhost")
 
 
@@ -118,7 +119,7 @@ def check_email(email: str, *, lookup=lookup_mail_domain) -> EmailCheck:
         return EmailCheck(EmailStatus.VALID, "测试域名，不查", generic)
     result = lookup(domain)
     if result == "MX":
-        return EmailCheck(EmailStatus.VALID, "域名能收信", generic)
+        return EmailCheck(EmailStatus.UNVERIFIED, DOMAIN_ONLY, generic)
     if result == "A_ONLY":
         return EmailCheck(EmailStatus.RISKY, "域名没有邮件服务器记录（MX），可能收不到", generic)
     if result == "NXDOMAIN":
@@ -129,7 +130,8 @@ def check_email(email: str, *, lookup=lookup_mail_domain) -> EmailCheck:
 
 
 def check_contacts(contacts, *, lookup=lookup_mail_domain, now=None) -> int:
-    """检查并保存一批联系人的邮箱；同一个域名只查一次。返回检查了几个。"""
+    """检查并保存一批联系人的邮箱；同一个域名只查一次。返回检查了几个。
+    XFindly 这类渠道逐个验过的，保留它的结果；只有域名根本收不了信时才改成无效。"""
     now = now or timezone.now()
     cache: dict[str, str] = {}
 
@@ -144,8 +146,10 @@ def check_contacts(contacts, *, lookup=lookup_mail_domain, now=None) -> int:
             continue
         result = check_email(contact.email, lookup=cached)
         with transaction.atomic():
-            LeadContact.objects.filter(pk=contact.pk).update(
-                email_status=result.status, email_check_detail=result.detail[:200], is_generic_email=result.generic,
-                email_checked_at=now)
+            rows = LeadContact.objects.filter(pk=contact.pk)
+            if result.status != EmailStatus.INVALID:
+                rows = rows.filter(email_verified_by="")
+            rows.update(email_status=result.status, email_check_detail=result.detail[:200], is_generic_email=result.generic,
+                        email_checked_at=now, email_verified_by="")
         count += 1
     return count

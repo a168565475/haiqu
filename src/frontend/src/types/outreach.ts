@@ -57,6 +57,8 @@ export interface LeadCompany {
   letter_stage: '' | 'QUEUED' | 'RESEARCHING' | 'GENERATING' | 'FAILED' | 'GENERATED' | 'SENT' | 'REPLIED' | 'NO_EMAIL'
   letter_stage_label: string
   letter_error: string | null
+  /** 没发成时可以换谁重发，没有能换的为空 */
+  resend_contact: Pick<OutreachContact, 'id' | 'full_name' | 'title' | 'email'> | null
   contact_form_url: string
 }
 
@@ -555,8 +557,12 @@ export interface ContactSequence {
   created_at: string
 }
 
+export type SequenceKind = 'STANDARD' | 'SUPER'
+
 export interface SequenceSummary {
   id: string
+  kind: SequenceKind
+  kind_label: string
   company_id: string
   company_name: string
   contact_id: string
@@ -608,6 +614,76 @@ export interface SequenceGeneration {
   language: string
   edited_by_reviewer: string[]
   edited_letters?: number[]
+  /** 超级开发信：业务员给的指令，和选的痛点 */
+  instruction_zh?: string
+  super?: { wait_days: number; pain: { text_zh: string; own: boolean; proof: { text_zh: string; url: string }[] } }
+}
+
+/** 超级开发信第 2 封的海报；图片用 sequencePosterUrl 取 */
+export interface SequencePoster {
+  photo: string
+  photos: { id: string; caption: string }[]
+  kicker: string
+  headline: string[]
+  sub: string
+  zh: { kicker?: string; headline?: string; sub?: string }
+  has_local: boolean
+  version: string
+}
+
+export type SequencePosterInput = Partial<Pick<SequencePoster, 'photo' | 'kicker' | 'headline' | 'sub'>>
+
+/** 两种开发信各自的结果，按公司数 */
+export interface SequenceResult {
+  kind: SequenceKind
+  label: string
+  sent: number
+  replied: number
+  interested: number
+}
+
+/** 超级开发信（M10）：指令窗口里能选的内容 */
+export interface SuperPain {
+  problem_zh: string
+  product: string
+  answer: string
+  fit: 'STRONG' | 'WEAK' | 'NONE'
+  fit_label: string
+  proof: { text: string; url: string }[]
+}
+
+export interface SuperPainList {
+  status: '' | 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED'
+  items: SuperPain[]
+  error: string
+  finished_at: string | null
+}
+
+export interface SuperLetterPage {
+  contact: Pick<OutreachContact, 'id' | 'full_name' | 'title' | 'email'>
+  blocked_reason: string
+  products: { value: string; label: string; has_photo: boolean }[]
+  models: OutreachChoice[]
+  hooks: OutreachChoice[]
+  tones: OutreachChoice[]
+  follow_ups: OutreachChoice[]
+  tone: string
+  conditions: string[]
+  pains: SuperPainList
+}
+
+export interface SuperLetterInput {
+  /** 痛点清单里的第几个；自己写时为空 */
+  pain: number | null
+  own_pain: string
+  product: string
+  second_product: string
+  model: string
+  hook: string
+  tone: string
+  follow_up: string
+  wait_days: number
+  note: string
 }
 
 export interface SequenceResearch {
@@ -629,6 +705,9 @@ export interface SequenceEvidence {
 }
 
 export interface SequenceDetail extends SequenceSummary {
+  email_status: string
+  email_status_label: string
+  poster: SequencePoster | null
   local_language: string
   local_language_label: string
   send_english: boolean
@@ -811,6 +890,8 @@ export interface SearchSettings {
   guided_presets: GuidedPreset[]
   /** 背调卡：每个业务员每天最多几家 */
   research_daily_limit: number
+  /** 在合作客户的网站：不能写超级开发信 */
+  active_customers: string[]
   updated_at: string
 }
 
@@ -950,10 +1031,16 @@ export type AssistantStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED'
 
 export interface AssistantScenario {
   id: string
+  /** 业务员遇到的情况 */
   title: string
   group: string
+  /** 要给什么 → 会得到什么 */
+  give: string
+  get: string
+  need: 'PASTE' | 'COMPANY' | 'WRITE' | 'FORM'
+  /** 输入框里的例子 */
+  hint: string
   web: boolean
-  company: boolean
 }
 
 export interface AssistantMeta {
@@ -961,6 +1048,29 @@ export interface AssistantMeta {
   scenario_groups: string[]
   method_groups: { code: string; name: string; count: number }[]
   method_total: number
+  reactivation: ReactivationOptions
+}
+
+/** 激活沉睡客户：能选的内容，和业务员填的 */
+export interface ReactivationOptions {
+  products: { value: string; label: string; has_photo: boolean }[]
+  reasons: OutreachChoice[]
+  channels: OutreachChoice[]
+  hooks: OutreachChoice[]
+}
+
+export interface ReactivationInput {
+  customer: string
+  last_product: string
+  last_month: string
+  last_price: string
+  now_price: string
+  reason: string
+  change: string
+  product: string
+  hook: string
+  channel: string
+  note: string
 }
 
 export interface AssistantMethod {
@@ -983,6 +1093,10 @@ export interface AssistantResult {
   draft_language: string
   stage: string
   explanation: string
+  /** 激活沉睡客户：第 2 条、海报、程序算出来的提醒 */
+  second_draft?: string
+  poster?: { photo: string; product: string; texts: { headline: string[] } } | null
+  warnings?: string[]
 }
 
 export interface AssistantMessage {
@@ -1037,6 +1151,7 @@ export interface AssistantAsk {
   use_web?: boolean
   file_id?: string | null
   file_ids?: string[]
+  details?: ReactivationInput
 }
 
 // ── 今日工作台（M7-T2） ──

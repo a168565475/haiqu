@@ -50,6 +50,10 @@ class OutreachConfig(AppConfig):
             from . import research_card
 
             worker.register_handler("research_cards", research_card.process_next)
+        if "find_pains" not in worker.registered_handlers():
+            from . import super_letters
+
+            worker.register_handler("find_pains", super_letters.process_pains)
         if "weekly_report" not in worker.registered_handlers():
             from . import weekly
 

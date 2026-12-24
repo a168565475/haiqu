@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import StatusTag from '@/components/list/status-tag.vue';
-import { letterPieces } from '../letter-pieces';
+import { letterPieces, splitAtPoster } from '../letter-pieces';
 import { injectSequenceReview } from '../use-sequence-review';
 import AiCheck from './ai-check.vue';
 import LetterToolbar from './letter-toolbar.vue';
+import PosterImage from './poster-image.vue';
 
 /** 信的原文和中文对照；英文里标出重点句和填进去的内容 */
-const { detail, generation, draft, editing, letterForm } = injectSequenceReview();
+const { detail, generation, draft, isSuper, editing, letterForm } = injectSequenceReview();
 
 const showChinese = ref(true);
 const viewLocal = ref(true);
@@ -19,6 +20,8 @@ const pieces = computed(() =>
     ? letterPieces(draft.value.body, draft.value.emphasis ?? [], Object.values(generation.value?.values ?? {}))
     : []
 );
+const localParts = computed(() => splitAtPoster(draft.value?.body_local ?? ''));
+const englishParts = computed(() => splitAtPoster(draft.value?.body ?? ''));
 const hasFilled = computed(() => pieces.value.some(piece => piece.filled));
 /** 没有当地语言的译文时，发出去的就是英文 */
 const sendsEnglish = computed(
@@ -73,7 +76,9 @@ const sendsEnglish = computed(
                 <StatusTag v-if="!detail.send_english" label="发这个" tone="done" />
               </p>
               <p class="mail-subject">{{ draft.subject_local }}</p>
-              <pre>{{ draft.body_local }}</pre>
+              <pre>{{ localParts.before }}</pre>
+              <PosterImage v-if="localParts.hasPoster" local />
+              <pre v-if="localParts.after">{{ localParts.after }}</pre>
             </template>
             <template v-else>
               <p class="mail-label">
@@ -81,15 +86,30 @@ const sendsEnglish = computed(
                 <StatusTag v-if="sendsEnglish" label="发这个" tone="done" />
               </p>
               <p class="mail-subject">{{ draft.subject }}</p>
+              <template v-if="isSuper">
+                <pre>{{ englishParts.before }}</pre>
+                <PosterImage v-if="englishParts.hasPoster" />
+                <pre v-if="englishParts.after">{{ englishParts.after }}</pre>
+              </template>
               <!-- eslint-disable-next-line prettier/prettier 正文保留原样换行，标签之间不能多出空白 -->
-              <pre><template v-for="(piece, index) in pieces" :key="index"><mark v-if="piece.mark || piece.filled" :class="{ 'is-emphasis': piece.mark, 'is-filled': piece.filled }">{{ piece.text }}</mark><template v-else>{{ piece.text }}</template></template></pre>
+              <pre v-else><template v-for="(piece, index) in pieces" :key="index"><mark v-if="piece.mark || piece.filled" :class="{ 'is-emphasis': piece.mark, 'is-filled': piece.filled }">{{ piece.text }}</mark><template v-else>{{ piece.text }}</template></template></pre>
             </template>
           </article>
           <article v-if="showChinese" class="mail is-chinese">
             <p class="mail-label">中文对照（只给你看，不会发出去）</p>
             <template v-if="draft.subject_zh || draft.body_zh">
               <p class="mail-subject">{{ draft.subject_zh }}</p>
-              <pre>{{ draft.body_zh }}</pre>
+              <template v-for="(part, index) in [splitAtPoster(draft.body_zh)]" :key="index">
+                <pre>{{ part.before }}</pre>
+                <p v-if="part.hasPoster" class="poster-words">
+                  海报：{{
+                    [detail.poster?.zh.kicker, detail.poster?.zh.headline, detail.poster?.zh.sub]
+                      .filter(Boolean)
+                      .join('；') || '人工改过，没有中文'
+                  }}
+                </p>
+                <pre v-if="part.after">{{ part.after }}</pre>
+              </template>
             </template>
             <p v-else class="text-secondary">没有中文对照</p>
           </article>
@@ -139,6 +159,13 @@ const sendsEnglish = computed(
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+}
+
+.poster-words {
+  margin: 14px 0;
+  padding: 8px 12px;
+  border: 1px dashed var(--erp-color-border);
+  border-radius: var(--erp-radius-control);
 }
 
 .mail-label {

@@ -10,7 +10,13 @@ export interface PurchaseWorkbenchSummary {
   counts: Record<PurchaseWorkbenchCategory, number | null>
   availability_reasons: Partial<Record<PurchaseWorkbenchCategory, string>>
   missing_use_date_count: number
+  /** 逾期未到齐按供应商归并，欠得多的在前 */
+  overdue_suppliers?: { supplier_name: string; count: number; days: number }[]
+  /** 最先该下单的几张任务 */
+  unstarted_tasks?: PurchaseUnstartedTask[]
 }
+
+export type PurchaseUnstartedTask = PurchaseTrackingCoverage & { material_count?: number; task_products?: string }
 
 export type PurchaseWorkbenchRow =
   | (PurchaseTrackingCoverage & { material_count?: number })

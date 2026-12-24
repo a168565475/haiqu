@@ -15,7 +15,7 @@ from rest_framework.test import APITestCase
 
 from apps.ai_gateway.llm.fake import FakeLLMClient
 from apps.organizations.models import Employee
-from apps.outreach import guided, guided_options, search, search_options
+from apps.outreach import guided, guided_options, guided_sentence, search, search_options
 from apps.outreach.models import (
     CandidateResult, Evidence, LeadCompany, LocalSearchTerm, SearchCandidate, SearchChannel, SearchRun, SearchSettings,
 )
@@ -236,6 +236,49 @@ class NormalSearchUnchangedTests(Base, TestCase):
         self.assertEqual(fake.search_options[0].blocked_domains, ("europages.com",))
 
 
+EMPTY = {"countries": [], "all_products": False, "products": [], "buyer_types": [], "count": 0, "size": "", "pains": [], "directions": [], "note": ""}
+
+
+class SentenceTests(TestCase):
+    """「自己写一句」（M8-T3）：AI 认，程序核对；国家和品类认不出就空着。"""
+
+    def read(self, **answer):
+        self.fake = FakeLLMClient({guided_sentence.TASK: EMPTY | answer})
+        return guided_sentence.parse("帮我找客户", llm=self.fake)
+
+    def test_fills_what_was_said(self):
+        found = self.read(countries=["RU"], products=["Folding Chair"], buyer_types=["outdoor brand", "camping brand"], count=50,
+                          directions=["BRAND_LIST"], note=" 有自己的  展厅 ")
+        self.assertEqual(found, {"markets": ["RU"], "products": ["folding chair"], "buyer_types": ["outdoor brand", "camping brand"], "count": 50,
+                                 "directions": ["BRAND_LIST"], "note": "有自己的 展厅", "preset": "brand"})  # 户外品牌那套最对得上
+        prompt = self.fake.calls[0].user
+        for text in ("folding chair=折叠椅", "outdoor brand=户外品牌", "BRAND_LIST=品牌榜单", "帮我找客户"):
+            self.assertIn(text, prompt)
+
+    def test_kind_of_customer_brings_the_closest_preset(self):
+        self.assertEqual(self.read(buyer_types=["wholesaler"])["preset"], "importer")  # 四套里没有这个词，按同一类客户算
+        self.assertNotIn("preset", self.read(buyer_types=["event rental company"]))
+        self.assertIn("in EACH country", self.fake.calls[0].system)
+
+    def test_missing_country_and_product_stay_empty(self):
+        self.assertEqual(self.read(count=20), {"markets": [], "products": [], "count": 20})
+
+    def test_whole_range_uses_the_categories_in_settings(self):
+        config = SearchSettings.load()
+        config.products = ["tent", "gazebo"]
+        config.save()
+        self.assertEqual(self.read(all_products=True)["products"], ["tent", "gazebo"])
+
+    def test_wrong_answers_are_dropped(self):
+        found = self.read(countries=["EU", "Germany", "de", "XX"], products=["hammock, tent", "帐篷", "camping pillow"], buyer_types=["随便"], count=500,
+                          size="HUGE", pains=["NOPE", "RETURNS"], directions=["RFQ"])
+        self.assertEqual(found, {"markets": ["DE"], "products": ["camping pillow"], "count": guided.MAX_PER_COUNTRY, "pains": ["RETURNS"]})
+
+    def test_ai_failure_is_reported(self):
+        with self.assertRaisesMessage(ValidationError, "AI"):
+            guided_sentence.parse("找客户", llm=FakeLLMClient())
+
+
 @override_settings(OUTREACH_ENVIRONMENT="development", OUTREACH_KB_PROVIDER="fake")
 class GuidedApiTests(APITestCase):
     def setUp(self):
@@ -265,6 +308,18 @@ class GuidedApiTests(APITestCase):
         self.assertEqual(rows[0]["instruction"], "帮我找 10 家俄罗斯的户外品牌，主推折叠椅，从品牌榜单、名录和展商里找。")
         last = self.client.get(f"{BASE}/search/").data["data"]["guided"]["last"]
         self.assertEqual((last["preset"], last["markets"], last["count"]), ("importer", ["RU"], 10))
+
+    def test_sentence_only_fills_the_form(self):
+        url, fake = f"{BASE}/search/guided/sentence/", FakeLLMClient({guided_sentence.TASK: EMPTY | {"countries": ["RU"]}})
+        with patch("apps.outreach.guided_sentence.get_llm_client", return_value=fake):
+            response = self.client.post(url, {"text": "找俄罗斯的客户"}, format="json")
+        self.assertEqual((response.status_code, response.data["data"]), (200, {"markets": ["RU"], "products": []}))
+        self.assertFalse(SearchRun.objects.exists())  # 只填表，不开始搜
+        for text in ("", "  ", "长" * 501):
+            self.assertEqual(self.client.post(url, {"text": text}, format="json").status_code, 400)
+        self.user.user_permissions.clear()
+        self.client.force_login(get_user_model().objects.get(pk=self.user.pk))
+        self.assertEqual(self.client.post(url, {"text": "找客户"}, format="json").status_code, 403)
 
     def test_bad_input(self):
         for change in ({"markets": []}, {"products": []}, {"directions": []}, {"directions": ["RFQ"]}, {"count": 0}, {"count": 101},

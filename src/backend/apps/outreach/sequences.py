@@ -23,7 +23,7 @@ from .generation import localize
 from .generation.render import RenderError, render_sequence
 from .generation.service import GenerationError, prepare_letter_values
 from .models import (
-    OPEN_SEQUENCE_STATUSES, Draft, EmailStatus, LeadContact, LeadGrade, ReviewStatus, Sequence, SequenceKind, SequenceStatus,
+    OPEN_SEQUENCE_STATUSES, Draft, EmailStatus, LeadContact, LeadGrade, LeadStatus, ReviewStatus, Sequence, SequenceKind, SequenceStatus,
     TemplateSet,
 )
 
@@ -61,6 +61,8 @@ def pick_mailbox(owner) -> Mailbox:
 def _check_contact(contact: LeadContact):
     if contact.archived_at:
         _fail("这个联系人已归档。")
+    if contact.company.status == LeadStatus.DISQUALIFIED:
+        _fail(f"这家标了不合适（{contact.company.get_unfit_reason_display() or '不开发'}），不能生成开发信；要写先恢复。")
     if contact.company.grade == LeadGrade.EXCLUDE:
         _fail("这家公司分级为「排除」，不能生成开发信；确实要联系请先人工改分级。")
     if not contact.email_normalized:

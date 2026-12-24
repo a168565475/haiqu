@@ -1,11 +1,11 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -16,6 +16,7 @@ from apps.organizations.models import EmployeeRoleAssignment, RoleProfile
 from apps.procurement.models import PurchaseOrder, PurchaseOrderLine, Supplier
 from apps.procurement.purchase_scope import PACKAGING_PERMISSION
 from apps.procurement.tracking_rules import BEIJING, beijing_today
+from apps.procurement.workbench import overdue_suppliers
 
 from . import test_purchase_groups as groups
 from . import test_tracking_queries as tracking
@@ -49,6 +50,10 @@ class PurchaseWorkbenchTests(APITestCase):
         self.assertEqual((overview['unstarted'], overview['shortage']), (1, 2))
         unstarted = self.get('-items', category='unstarted')['data']
         self.assertEqual([(row['task_number'], row['material_count']) for row in unstarted], [(self.task.task_number, 2)])
+        preview, = self.get()['data']['unstarted_tasks']
+        self.assertEqual((preview['task_number'], preview['material_count'], preview['row_key']),
+                         (self.task.task_number, 2, unstarted[0]['row_key']))
+        self.assertTrue(preview['task_products'])
         first = self.get('-items', category='shortage', page_size=1)
         second = self.get('-items', category='shortage', page_size=1, page=2)
         self.assertEqual(first['meta']['total'], 2)
@@ -85,6 +90,11 @@ class PurchaseWorkbenchTests(APITestCase):
         self.assertEqual(overview['missing_use_date_count'], 3)
         rows = self.get('-items', category='overdue')['data']
         self.assertEqual([Decimal(row['unreceived_quantity']) for row in rows], [Decimal('13')])
+        name = rows[0]['supplier_name']
+        self.assertEqual(overview['overdue_suppliers'], [{'supplier_name': name, 'count': 1, 'days': 1}])
+        self.assertEqual(self.get('-items', category='overdue', supplier=name)['meta']['total'], 1)
+        self.assertEqual(self.get('-items', category='overdue', supplier='别家')['meta']['total'], 0)
+        self.assertEqual(self.client.get(f'{self.base}-items/', {'category': 'shortage', 'supplier': name}).status_code, 400)
         plan = self.schedule()
         plan.material_inbound_date = today
         plan.save(update_fields=['material_inbound_date'])
@@ -163,3 +173,12 @@ class PurchaseWorkbenchTests(APITestCase):
         for suffix in ('/?purchase_scope=PACKAGING', '-items/?category=bad', '-items/?category=shortage&page=0',
                        '-spend/?period=bad', '-spend/?date=2026-02-31'):
             self.assertEqual(self.client.get(self.base + suffix).status_code, 400)
+
+
+class OverdueSupplierTests(SimpleTestCase):
+    def test_suppliers_owing_most_come_first_then_the_longest_wait(self):
+        today = date(2026, 12, 24)
+        rows = [{'supplier_name': name, 'delivery_date': day} for name, day in (
+            ('甲', '2026-12-23'), ('乙', '2026-12-20'), ('乙', '2026-11-24'), ('丙', '2026-12-01'), ('', None))]
+        self.assertEqual([(item['supplier_name'], item['count'], item['days']) for item in overdue_suppliers(rows, today)],
+                         [('乙', 2, 30), ('丙', 1, 23), ('甲', 1, 1), ('', 1, 0)])

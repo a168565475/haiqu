@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { Download } from '@element-plus/icons-vue';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import StatusTag from '@/components/list/status-tag.vue';
-import type { SearchRunDetail } from '@/types/outreach';
+import type { SearchCandidate, SearchRunDetail } from '@/types/outreach';
+import UnfitDialog from '../../UnfitDialog.vue';
+import { useLeadPermissions } from '../../company-list/use-lead-permissions';
 import { resultTones, runTitle } from '../search-display';
+import { useSearchPageContext } from '../use-search-page';
 
 const proofColumns = [
   { key: 'found', label: '从哪找到', width: 220 },
@@ -15,6 +18,11 @@ const proofColumns = [
 const props = defineProps<{ run: SearchRunDetail | null; terms: string[]; downloading: boolean }>();
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ download: [run: SearchRunDetail] }>();
+
+const { page } = useSearchPageContext();
+const { canChange } = useLeadPermissions();
+/** 正在标不合适的那一行 */
+const marking = ref<SearchCandidate | null>(null);
 
 const title = computed(() => (props.run ? `搜索结果：${runTitle(props.run)}` : '搜索结果'));
 </script>
@@ -79,7 +87,24 @@ const title = computed(() => (props.run ? `搜索结果：${runTitle(props.run)}
         <ElTableColumn label="理由" min-width="360">
           <template #default="{ row }">{{ row.reason || '—' }}</template>
         </ElTableColumn>
+        <ElTableColumn label="操作" width="112" fixed="right" align="center">
+          <template #default="{ row }">
+            <template v-if="row.company_unfit">
+              不合适
+              <span class="block text-12px text-secondary">{{ row.company_unfit }}</span>
+            </template>
+            <ElButton v-else-if="canChange && row.company_id" size="small" @click="marking = row">不合适</ElButton>
+            <template v-else>—</template>
+          </template>
+        </ElTableColumn>
       </ElTable>
+      <UnfitDialog
+        v-if="marking"
+        :company="{ id: marking.company_id!, name: marking.name }"
+        :reasons="page?.options.unfit_reasons ?? []"
+        @close="marking = null"
+        @done="marking.company_unfit = $event.unfit_reason_label"
+      />
     </div>
     <template v-if="run" #footer>
       <ElButton @click="visible = false">关闭</ElButton>

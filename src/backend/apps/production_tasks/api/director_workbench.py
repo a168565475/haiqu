@@ -90,8 +90,10 @@ class DirectorOverview(serializers.Serializer):
     workshop = serializers.CharField()
     workshops = serializers.ListField(child=serializers.CharField())
     counts = serializers.DictField(child=serializers.IntegerField(allow_null=True))
+    late_stages = serializers.DictField(child=serializers.IntegerField(allow_null=True))
     upcoming = DayCount(many=True)
     jobs = DirectorJob(many=True)
+    urgent = DirectorJob(many=True)
 
 
 class DirectorDetail(serializers.Serializer):

@@ -2,8 +2,10 @@ import { RouterLinkStub, flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PurchaseUnstartedTask } from '@/types/purchaseWorkbench';
 import PurchaseWorkbench from './index.vue';
 import SpendTrend from './modules/spend-trend.vue';
+import { orderPage } from './purchase-flow';
 
 const service = vi.hoisted(() => ({ summary: vi.fn(), items: vi.fn(), spend: vi.fn(), unread: vi.fn() }));
 vi.mock('@/api/purchaseWorkbench', () => ({
@@ -65,6 +67,23 @@ beforeEach(() => {
   service.summary.mockResolvedValue({
     as_of: '2026-11-26',
     counts,
+    overdue_suppliers: [
+      { supplier_name: '甲厂', count: 2, days: 33 },
+      { supplier_name: '乙厂', count: 1, days: 4 }
+    ],
+    unstarted_tasks: [
+      {
+        row_key: 'd:1',
+        production_task_id: 'task-42',
+        task_number: 'SC-42',
+        task_products: '折叠椅',
+        material_count: 2,
+        purchase_group_id: null,
+        purchase_days_remaining: -3,
+        latest_purchase_date: '2026-11-23',
+        order_delivery_date: '2026-12-30'
+      }
+    ],
     missing_use_date_count: 1,
     availability_reasons: { shortage: '另有 4 项需求量待核对', late_for_use: '缺少排产材料入库日' }
   });
@@ -128,14 +147,43 @@ describe('采购工作台', () => {
     expect(chart.findAll('.trend-notes dd').map(item => item.text())).toEqual(['3 月 · 80.00 元', '待计价']);
   });
 
+  it('一眼看到先催哪家、先下哪张单；点供应商只看他欠的，点去下单直接新建需求', async () => {
+    const { wrapper } = await render();
+    expect(wrapper.get('.headline').text().replace(/\s+/g, '')).toBe('有3项材料逾期没到齐，1张任务还没下单');
+    expect(wrapper.get('[data-key=overdue]').classes()).toContain('is-late');
+    expect(wrapper.get('[data-key=overdue] .wait').text()).toBe('最久晚 33 天');
+    expect(wrapper.get('[data-key=due_today]').classes()).toContain('is-idle');
+    const chase = wrapper.findAll('.chase .rank');
+    expect(chase.map(row => row.get('b').text())).toEqual(['2 项', '1 项']);
+    await chase[0].trigger('click');
+    await flushPromises();
+    expect(service.items).toHaveBeenLastCalledWith('overdue', 1, expect.any(AbortSignal), '甲厂');
+    const task = wrapper.get('.priority-row');
+    expect(task.get('.date-tag').text()).toBe('晚 3 天');
+    expect(task.text()).toContain('2 项物料 · 最晚 11/23 下单 · 交期 12/30');
+    expect(task.find('.handle-link').exists()).toBe(false);
+  });
+
+  it('去下单：没有采购需求的从任务新建，已有需求的接着办', () => {
+    const task = { production_task_id: 'task-42', purchase_group_id: null } as PurchaseUnstartedTask;
+    expect(orderPage(task)).toEqual({ name: 'purchase-order-create', query: { production_task_id: 'task-42' } });
+    expect(orderPage({ ...task, purchase_group_id: 'g-1' })).toEqual({
+      name: 'purchase-group-detail',
+      params: { id: 'g-1' }
+    });
+  });
+
   it('按岗位范围展示五项待办、真实未读和有数据的走势月份；未知不显示零', async () => {
     const { wrapper, router } = await render();
     const numbers = Object.fromEntries(
-      wrapper.findAll('.todo').map(item => [item.attributes('data-key'), item.get('strong').text()])
+      wrapper
+        .findAll('.flow-card')
+        .map(item => [item.attributes('data-key'), item.get('.figure span').attributes('aria-label')])
     );
-    expect(numbers).toEqual({ unstarted: '1', shortage: '2', near_due: '1', due_today: '0', overdue: '3' });
-    expect(wrapper.get('.follow-row').attributes('disabled')).toBeDefined();
-    expect(wrapper.get('.follow-row strong').text()).toBe('—');
+    expect(numbers).toEqual({ unstarted: '1', near_due: '1', due_today: '0', overdue: '3' });
+    expect(wrapper.get('.follow-row[data-key=shortage] strong').text()).toBe('2');
+    expect(wrapper.get('.follow-row[data-key=late_for_use]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('.follow-row[data-key=late_for_use] strong').text()).toBe('—');
     expect(wrapper.text()).toContain('另有 4 项需求量待核对');
     expect(wrapper.get('.reason').text()).toContain('缺少排产');
     expect(wrapper.get('.money-rule').text()).toContain('本岗可见普通采购');
@@ -151,16 +199,16 @@ describe('采购工作台', () => {
 
   it('切换周期、展开供应商，可从未下单任务查看该单所有物料', async () => {
     const { wrapper } = await render();
-    expect(wrapper.findAll('.rank')).toHaveLength(5);
+    expect(wrapper.findAll('.spend-panels .rank')).toHaveLength(5);
     await wrapper.get('.rankfoot button').trigger('click');
-    expect(wrapper.findAll('.rank')).toHaveLength(6);
+    expect(wrapper.findAll('.spend-panels .rank')).toHaveLength(6);
     await wrapper.get('.option-switch [data-value=year]').trigger('click');
     expect(wrapper.get('.option-switch [aria-pressed=true]').text()).toBe('本年');
     expect(wrapper.get('.rankfoot').text()).toContain('4.00');
-    expect(wrapper.findAll('.rank')).toHaveLength(5);
-    await wrapper.get('.todo[data-key=unstarted]').trigger('click');
+    expect(wrapper.findAll('.spend-panels .rank')).toHaveLength(5);
+    await wrapper.get('.flow-card[data-key=unstarted]').trigger('click');
     await flushPromises();
-    expect(service.items).toHaveBeenCalledWith('unstarted', 1, expect.any(AbortSignal));
+    expect(service.items).toHaveBeenCalledWith('unstarted', 1, expect.any(AbortSignal), undefined);
     expect(wrapper.get('tbody').text()).toContain('2 项');
     expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({
       name: 'purchase-alerts',
@@ -189,7 +237,7 @@ describe('采购工作台', () => {
       meta: { total: 1 }
     });
     const { wrapper } = await render();
-    await wrapper.get('.todo[data-key=overdue]').trigger('click');
+    await wrapper.get('.flow-card[data-key=overdue]').trigger('click');
     await flushPromises();
     expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({
       name: 'purchase-order-detail',
@@ -208,7 +256,7 @@ describe('采购工作台', () => {
     };
     service.items.mockResolvedValueOnce({ data: [row], meta: { total: 1 } });
     const { wrapper } = await render();
-    await wrapper.get('.todo[data-key=shortage]').trigger('click');
+    await wrapper.get('.follow-row[data-key=shortage]').trigger('click');
     await flushPromises();
     expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({
       name: 'purchase-alerts',
@@ -227,7 +275,7 @@ describe('采购工作台', () => {
     service.unread.mockResolvedValue({ count: 0, data: [] });
     const { wrapper } = await render();
     expect(wrapper.get('[role=alert]').text()).toContain('加载采购工作台失败');
-    expect(wrapper.find('.todo').exists()).toBe(false);
+    expect(wrapper.find('.flow-card').exists()).toBe(false);
     await wrapper.get('[role=alert] button').trigger('click');
     await flushPromises();
     expect(wrapper.text()).toContain('本期暂无供应商采购记录');

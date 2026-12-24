@@ -14,7 +14,7 @@ const props = defineProps<{
 }>();
 const { busy, countryOptions, searchProducts, searchBuyerTypes, pinnedMarkets } = useSearchPageContext();
 const { searchVisible, searchTab, searchError, searchForm, maxCount, maxMarkets, startSearch } = props.manual;
-const { guidedError, cost, resetGuided, startGuided } = props.guided;
+const { guidedError, cost, writing, resetGuided, startGuided } = props.guided;
 
 const isGuided = computed(() => searchTab.value === 'guided');
 const error = computed(() => (isGuided.value ? guidedError.value : searchError.value));
@@ -77,9 +77,19 @@ async function start() {
     </ElForm>
     <template #footer>
       <div class="flex items-center justify-end gap-8px">
-        <span v-if="isGuided && cost" class="mr-auto text-secondary">预计 ${{ cost.toFixed(2) }}</span>
+        <div v-if="isGuided" class="mr-auto flex-y-center gap-12px">
+          <ElButton @click="writing = !writing">{{ writing ? '收起' : '自己写一句' }}</ElButton>
+          <span v-if="cost" class="text-secondary">预计 ${{ cost.toFixed(2) }}</span>
+        </div>
         <ElButton @click="searchVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="busy === 'search' || busy === 'guided'" @click="start">开始搜索</ElButton>
+        <ElButton
+          type="primary"
+          :loading="busy === 'search' || busy === 'guided'"
+          :disabled="busy === 'sentence'"
+          @click="start"
+        >
+          开始搜索
+        </ElButton>
       </div>
     </template>
   </AppWindowDialog>

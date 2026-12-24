@@ -35,6 +35,10 @@ export interface DirectorOverview {
   counts: Record<'working' | 'late' | 'today' | 'planned' | 'completed', number | null>
   upcoming: { date: string; count: number }[]
   jobs: DirectorJob[]
+  /** 过了期限的计划里，还没开工和在做的各几项 */
+  late_stages?: Record<'planned' | 'working', number | null>
+  /** 没做完的计划，期限早的在前 */
+  urgent?: DirectorJob[]
 }
 
 export interface DirectorRecord {

@@ -9,12 +9,12 @@ export interface RankItem {
   percent: number;
 }
 
-defineProps<{ items: RankItem[]; clickable?: boolean }>();
+defineProps<{ items: RankItem[]; clickable?: boolean; tone?: 'danger' }>();
 const emit = defineEmits<{ select: [key: string] }>();
 </script>
 
 <template>
-  <div class="ranks">
+  <div class="ranks" :class="tone && `is-${tone}`">
     <component
       :is="clickable ? 'button' : 'div'"
       v-for="item in items"
@@ -71,5 +71,9 @@ button.rank {
     border-radius: inherit;
     background: var(--erp-color-brand);
   }
+}
+
+.is-danger .track i {
+  background: var(--erp-color-danger);
 }
 </style>

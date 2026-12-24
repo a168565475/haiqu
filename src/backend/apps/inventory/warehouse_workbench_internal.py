@@ -150,7 +150,8 @@ def overview(request, key, today):
     else:
         rows = [row for row, _ in waiting_purchases(request)]
         count = len(rows)
-        breakdown = {'partial': sum(row['status'] == '部分收货' for row in rows)}
+        breakdown = {'partial': sum(row['status'] == '部分收货' for row in rows),
+                     'overdue': sum(bool(row['date']) and row['date'] < today.isoformat() for row in rows)}
         priority = [row for row in rows if row['date'] and row['date'] <= today.isoformat()][:4]
     return dict(available=True, count=count, breakdown=breakdown, preview=rows[0] if rows else None, priority=priority)
 

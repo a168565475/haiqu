@@ -13,7 +13,7 @@ from apps.material_issues.models import MaterialIssue, OrderMaterialRequirement
 from apps.workshop_config.models import Workshop
 
 from .. import warehouse_workbench_internal as board
-from ..api.warehouse_workbench import WarehouseWorkbenchViewSet
+from ..api.warehouse_workbench import WarehouseWorkbenchViewSet, handled_count
 from ..models import MaterialInbound, MaterialInboundLine
 from . import test_assembly_receipts as assembly
 from . import test_inbound_loading as purchasing
@@ -75,6 +75,12 @@ class WarehouseInternalTests(ScopedActorMixin, APITestCase):
         hidden = self.receive('RK-WH-2', self.unreadable, 2)
         card = board.overview(req, 'purchase', self.today)
         self.assertEqual((card['count'], card['breakdown']['partial']), (1, 1))
+        due = card['preview']['date']
+        self.assertEqual(card['breakdown']['overdue'], int(bool(due) and due < self.today.isoformat()))
+        later = board.overview(req, 'purchase', self.today + timedelta(days=3650))
+        self.assertEqual(later['breakdown']['overdue'], int(bool(due)))
+        # 只合计看得到的类别；当天办过的收货要算进去
+        self.assertEqual(handled_count(req, ('purchase',), self.today), board.activity(req, 'purchase', self.today, self.today, 0, 0)[0])
         self.assertEqual(card['priority'][0]['id'], str(self.order.pk))
         with self.assertRaises(NotFound):
             board.detail(req, 'purchase', 'purchase', self.hidden.pk)

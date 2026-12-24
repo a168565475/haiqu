@@ -28,6 +28,8 @@ class SewingWorkbenchTests(plans.PartFlowPlanFixture, APITestCase):
         order = self.create_part_plan()
         today = timezone.localdate()
         self.assertEqual(self.get()['counts']['today_send'], 1)
+        sending, = self.get()['urgent']
+        self.assertEqual((str(sending['id']), sending['action'], sending['date']), (order['id'], 'send', today))
         order, _ = self.dispatch_part(order, 20)
         order, _ = self.dispatch_part(order, 1, piece=self.cotton)
         self.receive_part(order, 3)
@@ -36,6 +38,8 @@ class SewingWorkbenchTests(plans.PartFlowPlanFixture, APITestCase):
             counts = self.get()['counts']
             self.assertEqual((counts['send'], counts['working'], counts['partial'], counts[key]), (1, 1, 1, 1))
             self.assertEqual(counts['soon'], int(offset == 3))
+            due = [(r['action'], r['date']) for r in self.get()['urgent'] if r['action'] == 'return']
+            self.assertEqual(due, [('return', today + timedelta(days=offset))] if offset <= 0 else [])
         row, = self.get('items/', category='working')
         self.assertEqual((row['id'], row['parts'][0]['actual'], row['parts'][0]['unit']), (order['id'], '3', '个'))
         self.assertEqual(row['parts'][0]['remaining'], str(int(order['lines'][0]['bom_quantity'])-3))
@@ -61,6 +65,26 @@ class SewingWorkbenchTests(plans.PartFlowPlanFixture, APITestCase):
         part, = row['parts']
         self.assertEqual((part['actual'], part['remaining']), ('3', str(int(order['lines'][0]['bom_quantity']) - 3)))
 
+    def test_scheduled_external_sewing_without_an_order_is_listed_until_an_order_exists(self):
+        today = timezone.localdate()
+        self.schedule_product.sewing_return_date = today - timedelta(days=5)
+        self.schedule_product.save(update_fields=['sewing_return_date'])
+        unordered = self.get()['unordered']
+        task, = unordered['tasks']
+        self.assertEqual((task['task_number'], task['schedule_product_id'], task['sewing_return_date'], task['product_count']),
+                         (self.task.task_number, self.schedule_product.pk, today - timedelta(days=5), 1))
+        self.assertEqual(unordered['late'], 1)
+        # 和新建外发单能选的任务一致
+        options = self.client.get('/api/v1/tube-outsourcing-orders/options/', {'category': 'cutting', 'for_creation': 'true'})
+        self.assertEqual([row['id'] for row in options.data['data']['tasks']], [str(task['task_id'])])
+        self.schedule_product.sewing_return_date = today
+        self.schedule_product.save(update_fields=['sewing_return_date'])
+        self.assertEqual(self.get()['unordered']['late'], 0)
+        order = self.create_part_plan()
+        self.assertEqual(self.get()['unordered'], {'late': 0, 'tasks': []})
+        TubeOutsourcingOrder.objects.filter(pk=order['id']).update(status='CANCELLED')
+        self.assertEqual(len(self.get()['unordered']['tasks']), 1)
+
     def test_internal_assignment_and_invalid_parameters(self):
         self.assertEqual(self.sewing_assignment().status_code, 201)
         self.assertFalse(any(self.get()['counts'].values()))
@@ -80,6 +104,7 @@ class SewingWorkbenchTests(plans.PartFlowPlanFixture, APITestCase):
             self.assertEqual(self.client.get(self.url + path).status_code, 403)
         self.grant(code, 'CRAFT', [self.print_craft])
         self.assertEqual(self.get()['counts']['send'], 0)
+        self.assertEqual(self.get()['unordered']['tasks'], [])
         self.assertEqual(self.get('items/', category='send'), [])
         self.assertEqual(self.get('activity/')['dispatch_orders'], 0)
         self.grant(code, 'CRAFT', [self.external_sewing])

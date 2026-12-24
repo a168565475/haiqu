@@ -1,5 +1,5 @@
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { fetchProcurementInboundOrders } from '@/api/inventory';
 import { onPageReturn } from '@/composables/usePageActive';
 import { apiErrorMessage } from '@/utils/api-error';
@@ -10,6 +10,7 @@ import { acceptsReceiving, filterByStatus } from './inbound-order';
 
 export function useInboundOrders() {
   const auth = useAuthStore();
+  const route = useRoute();
   const router = useRouter();
   const allowed = (permission: string) => auth.user?.is_superuser === true || auth.hasPermission(permission);
   const canReceive = computed(() => allowed('inventory.receive_material'));
@@ -20,7 +21,9 @@ export function useInboundOrders() {
   const loading = ref(false);
   const listReady = ref(false);
   const loadError = ref('');
-  const keyword = ref('');
+  /** 从仓库工作台点“去收货”进来时，直接定位到那张采购单 */
+  const located = () => (typeof route.query.q === 'string' ? route.query.q : '');
+  const keyword = ref(located());
   const workflowStatus = ref('');
   let latest = 0;
 
@@ -95,6 +98,12 @@ export function useInboundOrders() {
     else openDetails(row);
   }
 
+  watch(located, value => {
+    if (!value) return;
+    keyword.value = value;
+    workflowStatus.value = '';
+    loadRows();
+  });
   onMounted(loadRows);
   onPageReturn(loadRows);
   onBeforeUnmount(() => {

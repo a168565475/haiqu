@@ -6,6 +6,7 @@ import {
   outreachErrorMessage,
   queueSequence,
   resendToAnother,
+  restoreLead,
   setLeadGrade,
   verifyLeadCompany
 } from '@/api/outreach';
@@ -20,6 +21,7 @@ export function useLeadDetail(reloadList: () => unknown) {
   const detailLoading = ref(false);
   const detail = ref<LeadCompanyDetail | null>(null);
   const finderVisible = ref(false);
+  const unfitVisible = ref(false);
   const generatingId = ref('');
   const verifyBusy = ref(false);
   const gradeForm = reactive({ visible: false, grade: '', reason: '', error: '' });
@@ -111,6 +113,24 @@ export function useLeadDetail(reloadList: () => unknown) {
     }
   }
 
+  /** 标了不合适：详情和列表一起更新 */
+  function applyUnfit(company: LeadCompanyDetail) {
+    applyDetail(company);
+    reloadList();
+  }
+
+  async function restore() {
+    if (!detail.value) return;
+    verifyBusy.value = true;
+    try {
+      applyUnfit(await restoreLead(detail.value.id));
+    } catch (error) {
+      ElMessage.error(outreachErrorMessage(error));
+    } finally {
+      verifyBusy.value = false;
+    }
+  }
+
   function openGrade() {
     if (!detail.value) return;
     const grade = detail.value.grade_source === 'MANUAL' ? detail.value.grade : '';
@@ -165,6 +185,7 @@ export function useLeadDetail(reloadList: () => unknown) {
     detailLoading,
     detail,
     finderVisible,
+    unfitVisible,
     generatingId,
     verifyBusy,
     verifying,
@@ -175,6 +196,8 @@ export function useLeadDetail(reloadList: () => unknown) {
     reloadAll,
     resend,
     reverify,
+    applyUnfit,
+    restore,
     openGrade,
     saveGrade
   };

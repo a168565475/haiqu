@@ -1,3 +1,4 @@
+import { KeepAlive, defineComponent, h, ref } from 'vue';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +11,7 @@ import type {
   WarehouseRow
 } from '@/types/warehouseWorkbench';
 import WarehouseWorkbench from './index.vue';
+import { handlePage } from './warehouse-flow';
 
 const api = vi.hoisted(() => ({ overview: vi.fn(), items: vi.fn(), detail: vi.fn(), activity: vi.fn() }));
 vi.mock('@/api/warehouseWorkbench', () => ({
@@ -47,6 +49,7 @@ const card = (
 ): WarehouseCard => ({ count, preview, breakdown, available: true });
 const overview: WarehouseOverview = {
   as_of: '2026-11-26',
+  today: { received: 4, sent: 0 },
   queues: {
     inbound: card(1, null, { semi: 0, finished: 1 }),
     purchase: card(0, null, { partial: 0 }),
@@ -72,12 +75,14 @@ const returnDetail: WarehouseDetail = {
   related: { queue: 'dispatch', id: order.id, kind: order.kind }
 };
 
-async function render() {
+async function render(superuser = false) {
   const pinia = createPinia();
+  if (superuser) useAuthStore(pinia).user = { is_superuser: true } as never;
   const page = mount(WarehouseWorkbench, {
     global: {
       plugins: [pinia],
       stubs: {
+        RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' },
         MessagePanel: true,
         ElPagination: true,
         AppWindowDialog: { props: ['title'], template: '<div role="dialog"><header>{{ title }}</header><slot /></div>' }
@@ -95,6 +100,72 @@ beforeEach(() => {
   api.activity.mockResolvedValue({ data: activity, meta: rowMeta(0) });
 });
 describe('仓库工作台', () => {
+  it('一眼看到几件要办、几件过期、每处最急的一张和今天已办笔数', async () => {
+    const { page } = await render();
+    const text = (selector: string) => page.get(selector).text().replace(/\s+/g, '');
+    expect(text('.headline')).toBe('有4件要办，1件已过约定日期');
+    expect(page.get('[data-queue=returns]').classes()).toContain('is-late');
+    expect(page.get('[data-queue=returns] .wait').text()).toBe('晚 1 天');
+    // 领料没有约定日期，写已等几天，不算过期
+    expect(page.get('[data-queue=issue]').classes()).toContain('is-normal');
+    expect(page.get('[data-queue=issue] .wait').text()).toBe('已等 1 天');
+    expect(page.get('[data-queue=purchase]').classes()).toContain('is-idle');
+    expect(text('[data-queue=purchase]')).toContain('没有要办的');
+    expect(text('.handled')).toBe('今天已收4笔今天已发0笔');
+  });
+
+  it('每张单都能直接去办；没有办理页权限时不给入口', async () => {
+    const { page } = await render(true);
+    const links = page.findAll('.priority-row .handle-link').map(link => [link.text(), link.attributes('data-to')]);
+    expect(links).toEqual([
+      ['去收货', JSON.stringify(handlePage('returns', order))],
+      ['去发料', JSON.stringify(handlePage('issue', task))]
+    ]);
+    const denied = await render();
+    expect(denied.page.find('.handle-link').exists()).toBe(false);
+  });
+
+  it('办完回到工作台重新读取，读到之前不清空页面，打开过的清单关掉', async () => {
+    const shown = ref(true);
+    const page = mount(
+      defineComponent(() => () => h(KeepAlive, () => (shown.value ? h(WarehouseWorkbench) : null))),
+      {
+        global: {
+          plugins: [createPinia()],
+          stubs: {
+            RouterLink: true,
+            MessagePanel: true,
+            AppWindowDialog: { template: '<div role="dialog"><slot /></div>' }
+          }
+        }
+      }
+    );
+    await flushPromises();
+    await page.get('[data-queue=returns]').trigger('click');
+    await flushPromises();
+    expect(page.find('[role=dialog]').exists()).toBe(true);
+    shown.value = false;
+    await flushPromises();
+    let finish!: (value: WarehouseOverview) => void;
+    api.overview.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        })
+    );
+    shown.value = true;
+    await flushPromises();
+    expect(page.find('[role=dialog]').exists()).toBe(false);
+    expect(page.find('.headline').exists()).toBe(true);
+    finish({
+      ...overview,
+      queues: { ...overview.queues, returns: card(0, null, { overdue: 0, today: 0 }) },
+      priority: []
+    });
+    await flushPromises();
+    expect(page.get('.headline').text().replace(/\s+/g, '')).toBe('有3件要办');
+  });
+
   it('五类卡片按单和任务显示；领料先选任务，再按真实单据编号取得物料明细', async () => {
     api.items
       .mockResolvedValueOnce({ data: [task], meta: rowMeta(1) })
@@ -107,11 +178,11 @@ describe('仓库工作台', () => {
     });
     const { page } = await render();
     expect(page.findAll('.queue-title').map(el => el.text())).toEqual([
-      '车间交仓待入库',
       '采购待收货',
+      '外发待收回',
+      '车间交仓待入库',
       '生产任务待发料',
-      '外发待发出',
-      '外发待收回'
+      '外发待发出'
     ]);
     expect(page.get('[data-queue=issue]').text().replace(/\s/g, '')).toContain('1个任务');
     expect(page.get('[data-queue=issue]').text()).toContain('2 张领料单');
@@ -141,8 +212,8 @@ describe('仓库工作台', () => {
 
   it('点优先跟进展示同一张外发单的应回、实回和仓库收发记录，可切去核对待发裁片', async () => {
     const { page } = await render();
-    expect(page.get('.date-tag').text()).toBe('逾期 1 天');
-    await page.get('.priority-row').trigger('click');
+    expect(page.get('.date-tag').text()).toBe('晚 1 天');
+    await page.get('.priority-row .open').trigger('click');
     await flushPromises();
     const cells = page.findAll('.warehouse-dialog tbody tr:first-child td');
     expect(cells[0].text()).toContain('椅座面');

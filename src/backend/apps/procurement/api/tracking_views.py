@@ -21,7 +21,7 @@ from ..tracking_permissions import (
 )
 from ..tracking_selectors import arrival_rows, coverage_rows
 from ..tracking_rules import beijing_today
-from ..workbench import COVERAGE_CATEGORIES, arrival_queues, coverage_queues, purchase_spend
+from ..workbench import COVERAGE_CATEGORIES, arrival_queues, coverage_queues, overdue_suppliers, purchase_spend
 from .workbench_serializers import (
     WorkbenchArrivalItemSerializer, WorkbenchCoverageItemSerializer, WorkbenchFilterSerializer,
     WorkbenchItemFilterSerializer, WorkbenchSpendFilterSerializer, items_response, overview_response, spend_response,
@@ -31,6 +31,8 @@ from .tracking_serializers import (
     ArrivalTrackingResponseSerializer, ArrivalTrackingRowSerializer,
     CoverageTrackingResponseSerializer, CoverageTrackingRowSerializer, TrackingFilterSerializer,
 )
+
+UNSTARTED_PREVIEW = 5
 
 
 class TrackingViewPermission(BasePermission):
@@ -117,8 +119,13 @@ class PurchaseTrackingViewSet(viewsets.GenericViewSet):
         if missing and not comparable:
             counts['late_for_use'] = None
             reasons['late_for_use'] = '未收到的物料尚无可比的排产用料日期。'
+        _sort_coverage_rows(coverage['unstarted'])
+        unstarted = coverage['unstarted'][:UNSTARTED_PREVIEW]
+        self._filter_actions(unstarted)
         return Response({'data': {'as_of': today.isoformat(), 'counts': counts, 'availability_reasons': reasons,
-                                   'missing_use_date_count': missing}})
+                                   'missing_use_date_count': missing,
+                                   'overdue_suppliers': overdue_suppliers(arrivals['overdue'], today),
+                                   'unstarted_tasks': WorkbenchCoverageItemSerializer(unstarted, many=True).data}})
 
     @extend_schema(parameters=[WorkbenchItemFilterSerializer], responses=items_response)
     @action(detail=False, methods=['get'], url_path='workbench-items')
@@ -131,6 +138,8 @@ class PurchaseTrackingViewSet(viewsets.GenericViewSet):
             serializer = WorkbenchCoverageItemSerializer
         else:
             rows = arrival_queues(tasks, beijing_today())[0][category]
+            if 'supplier' in filters:
+                rows = [row for row in rows if row['supplier_name'] == filters['supplier']]
             rows.sort(key=lambda row: (row['delivery_date'] or '9999-12-31', row['task_number'], row['row_key']))
             serializer = WorkbenchArrivalItemSerializer
         size, page = filters['page_size'], filters['page']

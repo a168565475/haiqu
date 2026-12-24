@@ -7,12 +7,14 @@ from django.db.models import F, Prefetch
 
 from apps.access_control.resource_scopes import filter_crafts
 from .models import TubeOutsourcingInput, TubeOutsourcingLine, TubePlanReceiptLine
-from .tube_selectors import VIEW_PERMISSION, saved_orders_for_permission
+from .sewing_assignments import unassigned_sewing_products
+from .tube_selectors import VIEW_PERMISSION, powder_crafts, saved_orders_for_permission, visible_products
 
 
 SEND = ('send', 'late_send', 'today_send', 'partial')
 RETURN = ('working', 'soon', 'today', 'overdue', 'upcoming')
 RETURN_REMINDER_DAYS = 3
+URGENT_LIMIT = 6
 
 
 def visible_sewing_orders(request):
@@ -20,6 +22,30 @@ def visible_sewing_orders(request):
     # 与详情页 require_saved_order_access 同时检查原单和工艺范围。
     return filter_crafts(visible, request, VIEW_PERMISSION).filter(
         plan__isnull=True, craft__outsourcing_code='SEWING').exclude(status='CANCELLED')
+
+
+def unordered_tasks(request, today):
+    """该开还没开外协单的任务，计划车缝回货日早的在前；可见范围和可开单状态与新建外发单一致。"""
+    crafts = powder_crafts(request, VIEW_PERMISSION, category='cutting').filter(outsourcing_code='SEWING')
+    visible = visible_products(request, VIEW_PERMISSION, category='cutting', crafts=crafts)
+    products = unassigned_sewing_products().filter(
+        pk__in=visible.order_by().values('pk'), product_line__production_task__status__in=('READY', 'IN_PRODUCTION'),
+    ).order_by('sewing_return_date', 'product_line__line_number', 'pk').values(
+        'pk', 'sewing_return_date', 'product_line__product_name_snapshot', 'product_line__production_task_id',
+        'product_line__production_task__task_number', 'product_line__production_task__delivery_date')
+    tasks = {}
+    for row in products:
+        task = tasks.setdefault(row['product_line__production_task_id'], {
+            'task_id': row['product_line__production_task_id'],
+            'task_number': row['product_line__production_task__task_number'],
+            'delivery_date': row['product_line__production_task__delivery_date'],
+            'sewing_return_date': row['sewing_return_date'], 'schedule_product_id': row['pk'],
+            'product_count': 0, 'names': {}})
+        task['product_count'] += 1
+        task['names'][row['product_line__product_name_snapshot']] = None
+    rows = sorted(({**task, 'products': '、'.join(task.pop('names'))} for task in tasks.values()),
+                  key=lambda task: (task['sewing_return_date'], task['task_number']))
+    return {'late': sum(task['sewing_return_date'] < today for task in rows), 'tasks': rows}
 
 
 def shipment_rows(order_ids, period=None):
@@ -125,15 +151,31 @@ def open_orders(request, today, *, for_dispatch=False):
                 'materials': materials, 'parts': parts}
 
 
+def urgent_rows(order, today):
+    """一张总单可能同时欠发料和欠回货，到期的各列一行。"""
+    base = {key: order[key] for key in ('id', 'order_number', 'task_number', 'product_name')}
+    if order['materials'] and order['planned_dispatch_date'] <= today:
+        yield {**base, 'action': 'send', 'date': order['planned_dispatch_date'],
+               'factories': sorted({row['factory_name'] for row in order['materials']})}
+    due = [part for part in order['parts'] if part['expected_return_date'] <= today]
+    if due:
+        yield {**base, 'action': 'return', 'date': min(part['expected_return_date'] for part in due),
+               'factories': sorted({part['factory_name'] for part in due})}
+
+
 def overview(request, today):
+    urgent = []
     counts = dict.fromkeys([*SEND, *RETURN[:-1]], 0)
     upcoming = Counter()
     for flags, order in open_orders(request, today):
         for key in flags - {'upcoming'}:
             counts[key] += 1
+        urgent.extend(urgent_rows(order, today))
         upcoming.update({part['expected_return_date'] for part in order['parts']
             if 0 <= (part['expected_return_date'] - today).days < 7})
-    return {'as_of': today, 'counts': counts, 'upcoming': [
+    urgent.sort(key=lambda row: (row['date'], row['task_number'], row['order_number'], row['action']))
+    return {'as_of': today, 'counts': counts, 'urgent': urgent[:URGENT_LIMIT],
+            'unordered': unordered_tasks(request, today), 'upcoming': [
         {'date': day, 'count': upcoming[day]} for day in (today + timedelta(days=i) for i in range(7))]}
 
 

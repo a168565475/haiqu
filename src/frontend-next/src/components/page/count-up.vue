@@ -10,9 +10,11 @@ const decimals = computed(() => text.value.match(/\.(\d+)/)?.[1]?.length ?? 0);
 const unit = computed(() => (text.value.endsWith('%') ? '%' : ''));
 const shown = ref(0);
 let frame = 0;
+let settle = 0;
 
 function play() {
   cancelAnimationFrame(frame);
+  clearTimeout(settle);
   const from = shown.value;
   const still = document.hidden || !window.matchMedia || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (still) {
@@ -27,11 +29,19 @@ function play() {
     if (progress < 1) frame = requestAnimationFrame(move);
   };
   frame = requestAnimationFrame(move);
+  // 窗口被挡住时浏览器会停掉动画，到点直接显示真实数字，不能停在半路
+  settle = window.setTimeout(() => {
+    cancelAnimationFrame(frame);
+    shown.value = target.value;
+  }, duration + 200);
 }
 
 onMounted(play);
 watch(target, play);
-onBeforeUnmount(() => cancelAnimationFrame(frame));
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frame);
+  clearTimeout(settle);
+});
 </script>
 
 <template>

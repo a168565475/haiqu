@@ -68,7 +68,20 @@ class DayCount(serializers.Serializer):
     count = serializers.IntegerField()
 
 
+class FirstTask(serializers.Serializer):
+    task_id = serializers.UUIDField()
+    task_number = serializers.CharField()
+    products = serializers.CharField()
+    status = serializers.CharField()
+    delivery_date = serializers.DateField()
+    days_to_due = serializers.IntegerField()
+    count = serializers.IntegerField(allow_null=True)
+
+
 class MerchandiserOverview(serializers.Serializer):
+    scope = serializers.ChoiceField(choices=['OWN', 'ALL'])
+    past_tasks = FirstTask(many=True)
+    need_tasks = FirstTask(many=True)
     as_of = serializers.DateField()
     counts = serializers.DictField(child=serializers.IntegerField(allow_null=True))
     upcoming = DayCount(many=True)

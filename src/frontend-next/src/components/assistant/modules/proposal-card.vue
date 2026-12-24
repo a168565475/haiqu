@@ -41,24 +41,37 @@ const repricing = ref(false);
 const pricing = computed(() => state.value === 'PRICING' || (state.value === 'WAITING' && repricing.value));
 
 /** 出错时以服务器为准：可能在别的窗口办过了，或已经过期 */
-async function run(action: string, work: () => Promise<void>) {
+async function run(action: string, work: () => Promise<void>, failed: (text: string) => void = ElMessage.error) {
   if (working.value) return;
   working.value = action;
   try {
     await work();
   } catch (error) {
-    ElMessage.error(apiErrorMessage(error, { fallback: '没有成功，请再试一次。' }));
+    failed(apiErrorMessage(error, { fallback: '没有成功，请再试一次。' }));
     await assistant.reloadTurn(props.turnId);
   } finally {
     working.value = '';
   }
 }
 
+/** 单价没过的原因写在卡上，不能弹一下就没了 */
+const priceError = ref('');
+
+function editPrices(on: boolean) {
+  repricing.value = on;
+  priceError.value = '';
+}
+
 const savePrices = (prices: AssistantPriceInput[]) =>
-  run('price', async () => {
-    await assistant.priceProposal(props.turnId, props.proposal.id, prices);
-    repricing.value = false;
-  });
+  run(
+    'price',
+    async () => {
+      priceError.value = '';
+      await assistant.priceProposal(props.turnId, props.proposal.id, prices);
+      repricing.value = false;
+    },
+    text => (priceError.value = text)
+  );
 
 const press = (action: 'confirm' | 'cancel' | 'refresh' | 'undo') =>
   run(action, async () => {
@@ -98,8 +111,9 @@ const press = (action: 'confirm' | 'cancel' | 'refresh' | 'undo') =>
         :editing="pricing"
         :open="state === 'WAITING'"
         :saving="working === 'price'"
+        :error="priceError"
         @save="savePrices"
-        @edit="repricing = $event"
+        @edit="editPrices"
       />
     </div>
     <template v-if="isOpen(state)">

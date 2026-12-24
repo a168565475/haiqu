@@ -109,6 +109,8 @@ export interface AssistantPrices {
     quantity: number;
     /** 有喷塑面积，能按平方米计价 */
     by_area: boolean;
+    /** 这个部位一共多少平方米 */
+    area: string | null;
     price_unit: AssistantPriceUnit;
     unit_price: string | null;
     amount: string | null;

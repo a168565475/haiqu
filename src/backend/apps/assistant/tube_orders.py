@@ -5,19 +5,21 @@
 from decimal import Decimal
 from types import SimpleNamespace
 
+from django.db import connection
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.assistant_api import orders
-from apps.assistant_api.write_actions import validated
+from apps.assistant_api.write_actions import preview_query, validated
 from apps.outsourcing.models import PriceUnit
 from apps.outsourcing.plan_services import plan_source_context
-from apps.outsourcing.tube_prices import line_price_data, planned_amount
+from apps.outsourcing.tube_prices import line_area_data, line_price_data, planned_amount
 from apps.outsourcing.tube_selectors import source_product
 
 SOURCE = "METAL"  # 现有接口只建“厂内已加工件”的喷塑总单
 PRICE_FIELDS = ("unit_price", "price_unit")
-PLACEHOLDER = {"unit_price": "0", "price_unit": PriceUnit.PIECE}  # 只为先校验其他各项；算出来的金额不留
+PLACEHOLDER = {"unit_price": "0", "price_unit": PriceUnit.PIECE}  # 只为先校验其他各项；它和算出来的金额不存、不签、不给人看
+NOT_HERE = "这张外发单现在不能在对话里建。用 open_page 打开“委外加工”，请他在页面上办，不要问他价格。"
 
 
 def may_create_tube(actor) -> bool:
@@ -52,12 +54,27 @@ def _shown(actor, plan: dict) -> dict:
             "lines": lines, "left_out": [row["name"] for key, row in parts.items() if key not in chosen and row["needed"] > 0]}
 
 
+def _about_price(exc: ValidationError) -> bool:
+    return any(word in str(exc.detail) for word in (*PRICE_FIELDS, "单价", "计价"))
+
+
+def _preview(actor, order: dict, key, credential, *, priced: bool) -> dict:
+    """现有的预览外面没有拦写入，这里包一层：预览时一行都不许写。"""
+    try:
+        with connection.execute_wrapper(preview_query):
+            plan = orders.preview(actor, validated(orders.PlanInput, order), key, credential)
+            return {"before": {}, "after": _shown(actor, plan), "confirmation": plan["confirmation"] if priced else ""}
+    except ValidationError as exc:
+        if not priced and _about_price(exc):  # 占位单价引起的，和他说的话无关；交给模型它会去问单价
+            raise ValidationError(NOT_HERE) from None
+        raise
+
+
 def run_tube(actor, name, target_id, form, key, credential) -> dict:
-    credential.require_open(name)
+    credential.require_open(name)  # 现有建单代码不查开放名单，预览和执行都在这里查
     order = _order(form["parameters"])
     if form["phase"] == "preview":
-        plan = orders.preview(actor, validated(orders.PlanInput, order), key, credential)
-        return {"before": {}, "after": _shown(actor, plan), "confirmation": plan["confirmation"] if form["parameters"]["prices"] else ""}
+        return _preview(actor, order, key, credential, priced=bool(form["parameters"]["prices"]))
     saved, created = orders.confirm(actor, validated(orders.ConfirmInput, {
         "order": order, "confirmation": form["confirmation"], "confirmed": form["confirmed"]}), key, credential)
     return {"target_id": str(saved.pk), "audit_id": "", "executed_at": timezone.now().isoformat(),
@@ -91,9 +108,11 @@ def price_lines(item) -> dict | None:
     for line in item.after.get("lines", []):
         price = prices.get(line["component_identity"], {})
         area = Decimal(line["unit_area_sqm"]) if line.get("unit_area_sqm") else None
-        value = SimpleNamespace(quantity=line["quantity"], unit_area_sqm=area, price_unit=price.get("price_unit", PriceUnit.PIECE),
+        usual = PriceUnit.PIECE if area is None else PriceUnit.SQUARE_METER  # 和建单页面一样，管材默认按平方米；没有面积只能按支
+        value = SimpleNamespace(quantity=line["quantity"], unit_area_sqm=area, price_unit=price.get("price_unit", usual),
                                 unit_price=Decimal(price["unit_price"]) if price else None)
         priced.append(value)
         lines.append({"id": line["component_identity"], "name": line["part_name"], "quantity": line["quantity"], "by_area": area is not None,
+                      "area": line_area_data(value)["line_area_sqm"],
                       "price_unit": value.price_unit, "unit_price": line_price_data(value)["unit_price"], "amount": line_price_data(value)["planned_amount"]})
     return {"lines": lines, "total": planned_amount(priced)}

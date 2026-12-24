@@ -127,7 +127,14 @@ describe('确认卡', () => {
   });
 
   describe('单价本人填', () => {
-    const line = { id: 'l1', name: '前脚管', quantity: 200, by_area: true, price_unit: 'PIECE' as const };
+    const line = {
+      id: 'l1',
+      name: '前脚管',
+      quantity: 200,
+      by_area: true,
+      area: '7.4200',
+      price_unit: 'PIECE' as const
+    };
     const tube = (state: 'PRICING' | 'WAITING', price: string | null, amount: string | null) => {
       const made = card({ label: '建喷塑外发单', state });
       made.items = [
@@ -164,12 +171,17 @@ describe('确认卡', () => {
       expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm');
     });
 
+    it('按平方米算的写出面积', () => {
+      const saved = tube('WAITING', '10.00', '74.20');
+      saved.items[0].prices!.lines[0].price_unit = 'SQUARE_METER';
+      expect(open(saved).wrapper.text()).toContain('前脚管 200 支（7.4200 ㎡） × 10.00 元/㎡');
+    });
+
     it('改单价时不能确认，重新算完才行；出错不清掉正在填的', async () => {
       const saved = tube('WAITING', '7.77', '1554.00');
       const { wrapper, press, buttons } = open(saved);
       await press('改单价');
       expect(buttons()).toEqual(['取消']);
-      vi.spyOn(ElMessage, 'error').mockImplementation(() => ({ close: vi.fn() }));
       mocked.priceProposal.mockRejectedValueOnce(new Error('x'));
       mocked.pollTurn.mockResolvedValue({
         id: 't1',
@@ -181,7 +193,9 @@ describe('确认卡', () => {
       await wrapper.get('form').trigger('submit');
       await flushPromises();
       expect(wrapper.get<HTMLInputElement>('input[aria-label="前脚管单价"]').element.value).toBe('8.88');
+      expect(wrapper.get('[role="alert"]').text()).toBe('没有成功，请再试一次。');
       await press('不改了');
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false);
       expect(buttons()).toEqual(['确认', '取消']);
       expect(wrapper.text()).toContain('7.77 元/支');
     });

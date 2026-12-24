@@ -4,12 +4,25 @@ import { outsourcingPriceError } from '@/utils/outsourcingPrices';
 import type { AssistantPriceInput, AssistantPriceUnit, AssistantPrices } from '@/types/assistant';
 
 /** 确认卡上的单价：本人填，服务器算金额。单价只从这里交给服务器，不进对话 */
-const props = defineProps<{ prices: AssistantPrices; editing: boolean; open: boolean; saving: boolean }>();
+const props = defineProps<{
+  prices: AssistantPrices;
+  editing: boolean;
+  open: boolean;
+  saving: boolean;
+  /** 服务器没让过的原因 */
+  error: string;
+}>();
 const emit = defineEmits<{ save: [prices: AssistantPriceInput[]]; edit: [on: boolean] }>();
 
 const units: Record<AssistantPriceUnit, string> = { PIECE: '元/支', SQUARE_METER: '元/㎡' };
 const form = reactive<Record<string, { price: string; unit: AssistantPriceUnit }>>({});
 const checked = ref(false);
+
+/** 按平方米算的要写出面积，不然对不上金额 */
+const amountOf = (line: AssistantPrices['lines'][number]) => {
+  const area = line.price_unit === 'SQUARE_METER' ? `（${line.area} ㎡）` : '';
+  return `${line.name} ${line.quantity} 支${area} × ${line.unit_price} ${units[line.price_unit]}`;
+};
 
 /** 服务器那边没变就不动他正在填的，例如出错后重新取了一遍 */
 watch(
@@ -65,6 +78,7 @@ function save() {
       </div>
       <p v-if="checked && errors[index]" class="text-12px text-danger" role="alert">{{ errors[index] }}</p>
     </div>
+    <p v-if="error" class="text-danger" role="alert">{{ error }}</p>
     <div class="flex items-center gap-8px">
       <ElButton type="primary" native-type="submit" :loading="saving">算金额</ElButton>
       <ElButton v-if="prices.total" class="ml-0!" :disabled="saving" @click="emit('edit', false)">不改了</ElButton>
@@ -72,7 +86,7 @@ function save() {
   </form>
   <div v-else-if="prices.total" class="flex-col gap-4px text-13px" aria-label="单价和金额">
     <p v-for="line in prices.lines" :key="line.id" class="flex flex-wrap justify-between gap-x-12px">
-      <span>{{ `${line.name} ${line.quantity} 支 × ${line.unit_price} ${units[line.price_unit]}` }}</span>
+      <span>{{ amountOf(line) }}</span>
       <span>¥{{ line.amount }}</span>
     </p>
     <p class="flex items-center justify-between gap-12px">

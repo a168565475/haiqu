@@ -111,6 +111,7 @@ class PriceLineSerializer(serializers.Serializer):
     name = serializers.CharField()
     quantity = serializers.IntegerField()
     by_area = serializers.BooleanField(help_text="有喷塑面积，能按平方米计价")
+    area = serializers.CharField(allow_null=True, help_text="这个部位一共多少平方米")
     price_unit = serializers.CharField()
     unit_price = serializers.CharField(allow_null=True)
     amount = serializers.CharField(allow_null=True)

@@ -7,6 +7,7 @@ from unittest.mock import patch
 from django.db import connection
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 from apps.assistant import proposals
 from apps.assistant.actor import actor_for
@@ -16,6 +17,7 @@ from apps.assistant.memory import Said
 from apps.assistant.models import AssistantSettings, Proposal, ProposalItem, Turn
 from apps.assistant.redactor import Redactor
 from apps.assistant.tools import TOOLS, execute_tool
+from apps.assistant.tube_orders import price_lines
 from apps.audit.models import AuditLog
 from apps.boms.models import Bom, BomLine
 from apps.organizations.models import Employee, EmployeeRoleAssignment
@@ -129,7 +131,58 @@ class TubeCardTests(TubeCase):
         self.assertFalse(Proposal.objects.exists())
 
 
+class PlaceholderTests(TubeCase):
+    """拟卡时用占位单价校验其他各项：不写库、不留金额、不让模型去问单价。"""
+
+    def test_nothing_of_it_is_kept(self):
+        item = self.card().items.get()
+        self.assertEqual((item.confirmation, item.prices), ("", []))
+        kept = json.dumps([item.parameters, item.before, item.after], ensure_ascii=False)
+        for word in ("price", "amount", "PIECE", "SQUARE_METER", "单价", "金额"):
+            self.assertNotIn(word, kept)
+
+    def test_the_usual_way_of_pricing_is_the_pages(self):
+        def units(proposal):
+            return [line["price_unit"] for line in price_lines(proposal.items.get())["lines"]]
+
+        self.assertEqual(units(self.card()), ["SQUARE_METER"])  # 建单页面对管材默认按平方米
+        self.assertEqual(units(self.card(asked=ASKED.replace("前脚管", "后脚管"), parts=[{"name": "后脚管"}])), ["PIECE"])  # 没有面积，只能按支
+
+    def test_previewing_may_not_write(self):
+        def writes(actor, *args):
+            Employee.objects.filter(pk=actor.employee.pk).update(display_name="被改了")
+
+        with patch("apps.assistant.tube_orders.orders.preview", side_effect=writes):
+            self.refused(self.create(), "缺少只读预览")
+        proposal = self.card()
+        with patch("apps.assistant.tube_orders.orders.preview", side_effect=writes):
+            self.assertEqual(self.fill(proposal).status_code, 409)
+        self.agent.refresh_from_db()
+        self.assertEqual(self.agent.display_name, "郑示例")
+        self.assertEqual(proposal.items.get().prices, [])
+
+    def test_the_model_never_hears_about_the_price(self):
+        for detail in ({"lines": "每个委外计划部件都须填写加工单价。"}, {"lines": [{"unit_price": ["有效数字不对。"]}]}):
+            with self.subTest(str(detail)), patch("apps.assistant.tube_orders.orders.preview", side_effect=ValidationError(detail)):
+                self.refused(self.create(), "请他在页面上办")
+        # 他自己填的，原话给他看
+        proposal = self.card()
+        with patch("apps.assistant.tube_orders.orders.preview", side_effect=ValidationError({"lines": "单价太大。"})):
+            self.assertIn("单价太大", str(self.fill(proposal).data))
+
+
 class PriceTests(TubeCase):
+    def test_switched_off_meanwhile(self):
+        proposal = self.card()
+        AssistantSettings.objects.update(enabled_actions=["task-pause"])
+        self.assertEqual(self.fill(proposal).status_code, 403)
+        AssistantSettings.objects.update(enabled_actions=["tube-create"])
+        self.fill(proposal)
+        AssistantSettings.objects.update(enabled_actions=[])
+        failed = self.press("confirm", proposal).data["data"]
+        self.assertEqual((failed["state"], failed["items"][0]["error"]), ("FAILED", "管理员没有开放这个操作。"))
+        self.assertEqual(TubeOutsourcingOrder.objects.count(), self.orders)
+
     def test_changing_the_price_previews_again(self):
         proposal = self.card()
         first = self.fill(proposal, "1.20").data["data"]
@@ -168,7 +221,8 @@ class PriceTests(TubeCase):
 
     def test_by_area_needs_an_area(self):
         proposal = self.card()
-        self.assertEqual(self.fill(proposal, "10", "SQUARE_METER").data["data"]["items"][0]["prices"]["total"], "74.20")  # 200 × 0.0371 × 10
+        prices = self.fill(proposal, "10", "SQUARE_METER").data["data"]["items"][0]["prices"]
+        self.assertEqual((prices["lines"][0]["area"], prices["total"]), ("7.4200", "74.20"))  # 200 × 0.0371 × 10
         other = self.card(asked="HT90008 后脚管发去示例明亮喷塑厂，明天发，5 天后回", parts=[{"name": "后脚管"}])
         self.assertIn("喷塑面积", str(self.fill(other, "10", "SQUARE_METER").data))
         other.refresh_from_db()

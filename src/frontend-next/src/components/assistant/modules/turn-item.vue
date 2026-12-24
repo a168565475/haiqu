@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheck, CircleClose, CopyDocument, Loading, Right } from '@element-plus/icons-vue';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
 import { formatDateTime } from '@/utils/format';
 import MarkdownText from '@/components/common/markdown-text.vue';
-import type { AssistantRemembered, AssistantTurn } from '@/types/assistant';
+import type { AssistantDraft, AssistantRemembered, AssistantTurn } from '@/types/assistant';
+import { usePageOpener } from '../use-page-opener';
 import FileChip from './file-chip.vue';
 
 const props = defineProps<{ turn: AssistantTurn }>();
 const assistant = useAssistantStore();
-const router = useRouter();
+const openPage = usePageOpener();
 
 const waitingText = computed(() => {
   const { turn } = props;
@@ -26,6 +26,12 @@ const stopText = computed(() => {
 const time = computed(() => formatDateTime(props.turn.finished_at ?? props.turn.created_at));
 /** 打开页面有按钮、记住了什么另外列，都不算“查了什么” */
 const steps = computed(() => props.turn.steps.filter(step => !['open_page', 'remember'].includes(step.tool)));
+const draftText = ({ title, state, saved_numbers: numbers }: AssistantDraft) =>
+  ({
+    OPEN: `${title}：等你核对后保存，30 分钟内有效`,
+    SAVED: `${title}：已保存 ${numbers.join('、')}`,
+    EXPIRED: `${title}：过了 30 分钟，没有保存`
+  })[state];
 const undone = ref<AssistantRemembered[]>([]);
 const undoing = ref('');
 const answered = computed(() => !props.turn.active && Boolean(props.turn.answer));
@@ -126,11 +132,15 @@ async function report() {
     </ul>
 
     <div v-if="turn.actions.length" class="flex flex-wrap gap-8px">
-      <ElButton v-for="action in turn.actions" :key="action.path" @click="router.push(action.path)">
+      <ElButton v-for="action in turn.actions" :key="action.path" @click="openPage(action.path)">
         {{ action.title }}
         <ElIcon class="ml-6px"><Right /></ElIcon>
       </ElButton>
     </div>
+
+    <ul v-if="turn.drafts.length" class="text-13px text-secondary" aria-label="备好的表">
+      <li v-for="item in turn.drafts" :key="item.id">{{ draftText(item) }}</li>
+    </ul>
 
     <details v-if="!turn.active && turn.warnings.length" class="text-13px text-secondary">
       <summary class="cursor-pointer">数据提示 {{ turn.warnings.length }} 条</summary>

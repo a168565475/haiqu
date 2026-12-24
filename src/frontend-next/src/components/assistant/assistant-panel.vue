@@ -6,10 +6,12 @@ import { useAssistantStore } from '@/store/modules/assistant';
 import AskBox from './modules/ask-box.vue';
 import ConversationList from './modules/conversation-list.vue';
 import TurnItem from './modules/turn-item.vue';
+import { usePageOpener } from './use-page-opener';
 
 const assistant = useAssistantStore();
 const route = useRoute();
 const router = useRouter();
+const openPage = usePageOpener();
 const list = ref<HTMLElement>();
 const askBox = ref<InstanceType<typeof AskBox>>();
 let followBottom = true;
@@ -47,7 +49,7 @@ function onDrop(event: DragEvent) {
 }
 
 onMounted(() => {
-  assistant.setPageOpener(path => router.push(path));
+  assistant.setPageOpener(openPage);
   scrollToBottom();
 });
 onBeforeUnmount(() => assistant.setPageOpener(() => {}));

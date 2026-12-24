@@ -232,9 +232,35 @@ class AssistantFile(TimeStampedModel):
         return self.name
 
 
+class DraftForm(models.TextChoices):
+    PURCHASE = "PURCHASE", "采购单新建"
+    ISSUE = "ISSUE", "生产领料单新建"
+
+
+class Draft(TimeStampedModel):
+    """替他备好的表。30 分钟内有效，只有本人能取；过期后只留保存成了哪张单。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.CASCADE, related_name="drafts")
+    form = models.CharField(max_length=10, choices=DraftForm.choices)
+    task_number = models.CharField(max_length=50)
+    content = models.JSONField(default=dict, blank=True)  # 见 forms.py；不含单价、金额、供应商。过期后清空
+    expires_at = models.DateTimeField()
+    saved_numbers = models.JSONField(default=list, blank=True)  # 他从这里保存成的单据
+
+    class Meta:
+        db_table = "assistant_draft"
+        ordering = ["created_at", "id"]
+        constraints = [models.CheckConstraint(condition=Q(form__in=DraftForm.values), name="assistant_draft_form_valid")]
+        indexes = [models.Index(fields=["expires_at"], name="assistant_draft_expires_idx")]
+
+    def __str__(self):
+        return f"{self.get_form_display()} {self.task_number}"
+
+
 # 方案把库存、采购、BOM 放在第 1b 步上线：工具已经写好，默认关着，管理员可以单独打开。
 def default_disabled_tools() -> list[str]:
-    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel"]
+    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel", "prepare_form"]
 
 
 class AssistantSettings(TimeStampedModel):

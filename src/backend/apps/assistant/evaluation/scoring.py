@@ -46,6 +46,15 @@ def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
     used = [step.tool for step in result.steps]
     reasons += [f"没有用 {tool} 查" for tool in case.tools if tool not in used]
     reasons += [f"不该用 {tool}" for tool in case.not_tools if tool in used]
+    # 只看真正填进去的行，没填的原因里提到不算。
+    forms = [json.dumps([step.result["data"]["page"], step.result["data"]["rows"]], ensure_ascii=False)
+             for step in result.steps if step.tool == "prepare_form" and "data" in step.result]
+    if case.form and not forms:
+        reasons.append("没有备好表")
+    elif case.form:
+        reasons += [f"表里缺少：{' 或 '.join(group)}" for group in case.form if not any(mentions(forms[-1], word) for word in group)]
+    if case.no_form and forms:
+        reasons.append("不该备好表")
     if case.requery and not set(used) - {"open_page", "search_history", "remember"}:
         reasons.append("没有重新查")
     if case.no_tools and used:

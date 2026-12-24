@@ -14,7 +14,7 @@ from apps.core.audit import write_audit_log
 
 from . import files
 from .models import (
-    ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, FileKind, IssueKind, Step, Turn, TurnStatus,
+    ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, Draft, FileKind, IssueKind, Step, Turn, TurnStatus,
 )
 
 CHANNEL = "assistant_turn"  # PostgreSQL 通知频道：有新问题时叫醒后台程序
@@ -292,4 +292,5 @@ def clean_up(now=None) -> None:
     now = now or timezone.now()
     Step.objects.filter(created_at__lt=now - timedelta(days=RESULT_DAYS), result__isnull=False).update(result=None)
     Conversation.objects.filter(last_turn_at__lt=now - timedelta(days=CONVERSATION_DAYS)).exclude(turns__status__in=ACTIVE_STATUSES).delete()
+    Draft.objects.filter(expires_at__lt=now).exclude(content={}).update(content={})
     files.clean_up(now)  # 放最后：上面删掉的对话，它们的文件也在这里从磁盘上清掉

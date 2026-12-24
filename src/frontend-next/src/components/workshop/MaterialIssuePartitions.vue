@@ -15,6 +15,8 @@ import { attributeFields, issueColor, materialValue, specificationValue as issue
 const props = withDefaults(defineProps<{
   requirements: MaterialRequirement[]
   selected: Record<string, string>
+  /** 智能体替他填的数量，还没改过的加底色 */
+  assistantQuantities?: Record<string, string>
   allocations: Record<string, MaterialIssueBatch[]>
   taskMetal?: boolean
   taskSewing?: boolean
@@ -354,7 +356,7 @@ function remainder(row: MaterialRequirement) {
         <ElTableColumn label="本订单待审核" width="120" align="center"><template #default="{ row }">{{ rawQuantity(row, row.pending_issue_quantity || '0') }}</template></ElTableColumn>
         <ElTableColumn label="本次可领" width="110" align="center"><template #default="{ row }">{{ rawQuantity(row, row.max_issue_quantity) }}</template></ElTableColumn>
         <ElTableColumn label="库区" min-width="105" show-overflow-tooltip><template #default="{ row }">{{ zoneNames(row).join('、') || '—' }}</template></ElTableColumn>
-        <ElTableColumn label="申请数量" width="160" align="center" :fixed="showPipeDeduction ? false : 'right'"><template #default="{ row }"><ElTooltip :visible="useReferenceSets ? undefined : Boolean(quantityRuleError(row))" :disabled="!quantityRuleError(row)" placement="bottom" effect="light" popper-class="material-issue-rule-tooltip" :show-after="0" :hide-after="0" :teleported="true"><template #content><span role="alert">{{ quantityRuleError(row) }}</span></template><ElInput v-model="selected[row.requirement_id]" class="quantity-input" :placeholder="quantityPlaceholder(row)" :class="{ 'is-rule-error': Boolean(quantityRuleError(row)) }" :aria-invalid="Boolean(quantityRuleError(row))" :aria-label="`${name(row)}申请数量`" :inputmode="rootPipe(row) ? 'numeric' : undefined"><template v-if="rootPipe(row)" #suffix>根</template></ElInput></ElTooltip></template></ElTableColumn>
+        <ElTableColumn label="申请数量" width="160" align="center" :fixed="showPipeDeduction ? false : 'right'"><template #default="{ row }"><ElTooltip :visible="useReferenceSets ? undefined : Boolean(quantityRuleError(row))" :disabled="!quantityRuleError(row)" placement="bottom" effect="light" popper-class="material-issue-rule-tooltip" :show-after="0" :hide-after="0" :teleported="true"><template #content><span role="alert">{{ quantityRuleError(row) }}</span></template><ElInput v-model="selected[row.requirement_id]" class="quantity-input" :placeholder="quantityPlaceholder(row)" :class="{ 'is-rule-error': Boolean(quantityRuleError(row)), 'is-assistant-filled': assistantQuantities?.[row.requirement_id] === selected[row.requirement_id] }" :aria-invalid="Boolean(quantityRuleError(row))" :aria-label="`${name(row)}申请数量`" :inputmode="rootPipe(row) ? 'numeric' : undefined"><template v-if="rootPipe(row)" #suffix>根</template></ElInput></ElTooltip></template></ElTableColumn>
         <ElTableColumn v-if="showPipeDeduction" label="每根切割" width="110"><template #default="{ row }">{{ isRawIssuePipe(row) ? `${row.conversion_snapshot?.pieces_per_bar} 支` : '—' }}</template></ElTableColumn>
         <ElTableColumn v-if="showPipeDeduction" label="预计扣根数" width="115"><template #default="{ row }">{{ isRawIssuePipe(row) ? `${plan(row).bars} 根` : '—' }}</template></ElTableColumn>
         <ElTableColumn label="操作" width="72" fixed="right"><template #default="{ row }"><ElButton link type="danger" @click="remove(row)">移除</ElButton></template></ElTableColumn>
@@ -507,6 +509,7 @@ function remainder(row: MaterialRequirement) {
 small { display: block; font-size: 12px; color: var(--erp-color-text-secondary); line-height: 20px; }
 .partition :deep(.pipe-length-cell .cell), .selector-content :deep(.pipe-length-cell .cell) { white-space: nowrap; }
 .quantity-input.is-rule-error :deep(.el-input__wrapper) { box-shadow: 0 0 0 1px var(--erp-color-danger) inset; }
+.quantity-input.is-assistant-filled :deep(.el-input__wrapper) { background: var(--erp-color-warning-soft); }
 .quantity-input.is-rule-error :deep(.el-input__inner) { color: var(--erp-color-danger); }
 :global(.material-issue-rule-tooltip.el-popper.is-light) { max-width: 280px; padding: 7px 10px; border-color: var(--erp-color-danger-border); background: var(--erp-color-danger-soft); color: var(--erp-color-danger); font-size: 12px; line-height: 18px; }
 :global(.material-issue-rule-tooltip.el-popper.is-light .el-popper__arrow::before) { border-color: var(--erp-color-danger-border); background: var(--erp-color-danger-soft); }

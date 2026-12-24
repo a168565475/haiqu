@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { Guide } from '@element-plus/icons-vue';
 import { materialIssueProductImageUrl } from '@/api/materialIssues';
+import DraftNotice from '@/components/assistant/draft-notice.vue';
 import DetailHeader from '@/components/page/detail-header.vue';
 import PagePanel from '@/components/page/page-panel.vue';
 import PageState from '@/components/page/page-state.vue';
@@ -79,7 +80,9 @@ const {
   finishOverageReview,
   save,
   confirmDirectIssue,
-  openDirectResult
+  openDirectResult,
+  assistantDraft,
+  assistantQuantities
 } = issueForm;
 
 const canGuide = computed(() => !warehouseDirect && !editing.value);
@@ -133,6 +136,8 @@ onMounted(initialize);
             </template>
           </DetailHeader>
 
+          <DraftNotice :draft="assistantDraft" />
+
           <PagePanel title="领料信息">
             <div class="flex flex-wrap items-center gap-x-40px gap-y-12px">
               <ProductStrip v-if="shownProducts.length" :products="shownProducts" :image-url="productImage" />
@@ -158,6 +163,7 @@ onMounted(initialize);
             :task-materials="taskRaw && !taskMetal"
             :requirements="requirements"
             :selected="selected"
+            :assistant-quantities="assistantQuantities"
             :allocations="allocations"
             :pipe-in-roots="pipeInRoots"
             :use-reference-sets="useReferenceSets"

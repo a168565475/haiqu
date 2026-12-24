@@ -32,6 +32,7 @@ const answered: AssistantTurn = {
   memories: [],
   uploads: [],
   exports: [],
+  drafts: [],
   reported: false,
   report_note: '',
   created_at: '2026-12-24T06:00:00Z',
@@ -101,6 +102,25 @@ describe('对话栏', () => {
       .trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/purchase-tracking');
+  });
+
+  it('备好的表写明有没有保存，保存后跟着变', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    const draft = {
+      id: 'd1',
+      form: 'ISSUE',
+      title: '生产领料单新建 HT90001',
+      state: 'OPEN',
+      saved_numbers: [],
+      expires_at: '2026-12-24T06:30:00Z'
+    } as const;
+    assistant.conversationId = 'c1';
+    assistant.turns = [{ ...answered, drafts: [{ ...draft, saved_numbers: [] }] }];
+    await flushPromises();
+    expect(wrapper.text()).toContain('生产领料单新建 HT90001：等你核对后保存');
+    assistant.updateDraft({ ...draft, state: 'SAVED', saved_numbers: ['CLSH-1'] });
+    await flushPromises();
+    expect(wrapper.text()).toContain('生产领料单新建 HT90001：已保存 CLSH-1');
   });
 
   it('记住了什么可以当场撤销；没撤销成功就还在', async () => {

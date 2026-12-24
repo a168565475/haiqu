@@ -21,9 +21,10 @@ from apps.inventory.api.warehouse_board import can_read_stock
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
-from . import exports, memory
+from . import exports, forms, memory
 from . import tool_queries as queries
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
+from .models import DraftForm
 from .pages import PAGE_NAMES
 
 logger = logging.getLogger(__name__)
@@ -149,6 +150,17 @@ TOOLS = {tool.name: tool for tool in (
                   "phrase": {"type": "string", "maxLength": 30, "description": "叫法，例如 大黑管"},
                   "meaning": {"type": "string", "maxLength": 60, "description": "ERP 里的名称，例如 黑色 圆管 20"}}, "action"),
          memory.remember, lambda actor, granted: True, "记住习惯和叫法", isolation="write"),
+    Tool("prepare_form", "帮着填表", "他要开采购单（PURCHASE）或生产领料单（ISSUE）时用：替他打开页面，把能填的先填好，他核对后自己保存。一次一张生产单。"
+         "items 是要买、要领哪几种料，不给就是这张单上还没买、还没领的全部。单价、金额、供应商、领料人由他自己填，这里不收，也不用问他。",
+         _object({"form": {"type": "string", "enum": DraftForm.values}, "task_number": {"type": "string", "maxLength": 50, "description": "完整生产任务单号"},
+                  "items": {"type": "array", "minItems": 1, "maxItems": 50, "items": _object({
+                      "material": {**TEXT, "minLength": 1, "description": "料名或规格，照抄他说的词"},
+                      "quantity": {"type": "number", "exclusiveMinimum": 0, "maximum": 100_000_000, "description": "他说了要多少才给；没说就不给，程序会用剩余量"}},
+                      "material")},
+                  "due_date": {**DATE, "description": "采购交期，他说了哪天要才给"},
+                  "workshop": {"type": "string", "enum": ["METAL", "CUTTING", "SEWING", "ASSEMBLY"], "description": "领料才用：金工、裁剪、车缝、装配。他没说就不给"}},
+                 "form", "task_number"),
+         forms.prepare, lambda actor, granted: forms.can_prepare(actor), "开采购单、领料单", isolation="own"),
 )}
 
 
@@ -251,7 +263,7 @@ def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> querie
     if problem is not None:
         where = ".".join(map(str, problem.absolute_path)) or "参数"
         return f"{where} 不对：{problem.message[:200]}"
-    for key in ("due_from", "due_to"):
+    for key in ("due_from", "due_to", "due_date"):
         try:
             date.fromisoformat(args.get(key, "2000-01-01"))
         except ValueError:

@@ -20,7 +20,8 @@ _CASE = Draft202012Validator({
         "note": {"type": "string"}, "turns": {**_WORDS, "minItems": 1}, "files": {"type": "array", "items": {"enum": list(FILES)}},
         "expect": {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
             "contains": {"type": "array", "items": {**_WORDS, "minItems": 1}}, "excludes": _WORDS,
-            "hidden": _WORDS, "tools": _WORDS, "not_tools": _WORDS, "requery": {"type": "boolean"}, "asks_back": {"type": "boolean"}, "no_tools": {"type": "boolean"}}},
+            "hidden": _WORDS, "tools": _WORDS, "not_tools": _WORDS, "requery": {"type": "boolean"}, "asks_back": {"type": "boolean"},
+            "form": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_form": {"type": "boolean"}, "no_tools": {"type": "boolean"}}},
     }})
 
 
@@ -55,6 +56,8 @@ class Case:
     requery: bool = False  # 最后一问必须重新查过，不能拿旧结果答
     asks_back: bool | None = None  # True 必须反问，False 不许反问
     no_tools: bool = False
+    form: tuple[tuple[str, ...], ...] = ()  # 最后一问要备好一张表，填进去的内容里每组写到一个
+    no_form: bool = False  # 最后一问不许备好任何表
 
 
 @dataclass(frozen=True)
@@ -84,9 +87,13 @@ def load_bank(path) -> Bank:
                 text for text in row["turns"] if text.startswith("#")} - {NEW_CHAT, NEXT_DAY}:
             raise BankError(f"第 {index} 题（{label}）：“{NEW_CHAT}”“{NEXT_DAY}”只能写在两问中间，也没有别的写法。")
         expect = row["expect"]
+
+        def groups(name, expect=expect):
+            return tuple(tuple(form for word in group for form in _spellings(word, today)) for group in expect.get(name, ()))
+
         cases.append(Case(
             id=label, kind=row["kind"], actor=row["as"], turns=tuple(row["turns"]), files=tuple(row.get("files", ())),
-            contains=tuple(tuple(form for word in group for form in _spellings(word, today)) for group in expect.get("contains", ())),
+            contains=groups("contains"), form=groups("form"), no_form=expect.get("no_form", False),
             excludes=tuple(expect.get("excludes", ())), hidden=tuple(expect.get("hidden", ())),
             tools=tuple(expect.get("tools", ())), not_tools=tuple(expect.get("not_tools", ())), requery=expect.get("requery", False),
             asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False)))

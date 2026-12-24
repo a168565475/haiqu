@@ -97,6 +97,12 @@ export function useCreateGroup(state: FormState, selection: ProductSelection) {
     return `采购需求 ${target.group_number} 已建立。`;
   }
 
+  /** 智能体备好的明细要到下一步才填，草稿编号跟着带过去 */
+  function carriedDraft() {
+    const id = state.route.query?.assistant_draft;
+    return id ? { query: { assistant_draft: id } } : {};
+  }
+
   async function openStandardGroup(taskId: string): Promise<void> {
     const sources = selectedBomSources.value;
     const result = await createOrRecover(taskId, sources);
@@ -108,7 +114,7 @@ export function useCreateGroup(state: FormState, selection: ProductSelection) {
     const destination =
       recovered && !canFillFirstPurchaseBatch(target)
         ? { name: 'purchase-group-detail', params: { id: target.id } }
-        : { name: 'purchase-batch-create', params: { groupId: target.id } };
+        : { name: 'purchase-batch-create', params: { groupId: target.id }, ...carriedDraft() };
     try {
       if (await router.push(destination)) sourceError.value = navigationMessage;
     } catch (error) {

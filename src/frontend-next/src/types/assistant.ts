@@ -48,6 +48,33 @@ export interface AssistantRemembered {
   text: string;
 }
 
+export interface AssistantDraft {
+  id: string;
+  form: 'PURCHASE' | 'ISSUE';
+  title: string;
+  /** OPEN 等他核对保存，SAVED 已保存，EXPIRED 过期了没有保存 */
+  state: 'OPEN' | 'SAVED' | 'EXPIRED';
+  saved_numbers: string[];
+  expires_at: string;
+}
+
+/** 页面要填的几格；没有单价、金额、供应商 */
+export interface AssistantDraftContent {
+  id: string;
+  form: AssistantDraft['form'];
+  task_number: string;
+  /** 这些行在哪张采购需求里；空是还没建 */
+  group_id: string | null;
+  bom_ids: string[];
+  /** 现在应该在哪个页面填 */
+  path: string;
+  lines: Array<{ key: string; name: string; unit: string; quantity: string | null; delivery_date: string | null }>;
+  skipped: Array<{ material: string; why: string }>;
+  notes: string[];
+  /** 整份都没填的原因 */
+  problem: string;
+}
+
 export type AssistantTurnStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'STOPPED' | 'FAILED' | 'INTERRUPTED';
 
 export interface AssistantTurn {
@@ -69,6 +96,8 @@ export interface AssistantTurn {
   memories: AssistantRemembered[];
   uploads: AssistantFile[];
   exports: AssistantFile[];
+  /** 替他备好的表 */
+  drafts: AssistantDraft[];
   reported: boolean;
   report_note: string;
   created_at: string;

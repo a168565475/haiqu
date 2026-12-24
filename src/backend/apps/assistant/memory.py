@@ -32,11 +32,16 @@ def plain(text: str) -> str:
 
 @dataclass(frozen=True)
 class Said:
-    """本人在这次对话里说过的话，最后一句是现在这一问；``shown`` 是上一次给他看的回答。都换成代号以后再比。"""
+    """本人在这次对话里说过的话，最后一句是现在这一问；``shown`` 是上一次给他看的回答。都换成代号以后再比。
+
+    ``page`` 是他正开着的页面，``meanings`` 是这一问带上的叫法对应的名称。
+    """
 
     mask: Callable[[str], str]
     words: tuple[str, ...]
     shown: str = ""
+    page: str = ""
+    meanings: tuple[str, ...] = ()
 
     def _in(self, text: str, sources: Sequence[str]) -> bool:
         text = plain(self.mask(text))
@@ -45,12 +50,15 @@ class Said:
     def has(self, text: str) -> bool:
         return self._in(text, self.words)
 
+    def showed(self, text: str) -> bool:
+        return self._in(text, [self.shown])
+
     def has_name(self, text: str) -> bool:
         """名称可以分几次说，每个词都要是他说过的；或者他刚选中了上一次回答里列出的。"""
         parts = [part for part in _SPLIT.split(text) if part]
         now = plain(self.words[-1]) if self.words else ""
         picked = len(now) <= _PICK_CHARS and _PICK.search(now)
-        return bool(parts) and all(self.has(part) or (picked and self._in(part, [self.shown])) for part in parts)
+        return bool(parts) and all(self.has(part) or (picked and self.showed(part)) for part in parts)
 
 
 @dataclass(frozen=True)

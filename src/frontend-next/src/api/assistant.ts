@@ -6,6 +6,8 @@ import type {
   AssistantCompanyAlias,
   AssistantConversation,
   AssistantConversationDetail,
+  AssistantDraft,
+  AssistantDraftContent,
   AssistantFile,
   AssistantIssue,
   AssistantIssueKind,
@@ -59,6 +61,10 @@ export const updateAssistantIssue = (
   id: string,
   payload: { issue_kind: AssistantIssueKind; issue_note: string; closed: boolean }
 ) => read<AssistantIssue>(apiClient.patch(`${base}/issues/${id}/`, payload));
+
+export const fetchDraft = (id: string) => read<AssistantDraftContent>(apiClient.get(`${base}/drafts/${id}/`));
+
+export const reportDraftSaved = (id: string) => read<AssistantDraft>(apiClient.post(`${base}/drafts/${id}/saved/`));
 
 export const fetchMine = () => read<AssistantMine>(apiClient.get(`${base}/memories/`));
 

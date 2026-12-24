@@ -2,7 +2,7 @@
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 from apps.ai_gateway.llm.base import LLMError, LLMFile
@@ -102,9 +102,10 @@ class AgentRunner:
             tools = available_tools(actor, self.disabled)
             if "remember" in tools:
                 remembered = recall(actor, [self.redactor.unmask(text) for text in self.said.words[-RECALL_FROM:]])
+            page = describe_page(actor, page_path) if page_path else ""
+            self.said = replace(self.said, page=page, meanings=tuple(meaning for _, meaning in remembered.aliases))
             system = self.redactor.mask(system_prompt(
-                actor, blocked=blocked_topics(tools, self.disabled), closed=closed_topics(self.disabled),
-                page=describe_page(actor, page_path) if page_path else "", recall=remembered))
+                actor, blocked=blocked_topics(tools, self.disabled), closed=closed_topics(self.disabled), page=page, recall=remembered))
             specs = tuple(tool.spec for tool in tools.values())
             while True:
                 self._check_stop()

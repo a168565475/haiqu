@@ -1,6 +1,6 @@
 """考试和调试用的虚构工厂数据。人、客户、供应商、单号全是编的；日期都相对今天，数字固定，题库按它出题。
 
-外发单走真实接口建单、发货、回货，其余直接写表。只能在本功能的开发库或测试库里用。
+外发单和采购需求走真实接口，其余直接写表。只能在本功能的开发库或测试库里用。
 """
 import uuid
 from datetime import timedelta
@@ -24,7 +24,7 @@ from apps.inventory.public_stock_identity import build_pipe_stock_identity
 from apps.inventory.public_stock_services import credit_public_stock
 from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
 from apps.outsourcing.models import OutsourcingFactory, OutsourcingFactoryCraft, TubeOutsourcingOrder
-from apps.procurement.models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, Supplier
+from apps.procurement.models import PurchaseGroupLine, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, Supplier
 from apps.procurement.tracking_models import PurchaseTrackingPolicy
 from apps.production_scheduling.models import (
     ProductionSchedule, ProductionScheduleProduct, ProductionScheduleProductCraft, ScheduleStatus,
@@ -79,6 +79,14 @@ class _Demo:
             group.permissions.add(permission)
             RoleActionGrant.objects.get_or_create(role=role, permission=permission, scope=scope)
 
+    def api(self, method, url, payload, **headers):
+        client = APIClient()
+        client.force_authenticate(self.boss.user)
+        response = getattr(client, method)(url, payload, format="json" if method == "post" else None, HTTP_HOST="localhost", **headers)
+        if response.status_code >= 300:
+            raise RuntimeError(f"示例单据没有建成：{url} {response.status_code} {getattr(response, 'data', '')}")
+        return response.data["data"]
+
     # ── 基础资料 ──
 
     def basics(self):
@@ -112,10 +120,11 @@ class _Demo:
         self.square = self.material("管材", "方管", "25*25*1.2*6000", "根", color="黑色")
         self.screw = self.material("五金件", "六角螺丝", "M6*20", "个", material="碳钢")
         self.cloth = self.material("面料", "户外防水布", "600D*150cm", "米", color="米白", material="涤纶")
-        for raw, zone, quantity in ((self.round_black, self.zone_a, 260), (self.round_black, self.zone_b, 60),
-                                    (self.round_plain, self.zone_a, 45), (self.square, self.zone_a, 80)):
+        # A 区的黑圆管正好是 HT90001 前脚管要的原管长度，能领料；其余长度对不上，领不了。
+        for raw, zone, quantity, length in ((self.round_black, self.zone_a, 260, "5.95"), (self.round_black, self.zone_b, 60, 6),
+                                            (self.round_plain, self.zone_a, 45, 6), (self.square, self.zone_a, 80, 6)):
             credit_public_stock(
-                identity=build_pipe_stock_identity(raw_material=raw, raw_bar_length_m=6, unit=self.units["根"]), zone=zone,
+                identity=build_pipe_stock_identity(raw_material=raw, raw_bar_length_m=length, unit=self.units["根"]), zone=zone,
                 quantity=quantity, source_type="DEMO_OPENING", source_id=uuid.uuid4(), source_line_id=uuid.uuid4(),
                 actor_employee=self.boss)
         MaterialStockBalance.objects.create(raw_material=self.screw, zone=self.zone_b, unit=self.units["个"], quality="AVAILABLE", quantity=5300)
@@ -234,8 +243,11 @@ class _Demo:
             source_revision="demo", status=PurchaseOrderStatus.SUBMITTED, created_by_employee=self.boss)
         line = task.products.get()
         bom_line = BomLine.objects.filter(section__bom__product_line=line, part_name=part).first()
+        need = PurchaseGroupLine.objects.filter(source_bom_line_id_snapshot=bom_line and bom_line.pk).first()
+        if need:
+            PurchaseOrder.objects.filter(pk=order.pk).update(purchase_group=need.purchase_group, batch_number=1)
         PurchaseOrderLine.objects.create(
-            purchase_order=order, line_number=1, bom=bom_line and bom_line.section.bom, bom_line=bom_line,
+            purchase_order=order, line_number=1, purchase_group_line=need, bom=bom_line and bom_line.section.bom, bom_line=bom_line,
             source_bom_line_id_snapshot=bom_line and bom_line.pk, product_line_id_snapshot=line.pk, bom_number_snapshot=f"BOM-{task.task_number}-1",
             product_number_snapshot=line.product_number_snapshot, product_name_snapshot=line.product_name_snapshot,
             section_type_snapshot=section[0], section_title_snapshot=section[1], category_snapshot=section[1], material_snapshot=material,
@@ -244,10 +256,17 @@ class _Demo:
             supplier_name_snapshot=supplier.supplier_name, supplier_type_snapshot=supplier.supplier_type, delivery_date=self.day(due),
             calculation_snapshot={"raw_material_id": str(raw.pk)}, actual_purchase_quantity=quantity, unit_price=Decimal("3.17"), amount=Decimal("3.17") * quantity)
 
+    def purchase_need(self, task):
+        """建一张采购需求，走真实接口；有了它才能在页面上接着下第二批。"""
+        source = self.api("get", "/api/v1/purchase-orders/source/", {"production_task_id": str(task.pk)})
+        self.api("post", "/api/v1/purchase-groups/", {"production_task_id": str(task.pk), "bom_id": source["selected_bom_id"],
+                                                      "source_revision": source["source_revision"]})
+
     def purchases(self):
         suppliers = [Supplier.objects.create(supplier_number=f"GYS9900{index}", supplier_type="MATERIAL", supplier_name=name,
                                              phone="13800000000", created_by_employee=self.boss)
                      for index, name in enumerate(("示例永固五金", "示例蓝海纺织", "示例恒通管材"), 1)]
+        self.purchase_need(self.t2)  # 只有 HT90002 建了采购需求；另外两张是没有需求的旧单，页面不让再新建
         self.purchase("CGDD2099010101", self.t1, suppliers[0], self.screw, "六角螺丝", "M6*20", "个", 2000, -5, material="碳钢")
         self.purchase("CGDD2099010102", self.t2, suppliers[1], self.cloth, "坐垫布", "600D*150cm", "米", 600, 2, section=("FABRIC", "面料类"), material="涤纶")
         self.purchase("CGDD2099010103", self.t3, suppliers[0], self.screw, "六角螺丝", "M6*20", "个", 3200, 6, material="碳钢")
@@ -259,15 +278,7 @@ class _Demo:
             factory_number="DEMO-SPRAY", name="示例明亮喷塑厂", processing_type="喷塑", contact_name="示例", contact_phone="13900000000",
             address="示例地址", created_by_employee=self.boss, updated_by_employee=self.boss)
         OutsourcingFactoryCraft.objects.create(factory=factory, craft=self.spray, craft_name_snapshot=self.spray.name)
-        client = APIClient()
-        client.force_authenticate(self.boss.user)
-
-        def call(method, url, payload, **headers):
-            response = getattr(client, method)(url, payload, format="json" if method == "post" else None, HTTP_HOST="localhost", **headers)
-            if response.status_code >= 300:
-                raise RuntimeError(f"示例外发单没有建成：{url} {response.status_code} {getattr(response, 'data', '')}")
-            return response.data["data"]
-
+        call = self.api
         context = call("get", TUBE_API + "source-context/", {
             "schedule_product_id": str(self.s1.pk), "is_plan": "true", "category": "tube"})
         part = {"component_identity": str(self.leg.component_identity), "factory_id": str(factory.pk), "unit_price": "1.25"}

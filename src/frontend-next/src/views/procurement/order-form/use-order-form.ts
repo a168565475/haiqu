@@ -5,6 +5,7 @@ import type { PurchaseLineDraft } from './types';
 import { useBatchDraft } from './use-batch-draft';
 import { useBulkTerms } from './use-bulk-terms';
 import { useCreateGroup } from './use-create-group';
+import { useDraftFill } from './use-draft-fill';
 import { useFinalConfirm } from './use-final-confirm';
 import { useFormState } from './use-form-state';
 import { useGridNavigation } from './use-grid-navigation';
@@ -33,14 +34,19 @@ export function useOrderForm() {
   const creation = useCreateGroup(state, selection);
   const draft = useBatchDraft(state, terms, sections);
   const batch = useGroupBatch(state, sections, draft);
+  const draftFill = useDraftFill(state, sections);
   const validation = useLineValidation(state, quantity, summary);
   const payload = useLinePayload(state, quantity);
   // 分批采购会自动存在本机，关掉再进也能接着填；打样单没有这份草稿，需要提醒
   useAutoSavedDraft(draft.hasDraft);
-  const { markSaved } = useUnsavedChanges(
+  const { markSaved: markUnchanged } = useUnsavedChanges(
     () => (isBatchMode.value || !isDetailStep.value ? null : state.allLines.value),
     () => !isDetailStep.value || state.allLines.value.length > 0
   );
+  function markSaved() {
+    markUnchanged();
+    draftFill.assistantDraft.reportSaved();
+  }
   const order = useSaveOrder(state, { summary, validation, payload, draft, markSaved });
   const supplierBatch = useSupplierBatch(state, { terms, summary, validation, payload, draft, batch });
   const final = useFinalConfirm(state, { quantity, summary, validation, payload, draft, order, markSaved });
@@ -63,6 +69,7 @@ export function useOrderForm() {
     if (isBatchMode.value) await batch.loadGroup();
     else if (isDetailStep.value) await source.restoreDetailSource();
     else await source.restoreTrackingSource();
+    await draftFill.fillDraft();
   }
 
   function back(): void {
@@ -122,6 +129,7 @@ export function useOrderForm() {
     ...order,
     ...supplierBatch,
     ...final,
+    ...draftFill,
     supplierCreateVisible,
     detailFullscreen,
     editLine,

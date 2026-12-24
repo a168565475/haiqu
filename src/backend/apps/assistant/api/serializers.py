@@ -3,13 +3,14 @@ import json
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from ..forms import draft_state
 from ..models import (
-    Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, FileKind, IssueKind, Memory, Step, Turn, TurnStatus,
+    Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, Draft, FileKind, IssueKind, Memory, Step, Turn, TurnStatus,
 )
 from ..services import QUESTION_CHARS
 from ..tools import TOOLS
 
-_DETAILS = ("task_numbers", "keyword", "factory", "supplier", "page", "number", "search")
+_DETAILS = ("task_number", "task_numbers", "keyword", "factory", "supplier", "page", "number", "search")
 
 
 class StepSerializer(serializers.ModelSerializer):
@@ -52,7 +53,49 @@ class FileUploadSerializer(serializers.Serializer):
     consent = serializers.BooleanField(default=False, help_text="同意把 PDF、图片原样发给模型公司")
 
 
+class DraftSerializer(serializers.ModelSerializer):
+    title = serializers.CharField(source="__str__", read_only=True)
+    state = serializers.SerializerMethodField(help_text="OPEN 等他核对保存；SAVED 已保存；EXPIRED 过期了没有保存")
+
+    class Meta:
+        model = Draft
+        fields = ["id", "form", "title", "state", "saved_numbers", "expires_at"]
+        read_only_fields = fields
+
+    def get_state(self, obj) -> str:
+        return draft_state(obj)
+
+
+class DraftLineSerializer(serializers.Serializer):
+    key = serializers.CharField(help_text="采购是需求行编号，领料是需求编号")
+    name = serializers.CharField()
+    unit = serializers.CharField(allow_blank=True)
+    quantity = serializers.CharField(allow_null=True, help_text="空表示用页面自己带的数")
+    delivery_date = serializers.CharField(allow_null=True)
+
+
+class DraftSkippedSerializer(serializers.Serializer):
+    material = serializers.CharField()
+    why = serializers.CharField()
+
+
+class DraftContentSerializer(serializers.Serializer):
+    """页面要填的几格。没有单价、金额、供应商。"""
+
+    id = serializers.UUIDField()
+    form = serializers.CharField()
+    task_number = serializers.CharField()
+    group_id = serializers.UUIDField(allow_null=True, help_text="这些行在哪张采购需求里；空是还没建")
+    bom_ids = serializers.ListField(child=serializers.UUIDField())
+    path = serializers.CharField(allow_blank=True, help_text="现在应该在哪个页面填")
+    lines = DraftLineSerializer(many=True)
+    skipped = DraftSkippedSerializer(many=True)
+    notes = serializers.ListField(child=serializers.CharField())
+    problem = serializers.CharField(allow_blank=True, help_text="整份都没填的原因")
+
+
 class TurnSerializer(serializers.ModelSerializer):
+    drafts = DraftSerializer(many=True, read_only=True)
     uploads = serializers.SerializerMethodField(help_text="跟着这一问发来的文件")
     exports = serializers.SerializerMethodField(help_text="这一问导出的文件")
     memories = serializers.SerializerMethodField(help_text="这一问记下、还没撤销的")
@@ -65,7 +108,7 @@ class TurnSerializer(serializers.ModelSerializer):
     class Meta:
         model = Turn
         fields = ["id", "conversation_id", "number", "question", "status", "status_label", "active", "queue_ahead", "answer", "error",
-                  "links", "actions", "warnings", "steps", "memories", "uploads", "exports", "reported", "report_note", "created_at", "finished_at"]
+                  "links", "actions", "warnings", "steps", "memories", "uploads", "exports", "drafts", "reported", "report_note", "created_at", "finished_at"]
         read_only_fields = fields
 
     @extend_schema_field(FileSerializer(many=True))

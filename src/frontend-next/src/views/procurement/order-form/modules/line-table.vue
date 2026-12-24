@@ -31,7 +31,8 @@ const {
   sectionPickerOpen,
   savedSupplierOrders,
   lastSupplierBatch,
-  applySections
+  applySections,
+  draftCellClass
 } = useOrderFormContext();
 
 // 表格只需观察行的增减和顺序，格内仍绑定原来的响应式明细。
@@ -74,6 +75,7 @@ const emptyNote = computed(() => {
       :inert="sectionPickerOpen"
       :data="gridRows"
       :row-key="purchaseLineKey"
+      :cell-class-name="draftCellClass"
       height="100%"
       class="line-table"
       data-testid="purchase-lines"
@@ -150,6 +152,13 @@ const emptyNote = computed(() => {
 
   :deep(.cell) {
     padding: 0 8px;
+  }
+
+  // 智能体填的格子，改过就没有底色
+  :deep(td.is-assistant-filled.el-table__cell) {
+    --el-table-row-hover-bg-color: var(--erp-color-warning-soft);
+
+    background: var(--erp-color-warning-soft);
   }
 
   :deep(.is-editable .cell) {

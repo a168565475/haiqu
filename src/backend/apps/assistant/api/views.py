@@ -22,19 +22,21 @@ from apps.core import identity_switch_services as identity
 from apps.core.api.exceptions import Conflict
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 
-from .. import files, services
+from .. import files, forms, services
+from ..actor import ActorDenied, actor_for
 from ..memory import MAX_ITEMS
-from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, FileKind, Memory, Turn
+from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, Draft, FileKind, Memory, Turn
 from ..permissions import MANAGE, USE
 from ..tools import TOOLS
 from .serializers import (
     AliasSerializer, AskSerializer, CompanyAliasInputSerializer, CompanyAliasSerializer, CompanyAliasUpdateSerializer,
-    ConversationDetailSerializer, ConversationSerializer, FileSerializer, FileUploadSerializer, IssueSerializer, IssueUpdateSerializer, MineSerializer, PollQuerySerializer,
+    ConversationDetailSerializer, ConversationSerializer, DraftContentSerializer, DraftSerializer, FileSerializer, FileUploadSerializer, IssueSerializer,
+    IssueUpdateSerializer, MineSerializer, PollQuerySerializer,
     ProposeSerializer, ReportSerializer, SettingsSerializer, StatusSerializer, TurnSerializer,
 )
 
 PERMISSIONS = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
-TURN_PARTS = ("steps", "memories", "aliases", "files")
+TURN_PARTS = ("steps", "memories", "aliases", "files", "drafts")
 
 
 def acting_admin(request):
@@ -184,6 +186,42 @@ class MineViewSet(viewsets.GenericViewSet):
         form.is_valid(raise_exception=True)
         alias = services.propose_alias(get_object_or_404(self._rows(Alias), pk=pk), on=form.validated_data["proposed"])
         return Response({"data": AliasSerializer(alias).data})
+
+
+class DraftViewSet(viewsets.GenericViewSet):
+    """替他备好的表。只有本人能取；管理员切换成某员工时没有草稿。单据仍由页面自己的接口保存。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = dict.fromkeys(("retrieve", "saved"), USE)
+    serializer_class = DraftContentSerializer
+    queryset = Draft.objects.none()
+    lookup_value_converter = "uuid"
+
+    def _own(self, pk) -> Draft:
+        rows = Draft.objects.none() if acting_admin(self.request) else Draft.objects.filter(employee=self.request.employee)
+        return get_object_or_404(rows, pk=pk)
+
+    def _actor(self):
+        config = AssistantSettings.load()
+        if not config.enabled or "prepare_form" in config.disabled_tools:
+            raise PermissionDenied("管理员已经关掉“帮着填表”，没有填。")
+        try:
+            return actor_for(self.request.employee.pk)
+        except ActorDenied as exc:
+            raise PermissionDenied(str(exc)) from None
+
+    @extend_schema(responses=DraftContentSerializer)
+    def retrieve(self, request, pk=None):
+        draft = self._own(pk)
+        return Response({"data": DraftContentSerializer(forms.open_draft(self._actor(), draft)).data})
+
+    @extend_schema(request=None, responses=DraftSerializer)
+    @action(detail=True, methods=["post"])
+    def saved(self, request, pk=None):
+        """页面保存成功后来报一声，单号由服务器自己查。"""
+        draft = self._own(pk)
+        forms.mark_saved(self._actor(), draft)
+        return Response({"data": DraftSerializer(draft).data})
 
 
 class FileViewSet(viewsets.GenericViewSet):

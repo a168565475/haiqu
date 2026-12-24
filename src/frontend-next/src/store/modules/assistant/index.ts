@@ -15,7 +15,13 @@ import {
   uploadFile
 } from '@/api/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
-import type { AssistantConversation, AssistantRemembered, AssistantStatus, AssistantTurn } from '@/types/assistant';
+import type {
+  AssistantConversation,
+  AssistantDraft,
+  AssistantRemembered,
+  AssistantStatus,
+  AssistantTurn
+} from '@/types/assistant';
 
 const FAST_POLL = 700;
 const SLOW_POLL = 1500;
@@ -283,6 +289,11 @@ export const useAssistantStore = defineStore('assistant', () => {
     memoryChanges.value += 1;
   }
 
+  /** 备好的表保存以后，对话里跟着变 */
+  function updateDraft(saved: AssistantDraft) {
+    for (const turn of turns.value) turn.drafts = turn.drafts.map(row => (row.id === saved.id ? saved : row));
+  }
+
   function setPageOpener(opener: (path: string) => void) {
     openPage = opener;
   }
@@ -318,6 +329,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     stopPolling,
     report,
     undoRemembered,
+    updateDraft,
     setPageOpener
   };
 });

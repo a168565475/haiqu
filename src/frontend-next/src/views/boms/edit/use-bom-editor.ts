@@ -1,5 +1,6 @@
 import { computed, inject, provide, ref } from 'vue';
 import type { InjectionKey } from 'vue';
+import { onPageReturn } from '@/composables/usePageActive';
 import { legacyPipeCuttingValues } from '@/utils/bomCuttingQuantities';
 import { blankLine } from '../bomEditorHelpers';
 import { componentStructureMessage } from './component-structure';
@@ -10,14 +11,17 @@ import { useBomSave } from './use-bom-save';
 import { useEditingLine } from './use-editing-line';
 import { useFabricSources } from './use-fabric-sources';
 import { useLegacyLineOptions } from './use-legacy-line-options';
+import { useHardwareRows } from './use-hardware-rows';
+import { useLineCopy } from './use-line-copy';
 import { useLineDrawer } from './use-line-drawer';
+import { useLineErrors } from './use-line-errors';
 import { displayLineImages, useLineImages } from './use-line-images';
 import { useLineValidation } from './use-line-validation';
-import { useMaterialMaintenance } from './use-material-maintenance';
 import { usePendingCatalog } from './use-pending-catalog';
 import { useProductConfirm } from './use-product-confirm';
 import { useReferenceOptions } from './use-reference-options';
 import { useSectionLines } from './use-section-lines';
+import { useTubeRows } from './use-tube-rows';
 
 /** 把编辑页的各部分接在一起，页面和子组件只用这一个对象 */
 export function useBomEditor() {
@@ -31,6 +35,14 @@ export function useBomEditor() {
   const images = useLineImages(document, editing);
   const validation = useLineValidation(document, sources);
   const drawer = useLineDrawer({ document, editing, sources, images, validation, references });
+  const tubes = useTubeRows(document, editing);
+  const hardware = useHardwareRows(document, editing);
+  /** 去“原料管理”改过资料再回到本页时，已打开过的品名选择要重新读取 */
+  const catalogRefreshKey = ref(0);
+  onPageReturn(() => {
+    catalogRefreshKey.value += 1;
+  });
+  const errors = useLineErrors(document, validation, tubes);
 
   return {
     ...document,
@@ -44,11 +56,14 @@ export function useBomEditor() {
     ...images,
     ...validation,
     ...drawer,
-    ...useSectionLines({ document, editing, images, drawer, references }),
-    ...useMaterialMaintenance(document, editing),
-    ...useBomSave({ document, sources, validation, catalog, product }),
+    ...tubes,
+    ...hardware,
+    ...errors,
+    ...useLineCopy(document, tubes, hardware),
+    ...useSectionLines({ document, editing, images, references }),
+    ...useBomSave({ document, sources, validation, catalog, product, tubes, errors }),
     structureMessage: computed(() => componentStructureMessage(document.bom.value, document.sections.value)),
-    tableFullscreen: ref(false),
+    catalogRefreshKey,
     blankLine,
     displayLineImages,
     isPipeCuttingLine,

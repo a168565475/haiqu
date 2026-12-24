@@ -2,6 +2,7 @@ import { computed, ref } from 'vue';
 import { useAuthStore } from '@/stores/auth';
 import type { BomDetail, BomSectionInput, VersionedBom } from '@/types/bom';
 import { withFixedSections } from '../bomEditorHelpers';
+import { groupComponents } from './component-order';
 
 /** 编辑中的整单 BOM：服务器版本、本地明细、当前分区和各类权限 */
 export function useBomDocument() {
@@ -56,6 +57,7 @@ export function useBomDocument() {
     }
     etag.value = result.etag;
     sections.value = withFixedSections(result.data.sections);
+    sections.value.forEach(groupComponents);
     savedSections = JSON.stringify(sections.value);
     pendingDeletedLineIds.value.clear();
     activeSectionIndex.value = Math.min(activeSectionIndex.value, Math.max(0, sections.value.length - 1));

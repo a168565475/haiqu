@@ -1822,7 +1822,9 @@ describe('BOM属性输入筛选', () => {
     await flushPromises()
     await choose(wrapper, '普通白')
     await choose(wrapper, '喷塑黑')
-    const colors = wrapper.findAll('.attribute-group')[0]!
+    const colors = wrapper.get('.attribute-group[data-field="color"]')
+    // 管材的本色很少选，排在最后
+    expect(wrapper.findAll('.attribute-group').at(-1)!.attributes('data-field')).toBe('color')
     const spray = wrapper.get('.spray-color-group')
     await colors.get('input[type="search"]').setValue('不存在')
     expect(colors.findAll('.attribute-value')).toHaveLength(0)

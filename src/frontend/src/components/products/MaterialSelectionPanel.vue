@@ -143,8 +143,13 @@ const newNameTemplate = computed(() => nameTemplates.value.length === 1
   ? nameTemplates.value[0]
   : nameTemplates.value.find(item => item.key === templateChoice.value))
 const showSprayColors = computed(() => isDropdown.value && !!catalog.value?.spray_enabled && !!templateDefinition.value?.supports_spray && ['TUBE', 'HARDWARE'].includes(catalog.value?.category_key || ''))
-const displayFields = computed(() => isBomDropdown.value && showSprayColors.value
-  ? [...fields.value, { key: 'spray_color', label: '喷塑颜色', kind: 'text' as const }] : fields.value)
+const displayFields = computed(() => {
+  const shown = isBomDropdown.value && showSprayColors.value
+    ? [...fields.value, { key: 'spray_color', label: '喷塑颜色', kind: 'text' as const }] : fields.value
+  if (!isBomDropdown.value || catalog.value?.category_key !== 'TUBE') return shown
+  // 管材的本色很少选，放到最后，前面先选材质、形状、规格、厚度。
+  return [...shown.filter(field => field.key !== 'color'), ...shown.filter(field => field.key === 'color')]
+})
 const sprayColors = computed(() => (publicSprayOptions.value?.values || []).filter(value => value.field_key === 'color' && value.value.trim() && !['/', '-', '—'].includes(value.value.trim())).map(value => value.value))
 const selectedSprayColor = computed(() => catalog.value?.category_key === 'TUBE' ? props.line.tube_coating_color : props.line.powder_coating_color)
 const usesProductColors = computed(() => catalog.value?.category_key === 'FABRIC' && (usesOwnOptions.value

@@ -77,7 +77,6 @@ interface Editor {
   sections: BomSectionInput[];
   quantityReason: string;
   activeSectionIndex: number;
-  editingLineDraft: BomLineInput;
   addCatalogLine: () => void;
   followingLineDraft: (section: BomSectionInput, line: BomLineInput) => BomLineInput;
   blankLine: (unit?: string) => BomLineInput;
@@ -542,12 +541,11 @@ describe('整份 BOM 原料自动保存', () => {
     vm.activeSectionIndex = vm.sections.findIndex(section => section.title === '面料类');
     const fabric = vm.sections[vm.activeSectionIndex]!;
     vm.addCatalogLine();
-    expect(vm.editingLineDraft.unit).toBe('米');
     expect(fabric.lines[0]!.unit).toBe('米');
     fabric.lines[0]!.unit = '';
     vm.addCatalogLine();
     expect(fabric.lines).toHaveLength(1);
-    expect(vm.editingLineDraft.unit).toBe('米');
+    expect(fabric.lines[0]!.unit).toBe('米');
     const current = { ...vm.blankLine('码'), part_name: '旧面料', unit_consumption: '2.5' };
     const next = vm.followingLineDraft(fabric, current);
     expect(next).toMatchObject({ unit: '米', part_name: '', unit_consumption: '' });

@@ -1,11 +1,11 @@
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { changeComponentKind, isPartChild } from '@/utils/bomComposition';
+import { changeComponentKind, componentKey, isPartChild, setComponentParent } from '@/utils/bomComposition';
 import type { BomLineInput } from '@/types/bom';
 import { blankLine } from '../bomEditorHelpers';
+import { groupComponents, piecesOf } from './component-order';
 import type { BomDocument } from './use-bom-document';
 import type { EditingLine } from './use-editing-line';
-import type { LineDrawer } from './use-line-drawer';
 import type { LineImages } from './use-line-images';
 import type { ReferenceOptions } from './use-reference-options';
 
@@ -28,15 +28,13 @@ export function useSectionLines(parts: {
   document: BomDocument;
   editing: EditingLine;
   images: LineImages;
-  drawer: LineDrawer;
   references: ReferenceOptions;
 }) {
-  const { document, editing, images, drawer, references } = parts;
+  const { document, editing, images, references } = parts;
   const { bom, sections, activeSection, activeSectionIndex, selectedLineIndex, pendingDeletedLineIds } = document;
-  const { canEdit, canAddCatalogName, showSection } = document;
-  const { editingLineDraft, editingSection, editingCatalogMode } = editing;
+  const { canEdit, showSection } = document;
+  const { editingLineDraft, editingSection, lineDrawerVisible } = editing;
   const { imagesBusy, cleanupDraftImages } = images;
-  const { openLineDrawer } = drawer;
   const { ensureEditorReferenceOptions, tubeCoatingColors, loadCoatingColors } = references;
 
   const sectionTabs = computed(() =>
@@ -50,19 +48,25 @@ export function useSectionLines(parts: {
     if (value) ensureEditorReferenceOptions();
   });
 
+  /** 新加的行，表格看到后接着打开它的品名选择 */
+  const choosingNameIndex = ref(-1);
+  // 在编辑窗口里改了所属部位，关窗后把裁片挪到那个部位下面
+  watch(lineDrawerVisible, visible => {
+    if (visible) return;
+    for (const section of sections.value) {
+      const selected = section === activeSection.value ? section.lines[selectedLineIndex.value] : undefined;
+      groupComponents(section);
+      if (selected) selectedLineIndex.value = section.lines.indexOf(selected);
+    }
+  });
+
   const materialReferenceHint = computed(() => {
     if (activeSection.value?.lines.some(line => line.material_catalog_archived)) {
       return bom.value?.status === 'VERIFIED'
         ? '复制后如有档案已归档，请重新选档'
         : '档案已归档，请重新选档。请在「待核选档」核对原规格和单位';
     }
-    if (isCuttingSection.value) {
-      return '按部位维护裁片组成、裁剪原料及数量；部位和裁片分别选择单位，用量按整数填写';
-    }
-    if (!canAddCatalogName.value) return '选择当前品名的属性和数量单位';
-    return ['面料类', '辅料类', '包材类'].includes(activeSection.value?.title || '')
-      ? '品名无匹配时，先选模板再按回车新增并选中'
-      : '品名无匹配时，按回车新增并选中';
+    return '';
   });
 
   function selectSection(index: number) {
@@ -75,28 +79,46 @@ export function useSectionLines(parts: {
     if (section.title === '五金件' && !tubeCoatingColors.value.length) loadCoatingColors();
   }
 
+  const isUnused = (line: BomLineInput) => !line.id && !line.part_name && !line.material_catalog_id;
+
+  /** 在表格末尾加一行（已有空行就用那一行）；裁剪明细加的是部位，裁片从部位上加 */
   function addCatalogLine() {
-    if (!canEdit.value || !activeSection.value) return;
-    const emptyIndex = activeSection.value.lines.findIndex(
-      line => !line.id && !line.part_name && !line.material_catalog_id
-    );
-    if (emptyIndex >= 0) selectedLineIndex.value = emptyIndex;
-    else {
-      activeSection.value.lines.push({
-        ...blankLine(defaultUnits[activeSection.value.title]),
-        ...(activeSection.value.section_type === 'PROFILE' ? { purchase_allowance_mode: 'AUTO' as const } : {})
+    const section = activeSection.value;
+    if (!canEdit.value || !section) return;
+    const isCutting = section.title === '裁剪明细';
+    let index = section.lines.findIndex(line => isUnused(line) && line.component_kind !== 'CUT_PIECE');
+    if (index < 0) {
+      section.lines.push({
+        ...blankLine(defaultUnits[section.title]),
+        ...(section.section_type === 'PROFILE' ? { purchase_allowance_mode: 'AUTO' as const } : {})
       });
-      selectedLineIndex.value = activeSection.value.lines.length - 1;
+      index = section.lines.length - 1;
     }
-    if (activeSection.value.title === '面料类' && !activeSection.value.lines[selectedLineIndex.value]!.unit) {
-      activeSection.value.lines[selectedLineIndex.value]!.unit = '米';
+    const line = section.lines[index]!;
+    if (section.title === '面料类' && !line.unit) line.unit = '米';
+    if (isCutting && !line.component_kind) changeComponentKind(line, 'SEWN_PART');
+    selectedLineIndex.value = index;
+    choosingNameIndex.value = index;
+  }
+
+  /** 在部位下面加一种裁片，原料先跟部位的面布一样 */
+  function addPiece(part: BomLineInput) {
+    const section = activeSection.value;
+    if (!canEdit.value || !section?.lines.includes(part)) return;
+    const pieces = piecesOf(part, section.lines);
+    const unused = pieces.find(isUnused);
+    let index = unused ? section.lines.indexOf(unused) : -1;
+    if (index < 0) {
+      const piece = blankLine();
+      changeComponentKind(piece, 'CUT_PIECE');
+      setComponentParent(piece, componentKey(part), section.lines);
+      piece.fabric_source_line_id = part.fabric_source_line_id;
+      piece.fabric_source_client_key = part.fabric_source_client_key;
+      index = section.lines.indexOf(pieces.at(-1) ?? part) + 1;
+      section.lines.splice(index, 0, piece);
     }
-    if (activeSection.value.title === '裁剪明细') {
-      const line = activeSection.value.lines[selectedLineIndex.value]!;
-      if (!line.component_kind && !line.id && !line.part_name) changeComponentKind(line, 'CUT_PIECE');
-    }
-    openLineDrawer(selectedLineIndex.value);
-    editingCatalogMode.value = true;
+    selectedLineIndex.value = index;
+    choosingNameIndex.value = index;
   }
 
   async function requestComponentType(line: BomLineInput, kind: 'SEWN_PART' | 'CUT_PIECE') {
@@ -169,7 +191,9 @@ export function useSectionLines(parts: {
     isCuttingSection,
     materialReferenceHint,
     selectSection,
+    choosingNameIndex,
     addCatalogLine,
+    addPiece,
     requestComponentType,
     removeLine
   };

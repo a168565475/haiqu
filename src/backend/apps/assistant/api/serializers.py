@@ -4,7 +4,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from .. import proposals, role_notes
-from ..actions import ACTIONS
+from ..actions import ACTIONS, Wording
 from ..forms import draft_state
 from ..models import (
     Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, Draft, FileKind, IssueKind, Memory, Proposal, ProposalItem, ProposalStatus, RoleNote,
@@ -120,7 +120,8 @@ class ProposalItemSerializer(serializers.ModelSerializer):
     @extend_schema_field(serializers.DictField(child=serializers.CharField()))
     def get_record(self, obj):
         action = ACTIONS.get(obj.proposal.action)
-        return {"type": action.record if action else "", "id": str(obj.target_id), "path": action.path(obj.target_id) if action else ""}
+        made = action and obj.target_id
+        return {"type": action.record if action else "", "id": str(obj.target_id or ""), "path": action.path(obj.target_id) if made else ""}
 
 
 class ProposalSerializer(serializers.ModelSerializer):
@@ -129,26 +130,33 @@ class ProposalSerializer(serializers.ModelSerializer):
     label = serializers.SerializerMethodField(help_text="例如“暂停生产任务”")
     impact = serializers.SerializerMethodField()
     change_back = serializers.SerializerMethodField(help_text="能不能改回，去哪改回")
+    final = serializers.SerializerMethodField(help_text="改不回来，要醒目")
     state = serializers.SerializerMethodField(help_text="WAITING、DONE、FAILED、CANCELLED，另加 EXPIRED 过期")
     can_undo = serializers.SerializerMethodField()
     items = ProposalItemSerializer(many=True, read_only=True)
 
     class Meta:
         model = Proposal
-        fields = ["id", "label", "impact", "change_back", "state", "can_undo", "reverses_id", "expires_at", "finished_at", "items"]
+        fields = ["id", "label", "impact", "change_back", "final", "state", "can_undo", "reverses_id", "expires_at", "finished_at", "items"]
         read_only_fields = fields
 
     def _action(self, obj):
         return ACTIONS.get(obj.action)
 
+    def _wording(self, obj):
+        return proposals.wording(obj) if self._action(obj) else Wording("已不支持的操作", "", "")
+
     def get_label(self, obj) -> str:
-        return self._action(obj).label if self._action(obj) else "已不支持的操作"
+        return self._wording(obj).label
 
     def get_impact(self, obj) -> str:
-        return self._action(obj).impact if self._action(obj) else ""
+        return self._wording(obj).impact
 
     def get_change_back(self, obj) -> str:
-        return self._action(obj).change_back if self._action(obj) else ""
+        return self._wording(obj).change_back
+
+    def get_final(self, obj) -> bool:
+        return self._wording(obj).final
 
     def get_state(self, obj) -> str:
         return "EXPIRED" if proposals.expired(obj) else obj.status

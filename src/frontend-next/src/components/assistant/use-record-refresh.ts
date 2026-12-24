@@ -26,7 +26,8 @@ const pages: Record<string, RecordPages> = {
       'workshop-sewing-plan',
       'workshop-assembly-plan'
     ]
-  }
+  },
+  FACTORY_WORK: { details: { 'factory-work-detail': 'id' }, lists: ['factory-work'] }
 };
 
 /** 页签的身份里带着路由名和参数，见 utils/pageTabs 的 createPageTab */

@@ -1,7 +1,7 @@
 """办事：AI 拟一张确认卡，本人点了才执行。
 
 拟卡在后台程序里，用现有操作的预览算出改前改后和签名；确认在网页服务里，用同一份参数、同一个签名走现有的执行代码。
-这里没有自己的写入口：查权限、对版本、验签名、记审计都在 ``assistant_api.write_actions.perform``。
+这里没有自己的写入口：查权限、对版本、验签名、记审计都在 ``assistant_api``，走哪一条见 ``actions.py`` 的 ``run``。
 """
 from datetime import timedelta
 
@@ -10,14 +10,11 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
-from apps.access_control.module_policy import has_permission
-from apps.assistant_api.write_actions import perform
 from apps.core.api.exceptions import Conflict
 
-from .actions import ACTIONS, open_actions
+from .actions import ACTIONS, Wording, open_actions
 from .actor import quick_locks
 from .models import AssistantSettings, Proposal, ProposalItem, ProposalStatus
-from .pages import as_page
 
 KEEP = timedelta(minutes=15)  # 和现有接口签名的有效期一样
 TESTING = "现在是管理员在用这位员工的身份测试，不能替他办事。"
@@ -48,7 +45,7 @@ def enabled_actions() -> list[str]:
 
 
 def can_do(actor, name: str) -> bool:
-    return has_permission(actor, ACTIONS[name].permission)
+    return ACTIONS[name].allowed(actor)
 
 
 def reason_of(exc: Exception) -> str:
@@ -63,10 +60,8 @@ def reason_of(exc: Exception) -> str:
 
 
 def _perform(actor, proposal: Proposal, item: ProposalItem, **form) -> dict:
-    action = ACTIONS[proposal.action]
-    with as_page(actor, action.page(), action.page_action, f"本人没有{action.label}的权限。"):
-        return perform(actor, proposal.action, item.target_id, {"parameters": item.parameters, **form},
-                       f"assistant:{proposal.pk}:{item.number}", ProposalCredential(proposal))
+    return ACTIONS[proposal.action].run(actor, proposal.action, item.target_id, {"parameters": item.parameters, **form},
+                                       f"assistant:{proposal.pk}:{item.number}", ProposalCredential(proposal))
 
 
 def _preview(actor, proposal: Proposal, item: ProposalItem) -> None:
@@ -110,6 +105,7 @@ def _execute(actor, proposal: Proposal, item: ProposalItem) -> None:
         from .tools import clean
 
         item.status, item.receipt = ProposalStatus.DONE, clean({key: receipt[key] for key in ("audit_id", "executed_at", "result")})
+        item.target_id = receipt["target_id"]  # 新建的单据执行后才有编号
     item.save()
 
 
@@ -143,11 +139,12 @@ def cancel(actor, pk) -> Proposal:
 
 
 def refresh(actor, pk) -> Proposal:
-    """过期了，或单据变了：按原来的参数重算一遍，再等他确认。"""
+    """过期了，或没有执行成：按原来的参数重算一遍，再等他确认。他取消了的不能再拿出来用。"""
     with quick_locks():
         proposal = _locked(actor, pk)
-        if proposal.status == ProposalStatus.DONE:
-            raise Conflict("已经执行了，不用重新准备。")
+        if proposal.status != ProposalStatus.FAILED and not expired(proposal):
+            raise Conflict({ProposalStatus.DONE: "已经执行了，不用重新准备。", ProposalStatus.CANCELLED: "这张卡已经取消，要办请重新说一遍。",
+                            ProposalStatus.WAITING: "这张卡还有效，直接点“确认”。"}[proposal.status])
         proposal.prepared_at = timezone.now()
         proposal.expires_at, proposal.status, proposal.finished_at = proposal.prepared_at + KEEP, ProposalStatus.WAITING, None
         proposal.save()
@@ -176,8 +173,20 @@ def undo(actor, pk) -> Proposal:
 # ── 下一问告诉模型 ──
 
 
+def wording(proposal: Proposal) -> Wording:
+    """卡上的说法。同一张卡都是同一种操作、同一种决定，看第一条就行。"""
+    item = next(iter(proposal.items.all()), None)
+    return ACTIONS[proposal.action].wording(item.parameters if item else {})
+
+
+def heading(proposal: Proposal) -> str:
+    if proposal.action not in ACTIONS:
+        return "这件事"
+    return f"{wording(proposal).label} {'、'.join(item.title for item in proposal.items.all())}"
+
+
 def told_later(proposal: Proposal) -> str:
-    label = f"{ACTIONS[proposal.action].label} {'、'.join(item.title for item in proposal.items.all())}" if proposal.action in ACTIONS else "这件事"
+    label = heading(proposal)
     if expired(proposal):
         return f"{label}：过了 15 分钟，他没有确认，没有执行"
     errors = "；".join(item.error for item in proposal.items.all() if item.error)

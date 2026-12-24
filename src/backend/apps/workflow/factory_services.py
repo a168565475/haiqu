@@ -30,7 +30,9 @@ IMPACT = {
 
 def _record(request, work, action, before, note, *, feedback_key=''):
     after = snapshot(work)
-    after.update(source='erp' if feedback_key else 'factory_mcp', note=note,
+    # ERP 站内确认卡会带上自己的来源和卡的编号；没带的是外部连接。
+    trace = {'source': 'erp'} if feedback_key else getattr(request, 'action_trace', None) or {'source': 'factory_mcp'}
+    after.update(**trace, note=note,
                  completed_at=local_time(work.task.completed_at))
     event = TaskEvent.objects.create(
         business_task=work.task, event_type=action, actor_employee=request.employee,

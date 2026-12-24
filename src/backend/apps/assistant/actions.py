@@ -1,17 +1,61 @@
-"""能在对话里办的事。每个操作登记一条：影响、能不能改回、去哪改回、受影响的单据、页面上对应哪个接口。
+"""能在对话里办的事。每个操作登记一条：影响、能不能改回、去哪改回、受影响的单据、走哪条现有的执行代码。
 
 现有接口的影响说明是按一类操作写的，用在单个操作上会误导，所以卡片一律用这里的说明。没登记的操作，管理员开不了，模型也看不见。
 """
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 
+from django.conf import settings
+from django.utils import timezone
+
+from apps.access_control.module_policy import has_permission
+from apps.assistant_api.factory_work import perform_work
+from apps.assistant_api.write_actions import perform
 from apps.assistant_api.write_catalog import OPERATIONS
 from apps.production_tasks.models import ProductionTaskStatus
+from apps.workflow.factory_access import is_manager
 
-from .pages import task_path
+from .pages import as_page, task_path, work_path
 
-PRODUCTION_TASK = "PRODUCTION_TASK"
+PRODUCTION_TASK, FACTORY_WORK = "PRODUCTION_TASK", "FACTORY_WORK"
+WORK_STATUS = {"PENDING": "待接单", "IN_PROGRESS": "进行中", "BLOCKED": "遇到阻碍", "SUBMITTED": "待厂长验收", "COMPLETED": "已完成"}
+PRIORITY = {"NORMAL": "普通", "HIGH": "高", "URGENT": "紧急"}
+RESULT = "他提交的结果"  # 这一行是别人写的话，不再给模型看一遍
+
+
+@dataclass(frozen=True)
+class Wording:
+    label: str
+    impact: str  # 点了以后会怎样
+    change_back: str  # 能不能改回，去哪改回
+    final: bool = False  # 改不回来，卡片上醒目
+
+
+@dataclass(frozen=True)
+class Action:
+    name: str
+    label: str
+    impact: str
+    change_back: str
+    record: str  # 受影响的单据类型，页面按它刷新
+    allowed: Callable[[object], bool]  # 本人在 ERP 里能不能做
+    run: Callable[..., dict]  # 预览和执行都走它：（本人，操作，单据编号，表单，防重复的键，凭证）
+    rows: Callable[[dict, dict, dict], list[dict]]  # 卡片上“现在 → 之后”的几行
+    path: Callable[[object], str]  # 单据页面的地址
+    undo: str = ""  # 反向操作；有的才给“撤回”
+    vary: Callable[[dict], Wording | None] = lambda parameters: None  # 同一个操作，参数不同说法也不同
+    supported: Callable[[], bool] = lambda: True  # 正式站可能没有打开这个模块
+
+    def wording(self, parameters: dict) -> Wording:
+        return self.vary(parameters) or Wording(self.label, self.impact, self.change_back)
+
+
+def row(name: str, after: str, before: str = "") -> dict:
+    return {"name": name, "before": before, "after": after}
+
+
+# ── 生产任务 ──
 
 
 def _task_view():
@@ -20,35 +64,99 @@ def _task_view():
     return ProductionTaskViewSet
 
 
+def _on_task_page(page_action: str):
+    """权限和范围照页面上做这件事的接口来。"""
+    def run(actor, name, target_id, form, key, credential):
+        with as_page(actor, _task_view(), page_action, f"本人没有{ACTIONS[name].label}的权限。"):
+            return perform(actor, name, target_id, form, key, credential)
+
+    return run
+
+
+def _may(name: str):
+    return lambda actor: has_permission(actor, OPERATIONS[name][0])
+
+
 def _task_rows(before: dict, after: dict, parameters: dict) -> list[dict]:
-    status = {key: ProductionTaskStatus(row["status"]).label for key, row in (("before", before), ("after", after))}
-    return [{"name": "状态", **status}, {"name": "原因", "before": "", "after": parameters["reason"]}]
+    status = [ProductionTaskStatus(state["status"]).label for state in (after, before)]
+    return [row("状态", *status), row("原因", parameters["reason"])]
 
 
-@dataclass(frozen=True)
-class Action:
-    name: str
-    label: str
-    impact: str  # 点了以后会怎样
-    change_back: str  # 能不能改回，去哪改回
-    record: str  # 受影响的单据类型，页面按它刷新
-    wants: re.Pattern  # 他的话里要有这个意思才出卡
-    page: Callable[[], type]  # 页面上做这件事的接口，权限和范围照它的来
-    page_action: str
-    rows: Callable[[dict, dict, dict], list[dict]]  # 卡片上“现在 → 之后”的几行
-    path: Callable[[object], str]  # 单据页面的地址
-    undo: str = ""  # 反向操作；有的才给“撤回”
+# ── 厂长安排的工作 ──
 
-    @property
-    def permission(self) -> str:
-        return OPERATIONS[self.name][0]
+
+def _run_work(actor, name, target_id, form, key, credential):
+    credential.require_open(name)
+    actor.action_trace = {"source": credential.source, **credential.trace}
+    return perform_work(actor, name, {**form, **({"id": str(target_id)} if target_id else {})}, key, credential)
+
+
+def _moment(value: str) -> str:
+    return timezone.localtime(datetime.fromisoformat(value)).strftime("%Y-%m-%d %H:%M")
+
+
+def _changed(name: str, before: dict, after: dict, field: str, show=str) -> list[dict]:
+    if before.get(field) == after[field]:
+        return []
+    return [row(name, show(after[field]), show(before[field]) if field in before else "")]
+
+
+def _create_rows(before: dict, after: dict, parameters: dict) -> list[dict]:
+    rows = [row("负责人", after["assignee"]), row("截止时间", _moment(after["due_at"])), row("验收标准", after["criteria"])]
+    if after["task_number"]:
+        rows.append(row("生产任务", after["task_number"]))
+    return rows + ([row("优先级", PRIORITY[after["priority"]])] if after["priority"] != "NORMAL" else [])
+
+
+def _update_rows(before: dict, after: dict, parameters: dict) -> list[dict]:
+    return [*(_changed("负责人", before, after, "assignee_id", lambda pk: (after if pk == after["assignee_id"] else before)["assignee"])),
+            *_changed("截止时间", before, after, "due_at", _moment), *_changed("优先级", before, after, "priority", PRIORITY.get),
+            row("原因", parameters["reason"])]
+
+
+def _remind_rows(before: dict, after: dict, parameters: dict) -> list[dict]:
+    return [row("负责人", after["assignee"]), row("现在", WORK_STATUS[before["status"]]), row("截止时间", _moment(after["due_at"])),
+            row("催什么", parameters["note"])]
+
+
+def _verify_rows(before: dict, after: dict, parameters: dict) -> list[dict]:
+    returned = parameters["decision"] == "return"
+    return [row("负责人", after["assignee"]), row(RESULT, before["result"]),
+            row("状态", "退回给他补充" if returned else WORK_STATUS["COMPLETED"], WORK_STATUS[before["status"]]),
+            *(_changed("截止时间", before, after, "due_at", _moment) if returned else []), row("意见", parameters["note"])]
+
+
+def _update_wording(parameters: dict) -> Wording | None:
+    if "assignee_id" not in parameters:
+        return None
+    return Wording("改安排", "换人后新负责人会收到通知，要重新接单。原负责人不会收到通知，要你另外说一声。", "不能撤回。要换回来就再改一次，他要重新接单。")
+
+
+def _verify_wording(parameters: dict) -> Wording:
+    if parameters["decision"] == "return":
+        return Wording("退回工作", "他会收到通知，按新的截止时间补充后重新提交。", "不能撤回。他重新提交后你再验收。")
+    return Wording("验收通过", "这项工作算完成，他会收到通知，到期不再催。不改生产任务和库存。", "验收通过后不能改回。", final=True)
+
+
+def _work_supported() -> bool:
+    return settings.FACTORY_WORK_ENABLED
+
+
+def _work(name, label, impact, change_back, rows, **options) -> Action:
+    return Action(name, label, impact, change_back, FACTORY_WORK, lambda actor: is_manager(actor, write=True), _run_work, rows, work_path,
+                  supported=_work_supported, **options)
 
 
 ACTIONS = {action.name: action for action in (
     Action("task-pause", "暂停生产任务", "暂停期间这张任务不能领料、下采购、外发和成品入库；报工照常可以录。", "可以撤回，或到生产任务页面点“恢复任务”。",
-           PRODUCTION_TASK, re.compile("暂停|停一下|停一停|停下来|先停|停掉|停产|停工|别做了|先别做"), _task_view, "pause", _task_rows, task_path, undo="task-resume"),
+           PRODUCTION_TASK, _may("task-pause"), _on_task_page("pause"), _task_rows, task_path, undo="task-resume"),
     Action("task-resume", "恢复生产任务", "任务回到暂停前的状态，领料、下采购、外发和入库都恢复。", "可以撤回，或到生产任务页面点“暂停任务”。",
-           PRODUCTION_TASK, re.compile("恢复|继续做|继续生产|接着做|复工|重新开始"), _task_view, "resume", _task_rows, task_path, undo="task-pause"),
+           PRODUCTION_TASK, _may("task-resume"), _on_task_page("resume"), _task_rows, task_path, undo="task-pause"),
+    _work("work-create", "派工作", "他会收到通知，要先接单，做完提交结果由你验收；到期没提交会提醒你们两个。不改生产任务和排产。",
+          "派出去以后不能撤掉，只能改时间、换人，或等他提交后验收。", _create_rows),
+    _work("work-update", "改安排", "他会收到通知，到期提醒按新的来。", "不能撤回。要改回来就再改一次，他会再收到一次通知。", _update_rows, vary=_update_wording),
+    _work("work-remind", "催办", "给他发一次催办，截止时间不变。", "发出去就收不回。", _remind_rows),
+    _work("work-verify", "验收工作", "通过后这项工作算完成，不能改回；也可以退回让他补充。", "验收通过后不能改回。", _verify_rows, vary=_verify_wording),
 )}
 
 
@@ -56,6 +164,10 @@ ACTIONS = {action.name: action for action in (
 FEATURES: frozenset[str] = frozenset()
 
 
+def supported_actions() -> dict[str, Action]:
+    return {name: action for name, action in ACTIONS.items() if action.supported()}
+
+
 def open_actions(names) -> list[str]:
     """管理员开放的，而且现在的程序还支持。"""
-    return [name for name in ACTIONS if name in set(names)]
+    return [name for name in supported_actions() if name in set(names)]

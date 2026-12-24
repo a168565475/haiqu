@@ -15,6 +15,7 @@ from apps.procurement.models import PurchaseOrder
 from apps.production_tasks.dashboard import source_context, source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 from apps.production_tasks.selectors import accessible_production_tasks
+from apps.workflow.factory_access import is_manager, manager_work
 
 TASK_VIEW = "production_tasks.view_productiontask"
 
@@ -64,6 +65,10 @@ def task_path(pk) -> str:
     return f"/production-tasks/{pk}"
 
 
+def work_path(pk) -> str:
+    return f"/factory-work/{pk}"
+
+
 def outsourcing_path(pk) -> str:
     return f"/workshop/outsourcing/tube/{pk}"
 
@@ -109,6 +114,8 @@ def _granted(actor, kind: str) -> bool:
         return granted["tasks"]
     if kind == "外发单":
         return granted["outsourcing"]
+    if kind == "工作":
+        return is_manager(actor)
     return has_permission(actor, "procurement.view_purchaseorder")
 
 
@@ -149,6 +156,7 @@ _RECORD_PATHS = (
     (re.compile(r"^/production-tasks/([0-9a-f-]{36})(?:/edit)?$"), "生产任务单", visible_tasks, "task_number"),
     (re.compile(r"^/(?:workshop|warehouse)/outsourcing/tube/([0-9a-f-]{36})$"), "外发单", _visible_outsourcing, "order_number"),
     (re.compile(r"^/purchase-orders/([0-9a-f-]{36})/\w+$"), "采购单", _visible_purchases, "order_number"),
+    (re.compile(r"^/factory-work/([0-9a-f-]{36})$"), "工作", manager_work, "task__task_number"),
     (re.compile(r"^/boms/([0-9a-f-]{36})/\w+$"), "BOM", None, "production_task__task_number"),
 )
 

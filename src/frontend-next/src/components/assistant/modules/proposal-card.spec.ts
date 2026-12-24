@@ -18,6 +18,7 @@ const card = (values: Partial<AssistantProposal> = {}): AssistantProposal => ({
   label: '暂停生产任务',
   impact: '暂停期间不能领料。',
   change_back: '可以撤回。',
+  final: false,
   state: 'WAITING',
   can_undo: false,
   reverses_id: null,
@@ -96,6 +97,15 @@ describe('确认卡', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('业务资料已有更新');
     expect(refresh).toHaveBeenCalledWith([]);
     expect(buttons()).toEqual(['重新准备']);
+  });
+
+  it('新建的执行前没有链接，改不回来的话要醒目', () => {
+    const assign = card({ label: '派工作', change_back: '验收通过后不能改回。', final: true });
+    assign.items = [{ ...assign.items[0], title: '盘点 B 区', record: { type: 'FACTORY_WORK', id: '', path: '' } }];
+    const { wrapper } = open(assign);
+    expect(wrapper.text()).toContain('盘点 B 区');
+    expect(wrapper.find('.el-button.is-link').exists()).toBe(false);
+    expect(wrapper.get('.text-danger').text()).toBe('验收通过后不能改回。');
   });
 
   it('放过了 15 分钟自动变成已过期，不能再点确认', async () => {

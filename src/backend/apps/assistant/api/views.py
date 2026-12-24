@@ -25,7 +25,7 @@ from apps.core.api.permissions import BusinessActionPermission, HasActiveEmploye
 from apps.organizations.models import RoleProfile
 
 from .. import files, forms, proposals, role_notes, services
-from ..actions import ACTIONS
+from ..actions import supported_actions
 from ..actor import ActorDenied, actor_for
 from ..memory import MAX_ITEMS
 from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, Draft, FileKind, Memory, Proposal, RoleNote, RoleNoteStatus, Turn
@@ -457,7 +457,7 @@ class ManageViewSet(viewsets.GenericViewSet):
             "updated_by": config.updated_by_employee.display_name if config.updated_by_employee_id else "",
             "models": [{"value": key, "label": price.name} for key, price in MODELS.items()], "efforts": REASONING_EFFORTS,
             "tools": [{"name": name, "label": tool.label} for name, tool in TOOLS.items() if tool.topic and not tool.actions],
-            "actions": [{"name": action.name, "label": action.label, "impact": action.impact} for action in ACTIONS.values()],
+            "actions": [{"name": action.name, "label": action.label, "impact": action.impact} for action in supported_actions().values()],
         }
 
     @extend_schema(responses=OpenApiTypes.OBJECT)

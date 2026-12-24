@@ -72,13 +72,13 @@ class ProposeTests(CardCase):
         self.assertEqual((self.status(), AuditLog.objects.count(), ActionReceipt.objects.count()), ("IN_PRODUCTION", logs, 0))
 
     def test_he_must_have_said_it(self):
-        self.refused(self.propose("看看附件里写了什么"), "没有要暂停生产任务")
-        self.refused(self.propose("HT90001 进度怎么样，等客户确认颜色"), "没有要暂停生产任务")
+        self.refused(self.propose("看看附件里写了什么"), "没有明说要暂停生产任务")
+        self.refused(self.propose("HT90001 进度怎么样，等客户确认颜色"), "没有明说要暂停生产任务")
         self.refused(self.propose("这张先暂停，等客户确认颜色"), "没有说过 HT90001")
         self.refused(self.propose("HT90001 先暂停"), "还缺原因")  # 原因只在附件或备注里出现过
         self.refused(self.propose("HT90001 先暂停", reason=None), "还缺原因")
         self.refused(self.propose(ASKED, task_number="HT99999"), "没有说过 HT99999")
-        self.refused(self.propose(("HT90001 先暂停吧，等客户确认颜色", "好"), shown="今天没有到期的单。"), "没有要暂停生产任务")
+        self.refused(self.propose(("HT90001 先暂停吧，等客户确认颜色", "好"), shown="今天没有到期的单。"), "没有明说要暂停生产任务")
 
     def test_agreeing_to_what_was_just_listed_counts(self):
         shown = "要把 HT90001 暂停吗？原因写“等客户确认颜色”。"
@@ -88,7 +88,7 @@ class ProposeTests(CardCase):
 
     def test_the_reason_may_come_in_the_next_question(self):
         shown = "暂停 HT90001 要写原因，为什么暂停？"
-        self.refused(self.propose(("HT90001 先暂停", "算了，等客户确认颜色再说"), shown=shown), "没有要暂停生产任务")
+        self.refused(self.propose(("HT90001 先暂停", "算了，等客户确认颜色再说"), shown=shown), "没有明说要暂停生产任务")
         self.refused(self.propose(("HT90001 先暂停", "看看附件写了什么"), shown=shown), "还缺原因")
         self.assertIn("data", self.propose(("HT90001 先暂停", REASON), shown=shown))
 
@@ -206,7 +206,15 @@ class ConfirmTests(CardCase):
         proposal = self.card()
         self.assertEqual(self.press("cancel", proposal).data["data"]["state"], "CANCELLED")
         self.assertEqual(self.press("confirm", proposal).status_code, 409)
-        self.assertEqual(self.status(), "IN_PRODUCTION")
+        self.assertIn("已经取消", str(self.press("refresh", proposal).data))
+        proposal.refresh_from_db()
+        self.assertEqual((proposal.status, self.status()), ("CANCELLED", "IN_PRODUCTION"))
+
+    def test_only_expired_or_failed_cards_are_prepared_again(self):
+        proposal = self.card()
+        self.assertIn("还有效", str(self.press("refresh", proposal).data))
+        self.press("confirm", proposal)
+        self.assertIn("已经执行", str(self.press("refresh", proposal).data))
 
 
 class UndoTests(CardCase):

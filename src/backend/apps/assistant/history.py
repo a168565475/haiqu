@@ -46,7 +46,7 @@ def _turn_messages(turn: Turn, redactor: Redactor, now) -> list[ChatMessage]:
 def _is_action(name: str) -> bool:
     from .tools import TOOLS
 
-    return name in TOOLS and bool(TOOLS[name].actions)
+    return name in TOOLS and TOOLS[name].makes_card
 
 
 def _reversals(turn: Turn, card) -> list:

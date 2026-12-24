@@ -40,6 +40,7 @@ class ActorContext:
     headers: dict = field(default_factory=dict)
     META: dict = field(default_factory=dict)
     request_id: Any = None  # 审计用
+    action_trace: Any = None  # 在对话里办事时，写进审计的来源和卡的编号
 
 
 def actor_for(employee_id, tester_id=None) -> ActorContext:

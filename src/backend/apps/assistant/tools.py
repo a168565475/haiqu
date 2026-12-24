@@ -22,8 +22,9 @@ from apps.inventory.api.warehouse_board import can_read_stock
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
-from . import action_tools, exports, forms, memory
+from . import action_tools, exports, forms, memory, work_tools
 from . import tool_queries as queries
+from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
 from .models import DraftForm
 from .pages import PAGE_NAMES
@@ -33,6 +34,8 @@ logger = logging.getLogger(__name__)
 
 TEXT = {"type": "string", "maxLength": 100}
 DATE = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$", "description": "日期，格式 2026-12-31"}
+CLOCK = {"type": "string", "pattern": r"^\d{2}:\d{2}$", "description": "几点，格式 17:00；他没说几点就不填，按 18:00"}
+PRIORITY = {"type": "string", "enum": list(work_tools.PRIORITY_WORDS), "description": "他说了急不急才填：URGENT 紧急，HIGH 高，NORMAL 普通"}
 TASK_NUMBERS = {"type": "array", "items": {"type": "string", "maxLength": 50}, "minItems": 1, "maxItems": 10,
                 "description": "完整生产任务单号，可以一次给多个"}
 # 工具不该返回的内容。各工具已经只挑需要的字段，这里再兜一层。
@@ -56,6 +59,7 @@ class Tool:
     allowed: Callable[[ActorContext, dict], bool]  # 第二个参数是 source_permissions 的结果
     topic: str = ""  # 没有权限时，告诉模型这个人看不了哪类内容
     actions: tuple[str, ...] = ()  # 办事的工具：对应哪些操作，由“能办的事”名单开关，不在功能清单里
+    makes_card: bool = False  # 用它会多一张确认卡
     isolation: str = "read"  # read 只读事务；write 只写本模块自己的表；own 自己管事务，里面查业务数据时另进只读
 
     @cached_property
@@ -172,7 +176,28 @@ TOOLS = {tool.name: tool for tool in (
                   "task_number": {"type": "string", "maxLength": 50, "description": "完整生产任务单号"},
                   "reason": {"type": "string", "maxLength": 500, "description": "照抄他说的原因"}}, "change", "task_number"),
          action_tools.change_task, lambda actor, granted: action_tools.can_change_task(actor), "暂停和恢复生产任务",
-         actions=tuple(action_tools.CHANGES.values()), isolation="own"),
+         actions=tuple(intent.action for intent in action_tools.CHANGES.values()), makes_card=True, isolation="own"),
+    Tool("factory_work", "查安排的工作", "查他作为厂长安排给员工的工作：编号、内容、负责人、截止时间、接单没有、交上来的结果和遇到的阻碍。"
+         "改安排、催办、验收之前先用它查出编号。不含生产任务的工序和排产。",
+         _object({"status": {"type": "string", "enum": ["OPEN", *WORK_STATUS, "ALL"],
+                             "description": "OPEN 没完成的（默认，含待验收），PENDING 没接单，IN_PROGRESS 进行中，BLOCKED 遇到阻碍，SUBMITTED 交上来等验收，COMPLETED 已完成"},
+                  "assignee": {**TEXT, "description": "负责人姓名"}, "task_number": {"type": "string", "maxLength": 50, "description": "相关的生产任务单号"}}),
+         work_tools.factory_work, lambda actor, granted: work_tools.can_see_work(actor), "厂长安排的工作", actions=work_tools.ACTION_NAMES),
+    Tool("assign_work", "备好确认卡", "他要安排一位员工去做一件事时用：放一张派工作的确认卡，他点“确认”才会派出去。一次一个人、一件事。"
+         "这不是生产派工，不改排产。内容、验收标准只能用他的原话拼，可以删字，不能加字；没说的项不要填。缺负责人或哪天要，就先问。",
+         _object({"title": {"type": "string", "maxLength": 250, "description": "做什么，用他的原话，不写人名和时间"}, "assignee": {**TEXT, "description": "负责人全名"},
+                  "department": {**TEXT, "description": "有同名的人时，他说的部门"}, "due_date": DATE, "due_time": CLOCK,
+                  "criteria": {"type": "string", "maxLength": 500, "description": "怎么算做完，用他的原话；没说就不填"},
+                  "task_number": {"type": "string", "maxLength": 50, "description": "他说了是哪张生产任务单才填"}, "priority": PRIORITY}, "title", "assignee"),
+         work_tools.assign_work, lambda actor, granted: work_tools.can_assign(actor), "派工作", actions=("work-create",), makes_card=True, isolation="own"),
+    Tool("change_work", "备好确认卡", "他要动一项已经安排的工作时用：UPDATE 换人、改时间、改急不急；REMIND 催一次；APPROVE 验收通过；RETURN 退回重做。"
+         "放一张确认卡，他点“确认”才执行。一次一项。number 先用 factory_work 查。验收通过后改不回来，他没有明说通过就不要用 APPROVE。",
+         _object({"change": {"type": "string", "enum": list(work_tools.CHANGES)}, "number": {"type": "string", "maxLength": 50, "description": "工作编号，TASK- 开头"},
+                  "words": {"type": "string", "maxLength": 500, "description": "用他的原话：UPDATE 和 RETURN 是原因，必填；REMIND 是催什么，APPROVE 是意见，没说就不填"},
+                  "assignee": {**TEXT, "description": "UPDATE 换给谁，全名"}, "department": {**TEXT, "description": "有同名的人时，他说的部门"},
+                  "due_date": {**DATE, "description": "UPDATE 改到哪天；RETURN 必填"}, "due_time": CLOCK, "priority": PRIORITY}, "change", "number"),
+         work_tools.change_work, lambda actor, granted: work_tools.can_change_work(actor), "改安排、催办和验收",
+         actions=tuple(dict.fromkeys(intent.action for intent in work_tools.CHANGES.values())), makes_card=True, isolation="own"),
 )}
 
 

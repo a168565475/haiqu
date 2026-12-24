@@ -326,8 +326,8 @@ class ProposalItem(TimeStampedModel):
 
     proposal = models.ForeignKey(Proposal, on_delete=models.CASCADE, related_name="items")
     number = models.PositiveSmallIntegerField()
-    target_id = models.UUIDField()
-    title = models.CharField(max_length=100)  # 单号
+    target_id = models.UUIDField(null=True, blank=True)  # 新建的单据，执行后才有
+    title = models.CharField(max_length=100)  # 单号，或工作的标题
     parameters = models.JSONField(default=dict)  # 拟卡时原样存下，确认时只用这一份
     before = models.JSONField(default=dict)
     after = models.JSONField(default=dict)

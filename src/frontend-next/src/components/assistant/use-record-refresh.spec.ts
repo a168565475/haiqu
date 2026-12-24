@@ -54,6 +54,12 @@ describe('办完后刷新开着的页面', () => {
     expect(versions()).toEqual([1]);
   });
 
+  it('厂长安排的工作：刷新这项工作和“我的工作”', () => {
+    const versions = open('/factory-work/w1', '/factory-work/w2', '/factory-work', '/production-tasks');
+    useRecordRefresh()([{ type: 'FACTORY_WORK', id: 'w1', path: '/factory-work/w1', title: '盘点 A 区圆管' }]);
+    expect(versions()).toEqual([1, 0, 1, 0]);
+  });
+
   it('没登记的单据类型不影响任何页面', () => {
     const versions = open('/production-tasks/a1');
     useRecordRefresh()([{ ...task, type: 'OTHER' }]);

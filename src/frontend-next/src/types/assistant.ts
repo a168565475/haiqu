@@ -93,6 +93,7 @@ export interface AssistantProposalItem {
   changes: Array<{ name: string; before: string; after: string }>;
   status: Exclude<AssistantProposalState, 'EXPIRED'>;
   error: string;
+  /** 新建的单据执行前还没有编号，id 和 path 是空的 */
   record: Omit<AssistantRecord, 'title'>;
 }
 
@@ -103,6 +104,8 @@ export interface AssistantProposal {
   impact: string;
   /** 能不能改回，去哪改回 */
   change_back: string;
+  /** 改不回来，要醒目 */
+  final: boolean;
   state: AssistantProposalState;
   can_undo: boolean;
   /** 撤回的是哪张卡 */

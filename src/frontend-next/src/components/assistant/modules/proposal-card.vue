@@ -61,9 +61,10 @@ async function press(action: 'confirm' | 'cancel' | 'refresh' | 'undo') {
       <StatusTag :tone="states[state].tone" :label="states[state].label" />
     </header>
     <div v-for="item in proposal.items" :key="item.number" class="flex-col gap-4px">
-      <ElButton link type="primary" class="self-start" @click="router.push(item.record.path)">
+      <ElButton v-if="item.record.path" link type="primary" class="self-start" @click="router.push(item.record.path)">
         {{ item.title }}
       </ElButton>
+      <b v-else class="font-600">{{ item.title }}</b>
       <dl class="changes">
         <template v-for="row in item.changes" :key="row.name">
           <dt>{{ row.name }}</dt>
@@ -77,7 +78,9 @@ async function press(action: 'confirm' | 'cancel' | 'refresh' | 'undo') {
     </div>
     <template v-if="state === 'WAITING'">
       <p class="text-13px">{{ proposal.impact }}</p>
-      <p class="text-13px text-secondary">{{ proposal.change_back }}</p>
+      <p class="text-13px" :class="proposal.final ? 'text-danger font-600' : 'text-secondary'">
+        {{ proposal.change_back }}
+      </p>
       <footer class="flex flex-wrap items-center gap-8px">
         <ElButton
           type="primary"

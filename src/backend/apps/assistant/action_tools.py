@@ -1,37 +1,61 @@
-"""拟确认卡的工具。模型只说办什么、哪张单、照抄他说的原因；编号由程序按本人权限查，执行要他自己点。"""
+"""拟确认卡的工具：共用的核对，和暂停、恢复生产任务。
+
+模型只说办什么、哪张单、照抄他说的话；编号由程序按本人权限查，执行要他自己点。厂长的工作安排在 ``work_tools.py``。
+"""
+import re
+from dataclasses import dataclass
+
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.production_tasks.selectors import accessible_production_tasks
 
 from . import proposals
-from .actions import ACTIONS
+from .actions import ACTIONS, RESULT
 from .memory import plain
 from .pages import as_page
 from .spoken import asked, knows_task
 from .tool_queries import Found
 
-CHANGES = {"PAUSE": "task-pause", "RESUME": "task-resume"}
+
+@dataclass(frozen=True)
+class Intent:
+    """他的话里要有 ``wants`` 的意思、没有 ``unless`` 的意思，才出 ``action`` 的卡。"""
+
+    action: str
+    verb: str
+    wants: re.Pattern
+    unless: re.Pattern | None = None
+
+
+CHANGES = {
+    "PAUSE": Intent("task-pause", "暂停生产任务", re.compile("暂停|停一下|停一停|停下来|先停|停掉|停产|停工|别做了|先别做"), re.compile("(不要|不用|不能|先不|别)(暂停|停)")),
+    "RESUME": Intent("task-resume", "恢复生产任务", re.compile("恢复|继续做|继续生产|接着做|复工|重新开始"), re.compile("(不要|不用|不能|先不|别|还没)(恢复|继续|复工)")),
+}
+
+
+def can_any(actor, intents) -> bool:
+    opened = proposals.enabled_actions()
+    return any(name in opened and proposals.can_do(actor, name) for name in {intent.action for intent in intents})
 
 
 def can_change_task(actor) -> bool:
-    opened = proposals.enabled_actions()
-    return any(name in opened and proposals.can_do(actor, name) for name in CHANGES.values())
+    return can_any(actor, CHANGES.values())
 
 
-def _check(actor, name: str) -> None:
+def check(actor, intent: Intent) -> None:
     """拟卡之前：不是测试身份、管理员开放了、本人有权限、这一问里他明说要办。"""
-    action = ACTIONS[name]
+    label = ACTIONS[intent.action].label
     if actor.tester_id is not None:
         raise ValidationError(proposals.TESTING)
-    if name not in proposals.enabled_actions():
-        raise PermissionDenied(f"管理员还没有开放“{action.label}”，不能替他办，请他到页面上办。")
-    if not proposals.can_do(actor, name):
-        raise PermissionDenied(f"本人没有{action.label}的权限。")
-    if actor.said is None or not asked(actor.said, action.wants, listed_only=True):
-        raise ValidationError(f"他这一问没有要{action.label}，不能出确认卡。")
+    if intent.action not in proposals.enabled_actions():
+        raise PermissionDenied(f"管理员还没有开放“{label}”，不能替他办，请他到页面上办。")
+    if not proposals.can_do(actor, intent.action):
+        raise PermissionDenied(f"本人没有{label}的权限。")
+    if actor.said is None or not asked(actor.said, intent.wants, listed_only=True, unless=intent.unless):
+        raise ValidationError(f"他这一问没有明说要{intent.verb}，不能出确认卡。")
 
 
-def _reason(actor, text: str) -> str:
+def said_reason(actor, text: str) -> str:
     reason = " ".join(text.split())
     if len(plain(reason)) < 2 or not actor.said.has(reason):
         raise ValidationError("还缺原因。原因会写进单据给别人看，要照抄他说过的话；他没说就先问他。")
@@ -39,23 +63,31 @@ def _reason(actor, text: str) -> str:
 
 
 def change_task(actor, args) -> Found:
-    name = CHANGES[args["change"]]
-    _check(actor, name)
-    action, number = ACTIONS[name], args["task_number"].strip().upper()
+    intent, number = CHANGES[args["change"]], args["task_number"].strip().upper()
+    check(actor, intent)
     if not knows_task(actor.said, number):
         raise ValidationError(f"他没有说过 {number}。请先告诉他是哪张单，等他确认。")
-    reason = _reason(actor, args.get("reason", ""))
-    with as_page(actor, action.page(), action.page_action, f"本人没有{action.label}的权限。"):
-        task = accessible_production_tasks(actor, action.permission).filter(archived_at=None, task_number=number).first()
+    reason = said_reason(actor, args.get("reason", ""))
+    task = _task(actor, intent, number)
+    return card(proposals.propose(actor, intent.action, [(task.pk, task.task_number, {"reason": reason})], turn_id=actor.turn_id))
+
+
+def _task(actor, intent: Intent, number: str):
+    from apps.assistant_api.write_catalog import OPERATIONS
+    from apps.production_tasks.api.views import ProductionTaskViewSet
+
+    permission = OPERATIONS[intent.action][0]
+    with as_page(actor, ProductionTaskViewSet, intent.action.removeprefix("task-"), f"本人没有{intent.verb}的权限。"):
+        task = accessible_production_tasks(actor, permission).filter(archived_at=None, task_number=number).first()
     if task is None:
         raise ValidationError(f"没有查到生产任务 {number}，可能单号不对，或本人不能对它做这件事。")
-    return card(proposals.propose(actor, name, [(task.pk, task.task_number, {"reason": reason})], turn_id=actor.turn_id))
+    return task
 
 
 def card(proposal) -> Found:
-    """给模型看的：卡上写了什么，还没有执行。"""
-    action, items = ACTIONS[proposal.action], list(proposal.items.all())
-    return Found({
-        "card": f"{action.label} {'、'.join(item.title for item in items)}", "state": "还没有执行。确认卡已经放在回答下面，他 15 分钟内点“确认”才会执行",
-        "changes": [{"number": item.title, "changes": action.rows(item.before, item.after, item.parameters)} for item in items],
-        "impact": action.impact, "change_back": action.change_back})
+    """给模型看的：卡上写了什么，还没有执行。别人写的话不在这里重复。"""
+    action, wording, items = ACTIONS[proposal.action], proposals.wording(proposal), list(proposal.items.all())
+    changes = [{"number": item.title, "changes": [row for row in action.rows(item.before, item.after, item.parameters) if row["name"] != RESULT]}
+               for item in items]
+    return Found({"card": proposals.heading(proposal), "state": "还没有执行。确认卡已经放在回答下面，他 15 分钟内点“确认”才会执行",
+                  "changes": changes, "impact": wording.impact, "change_back": wording.change_back})

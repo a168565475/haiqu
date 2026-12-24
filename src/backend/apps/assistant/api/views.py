@@ -21,15 +21,18 @@ from apps.core import identity_switch_services as identity
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 
 from .. import services
-from ..models import ACTIVE_STATUSES, AssistantSettings, Conversation, DailyUsage, Turn
+from ..memory import MAX_ITEMS
+from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantSettings, Conversation, DailyUsage, Memory, Turn
 from ..permissions import MANAGE, USE
 from ..tools import TOOLS
 from .serializers import (
-    AskSerializer, ConversationDetailSerializer, ConversationSerializer, IssueSerializer, IssueUpdateSerializer, PollQuerySerializer,
-    ReportSerializer, SettingsSerializer, StatusSerializer, TurnSerializer,
+    AliasSerializer, AskSerializer, CompanyAliasInputSerializer, CompanyAliasSerializer, CompanyAliasUpdateSerializer,
+    ConversationDetailSerializer, ConversationSerializer, IssueSerializer, IssueUpdateSerializer, MineSerializer, PollQuerySerializer,
+    ProposeSerializer, ReportSerializer, SettingsSerializer, StatusSerializer, TurnSerializer,
 )
 
 PERMISSIONS = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
+TURN_PARTS = ("steps", "memories", "aliases")
 
 
 def acting_admin(request):
@@ -57,7 +60,8 @@ class AssistantStatusView(APIView):
         reason = "" if config.enabled and can_use else ("" if not can_use else services.CLOSED)
         return Response({"data": StatusSerializer({
             "can_use": can_use, "can_manage": has_permission(request, MANAGE), "enabled": config.enabled,
-            "testing": acting_admin(request) is not None, "reason": reason}).data})
+            "testing": acting_admin(request) is not None, "reason": reason,
+            "remembers": can_use and "remember" not in config.disabled_tools}).data})
 
 
 class ConversationViewSet(viewsets.GenericViewSet):
@@ -77,7 +81,7 @@ class ConversationViewSet(viewsets.GenericViewSet):
 
     @extend_schema(responses=ConversationDetailSerializer)
     def retrieve(self, request, pk=None):
-        rows = self.get_queryset().prefetch_related(Prefetch("turns", queryset=Turn.objects.order_by("number").prefetch_related("steps")))
+        rows = self.get_queryset().prefetch_related(Prefetch("turns", queryset=Turn.objects.order_by("number").prefetch_related(*TURN_PARTS)))
         return Response({"data": ConversationDetailSerializer(get_object_or_404(rows, pk=pk)).data})
 
     @extend_schema(request=ConversationSerializer, responses=ConversationSerializer)
@@ -95,7 +99,7 @@ class ConversationViewSet(viewsets.GenericViewSet):
 
 def own_turn(request, pk) -> Turn:
     rows = Turn.objects.filter(conversation__in=services.own_conversations(request.employee, acting_admin(request)))
-    return get_object_or_404(rows.prefetch_related("steps"), pk=pk)
+    return get_object_or_404(rows.prefetch_related(*TURN_PARTS), pk=pk)
 
 
 class TurnViewSet(viewsets.GenericViewSet):
@@ -143,6 +147,83 @@ class PollView(APIView):
         if services.settle(turn):
             turn = own_turn(request, turn.pk)
         return Response({"data": TurnSerializer(turn).data})
+
+
+class MineViewSet(viewsets.GenericViewSet):
+    """记住了什么。只有本人能看能删；管理员切换成某员工时看不到，也不能动。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = dict.fromkeys(("mine", "delete_habit", "delete_alias", "propose"), USE)
+    serializer_class = MineSerializer
+    queryset = Memory.objects.none()
+
+    def _rows(self, model):
+        return model.objects.none() if acting_admin(self.request) else model.objects.filter(employee=self.request.employee)
+
+    @extend_schema(responses=MineSerializer)
+    def mine(self, request):
+        return Response({"data": MineSerializer({"habits": self._rows(Memory), "aliases": self._rows(Alias), "limit": MAX_ITEMS}).data})
+
+    @extend_schema(responses={204: None})
+    def delete_habit(self, request, pk=None):
+        get_object_or_404(self._rows(Memory), pk=pk).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @extend_schema(responses={204: None})
+    def delete_alias(self, request, pk=None):
+        get_object_or_404(self._rows(Alias).exclude(status=AliasStatus.APPROVED), pk=pk).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @extend_schema(request=ProposeSerializer, responses=AliasSerializer)
+    def propose(self, request, pk=None):
+        form = ProposeSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        alias = services.propose_alias(get_object_or_404(self._rows(Alias), pk=pk), on=form.validated_data["proposed"])
+        return Response({"data": AliasSerializer(alias).data})
+
+
+class CompanyAliasViewSet(viewsets.GenericViewSet):
+    """公司叫法。员工没有提议的，管理员看不到。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = dict.fromkeys(("list", "create", "partial_update", "destroy"), MANAGE)
+    serializer_class = CompanyAliasSerializer
+    queryset = Alias.objects.none()
+    lookup_value_converter = "uuid"
+
+    def get_queryset(self):
+        return Alias.objects.filter(status__in=[AliasStatus.PROPOSED, AliasStatus.APPROVED]).select_related("employee", "reviewed_by")
+
+    @extend_schema(responses=CompanyAliasSerializer(many=True))
+    def list(self, request):
+        rows = sorted(self.get_queryset(), key=lambda row: (row.status != AliasStatus.PROPOSED, row.phrase))
+        return Response({"data": CompanyAliasSerializer(rows, many=True).data})
+
+    @extend_schema(request=CompanyAliasInputSerializer, responses={201: CompanyAliasSerializer})
+    def create(self, request):
+        form = CompanyAliasInputSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        alias = services.save_company_alias(**form.validated_data, employee=request.employee, request=request)
+        return Response({"data": CompanyAliasSerializer(alias).data}, status=status.HTTP_201_CREATED)
+
+    @extend_schema(request=CompanyAliasUpdateSerializer, responses=CompanyAliasSerializer)
+    def partial_update(self, request, pk=None):
+        alias = get_object_or_404(self.get_queryset(), pk=pk)
+        form = CompanyAliasUpdateSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        if data["approve"]:
+            alias = services.save_company_alias(alias=alias, phrase=data.get("phrase", alias.phrase), meaning=data.get("meaning", alias.meaning),
+                                                employee=request.employee, request=request)
+        else:
+            alias = services.reject_alias(alias, employee=request.employee, request=request)
+        return Response({"data": CompanyAliasSerializer(alias).data})
+
+    @extend_schema(responses={204: None})
+    def destroy(self, request, pk=None):
+        alias = get_object_or_404(self.get_queryset().filter(status=AliasStatus.APPROVED), pk=pk)
+        services.delete_company_alias(alias, employee=request.employee, request=request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ManageViewSet(viewsets.GenericViewSet):

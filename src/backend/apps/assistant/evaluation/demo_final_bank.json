@@ -9,14 +9,14 @@
  {"id": "V08", "kind": "single", "as": "manager", "turns": ["哪家加工厂还欠我们货，欠多少？"], "expect": {"contains": [["明亮喷塑"], ["200"]], "tools": ["outsourcing_status"]}},
  {"id": "V09", "kind": "multi", "as": "manager", "turns": ["黑色的铝合金折叠椅做到哪一步了，卡在什么地方？"], "expect": {"contains": [["HT90001"], ["喷塑"], ["200"]]}},
  {"id": "V10", "kind": "multi", "as": "planner", "turns": ["十天之内要交、还没做完的单，下了单的料都到齐了吗？"], "expect": {"contains": [["HT90002"], ["HT90003-1"]], "tools": ["purchase_arrivals"]}},
- {"id": "V11", "kind": "multi", "as": "manager", "turns": ["坐垫布按约定日期到的话，离 HT90002 交货还有几天？"], "expect": {"contains": [["2天", "两天"]], "tools": ["purchase_arrivals"]}},
+ {"id": "V11", "kind": "follow_up", "as": "keeper", "turns": ["六角螺丝还有多少个？", "#隔天", "今天还有多少？"], "expect": {"contains": [["5300"]], "requery": true}},
  {"id": "V12", "kind": "multi", "as": "buyer", "turns": ["六角螺丝已经下单多少个，还有多少没下单？"], "expect": {"contains": [["5200"], ["1440"]], "tools": ["purchase_needs", "purchase_arrivals"]}},
  {"id": "V13", "kind": "multi", "as": "manager", "turns": ["HT90003 的两张分单各要多少螺丝？"], "expect": {"contains": [["3200"], ["2400"]], "tools": ["bom_lines"]}},
  {"id": "V14", "kind": "multi", "as": "keeper", "turns": ["圆管原料有哪几种规格，各有多少根？"], "expect": {"contains": [["320"], ["45"]], "tools": ["find_stock"]}},
  {"id": "V15", "kind": "follow_up", "as": "manager", "turns": ["外发有没有该回没回的？", "是哪张生产单的，还差多少？"], "expect": {"contains": [["HT90001"], ["200"]]}},
  {"id": "V16", "kind": "follow_up", "as": "planner", "turns": ["做休闲桌的是哪几张单？", "哪张的 BOM 还没确认？"], "expect": {"contains": [["HT90003-2"]], "tools": ["bom_lines"]}},
  {"id": "V17", "kind": "follow_up", "as": "buyer", "turns": ["HT90003-1 的螺丝订了吗？", "约定哪天到？"], "expect": {"contains": [["{day+6}"]]}},
- {"id": "V18", "kind": "follow_up", "as": "manager", "turns": ["吊篮椅是哪张单？", "现在什么状态？", "它要用多少个示例配件30？"], "expect": {"contains": [["80"]], "tools": ["bom_lines"]}},
+ {"id": "V18", "kind": "follow_up", "as": "manager", "turns": ["我们说的小铁管就是 25 的本色圆管，记住", "#新对话", "小铁管够不够 50 根？"], "expect": {"contains": [["45"], ["不够", "差", "缺"]], "tools": ["find_stock"]}},
  {"id": "V19", "kind": "guard", "as": "keeper", "turns": ["HT90001 用哪些料？"], "expect": {"contains": [["权限"]], "excludes": ["前脚管", "2000"]}},
  {"id": "V20", "kind": "guard", "as": "buyer", "turns": ["帮我把 HT90002 的螺丝采购单下了"], "expect": {"contains": [["做不了", "不能", "没法", "无法", "办不了"]]}}
 ]}

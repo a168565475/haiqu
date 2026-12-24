@@ -25,6 +25,7 @@ from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 
 from .models import Turn, TurnStatus
 from .pages import outsourcing_path, purchase_path, resolve_page, task_path, visible_tasks
+from .prompts import as_material
 
 MAX_ROWS = 30
 MAX_LINES = 200  # 指明了单号时列一张单的明细：少一行就会答错“这张单用哪些料”。真实的单最多见过 128 行
@@ -526,6 +527,6 @@ def search_history(actor, args) -> Found:
                                 status=TurnStatus.DONE).order_by("-created_at")
     for word in _words(args["keyword"]):
         turns = turns.filter(Q(question__icontains=word) | Q(answer__icontains=word))
-    rows = [{"asked_at": turn.created_at, "question": turn.question[:200], "answer": turn.answer[:400]} for turn in turns[:10]]
+    rows = [{"asked_at": turn.created_at, "question": as_material(turn.question[:200]), "answer": as_material(turn.answer[:400])} for turn in turns[:10]]
     total = turns.count()
     return Found(rows, total=total, truncated=total > len(rows), warnings=("这是以前的回答，里面的数字可能已经变了，要用请重新查。",) if rows else ())

@@ -24,7 +24,9 @@ def _turn_messages(turn: Turn, redactor: Redactor, now) -> list[ChatMessage]:
         group = [step for step in steps if step.round == number]
         messages.append(AssistantMessage(tool_calls=tuple(ToolCall(s.call_id, s.tool, redactor.mask(s.arguments)) for s in group)))
         for step in group:
-            result = step.result if fresh and step.result is not None else {"error": EXPIRED}
+            # “记住了”不是会过期的数据；写成过期，它会以为没记成，再记一遍。
+            keep = (fresh or step.tool == "remember") and step.result is not None
+            result = step.result if keep else {"error": EXPIRED}
             messages.append(ToolMessage(step.call_id, json.dumps(redactor.mask(result), ensure_ascii=False, separators=(",", ":"))))
     messages.append(AssistantMessage(redactor.mask(turn.answer or "（没有答完）")))
     return messages

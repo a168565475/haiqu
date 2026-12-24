@@ -7,12 +7,13 @@ import {
   fetchAssistantStatus,
   fetchConversation,
   fetchConversations,
+  forget,
   pollTurn,
   reportTurn,
   stopTurn
 } from '@/api/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
-import type { AssistantConversation, AssistantStatus, AssistantTurn } from '@/types/assistant';
+import type { AssistantConversation, AssistantRemembered, AssistantStatus, AssistantTurn } from '@/types/assistant';
 
 const FAST_POLL = 700;
 const SLOW_POLL = 1500;
@@ -33,6 +34,8 @@ export const useAssistantStore = defineStore('assistant', () => {
   const sending = ref(false);
   const loading = ref(false);
   const errorText = ref('');
+  /** 记住的内容变过几次；开着的“记住了什么”页面据此重新取 */
+  const memoryChanges = ref(0);
 
   /** 身份变化后，还在路上的旧请求一律作废 */
   let generation = 0;
@@ -86,7 +89,10 @@ export const useAssistantStore = defineStore('assistant', () => {
         putTurn(turn);
         runActions(turn);
         if (turn.active) next();
-        else polling = null;
+        else {
+          polling = null;
+          if (turn.memories.length) memoryChanges.value += 1;
+        }
       } catch (error) {
         if (polling !== current || isCancel(error)) return;
         failures += 1;
@@ -217,6 +223,13 @@ export const useAssistantStore = defineStore('assistant', () => {
     putTurn(await reportTurn(turnId, wrong, note));
   }
 
+  async function undoRemembered(turnId: string, item: AssistantRemembered) {
+    await forget(item.kind, item.id);
+    const turn = turns.value.find(row => row.id === turnId);
+    if (turn) turn.memories = turn.memories.filter(row => row.id !== item.id);
+    memoryChanges.value += 1;
+  }
+
   function setPageOpener(opener: (path: string) => void) {
     openPage = opener;
   }
@@ -233,6 +246,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     sending,
     loading,
     errorText,
+    memoryChanges,
     activeTurn,
     visible,
     usable,
@@ -246,6 +260,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     stop,
     stopPolling,
     report,
+    undoRemembered,
     setPageOpener
   };
 });

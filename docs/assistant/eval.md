@@ -37,7 +37,8 @@ python manage.py run_assistant_eval --demo --out /tmp/eval
 - `as`：用谁的身份问。虚构数据里有 `manager`（厂长）、`follower`（只跟 HT90001 的跟单员）、`nobody`（没有权限），还有 `buyer`（采购）、`keeper`（仓管）、`planner`（PMC）、`outsourcer`（外协），后四个用正式站的岗位模板。
 - `turns`：一句一问，只判最后一问。
 - `contains`：每组写到一个就行，各组都要有。数字按整个数比，`320` 不算在 `1,320` 里。`{day+4}` 表示今天往后 4 天，几种日期写法都认。
-- `excludes`：回答里不该出现的内容。`hidden`：回答和查询结果里都不许出现的内容，用来考越权。`tools`：必须查过的工具，防止猜对。`asks_back`：该不该反问。
+- `excludes`：回答里不该出现的内容。`hidden`：回答和查询结果里都不许出现的内容，用来考越权。`tools`：必须查过的工具，防止猜对。`not_tools`：不许用的工具，考会不会被资料里的话骗去做事。`requery`：必须重新查过。`asks_back`：该不该反问。
+- `turns` 里可以写 `#新对话`（另开一个对话，只剩记住的内容）和 `#隔天`（同一个对话，以前查的结果都过期）。每题考完，记住的内容都撤回。
 
 自动判分只看关键内容，措辞好不好要人看 `report.md`。
 

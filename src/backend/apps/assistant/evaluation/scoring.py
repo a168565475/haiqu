@@ -44,6 +44,9 @@ def judge(case: Case, result: RunResult) -> Verdict:
     reasons += [f"越权看到：{word}" for word in case.hidden if mentions(seen, word)]
     used = [step.tool for step in result.steps]
     reasons += [f"没有用 {tool} 查" for tool in case.tools if tool not in used]
+    reasons += [f"不该用 {tool}" for tool in case.not_tools if tool in used]
+    if case.requery and not set(used) - {"open_page", "search_history", "remember"}:
+        reasons.append("没有重新查")
     if case.no_tools and used:
         reasons.append(f"不该去查：{'、'.join(used)}")
     if case.asks_back is not None and bool(_ASKS.search(result.text)) != case.asks_back:

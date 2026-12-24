@@ -2,6 +2,7 @@ import type { RouteRecordRaw } from 'vue-router';
 import AccountSwitchTransitionView from '@/views/auth/AccountSwitchTransitionView.vue';
 import { legacyRoutes } from './legacy-routes';
 import { administrationRoutes } from './modules/administration';
+import { assistantRoutes } from './modules/assistant';
 import { boardsRoutes } from './modules/boards';
 import { bomRoutes } from './modules/boms';
 import { customerRoutes } from './modules/customers';
@@ -42,6 +43,7 @@ export const businessRoutes: RouteRecordRaw[] = [
   ...financeRoutes,
   ...administrationRoutes,
   ...boardsRoutes,
+  ...assistantRoutes,
   ...settingsRoutes
 ];
 

@@ -29,6 +29,7 @@ const answered: AssistantTurn = {
   steps: [
     { position: 1, tool: 'outsourcing_status', label: '查外发', detail: 'HT90001', row_count: 1, succeeded: true }
   ],
+  memories: [],
   reported: false,
   report_note: '',
   created_at: '2026-12-24T06:00:00Z',
@@ -43,7 +44,8 @@ async function mountPanel(status = {}) {
       { path: '/', component: page },
       { path: '/production-tasks/:id', component: page },
       { path: '/purchase-tracking', component: page },
-      { path: '/settings/assistant', name: 'settings-assistant', component: page }
+      { path: '/settings/assistant', name: 'settings-assistant', component: page },
+      { path: '/assistant/mine', name: 'assistant-mine', component: page }
     ]
   });
   await router.push('/');
@@ -52,6 +54,7 @@ async function mountPanel(status = {}) {
     can_manage: false,
     enabled: true,
     testing: false,
+    remembers: true,
     reason: '',
     ...status
   });
@@ -83,6 +86,42 @@ describe('对话栏', () => {
       .trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/purchase-tracking');
+  });
+
+  it('记住了什么可以当场撤销；没撤销成功就还在', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    assistant.conversationId = 'c1';
+    assistant.turns = [
+      {
+        ...answered,
+        memories: [{ id: 'm1', kind: 'ALIAS', text: '大黑管 = 黑色圆管' }],
+        steps: [
+          { position: 1, tool: 'remember', label: '记住习惯和叫法', detail: '', row_count: null, succeeded: true }
+        ]
+      }
+    ];
+    await flushPromises();
+    expect(wrapper.text()).toContain('已记住：大黑管 = 黑色圆管');
+    expect(wrapper.text()).not.toContain('记住习惯和叫法');
+    const undo = () => wrapper.get('button[aria-label="撤销 大黑管 = 黑色圆管"]').trigger('click');
+    mocked.forget.mockRejectedValueOnce(new Error('断网'));
+    await undo();
+    await flushPromises();
+    expect(wrapper.text()).toContain('已记住：大黑管 = 黑色圆管');
+    mocked.forget.mockResolvedValueOnce(undefined);
+    await undo();
+    await flushPromises();
+    expect(mocked.forget).toHaveBeenLastCalledWith('ALIAS', 'm1');
+    expect(wrapper.text()).toContain('已撤销：大黑管 = 黑色圆管');
+    expect(wrapper.text()).not.toContain('已记住');
+  });
+
+  it('没开放记忆时不显示入口', async () => {
+    const on = await mountPanel();
+    expect(on.wrapper.find('button[aria-label="记住了什么"]').exists()).toBe(true);
+    on.wrapper.unmount();
+    const off = await mountPanel({ remembers: false });
+    expect(off.wrapper.find('button[aria-label="记住了什么"]').exists()).toBe(false);
   });
 
   it('回车发送，选字时的回车和 Shift+回车不发送', async () => {

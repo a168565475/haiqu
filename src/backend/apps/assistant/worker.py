@@ -170,7 +170,7 @@ def answer(turn: Turn, owner: UUID, stopping: threading.Event, *, client=None) -
         try:
             runner = AgentRunner(
                 client or get_chat_client(config=llm), conversation.employee_id, redactor=redactor, tester_id=conversation.tested_by_id,
-                disabled_tools=config.disabled_tools, observer=recorder, cost=lambda i, o, c: estimate_cost(llm, i, o, c))
+                disabled_tools=config.disabled_tools, observer=recorder, turn_id=turn.pk, cost=lambda i, o, c: estimate_cost(llm, i, o, c))
             result = runner.ask(turn.question, history, page_path=turn.page_path)
         except LLMError as exc:  # 没有可用的 Key 等，还没开始问
             result = RunResult(stop_reason="model_error", error=exc.code)

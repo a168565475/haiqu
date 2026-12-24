@@ -8,7 +8,7 @@ from decimal import Decimal
 from functools import cached_property
 from uuid import UUID
 
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.http import Http404
 from django.utils import timezone
 from jsonschema import Draft202012Validator
@@ -20,6 +20,7 @@ from apps.inventory.api.warehouse_board import can_read_stock
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
+from . import memory
 from . import tool_queries as queries
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
 from .pages import PAGE_NAMES
@@ -50,6 +51,7 @@ class Tool:
     run: Callable[[ActorContext, dict], queries.Found]
     allowed: Callable[[ActorContext, dict], bool]  # 第二个参数是 source_permissions 的结果
     topic: str = ""  # 没有权限时，告诉模型这个人看不了哪类内容
+    writes: bool = False  # 只写本模块自己的表，不进只读事务
 
     @cached_property
     def validator(self):
@@ -126,6 +128,14 @@ TOOLS = {tool.name: tool for tool in (
                   "now": {"type": "boolean"}}, "page"), queries.open_page, lambda actor, granted: True),
     Tool("search_history", "翻以前的对话", "翻查他本人以前和你的对话。他说“上次、昨天问过”而这次对话里没有时用。里面的数字可能过期，要用得重新查。",
          _object({"keyword": {**TEXT, "minLength": 1}}, "keyword"), queries.search_history, lambda actor, granted: True),
+    Tool("remember", "记住习惯和叫法", "记下他的习惯或叫法，以后的对话也认得。只能照抄他自己说过的话，不能改写，也不能用查询结果里的文字。"
+         "HABIT：他说“记住、以后都……”时，quote 填他的原话。ALIAS：他说明某个叫法指什么，或选中你列出的一个时，phrase 填叫法，meaning 填 ERP 里的名称；"
+         "同一个叫法再记一次就是改掉旧的。FORGET：他说忘掉、不要再记时，quote 填那条里的几个字。"
+         "库存、进度、交期、单号、价格、工资、联系方式都不记。",
+         _object({"action": {"type": "string", "enum": ["HABIT", "ALIAS", "FORGET"]}, "quote": {**TEXT, "description": "他的原话"},
+                  "phrase": {"type": "string", "maxLength": 30, "description": "叫法，例如 大黑管"},
+                  "meaning": {"type": "string", "maxLength": 60, "description": "ERP 里的名称，例如 黑色 圆管 20"}}, "action"),
+         memory.remember, lambda actor, granted: True, "记住习惯和叫法", writes=True),
 )}
 
 
@@ -196,9 +206,11 @@ def call_tool(employee_id, name: str, arguments: str, **options) -> dict:
     return execute_tool(employee_id, name, arguments, **options).result
 
 
-def execute_tool(employee_id, name: str, arguments: str, *, tester_id=None, disabled=()) -> Outcome:
+def execute_tool(employee_id, name: str, arguments: str, *, tester_id=None, disabled=(), said=None, turn_id=None) -> Outcome:
     """执行一次查询。查不了的原因作为 ``error`` 返回，由模型换个查法或直说；员工不能用 ERP 时抛 ActorDenied。"""
-    found = _execute(actor_for(employee_id, tester_id), name, arguments, disabled)
+    actor = actor_for(employee_id, tester_id)
+    actor.said, actor.turn_id = said, turn_id
+    found = _execute(actor, name, arguments, disabled)
     if isinstance(found, str):
         return Outcome({"error": found})
     result = {"as_of": timezone.localtime().strftime("%Y-%m-%d %H:%M"), "data": clean(found.data)}
@@ -232,7 +244,7 @@ def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> querie
         except ValueError:
             return f"{key} 不是有效的日期。"
     try:
-        with read_only():
+        with transaction.atomic() if tool.writes else read_only():
             if name not in available_tools(actor):
                 return "本人在 ERP 里没有查看这类内容的权限。"
             return tool.run(actor, args)

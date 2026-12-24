@@ -10,12 +10,15 @@ from apps.ai_gateway.llm.chat import AssistantMessage, ChatCancelled, ChatClient
 
 from .actor import ActorDenied, actor_for
 from .grounding import unverified
+from .history import CUT_NOTE
+from .memory import Recall, Said, recall
 from .pages import describe_page
 from .prompts import LIMIT_NOTE, PROMPT_VERSION, system_prompt
 from .redactor import Redactor
 from .tools import available_tools, blocked_topics, closed_topics, execute_tool
 
 FINAL_RESERVE = 25.0  # 留给最后作答的时间：剩下不足这么多秒就不再查
+RECALL_FROM = 5  # 最近几句话里出现的叫法才带上
 
 
 @dataclass(frozen=True)
@@ -78,21 +81,25 @@ class AgentRunner:
 
     def __init__(self, client: ChatClient, employee_id, *, redactor: Redactor, limits: RunLimits = RunLimits(),
                  cost: Callable[[int, int, int], Decimal | None] | None = None, task: str = "assistant.chat",
-                 tester_id=None, disabled_tools=(), observer: Observer | None = None):
+                 tester_id=None, disabled_tools=(), observer: Observer | None = None, turn_id=None):
         self.client, self.employee_id, self.redactor = client, employee_id, redactor
         self.limits, self.cost, self.task = limits, cost, task
         self.tester_id, self.disabled, self.observer = tester_id, frozenset(disabled_tools), observer or Observer()
+        self.turn_id, self.said = turn_id, None
 
     def ask(self, question: str, history: tuple[ChatMessage, ...] = (), *, page_path: str = "") -> RunResult:
         started = time.monotonic()
-        result = RunResult()
+        result, remembered = RunResult(), Recall()
         new: list[ChatMessage] = [UserMessage(self.redactor.mask(question))]
+        self.said = self._said(history, new[0].text)
         try:
             actor = actor_for(self.employee_id, self.tester_id)
             tools = available_tools(actor, self.disabled)
+            if "remember" in tools:
+                remembered = recall(actor, [self.redactor.unmask(text) for text in self.said.words[-RECALL_FROM:]])
             system = self.redactor.mask(system_prompt(
                 actor, blocked=blocked_topics(tools, self.disabled), closed=closed_topics(self.disabled),
-                page=describe_page(actor, page_path) if page_path else ""))
+                page=describe_page(actor, page_path) if page_path else "", recall=remembered))
             specs = tuple(tool.spec for tool in tools.values())
             while True:
                 self._check_stop()
@@ -125,8 +132,14 @@ class AgentRunner:
         if result.text:
             seen = [item.text if isinstance(item, UserMessage) else item.output for item in (*history, *new)
                     if isinstance(item, (UserMessage, ToolMessage))]
+            seen += [self.redactor.mask(text) for text in (*remembered.habits, *(meaning for _, meaning in remembered.aliases))]
             result.unverified = unverified(self.redactor.mask(result.text), seen)
         return result
+
+    def _said(self, history, question: str) -> Said:
+        words = [item.text for item in history if isinstance(item, UserMessage) and item.text != CUT_NOTE]
+        shown = next((item.text for item in reversed(history) if isinstance(item, AssistantMessage) and item.text), "")
+        return Said(self.redactor.mask, (*words, question), shown)
 
     def _check_stop(self):
         if self.observer.should_stop():
@@ -163,7 +176,8 @@ class AgentRunner:
             arguments = json.dumps(self.redactor.unmask(json.loads(call.arguments or "{}")), ensure_ascii=False)
         except ValueError:
             arguments = call.arguments  # 不是合法 JSON，由工具层报给模型
-        outcome = execute_tool(self.employee_id, call.name, arguments, tester_id=self.tester_id, disabled=self.disabled)
+        outcome = execute_tool(self.employee_id, call.name, arguments, tester_id=self.tester_id, disabled=self.disabled,
+                               said=self.said, turn_id=self.turn_id)
         step = Step(call.name, arguments, outcome.result, int((time.monotonic() - started) * 1000),
                     call_id=call.id, round=result.rounds, links=outcome.links, action=outcome.action)
         result.steps.append(step)

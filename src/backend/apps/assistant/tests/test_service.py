@@ -228,7 +228,7 @@ class WorkerTests(LiveCase):
         turn = self.ask()
         self.answer(turn, use("find_stock", keyword="圆管"), say("库存还没开通。"))
         self.assertNotIn("find_stock", [tool.name for tool in self.fake.calls[0].tools])
-        self.assertIn("还没有开通的查询：库存", self.fake.calls[0].system)
+        self.assertIn("还没有开通的：库存", self.fake.calls[0].system)
         self.assertFalse(turn.steps.get().succeeded)
 
     def test_clean_up_keeps_what_is_still_allowed(self):
@@ -270,7 +270,7 @@ class HistoryTests(LiveCase):
         self.answer(self.ask("圆管还有多少？"), say("320 根。"))
         self.answer(self.ask("圆管呢？", tester=self.follower.user), say("测试的回答"))
         mine = self.rows("search_history", keyword="圆管")
-        self.assertEqual([row["answer"] for row in mine], ["320 根。"])
+        self.assertEqual([row["answer"] for row in mine], ["<资料>320 根。</资料>"])
         self.assertEqual(self.rows("search_history", "follower", keyword="圆管"), [])
 
 
@@ -326,7 +326,7 @@ class PromptTests(LiveCase):
         fake = FakeChatClient([say("好")])
         AgentRunner(fake, self.manager.pk, redactor=Redactor(), disabled_tools=["bom_lines"]).ask("这单呢？", page_path=f"/production-tasks/{task.pk}")
         self.assertIn("他正开着的页面：生产任务单 HT90001。", fake.calls[0].system)
-        self.assertIn("还没有开通的查询：BOM 用料。", fake.calls[0].system)
+        self.assertIn("还没有开通的：BOM 用料。", fake.calls[0].system)
 
     def test_wake_up_is_sent_through_the_database(self):
         with patch.object(connection, "cursor") as cursor:

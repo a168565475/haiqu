@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import AliasList from './modules/alias-list.vue';
 import IssueList from './modules/issue-list.vue';
 import SettingsForm from './modules/settings-form.vue';
 import UsageView from './modules/usage-view.vue';
 
-const tab = ref<'settings' | 'usage' | 'issues'>('settings');
+const tab = ref<'settings' | 'usage' | 'issues' | 'aliases'>('settings');
 </script>
 
 <template>
@@ -14,6 +15,7 @@ const tab = ref<'settings' | 'usage' | 'issues'>('settings');
       <ElTabPane label="设置" name="settings"><SettingsForm /></ElTabPane>
       <ElTabPane label="用量" name="usage" lazy><UsageView /></ElTabPane>
       <ElTabPane label="错题" name="issues" lazy><IssueList /></ElTabPane>
+      <ElTabPane label="公司叫法" name="aliases" lazy><AliasList /></ElTabPane>
     </ElTabs>
   </section>
 </template>

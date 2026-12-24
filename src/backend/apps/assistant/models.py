@@ -1,9 +1,10 @@
-"""企业智能体的数据表：会话、每一问、每一步查询、设置。库里存真名，发给模型前才换成代号。"""
+"""企业智能体的数据表：会话、每一问、每一步查询、记忆和叫法、设置。库里存真名，发给模型前才换成代号。"""
 from decimal import Decimal
 
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
 
 from apps.core.models import TimeStampedModel
 
@@ -137,9 +138,58 @@ class DailyUsage(TimeStampedModel):
         return f"{self.employee_id} {self.day}"
 
 
+class Memory(TimeStampedModel):
+    """员工让记住的习惯，存的是他的原话。只有本人能看；一直留到本人删除。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.SET_NULL, related_name="memories")  # 哪一问里说的
+    text = models.CharField(max_length=100)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "assistant_memory"
+        ordering = ["created_at", "id"]
+        constraints = [models.UniqueConstraint(fields=["employee", "text"], name="assistant_memory_text_uniq")]
+
+    def __str__(self):
+        return self.text
+
+
+class AliasStatus(models.TextChoices):
+    PRIVATE = "PRIVATE", "只对本人生效"
+    PROPOSED = "PROPOSED", "待审核"
+    APPROVED = "APPROVED", "全厂可用"
+    REJECTED = "REJECTED", "没通过，仍对本人生效"
+
+
+class Alias(TimeStampedModel):
+    """叫法：“大黑管”在 ERP 里是哪种料。只换查询用的词，不带来任何权限。"""
+
+    employee = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")  # 谁提的
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.SET_NULL, related_name="aliases")
+    phrase = models.CharField(max_length=30)
+    meaning = models.CharField(max_length=60)
+    status = models.CharField(max_length=10, choices=AliasStatus.choices, default=AliasStatus.PRIVATE)
+    reviewed_by = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "assistant_alias"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint("employee", Lower("phrase"), condition=~Q(status="APPROVED"), name="assistant_alias_own_uniq"),
+            models.UniqueConstraint(Lower("phrase"), condition=Q(status="APPROVED"), name="assistant_alias_company_uniq"),
+            models.CheckConstraint(condition=Q(status__in=AliasStatus.values), name="assistant_alias_status_valid"),
+        ]
+
+    def __str__(self):
+        return f"{self.phrase} = {self.meaning}"
+
+
 # 方案把库存、采购、BOM 放在第 1b 步上线：工具已经写好，默认关着，管理员可以单独打开。
 def default_disabled_tools() -> list[str]:
-    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines"]
+    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember"]
 
 
 class AssistantSettings(TimeStampedModel):

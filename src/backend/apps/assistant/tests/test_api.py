@@ -8,7 +8,9 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.access_control.catalog import PERMISSION_CODES
-from apps.assistant.models import AssistantSettings, Conversation, Turn
+from apps.assistant.memory import MAX_ITEMS
+from apps.assistant.models import Alias, AliasStatus, AssistantSettings, Conversation, Memory, Turn
+from apps.audit.models import AuditLog
 from apps.core.tests.test_identity_switch_api import IdentitySwitchFixtures
 from apps.organizations.models import Employee
 
@@ -92,7 +94,7 @@ class ConversationApiTests(ApiCase):
 class AccessTests(ApiCase):
     def test_permission_gates(self):
         self.assertEqual(self.nobody.get(BASE + "status/").data["data"],
-                         {"can_use": False, "can_manage": False, "enabled": True, "testing": False, "reason": ""})
+                         {"can_use": False, "can_manage": False, "enabled": True, "testing": False, "remembers": False, "reason": ""})
         for path in ("conversations/", "settings/", "usage/", "issues/"):
             self.assertEqual(self.nobody.get(BASE + path).status_code, 403, path)
         self.assertEqual(self.nobody.post(BASE + "turns/", {"question": "问"}, format="json").status_code, 403)
@@ -137,6 +139,68 @@ class ManageApiTests(ApiCase):
 
 
 @override_settings(MODULE_ACCESS_ENABLED=True)
+class MemoryApiTests(ApiCase):
+    def learn(self):
+        """跟单员在对话里教了一个叫法、一条习惯。"""
+        turn = self.answer(self.ask("大黑管就是黑色圆管，记住先说超期的", employee=self.follower),
+                           use("remember", "a", action="ALIAS", phrase="大黑管", meaning="黑色圆管"),
+                           use("remember", "b", action="HABIT", quote="先说超期的"), say("记住了。"))
+        return turn, Alias.objects.get(), Memory.objects.get()
+
+    def test_answer_shows_what_was_remembered_until_undone(self):
+        turn, alias, habit = self.learn()
+        shown = lambda: self.staff.get(BASE + "poll/", {"turn": turn.pk}).data["data"]["memories"]  # noqa: E731
+        self.assertEqual([(row["kind"], row["text"]) for row in shown()], [("HABIT", "先说超期的"), ("ALIAS", "大黑管 = 黑色圆管")])
+        self.assertEqual(self.staff.delete(f"{BASE}aliases/{alias.pk}/").status_code, 204)
+        self.assertEqual(self.staff.delete(f"{BASE}memories/{habit.pk}/").status_code, 204)
+        self.assertEqual(shown(), [])
+
+    def test_only_he_can_see_or_change_them(self):
+        _, alias, habit = self.learn()
+        mine = self.staff.get(BASE + "memories/").data["data"]
+        self.assertEqual((len(mine["habits"]), mine["aliases"][0]["phrase"], mine["limit"]), (1, "大黑管", MAX_ITEMS))
+        self.assertEqual(self.boss.get(BASE + "memories/").data["data"]["habits"], [])
+        for path in (f"memories/{habit.pk}/", f"aliases/{alias.pk}/"):
+            self.assertEqual(self.boss.delete(BASE + path).status_code, 404)
+        self.assertEqual(self.boss.patch(f"{BASE}aliases/{alias.pk}/", {"proposed": True}, format="json").status_code, 404)
+        self.assertEqual(self.nobody.get(BASE + "memories/").status_code, 403)
+
+    def test_manager_sees_a_nickname_only_after_it_is_proposed(self):
+        _, alias, _ = self.learn()
+        company = BASE + "company-aliases/"
+        self.assertEqual(self.boss.get(company).data["data"], [])
+        self.assertEqual(self.boss.patch(f"{company}{alias.pk}/", {"approve": True}, format="json").status_code, 404)
+        self.assertEqual(self.staff.get(company).status_code, 403)
+        self.staff.patch(f"{BASE}aliases/{alias.pk}/", {"proposed": True}, format="json")
+        row, = self.boss.get(company).data["data"]
+        self.assertEqual((row["proposer"], row["status"]), ("林示例", "PROPOSED"))
+        approved = self.boss.patch(f"{company}{alias.pk}/", {"approve": True, "meaning": "黑色 圆管 20"}, format="json").data["data"]
+        self.assertEqual((approved["status"], approved["meaning"], approved["reviewer"]), ("APPROVED", "黑色 圆管 20", "陈示例"))
+        self.assertEqual(self.staff.delete(f"{BASE}aliases/{alias.pk}/").status_code, 404)  # 全厂的只有管理员能删
+        self.assertEqual(self.boss.delete(f"{company}{alias.pk}/").status_code, 204)
+        actions = AuditLog.objects.filter(object_type="ASSISTANT_ALIAS").order_by("occurred_at").values_list("action", flat=True)
+        self.assertEqual(list(actions), ["APPROVED", "DELETED"])
+
+    def test_rejected_nickname_still_works_for_him(self):
+        _, alias, _ = self.learn()
+        self.staff.patch(f"{BASE}aliases/{alias.pk}/", {"proposed": True}, format="json")
+        url = f"{BASE}company-aliases/{alias.pk}/"
+        self.assertEqual(self.boss.patch(url, {"approve": False}, format="json").data["data"]["status"], "REJECTED")
+        self.assertEqual(self.boss.patch(url, {"approve": False}, format="json").status_code, 404)
+        self.assertEqual(self.staff.get(BASE + "memories/").data["data"]["aliases"][0]["status_label"], "没通过，仍对本人生效")
+
+    def test_company_nicknames_are_checked(self):
+        company = BASE + "company-aliases/"
+        post = lambda phrase, meaning: self.boss.post(company, {"phrase": phrase, "meaning": meaning}, format="json")  # noqa: E731
+        self.assertEqual(post("大黑管", "黑色圆管").status_code, 201)
+        self.assertEqual(post("大黑管", "方管").status_code, 409)
+        for phrase, meaning, why in (("大客户", "北岸花园", "客户名"), ("老张", "13800138000", "电话"), ("便宜管", "3 元的管", "价格"), ("管", "圆管", "两个字")):
+            with self.subTest(meaning=meaning):
+                response = post(phrase, meaning)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(why, str(response.data))
+
+
 class IdentitySwitchTests(IdentitySwitchFixtures, TestCase):
     def test_admin_testing_as_an_employee_is_kept_apart(self):
         alive = patch("apps.assistant.services.worker_alive", return_value=True)
@@ -163,3 +227,8 @@ class IdentitySwitchTests(IdentitySwitchFixtures, TestCase):
         conversation = Conversation.objects.get(title="管理员在测试")
         self.assertEqual((conversation.employee, conversation.tested_by), (self.employee, self.admin))
         self.assertEqual([row["title"] for row in own.get(BASE + "conversations/").data["data"]], ["员工自己的问题"])
+        habit = Memory.objects.create(employee=self.employee, text="先说超期的")
+        shown = self.client.get(BASE + "memories/", **headers).data["data"]
+        self.assertEqual((shown["habits"], shown["aliases"]), ([], []))
+        self.assertEqual(self.client.delete(f"{BASE}memories/{habit.pk}/", HTTP_X_CSRFTOKEN=self.csrf(self.client), **headers).status_code, 404)
+        self.assertEqual(len(own.get(BASE + "memories/").data["data"]["habits"]), 1)

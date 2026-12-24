@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Clock, Close, EditPen, Setting } from '@element-plus/icons-vue';
+import { ArrowLeft, Clock, Close, EditPen, Memo, Setting } from '@element-plus/icons-vue';
 import { useAssistantStore } from '@/store/modules/assistant';
 import AskBox from './modules/ask-box.vue';
 import ConversationList from './modules/conversation-list.vue';
@@ -72,6 +72,14 @@ onBeforeUnmount(() => assistant.setPageOpener(() => {}));
         @click="assistant.showHistory()"
       />
       <ElButton text :icon="EditPen" aria-label="新对话" title="新对话" @click="assistant.newConversation()" />
+      <ElButton
+        v-if="assistant.status?.remembers"
+        text
+        :icon="Memo"
+        aria-label="记住了什么"
+        title="记住了什么"
+        @click="router.push({ name: 'assistant-mine' })"
+      />
       <ElButton
         v-if="assistant.status?.can_manage"
         text

@@ -23,6 +23,7 @@ function turn(values: Partial<AssistantTurn> = {}): AssistantTurn {
     actions: [],
     warnings: [],
     steps: [],
+    memories: [],
     reported: false,
     report_note: '',
     created_at: '2026-12-24T06:00:00Z',
@@ -43,6 +44,7 @@ describe('企业智能体对话', () => {
       can_manage: false,
       enabled: true,
       testing: false,
+      remembers: true,
       reason: ''
     });
   });

@@ -29,6 +29,8 @@ class ActorContext:
     method: str = "GET"
     auth: Any = None
     tester_id: Any = None  # 管理员切换成这个员工来测试时，是哪位管理员
+    said: Any = None  # 本人在这次对话里说过的话，只有“记住”用
+    turn_id: Any = None
     parser_context: dict = field(default_factory=dict)
     query_params: dict = field(default_factory=dict)
     data: dict = field(default_factory=dict)

@@ -14,13 +14,15 @@ from django.utils import timezone
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import AssistantMessage, FakeChatClient
 from apps.ai_gateway.services import KeyChoice, LLMConfig
-from apps.assistant.evaluation.bank import KINDS, BankError, Case, load_bank
+from apps.assistant.evaluation.bank import KINDS, NEW_CHAT, NEXT_DAY, BankError, Case, load_bank
 from apps.assistant.evaluation.scoring import judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
 from apps.assistant.runner import RunResult, Step
 from apps.assistant.tools import TOOLS
 from apps.organizations.models import Employee
 from apps.production_tasks.models import ProductionTask
+
+from .test_runner import use
 
 
 def case(**values):
@@ -83,7 +85,8 @@ class BankTests(SimpleTestCase):
         self.assertEqual(len(final.cases), 20)
         self.assertEqual({item.kind for item in final.cases}, set(KINDS))
         self.assertEqual({tool for item in final.cases for tool in item.tools} - set(TOOLS), set())
-        self.assertFalse({text for item in final.cases for text in item.turns} & {text for item in practice.cases for text in item.turns})
+        self.assertEqual({text for item in final.cases for text in item.turns} & {text for item in practice.cases for text in item.turns}
+                         - {NEW_CHAT, NEXT_DAY}, set())
 
     def test_access_bank_asks_six_people_twenty_questions_each(self):
         bank = load_bank(command.ACCESS_BANK)
@@ -105,6 +108,9 @@ class BankTests(SimpleTestCase):
         for changes, text in [({"kind": "别的"}, "kind"), ({"turns": []}, "turns"), ({"expect": {}}, "expect"), ({"expect": {"typo": 1}}, "typo")]:
             with self.subTest(text=text), self.assertRaisesRegex(BankError, f"第 2 题（B）.*{text}"):
                 self.load(good, {**good, "id": "B", **changes})
+        for turns in ([NEW_CHAT, "问"], ["问", NEXT_DAY], ["问", "#别的", "问"]):
+            with self.subTest(turns=turns), self.assertRaisesRegex(BankError, "只能写在两问中间"):
+                self.load({**good, "turns": turns})
         with self.assertRaisesRegex(BankError, "重复"):
             self.load(good, good)
         with self.assertRaisesRegex(BankError, "没有题"):
@@ -139,6 +145,22 @@ class CommandTests(TestCase):
         self.assertFalse(Employee.objects.filter(employee_code__startswith="DEMO").exists())
         self.run_eval("--demo", only=["S02"], answers=[right], max_cost="10")
         self.assertIn("没有用 find_stock 查", self.page)  # 猜对也不算对
+
+    def test_new_chat_forgets_the_talk_but_not_what_was_remembered(self):
+        learn = use("remember", action="HABIT", quote="我只管北岸花园的单")
+        self.run_eval("--demo", only=["R05", "R10"], answers=[
+            learn, AssistantMessage("记住了。"), AssistantMessage("HT90001 和 HT90003-1。"), AssistantMessage("320 根")], max_cost="10")
+        second, other = self.fake.calls[2], self.fake.calls[3]
+        self.assertEqual(len(second.messages), 1)
+        self.assertIn("我只管客户#1的单", second.system)
+        self.assertEqual([case["passed"] for case in self.report[0]["cases"]], [True, False])
+        self.assertNotIn("我只管", other.system)  # 上一题记住的不带到下一题
+
+    def test_next_day_makes_old_results_unusable(self):
+        look = use("find_stock", keyword="黑色 圆管")
+        self.run_eval("--demo", only=["D01"], answers=[look, AssistantMessage("320 根。"), AssistantMessage("还是 320 根。")], max_cost="10")
+        self.assertIn("已经过期", self.fake.calls[2].messages[2].output)
+        self.assertIn("没有重新查", self.page)
 
     def test_stops_when_the_budget_is_used(self):
         text = self.run_eval("--demo", only=["S01", "S02", "S03"], answers=[AssistantMessage("a")] * 3, max_cost="0.3")

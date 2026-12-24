@@ -1,4 +1,5 @@
 """用一套题考智能体：虚构数据（--demo）或真实副本（--bank，要写明客户同意的依据）。用法见 docs/assistant/eval.md。"""
+import json
 import re
 from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
@@ -10,11 +11,13 @@ from django.db import connection, transaction
 from django.test import override_settings
 
 from apps.ai_gateway.llm.base import LLMError
+from apps.ai_gateway.llm.chat import AssistantMessage, ToolMessage
 from apps.ai_gateway.registry import get_chat_client
 from apps.ai_gateway.services import chat_config, estimate_cost
-from apps.assistant.evaluation.bank import BankError, load_bank
+from apps.assistant.evaluation.bank import NEW_CHAT, NEXT_DAY, BankError, load_bank
 from apps.assistant.evaluation.report import CaseRun, ExamRun, summarize, write_report
 from apps.assistant.evaluation.scoring import judge
+from apps.assistant.history import EXPIRED
 from apps.assistant.prompts import PROMPT_VERSION
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner
@@ -26,20 +29,44 @@ FINAL_BANK = DEMO_BANK.with_name("demo_final_bank.json")
 DEMO_DATABASE = re.compile(r"^(hq_assistant_dev\w*|test_.+)$")
 
 
-def run_exam(cases, people, *, client, cost, exam: ExamRun, max_cost: Decimal, spent: Decimal, show=lambda text: None) -> Decimal:
+def _expire(history) -> tuple:
+    """隔天接着聊：以前查的结果都过期，和 ``build_history`` 给模型看的一样。"""
+    remembered = {call.id for item in history if isinstance(item, AssistantMessage) for call in item.tool_calls if call.name == "remember"}
+    return tuple(ToolMessage(item.call_id, json.dumps({"error": EXPIRED}, ensure_ascii=False))
+                 if isinstance(item, ToolMessage) and item.call_id not in remembered else item for item in history)
+
+
+def _answer(case, people, client, cost):
+    def new_chat():
+        return AgentRunner(client, people[case.actor], redactor=Redactor.from_database(), cost=cost)
+
+    runner, history, total, result = new_chat(), (), Decimal(0), None
+    for question in case.turns:
+        if question == NEW_CHAT:
+            runner, history = new_chat(), ()
+            continue
+        if question == NEXT_DAY:
+            history = _expire(history)
+            continue
+        result = runner.ask(question, history)
+        history = result.messages
+        total += result.cost_usd or 0
+        if result.stop_reason in {"model_error", "denied"}:
+            break
+    return result, total
+
+
+def run_exam(cases, people, *, client, cost, exam: ExamRun, max_cost: Decimal, spent: Decimal, show=lambda text: None,
+             isolate: bool = False) -> Decimal:
     """逐题考，返回累计花费。每题一个新会话；花费到上限就停，并写明没考完。"""
     for case in cases:
         if spent >= max_cost:
             exam.stopped = f"花费到了上限 {max_cost} 美元"
             break
-        runner = AgentRunner(client, people[case.actor], redactor=Redactor.from_database(), cost=cost)
-        history, total, result = (), Decimal(0), None
-        for question in case.turns:
-            result = runner.ask(question, history)
-            history = result.messages
-            total += result.cost_usd or 0
-            if result.stop_reason in {"model_error", "denied"}:
-                break
+        with transaction.atomic() if isolate else nullcontext():
+            result, total = _answer(case, people, client, cost)
+            if isolate:
+                transaction.set_rollback(True)  # 这道题里记住的，不能带到下一题
         spent += total
         verdict = judge(case, result)
         exam.runs.append(CaseRun(case, result, verdict, total))
@@ -92,9 +119,10 @@ class Command(BaseCommand):
         exams: list[ExamRun] = []
         with transaction.atomic() if options["demo"] else nullcontext():
             if options["demo"]:
-                from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
+                from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo, seed_memories
 
                 people, source = build_demo(), "虚构数据"
+                seed_memories(people)
             else:
                 people, source, DEMO_SETTINGS = self._people(options["people"]), f"真实副本，同意依据：{options['consent']}", {}
             missing = {case.actor for case in cases} - set(people)
@@ -106,7 +134,7 @@ class Command(BaseCommand):
                     exam = ExamRun(config.model, config.reasoning_effort, bank.name, source, PROMPT_VERSION, len(cases))
                     exams.append(exam)
                     self.stdout.write(f"\n{config.model} {config.reasoning_effort}")
-                    spent = run_exam(cases, people, client=client, exam=exam, max_cost=max_cost, spent=spent, show=self._show,
+                    spent = run_exam(cases, people, client=client, exam=exam, max_cost=max_cost, spent=spent, show=self._show, isolate=options["demo"],
                                      cost=lambda i, o, c, config=config: estimate_cost(config, i, o, c))
                     write_report(options["out"], exams)  # 每考完一种就存，中途断了也有结果
             if options["demo"]:

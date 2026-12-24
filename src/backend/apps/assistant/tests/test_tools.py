@@ -251,8 +251,8 @@ class ToolAccessTests(DemoCase):
         self.assertEqual(set(available_tools(actor_for(self.people["manager"]))), set(TOOLS))
         self.assertEqual(set(available_tools(actor_for(self.people["follower"]))),
                          {"find_tasks", "production_progress", "production_overview", "delivery_risks", "purchase_arrivals", "purchase_needs",
-                          "bom_lines", "open_page", "search_history"})
-        self.assertEqual(set(available_tools(actor_for(self.people["nobody"]))), {"open_page", "search_history"})
+                          "bom_lines", "open_page", "search_history", "remember"})
+        self.assertEqual(set(available_tools(actor_for(self.people["nobody"]))), {"open_page", "search_history", "remember"})
 
     def test_calling_a_tool_without_permission_is_refused(self):
         for who, name in (("follower", "find_stock"), ("follower", "outsourcing_status"), ("nobody", "find_tasks")):

@@ -1,8 +1,9 @@
 import json
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from ..models import AssistantSettings, Conversation, IssueKind, Step, Turn, TurnStatus
+from ..models import Alias, AliasStatus, AssistantSettings, Conversation, IssueKind, Memory, Step, Turn, TurnStatus
 from ..services import QUESTION_CHARS
 from ..tools import TOOLS
 
@@ -31,7 +32,14 @@ class StepSerializer(serializers.ModelSerializer):
         return " ".join("、".join(map(str, value)) if isinstance(value, list) else str(value) for value in values)[:80]
 
 
+class RememberedSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    kind = serializers.ChoiceField(choices=["HABIT", "ALIAS"])
+    text = serializers.CharField()
+
+
 class TurnSerializer(serializers.ModelSerializer):
+    memories = serializers.SerializerMethodField(help_text="这一问记下、还没撤销的")
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     steps = StepSerializer(many=True, read_only=True)
     active = serializers.SerializerMethodField(help_text="还在排队或回答")
@@ -41,8 +49,14 @@ class TurnSerializer(serializers.ModelSerializer):
     class Meta:
         model = Turn
         fields = ["id", "conversation_id", "number", "question", "status", "status_label", "active", "queue_ahead", "answer", "error",
-                  "links", "actions", "warnings", "steps", "reported", "report_note", "created_at", "finished_at"]
+                  "links", "actions", "warnings", "steps", "memories", "reported", "report_note", "created_at", "finished_at"]
         read_only_fields = fields
+
+    @extend_schema_field(RememberedSerializer(many=True))
+    def get_memories(self, obj):
+        rows = [("HABIT", row) for row in obj.memories.all()]
+        rows += [("ALIAS", row) for row in obj.aliases.all() if row.status != AliasStatus.APPROVED]
+        return [{"id": str(row.pk), "kind": kind, "text": str(row)} for kind, row in rows]
 
     def get_active(self, obj) -> bool:
         return obj.status in {TurnStatus.QUEUED, TurnStatus.RUNNING}
@@ -91,6 +105,7 @@ class StatusSerializer(serializers.Serializer):
     can_manage = serializers.BooleanField()
     enabled = serializers.BooleanField()
     testing = serializers.BooleanField(help_text="管理员正以员工身份测试")
+    remembers = serializers.BooleanField(help_text="开放了“记住习惯和叫法”")
     reason = serializers.CharField(allow_blank=True)
 
 
@@ -124,3 +139,49 @@ class IssueUpdateSerializer(serializers.Serializer):
     issue_kind = serializers.ChoiceField(choices=IssueKind.choices, required=False, allow_blank=True, default="")
     issue_note = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
     closed = serializers.BooleanField(default=False)
+
+
+class MemorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Memory
+        fields = ["id", "text", "created_at", "last_used_at"]
+        read_only_fields = fields
+
+
+class AliasSerializer(serializers.ModelSerializer):
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+
+    class Meta:
+        model = Alias
+        fields = ["id", "phrase", "meaning", "status", "status_label", "created_at", "last_used_at"]
+        read_only_fields = fields
+
+
+class MineSerializer(serializers.Serializer):
+    habits = MemorySerializer(many=True)
+    aliases = AliasSerializer(many=True)
+    limit = serializers.IntegerField(help_text="习惯加叫法最多多少条")
+
+
+class ProposeSerializer(serializers.Serializer):
+    proposed = serializers.BooleanField()
+
+
+class CompanyAliasSerializer(AliasSerializer):
+    proposer = serializers.CharField(source="employee.display_name", default="", read_only=True)
+    reviewer = serializers.CharField(source="reviewed_by.display_name", default="", read_only=True)
+
+    class Meta(AliasSerializer.Meta):
+        fields = [*AliasSerializer.Meta.fields, "proposer", "reviewer", "reviewed_at"]
+        read_only_fields = fields
+
+
+class CompanyAliasInputSerializer(serializers.Serializer):
+    phrase = serializers.CharField(max_length=30)
+    meaning = serializers.CharField(max_length=60)
+
+
+class CompanyAliasUpdateSerializer(serializers.Serializer):
+    approve = serializers.BooleanField(help_text="真：通过，或修改已通过的；假：不通过")
+    phrase = serializers.CharField(max_length=30, required=False)
+    meaning = serializers.CharField(max_length=60, required=False)

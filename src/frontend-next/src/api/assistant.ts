@@ -1,10 +1,14 @@
 import type { ApiDataResponse } from '@/types/customer';
 import type {
+  AssistantAlias,
   AssistantAsk,
+  AssistantCompanyAlias,
   AssistantConversation,
   AssistantConversationDetail,
   AssistantIssue,
   AssistantIssueKind,
+  AssistantMine,
+  AssistantRemembered,
   AssistantSettings,
   AssistantSettingsPage,
   AssistantStatus,
@@ -53,3 +57,24 @@ export const updateAssistantIssue = (
   id: string,
   payload: { issue_kind: AssistantIssueKind; issue_note: string; closed: boolean }
 ) => read<AssistantIssue>(apiClient.patch(`${base}/issues/${id}/`, payload));
+
+export const fetchMine = () => read<AssistantMine>(apiClient.get(`${base}/memories/`));
+
+export async function forget(kind: AssistantRemembered['kind'], id: string) {
+  await apiClient.delete(`${base}/${kind === 'HABIT' ? 'memories' : 'aliases'}/${id}/`);
+}
+
+export const proposeAlias = (id: string, proposed: boolean) =>
+  read<AssistantAlias>(apiClient.patch(`${base}/aliases/${id}/`, { proposed }));
+
+export const fetchCompanyAliases = () => read<AssistantCompanyAlias[]>(apiClient.get(`${base}/company-aliases/`));
+
+export const addCompanyAlias = (payload: { phrase: string; meaning: string }) =>
+  read<AssistantCompanyAlias>(apiClient.post(`${base}/company-aliases/`, payload));
+
+export const reviewCompanyAlias = (id: string, payload: { approve: boolean; phrase?: string; meaning?: string }) =>
+  read<AssistantCompanyAlias>(apiClient.patch(`${base}/company-aliases/${id}/`, payload));
+
+export async function deleteCompanyAlias(id: string) {
+  await apiClient.delete(`${base}/company-aliases/${id}/`);
+}

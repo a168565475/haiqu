@@ -4,6 +4,8 @@ export interface AssistantStatus {
   enabled: boolean;
   /** 管理员正以某员工的身份测试 */
   testing: boolean;
+  /** 开放了“记住习惯和叫法” */
+  remembers: boolean;
   /** 关着时的说明 */
   reason: string;
 }
@@ -24,6 +26,12 @@ export interface AssistantAction {
   now: boolean;
 }
 
+export interface AssistantRemembered {
+  id: string;
+  kind: 'HABIT' | 'ALIAS';
+  text: string;
+}
+
 export type AssistantTurnStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'STOPPED' | 'FAILED' | 'INTERRUPTED';
 
 export interface AssistantTurn {
@@ -41,6 +49,8 @@ export interface AssistantTurn {
   actions: AssistantAction[];
   warnings: string[];
   steps: AssistantStep[];
+  /** 这一问记下、还没撤销的 */
+  memories: AssistantRemembered[];
   reported: boolean;
   report_note: string;
   created_at: string;
@@ -107,4 +117,36 @@ export interface AssistantIssue {
   issue_kind_label: string;
   issue_note: string;
   closed: boolean;
+}
+
+export interface AssistantHabit {
+  id: string;
+  text: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export type AssistantAliasStatus = 'PRIVATE' | 'PROPOSED' | 'APPROVED' | 'REJECTED';
+
+export interface AssistantAlias {
+  id: string;
+  phrase: string;
+  meaning: string;
+  status: AssistantAliasStatus;
+  status_label: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface AssistantMine {
+  habits: AssistantHabit[];
+  aliases: AssistantAlias[];
+  /** 习惯加叫法最多多少条 */
+  limit: number;
+}
+
+export interface AssistantCompanyAlias extends AssistantAlias {
+  proposer: string;
+  reviewer: string;
+  reviewed_at: string | null;
 }

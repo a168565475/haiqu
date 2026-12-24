@@ -30,13 +30,13 @@ from apps.organizations.models import Employee, EmployeeStatus
 from apps.mailer.models import ChangyouSettings, Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services, visibility
-from .. import finders, generation_queue, research_card, send_stats, super_letters, verification
+from .. import finders, generation_queue, research_card, send_stats, super_letters, unfit, verification
 from .. import imports as import_service
 from .. import replies as reply_services
 from .. import sequences as sequence_services
 from .. import templates as template_rules
 from ..generation import localize
-from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, SearchMethod, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterPoster, LetterStage, LetterVariant, Sequence, TemplateSet
+from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, SearchMethod, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterPoster, LetterStage, LetterVariant, Sequence, TemplateSet, UnfitReason
 from .serializers import (
     ChangyouUpdateSerializer,
     ImportBatchDetailSerializer,
@@ -48,6 +48,7 @@ from .serializers import (
     SequenceQueueResultSerializer,
     LeadBulkSerializer,
     LeadGradeUpdateSerializer,
+    LeadUnfitSerializer,
     InboundDetailSerializer,
     InboundHandleSerializer,
     InboundListSerializer,
@@ -145,6 +146,8 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         "create": "outreach.add_leadcompany",
         "verify": "outreach.change_leadcompany",
         "grade": "outreach.change_leadcompany",
+        "unfit": "outreach.change_leadcompany",
+        "restore": "outreach.change_leadcompany",
         "bulk": "outreach.view_leadcompany",  # 按具体操作再查权限
         "resend": "outreach.add_sequence",
         "super_letter": "outreach.add_sequence",
@@ -200,6 +203,23 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         if grade and not reason.strip():
             raise ValidationError({"reason": ["人工定分级请写一句理由。"]})
         verification.set_grade(company=company, grade=grade, reason=reason)
+        return self._company_detail(company)
+
+    @extend_schema(request=LeadUnfitSerializer, responses=LeadCompanyDetailSerializer)
+    @action(detail=True, methods=["post"])
+    def unfit(self, request, pk=None):
+        """标「不合适」：不再写开发信，指令搜索下次避开同类。"""
+        company = self.get_object()
+        serializer = LeadUnfitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        unfit.mark(company=company, employee=request.employee, **serializer.validated_data)
+        return self._company_detail(company)
+
+    @extend_schema(request=None, responses=LeadCompanyDetailSerializer)
+    @action(detail=True, methods=["post"])
+    def restore(self, request, pk=None):
+        """取消「不合适」。"""
+        company = unfit.restore(company=self.get_object())
         return self._company_detail(company)
 
     def _lookup_payload(self, company, lookup):
@@ -374,7 +394,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         message = f"已排队生成 {count} 组开发信" + ("，生成后在「开发信审核」里审核。" if count else "。") \
             + (f"{done} 家已经生成过或正在生成，没有再生成。" if done else "") \
             + (f"{no_email} 家没有邮箱，先补联系人邮箱。" if no_email else "") \
-            + (f"{blocked} 家的邮箱这次不能发（退订、已有进行中的开发信或排除级）。" if blocked else "")
+            + (f"{blocked} 家的邮箱这次不能发（退订、已有进行中的开发信、排除级或不合适）。" if blocked else "")
         return Response({"action": "generate", "count": count, "skipped": len(data["ids"]) - len(fresh), "message": message})
 
     def get_serializer_class(self):
@@ -400,6 +420,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             "company_types": choices(CompanyType),
             "grades": choices(LeadGrade),
             "statuses": choices(LeadStatus),
+            "unfit_reasons": choices(UnfitReason),
             "letter_stages": [{"value": "NONE", "label": "未生成"}, *choices(LetterStage)],
             "verify_statuses": choices(VerifyStatus),
             "search_methods": choices(SearchMethod),

@@ -23,9 +23,10 @@ from apps.mailer.credentials import CredentialError, decrypt_password, encrypt_p
 
 from . import xfindly
 from .emailcheck import GENERIC_LOCAL_PARTS
+from .job_titles import is_decision_title
 from .models import (
-    ContactLookup, ContactLookupStatus, EmailStatus, LeadCompany, LeadContact, LeadGrade, SearchChannel, XfindlyAccount,
-    XfindlyAutoLimit,
+    ContactLookup, ContactLookupStatus, EmailStatus, LeadCompany, LeadContact, LeadGrade, LeadStatus, SearchChannel,
+    XfindlyAccount, XfindlyAutoLimit,
 )
 from .normalization import normalize_email
 
@@ -50,9 +51,6 @@ SNOV_POSITIONS = ["Purchasing", "Buyer", "Procurement", "Sourcing", "Category Ma
                   "Managing Director", "Founder", "Product Manager"]
 SNOV_EMAIL_LOOKUPS = 5
 SNOV_WAIT_SECONDS = 60
-DECISION_WORDS = ("purchas", "buyer", "buying", "procure", "sourcing", "category", "owner", "founder", "ceo",
-                  "chief executive", "managing director", "general manager", "president", "vendor management", "merchandis", "geschäftsführer", "inhaber", "einkauf",
-                  "acheteur", "achat", "compras", "acquisti", "product manager", "head of product")
 
 
 class FinderError(Exception):
@@ -79,8 +77,7 @@ class Person:
 
 
 def is_decision_maker(title: str, seniority: str = "", department: str = "") -> bool:
-    text = f"{title} {department}".lower()
-    return seniority == "executive" or department in ("procurement", "executive") or any(w in text for w in DECISION_WORDS)
+    return seniority == "executive" or department in ("procurement", "executive") or is_decision_title(f"{title} {department}")
 
 
 # ── HTTP ──
@@ -669,6 +666,8 @@ def queue_auto_lookup(company: LeadCompany) -> ContactLookup | None:
     """核验完：A、B 级、有负责人、负责人设了每天自动查的数量、有官网域名、还没用 XFindly 查过（失败的不算）
     → 排一次 XFindly 查询，算在负责人头上。当天数量用完的先排着，第二天接着查。"""
     if company.grade not in AUTO_GRADES or not company.owner_employee_id or not company.website_domain or company.archived_at:
+        return None
+    if company.status == LeadStatus.DISQUALIFIED:
         return None
     channel = xfindly.channel()
     if channel is None or not channel.is_enabled:

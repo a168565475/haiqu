@@ -26,9 +26,10 @@ export function generateStepLabel(contact: Pick<OutreachContact, 'generate_statu
   return contact.generate_step === 'RESEARCH' ? '背调中' : '生成中';
 }
 
-/** 能否给这个联系人写新的开发信：有邮箱、公司没被排除、没有进行中的开发信 */
+/** 能否给这个联系人写新的开发信：有邮箱、公司没被排除也没标不合适、没有进行中的开发信 */
 export function canWriteLetter(company: LeadCompanyDetail, contact: OutreachContact) {
-  if (!contact.email || company.grade === 'EXCLUDE' || isRunning(contact.generate_status)) return false;
+  if (company.grade === 'EXCLUDE' || company.status === 'DISQUALIFIED') return false;
+  if (!contact.email || isRunning(contact.generate_status)) return false;
   return !contact.sequence || ['COMPLETED', 'STOPPED'].includes(contact.sequence.status);
 }
 

@@ -10,7 +10,7 @@ from apps.mailer.models import InboundCategory, Mailbox, OutboundMessage, Securi
 from .. import templates as template_rules
 from ..guided_options import DIRECTION_BY_CODE
 from ..sequences import undelivered_text
-from ..models import CompanyType, Draft, ImportBatch, InboundLink, LeadCompany, LeadGrade, LeadContact, LetterStage, LetterVariant, SearchMethod, Sequence, TemplateLetter, TemplateSet
+from ..models import CompanyType, Draft, ImportBatch, InboundLink, LeadCompany, LeadGrade, LeadContact, LetterStage, LetterVariant, SearchMethod, Sequence, TemplateLetter, TemplateSet, UnfitReason
 
 
 class OutreachOwnerSerializer(serializers.Serializer):
@@ -61,6 +61,7 @@ class LeadCompanyListSerializer(serializers.ModelSerializer):
     owner = OutreachOwnerSerializer(source="owner_employee", allow_null=True, read_only=True)
     contact_count = serializers.IntegerField(read_only=True)
     verify_status_label = serializers.CharField(source="get_verify_status_display", read_only=True)
+    unfit_reason_label = serializers.CharField(source="get_unfit_reason_display", read_only=True)
     import_file_name = serializers.SerializerMethodField()
     letter_stage = serializers.CharField(read_only=True, default="")
     letter_stage_label = serializers.SerializerMethodField()
@@ -72,7 +73,7 @@ class LeadCompanyListSerializer(serializers.ModelSerializer):
         model = LeadCompany
         fields = [
             "id", "name", "website_url", "website_domain", "country_code", "company_type", "company_type_label",
-            "grade", "grade_label", "status", "status_label", "owner", "contact_count", "created_at",
+            "grade", "grade_label", "status", "status_label", "unfit_reason_label", "unfit_note", "owner", "contact_count", "created_at",
             "letter_stage", "letter_stage_label", "letter_error", "resend_contact", "contact_form_url",
             "grade_source", "verify_status", "verify_status_label", "verify_error", "verified_at", "import_batch_id", "score", "score_max",
             "import_file_name", "source_channel_name", "search_method", "search_method_label", "search_direction_label",
@@ -128,10 +129,11 @@ class LeadCompanyListSerializer(serializers.ModelSerializer):
 
 class LeadCompanyDetailSerializer(LeadCompanyListSerializer):
     contacts = serializers.SerializerMethodField()
+    unfit_by_name = serializers.CharField(source="unfit_by_employee.display_name", default="", read_only=True)
 
     class Meta(LeadCompanyListSerializer.Meta):
         fields = LeadCompanyListSerializer.Meta.fields + ["grade_reason", "notes", "contacts", "updated_at", "verify_result",
-                                                         "product_categories", "social_links"]
+                                                         "product_categories", "social_links", "unfit_by_name", "unfit_at"]
 
     @extend_schema_field(LeadContactSerializer(many=True))
     def get_contacts(self, obj):
@@ -960,6 +962,11 @@ class InboundSummarySerializer(serializers.Serializer):
 class LeadGradeUpdateSerializer(serializers.Serializer):
     grade = serializers.ChoiceField(choices=[("", "交回系统")] + list(LeadGrade.choices), allow_blank=True)
     reason = serializers.CharField(required=False, allow_blank=True, max_length=1000, default="")
+
+
+class LeadUnfitSerializer(serializers.Serializer):
+    reason = serializers.ChoiceField(choices=UnfitReason.choices)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=100, default="")
 
 
 class LeadBulkSerializer(serializers.Serializer):

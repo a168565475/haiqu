@@ -11,6 +11,8 @@ import {
   fetchLeadCompany,
   fetchSearchPage,
   fetchSearchRun,
+  markLeadUnfit,
+  readGuidedSentence,
   updateSearchChannel,
   updateSearchSettings
 } from '@/api/outreach';
@@ -42,7 +44,9 @@ vi.mock('@/api/outreach', () => {
     'updateSearchSettings',
     'updateXfindlyAccount',
     'updateXfindlyAutoLimit',
-    'fetchSearchTerms'
+    'fetchSearchTerms',
+    'markLeadUnfit',
+    'readGuidedSentence'
   ];
   return {
     ...Object.fromEntries(names.map(name => [name, vi.fn()])),
@@ -163,7 +167,8 @@ const page = (values: object = {}, etag = 'e1') =>
         products: [],
         buyer_types: [],
         lookalike_dimensions: [{ value: 'product', label: '产品' }],
-        lookalike_default: ['product']
+        lookalike_default: ['product'],
+        unfit_reasons: [{ value: 'PEER', label: '同行工厂' }]
       },
       ...values
     },
@@ -343,6 +348,54 @@ describe('全球猎手', () => {
       expect(box().querySelector('.el-alert')?.textContent).toContain('一次最多找 200 家');
     });
 
+    async function say(text: string) {
+      if (!box().querySelector('[aria-label="自己写一句"]')) await click('自己写一句', box());
+      const input = box().querySelector<HTMLInputElement>('[aria-label="自己写一句"]')!;
+      input.value = text;
+      input.dispatchEvent(new Event('input'));
+      await flushPromises();
+      await click('填进下面', box());
+    }
+
+    it('自己写一句：填进表单但不开始搜，没说到的保留；换了客户就带出对应那套', async () => {
+      await openGuided({ guided: { ...guided, last: { ...last, preset: 'importer', directions: ['IMPORT'] } } });
+      vi.mocked(readGuidedSentence).mockResolvedValue({
+        markets: ['DE'],
+        products: ['folding chair'],
+        buyer_types: ['camping brand'],
+        preset: 'brand',
+        count: 20
+      });
+      await say('帮我找 20 家德国的折叠椅品牌商');
+      expect(readGuidedSentence).toHaveBeenCalledWith('帮我找 20 家德国的折叠椅品牌商');
+      expect(createGuidedRun).not.toHaveBeenCalled();
+      expect(box().querySelector('.is-missing')).toBeNull();
+      await click('开始搜索', box());
+      expect(createGuidedRun).toHaveBeenLastCalledWith({
+        preset: 'brand',
+        markets: ['DE'],
+        products: ['folding chair'],
+        buyer_types: ['camping brand'],
+        size: 'SMALL',
+        pains: [],
+        directions: ['BRAND_LIST'],
+        note: '有展厅',
+        count: 20
+      });
+    });
+
+    it('自己写一句没说国家：国家清空标红，不能搜；认不了时说明原因', async () => {
+      await openGuided({ guided: { ...guided, last } });
+      vi.mocked(readGuidedSentence).mockResolvedValue({ markets: [], products: ['tent'] });
+      await say('找帐篷客户');
+      expect(box().querySelectorAll('.is-missing')).toHaveLength(1);
+      await click('开始搜索', box());
+      expect(createGuidedRun).not.toHaveBeenCalled();
+      vi.mocked(readGuidedSentence).mockRejectedValue(new Error('AI 调用失败'));
+      await say('找帐篷客户');
+      expect(box().querySelector('.el-alert')?.textContent).toContain('AI 调用失败');
+    });
+
     it('改现成指令：缺必填不能保存；保存只提交现成指令', async () => {
       allowAll();
       const warning = vi.spyOn(ElMessage, 'warning');
@@ -385,6 +438,38 @@ describe('全球猎手', () => {
         '网页'
       );
     });
+  });
+
+  it('搜索结果里可以直接标不合适；没有权限、别人负责的不出按钮', async () => {
+    allowAll();
+    const rows = [
+      { id: 'k1', name: '虚构工厂', company_id: 'c1', company_unfit: '' },
+      { id: 'k2', name: '别人的客户', company_id: null, company_unfit: '' },
+      { id: 'k3', name: '标过的', company_id: 'c3', company_unfit: '规模太小' }
+    ].map(item => ({ ...item, products: [], result: 'CREATED', result_label: '已入库', proof: {} }));
+    vi.mocked(fetchSearchRun).mockImplementation(
+      async () => ({ ...runRow, candidates: rows.map(item => ({ ...item })) }) as never
+    );
+    vi.mocked(markLeadUnfit).mockResolvedValue({ unfit_reason_label: '同行工厂' } as never);
+    const marks = () =>
+      [...dialog('搜索结果').querySelectorAll('button')].filter(item => item.textContent?.trim() === '不合适');
+    await open();
+    await click('查看');
+    expect(marks()).toHaveLength(0);
+    wrapper.unmount();
+    permissions.add('outreach.change_leadcompany');
+    await open();
+    await click('查看');
+    expect(marks()).toHaveLength(1);
+    expect(dialog('搜索结果').textContent).toContain('规模太小');
+    marks()[0].click();
+    await flushPromises();
+    dialog('不合适').querySelector<HTMLInputElement>('.el-radio input')!.click();
+    await flushPromises();
+    await click('确定', dialog('不合适'));
+    expect(markLeadUnfit).toHaveBeenCalledWith('c1', 'PEER', '');
+    expect(marks()).toHaveLength(0);
+    expect(dialog('搜索结果').textContent).toContain('同行工厂');
   });
 
   it('页面已经打开时，再从客户详情点“找同类”也能带上参考公司', async () => {

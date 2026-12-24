@@ -6,15 +6,15 @@
 from apps.ai_gateway.llm.base import LLMError, LLMRequest, WebSearchOptions
 from apps.ai_gateway.registry import get_llm_client
 
-from . import social
+from . import job_titles, social
 from .finders import MAX_PEOPLE, FinderError, Person, is_decision_maker
 from .models import EmailStatus, LeadCompany
 from .normalization import email_domain, normalize_email
 
-VERSION = "people-2"
+VERSION = "people-3"
 
 SYSTEM = """You find the people at one company who decide what products it buys from manufacturers:
-purchasing / buying / sourcing / procurement / category or product managers for outdoor furniture, garden or camping products,
+purchasing / buying / sourcing / procurement / import / supply chain / category or product managers for outdoor furniture, garden or camping products,
 and for small companies the owner, founder or managing director.
 Use web search: the company's own website (team, about, imprint/Impressum, contact pages), LinkedIn public profiles, trade fair exhibitor lists, press releases, interviews.
 Rules:
@@ -88,8 +88,10 @@ def find_people(company: LeadCompany, *, llm=None) -> list[Person]:
     from . import search
 
     domain = company.website_domain
-    user = (f"Company: {company.name}\nWebsite: {domain}\nCountry: {company.country_code or 'unknown'}\n"
-            f"Type: {company.get_company_type_display()}\nProducts: {', '.join(company.product_categories or []) or 'unknown'}")
+    user = "\n".join([
+        f"Company: {company.name}\nWebsite: {domain}\nCountry: {company.country_code or 'unknown'}",
+        f"Type: {company.get_company_type_display()}\nProducts: {', '.join(company.product_categories or []) or 'unknown'}",
+        *job_titles.prompt_lines(company.country_code)])
     channel = search.search_channel()
     try:
         response = (llm or get_llm_client()).search_json(

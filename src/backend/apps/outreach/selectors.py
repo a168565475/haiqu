@@ -7,7 +7,7 @@ from django.db.models.functions import Coalesce
 from apps.mailer.models import InboundCategory, OutboundMessage, OutboundStatus, Suppression
 
 from .models import (OPEN_SEQUENCE_STATUSES, CandidateResult, Draft, EmailStatus, GenerateStep, InboundLink, LeadCompany,
-                     LeadContact, LetterStage, SearchCandidate, SearchKind, SearchMethod, SearchTrigger, Sequence,
+                     LeadContact, LeadStatus, LetterStage, SearchCandidate, SearchKind, SearchMethod, SearchTrigger, Sequence,
                      SequenceStatus, VerifyStatus)
 
 
@@ -73,7 +73,7 @@ def with_search_method(queryset):
 def lead_companies(*, keyword="", grade="", status="", country_code="", include_archived=False, verify_status="",
                    import_batch="", owner="", company_type="", source_channel="", developed="", ordering="",
                    letter_stage="", search_method=""):
-    queryset = LeadCompany.objects.select_related("owner_employee", "import_batch", "source_channel").annotate(
+    queryset = LeadCompany.objects.select_related("owner_employee", "import_batch", "source_channel", "unfit_by_employee").annotate(
         contact_count=Count("contacts", filter=Q(contacts__archived_at__isnull=True), distinct=True))
     if not include_archived:
         queryset = queryset.filter(archived_at__isnull=True)
@@ -103,8 +103,12 @@ def lead_companies(*, keyword="", grade="", status="", country_code="", include_
         queryset = queryset.filter(company_type=company_type)
     if grade == "NONE":
         queryset = queryset.filter(grade="")
-    if developed in ("true", "false"):
-        queryset = queryset.filter(has_letter()) if developed == "true" else queryset.exclude(has_letter())
+    if developed == "true":
+        queryset = queryset.filter(has_letter())
+    elif developed == "false":  # 还没写、等着写的：标了不合适的不算，除非就是要看它们（和工作台的数一致）
+        queryset = queryset.exclude(has_letter())
+        if not status:
+            queryset = queryset.exclude(status=LeadStatus.DISQUALIFIED)
     queryset = with_search_method(with_letter_stage(queryset))
     if search_method in SearchMethod.values:
         queryset = queryset.filter(search_method=search_method)

@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from apps.mailer.models import InboundCategory, InboundMessage, Mailbox, OutboundMessage, OutboundStatus, SendSettings
 
-from .models import (AssistantMessage, AssistantStatus, AssistantThread, Draft, InboundLink, LeadCompany, LeadGrade,
+from .models import (AssistantMessage, AssistantStatus, AssistantThread, Draft, InboundLink, LeadCompany, LeadGrade, LeadStatus,
                      ReplyLabel, ReviewStatus, SearchRun, SearchRunStatus, Sequence, SequenceStatus, VerifyStatus)
 
 LIST_SIZE = 5
@@ -57,7 +57,7 @@ def _review(sequences):
 
 def _leads(companies, now):
     has_sequence = Sequence.objects.filter(contact__company=OuterRef("pk"))
-    fresh = companies.filter(grade__in=[LeadGrade.A, LeadGrade.B]).exclude(Exists(has_sequence))
+    fresh = companies.filter(grade__in=[LeadGrade.A, LeadGrade.B]).exclude(Exists(has_sequence)).exclude(status=LeadStatus.DISQUALIFIED)
     items = fresh.order_by("grade", F("score").desc(nulls_last=True), "-verified_at", "-created_at")[:LIST_SIZE]
     week = now - timedelta(days=7)
     return {

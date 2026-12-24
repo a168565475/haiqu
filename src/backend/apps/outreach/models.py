@@ -59,6 +59,15 @@ class LeadStatus(models.TextChoices):
     DISQUALIFIED = "DISQUALIFIED", "不开发"
 
 
+class UnfitReason(models.TextChoices):
+    """标「不合适」的原因（M8）。"""
+    PEER = "PEER", "同行工厂"
+    TOO_SMALL = "TOO_SMALL", "规模太小"
+    UNRELATED = "UNRELATED", "不卖相关产品"
+    COOPERATING = "COOPERATING", "已在合作"
+    OTHER = "OTHER", "其他"
+
+
 class LetterStage(models.TextChoices):
     """线索公司的开发信进度（按这家公司的联系人、开发信、发信、回信算出来，不存库）。"""
     QUEUED = "QUEUED", "排队中"
@@ -131,6 +140,13 @@ class LeadCompany(ArchivableModel):
     # 100 分评分（M7-T4）：有证据的维度得分之和、这些维度的满分之和；明细在 verify_result["score"]。
     score = models.PositiveSmallIntegerField(null=True, blank=True)
     score_max = models.PositiveSmallIntegerField(null=True, blank=True)
+    # 标了「不合适」（M8，见 unfit.py）：状态变成「不开发」，不再写开发信；恢复时清空。
+    unfit_reason = models.CharField(max_length=20, choices=UnfitReason.choices, blank=True)
+    unfit_note = models.CharField(max_length=100, blank=True)
+    unfit_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    unfit_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "outreach_lead_company"

@@ -39,6 +39,17 @@ function editorStub(title: string, lines: BomLineInput[], overrides: Record<stri
     componentSourceLines: ref<BomLineInput[]>([]),
     componentSourceOptions: ref<BomLineInput[]>([]),
     openLineDrawer: vi.fn(),
+    copyToNextLine: vi.fn(),
+    settleTube: vi.fn().mockResolvedValue(true),
+    lineErrors: () => ({}),
+    retiredNote: (line: BomLineInput) => (line.material_catalog_archived ? '已停用，改用：防松螺母' : ''),
+    choosingNameIndex: ref(-1),
+    addPiece: vi.fn(),
+    touchLine: vi.fn(),
+    tubeLoading: () => false,
+    hardwareLoading: () => false,
+    hardwareWeightProblem: () => '',
+    hardwareWeightReminder: () => '',
     removeLine: vi.fn(),
     openLineImageManager: vi.fn(),
     requestComponentType: vi.fn(),
@@ -165,13 +176,14 @@ describe('各分区共用的列', () => {
   it('编辑和删除按行号触发，只读时没有操作列', async () => {
     const { page, editor } = await open('塑料件类', [blankLine('个'), blankLine('个')]);
     await page.findAll('[aria-label="编辑当前行"]')[1].trigger('click');
+    await flushPromises();
     await page.findAll('[aria-label="删除当前行"]')[0].trigger('click');
     expect(editor.openLineDrawer).toHaveBeenCalledWith(1);
     expect(editor.removeLine).toHaveBeenCalledWith(0);
     editor.canEdit.value = false;
     await flushPromises();
     expect(page.find('[aria-label="编辑当前行"]').exists()).toBe(false);
-    expect(page.get('input[aria-label="备注"]').attributes('disabled')).toBeDefined();
+    expect(page.get('input[aria-label="单个用量"]').attributes('disabled')).toBeDefined();
   });
 
   it('点击行选中该行', async () => {
@@ -211,11 +223,12 @@ describe('五金按品名喷塑开关显示颜色下拉', () => {
     expect(selects(page, '喷塑颜色')).toHaveLength(3);
   });
 
-  it('已归档档案提示重选，不读取喷塑配置', async () => {
+  it('已停用的旧品名在品名下面写明改用什么，不读取喷塑配置', async () => {
     const line = { ...blankLine('个'), material_catalog_id: 'archived', material_catalog_archived: true };
     const { page } = await open('五金件', [line]);
     expect(api.detail).not.toHaveBeenCalled();
-    expect(page.text()).toContain('档案已归档，请重新选档');
+    expect(cell(page, 0, '品名').get('.cell-error.is-warning').text()).toBe('已停用，改用：防松螺母');
+    expect(cell(page, 0, '喷塑颜色').text()).toBe('—');
     expect(page.text()).not.toContain('配置读取失败');
   });
 
@@ -253,7 +266,7 @@ describe('包材、面料的专有列', () => {
 
   it('已选档面料的规格材质只显示文字，旧面料仍可选', async () => {
     const saved = { ...blankLine('米'), material_catalog_id: 'fabric', part_name: '牛津布', specification: '600D' };
-    const { page } = await open('面料类', [saved, { ...blankLine('米'), part_name: '旧面料' }]);
+    const { page } = await open('面料类', [saved, { ...blankLine('米'), id: 'old', part_name: '旧面料' }]);
     expect(selects(page, '规格')).toHaveLength(1);
     expect(cell(page, 0, '规格').text()).toBe('600D');
     expect(page.findAll('input[aria-label="裁片"]')).toHaveLength(1);

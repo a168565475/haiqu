@@ -1,45 +1,34 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import {
-  componentDemand,
-  componentKey,
-  componentMaterialValue,
-  setComponentParent,
-  setComponentUnit
-} from '@/utils/bomComposition';
+import { componentDemand, componentKey, componentMaterialValue, setComponentUnit } from '@/utils/bomComposition';
 import type { BomLineInput } from '@/types/bom';
-import BomCuttingCatalogSelect from '../../../BomCuttingCatalogSelect.vue';
-import BomMaterialName from '../../../BomMaterialName.vue';
 import { fabricSourceLabel, selectedSourceLabel } from '../../../bomEditorHelpers';
 import { injectBomEditor } from '../../use-bom-editor';
-import ImageColumn from './image-column.vue';
-import InputColumn from './input-column.vue';
+import CellError from './cell-error.vue';
+import ComponentName from './component-name.vue';
 import LineColumn from './line-column.vue';
 
 const editor = injectBomEditor();
-const { bom, activeSection, selectedLineIndex, canEdit, componentSourceLines, componentSourceOptions } = editor;
+const { bom, activeSection, canEdit, componentSourceLines, componentSourceOptions, lineErrors, touchLine } = editor;
 const { aiCreatedByLine, pendingCatalogIds, canReviewCatalog, cuttingQuantities, legacyPipeCuttingValues } = editor;
-const { editorReferenceOptions, editorReferenceOptionsLoading, requestComponentType, catalogRefreshKey } = editor;
-const { canAddCatalogName, canEditCatalogAttributes, updateCatalogDraftVersions } = editor;
+const { editorReferenceOptions, editorReferenceOptionsLoading } = editor;
 
 const lines = computed(() => activeSection.value?.lines ?? []);
 const componentUnits = computed(() => editorReferenceOptions.value?.component_units || []);
-const componentParts = computed(() => lines.value.filter(line => line.component_kind === 'SEWN_PART'));
 /** 旧口径（片/套 × 套/成品）的列只在还有旧明细时出现 */
 const hasLegacyCutting = computed(() => lines.value.some(line => !line.component_kind));
 const isPart = (line: BomLineInput) => line.component_kind === 'SEWN_PART';
-const isPending = (line: BomLineInput) => canReviewCatalog.value && pendingCatalogIds.value.has(line.id || '');
-const aiCreated = (line: BomLineInput) => aiCreatedByLine.value.get(line.id || '');
+/** 有“待核”“AI 新建”标记时加宽，平时保持窄 */
+const nameWidth = computed(() => {
+  const marked = (line: BomLineInput) =>
+    aiCreatedByLine.value.has(line.id || '') ||
+    (canReviewCatalog.value && !line.material_catalog_archived && pendingCatalogIds.value.has(line.id || ''));
+  return lines.value.some(marked) ? 330 : 268;
+});
 const orderDemand = (line: BomLineInput) =>
   line.component_kind
     ? componentDemand(line, lines.value, String(bom.value?.order_quantity || '0'))
     : cuttingQuantities(line).orderPieces || '—';
-
-/** 旧裁片的用量问题在品名上提示 */
-function legacyError(line: BomLineInput) {
-  const quantities = cuttingQuantities(line);
-  return quantities.mode === 'legacy' ? '' : quantities.error || '';
-}
 
 function selectSource(line: BomLineInput, key: string) {
   const source = componentSourceOptions.value.find(item => componentKey(item) === key);
@@ -68,65 +57,8 @@ function legacySourceSummary(line: BomLineInput) {
 </script>
 
 <template>
-  <LineColumn label="类型" :width="100" fixed="left">
-    <template #default="{ row }">
-      <ElSelect
-        :model-value="row.component_kind || ''"
-        :disabled="!canEdit"
-        placeholder="待设置"
-        aria-label="类型"
-        @change="requestComponentType(row, $event)"
-      >
-        <ElOption label="部位" value="SEWN_PART" />
-        <ElOption label="裁片" value="CUT_PIECE" />
-      </ElSelect>
-    </template>
-  </LineColumn>
-  <LineColumn label="品名" :min-width="170" fixed="left">
-    <template #default="{ row, index }">
-      <div class="flex-y-center gap-6px">
-        <BomCuttingCatalogSelect
-          v-if="row.component_kind"
-          class="max-w-200px min-w-0 flex-1"
-          :line="row"
-          :refresh-key="catalogRefreshKey"
-          :disabled="!canEdit"
-          :can-add-catalog-name="canAddCatalogName"
-          :can-edit-catalog-attributes="canEditCatalogAttributes"
-          lazy
-          @focusin="selectedLineIndex = index"
-          @catalog-attribute-added="updateCatalogDraftVersions"
-        />
-        <ElTooltip v-else-if="legacyError(row)" placement="top-start" effect="light" :show-after="100">
-          <template #content>
-            <span role="alert">{{ legacyError(row) }}</span>
-          </template>
-          <span class="legacy-name has-error" tabindex="0">{{ row.part_name || '—' }}</span>
-        </ElTooltip>
-        <span v-else class="legacy-name">{{ row.part_name || '—' }}</span>
-        <BomMaterialName :pending="isPending(row)" :ai-created="aiCreated(row)" />
-      </div>
-    </template>
-  </LineColumn>
-  <LineColumn label="所属部位" :min-width="124">
-    <template #default="{ row }">
-      <ElSelect
-        v-if="row.component_kind === 'CUT_PIECE'"
-        :model-value="row.parent_part_id || row.parent_part_client_key || ''"
-        :disabled="!canEdit"
-        placeholder="选择部位"
-        aria-label="所属部位"
-        @change="setComponentParent(row, $event, lines)"
-      >
-        <ElOption
-          v-for="part in componentParts"
-          :key="componentKey(part)"
-          :value="componentKey(part)"
-          :label="part.part_name || '未选择品名的部位'"
-        />
-      </ElSelect>
-      <template v-else>—</template>
-    </template>
+  <LineColumn label="部位 / 裁片" :width="nameWidth" fixed="left">
+    <template #default="{ row, index }"><ComponentName :line="row" :index="index" /></template>
   </LineColumn>
   <LineColumn label="原料资料" :min-width="220">
     <template #default="{ row }">
@@ -139,6 +71,7 @@ function legacySourceSummary(line: BomLineInput) {
           value-on-clear=""
           :placeholder="isPart(row) ? '选择归属面布' : '选择本 BOM 的面料'"
           :aria-label="isPart(row) ? '归属面布' : '来源原料'"
+          :class="{ 'is-invalid': lineErrors(row).component_source }"
           @change="selectSource(row, $event)"
         >
           <template #label="{ value, label }">{{ selectedSourceLabel(componentSourceLines, value, label) }}</template>
@@ -153,6 +86,7 @@ function legacySourceSummary(line: BomLineInput) {
       <ElTooltip v-else :content="sourceDetails(row)" placement="top" effect="light">
         <span class="block truncate" tabindex="0">{{ legacySourceSummary(row) }}</span>
       </ElTooltip>
+      <CellError :text="lineErrors(row).component_source" />
     </template>
   </LineColumn>
   <LineColumn label="尺寸 / 规格" :min-width="132">
@@ -164,10 +98,13 @@ function legacySourceSummary(line: BomLineInput) {
         :placeholder="isPart(row) ? '填写部位规格' : '必填，不能填 /'"
         :aria-label="isPart(row) ? '部位规格' : row.component_kind ? '裁片尺寸或规格' : '裁剪规格'"
         :aria-required="!isPart(row)"
+        :class="{ 'is-invalid': lineErrors(row).specification }"
+        @blur="touchLine(row, 'specification')"
       />
+      <CellError :text="lineErrors(row).specification" />
     </template>
   </LineColumn>
-  <LineColumn label="单件用量" :width="92">
+  <LineColumn label="单件用量" :width="92" align="right">
     <template #default="{ row }">
       <ElInput
         v-if="isPart(row)"
@@ -175,7 +112,9 @@ function legacySourceSummary(line: BomLineInput) {
         :disabled="!canEdit"
         inputmode="numeric"
         aria-label="每产品部位数量"
+        :class="{ 'is-invalid': lineErrors(row).component_count }"
         title="每件成品所需的部位数量"
+        @blur="touchLine(row, 'component_count')"
       />
       <ElInput
         v-else-if="row.component_kind"
@@ -183,9 +122,12 @@ function legacySourceSummary(line: BomLineInput) {
         :disabled="!canEdit"
         inputmode="numeric"
         aria-label="每部位用量"
+        :class="{ 'is-invalid': lineErrors(row).component_count }"
         title="每个所属部位所需的裁片用量，按所选单位计数"
+        @blur="touchLine(row, 'component_count')"
       />
       <template v-else>—</template>
+      <CellError :text="lineErrors(row).component_count" />
     </template>
   </LineColumn>
   <template v-if="hasLegacyCutting">
@@ -248,8 +190,6 @@ function legacySourceSummary(line: BomLineInput) {
       <template v-else>套</template>
     </template>
   </LineColumn>
-  <InputColumn label="备注" field="notes" :min-width="140" :maxlength="500" />
-  <ImageColumn />
 </template>
 
 <style scoped lang="scss">

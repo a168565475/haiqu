@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { injectBomEditor } from '../../use-bom-editor';
-import ImageColumn from './image-column.vue';
 import InputColumn from './input-column.vue';
 import LegacySelectColumn from './legacy-select-column.vue';
 import NameColumn from './name-column.vue';
@@ -39,8 +38,6 @@ const { auxiliaryLineHasActiveProduct } = editor;
     :selectable="auxiliaryLineHasActiveProduct"
     @select="editor.setAuxiliaryMaterial"
   />
-  <TextColumn label="单位" :value="line => line.unit || '待维护'" :width="72" />
-  <InputColumn label="单个用量" field="unit_consumption" :width="112" />
-  <InputColumn label="备注" field="notes" :min-width="150" :maxlength="500" />
-  <ImageColumn />
+  <TextColumn label="单位" :value="line => line.unit || '待维护'" :min-width="60" />
+  <InputColumn label="单个用量" field="unit_consumption" :width="110" />
 </template>

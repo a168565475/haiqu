@@ -28,6 +28,32 @@ describe('询盘A组产品弹窗', () => {
     expect(button(wrapper, '添加产品').exists()).toBe(true)
     wrapper.unmount()
   })
+  it('按 Ctrl+V 粘贴的截图成为产品图片，格式不对时说明；不能上传时不接收', async () => {
+    const createUrl = vi.fn(() => 'blob:shot')
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: vi.fn() }))
+    const paste = async (type: string) => {
+      const file = new File(['x'], `image.${type}`, { type: `image/${type}` })
+      document.dispatchEvent(Object.assign(new Event('paste', { cancelable: true }), {
+        clipboardData: { getData: () => '', items: [{ kind: 'file', type: file.type, getAsFile: () => file }] },
+      }))
+      await flushPromises()
+    }
+    const wrapper = open(item({ product_id: 'p1', product_category_id: 'c1', product_description: '导演椅', specification: '50X60' }))
+    await flushPromises()
+    await paste('gif')
+    expect(wrapper.text()).toContain('产品图片仅支持 JPG、JPEG、PNG。')
+    expect(createUrl).not.toHaveBeenCalled()
+    await paste('png')
+    expect(wrapper.text()).toMatch(/截图-\d{6}\.png/)
+    await button(wrapper, '保存产品信息').trigger('click')
+    const saved = wrapper.emitted('confirm')![0]![0] as { imageChanged: boolean; imageFile: File }
+    expect(saved.imageChanged).toBe(true)
+    expect(saved.imageFile.type).toBe('image/png')
+    await wrapper.setProps({ canUpload: false })
+    await paste('png')
+    expect(createUrl).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
   it('单位界面只显示名称，不拼接内部编码', async () => {
     const wrapper = open(item({ product_id: null, product_category_id: 'c1', product_unit_id: 'u7', product_description: '定制箱', specification: '50X60', unit_code: '07' }), [{ id: 'u7', unit_code: '07', unit_name: '箱' }])
     await flushPromises()

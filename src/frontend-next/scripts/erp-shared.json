@@ -96,7 +96,6 @@
     "src/components/BomLineImageSummary.vue",
     "src/components/boms/BomPrintDocument.vue",
     "src/components/boms/BomProductImage.vue",
-    "src/views/products/RawMaterialManagementView.vue",
     "src/views/boms/BomPendingCatalogDialog.vue",
     "src/views/boms/BomLineEditorForm.vue",
     "src/views/boms/BomLineImageManager.vue",
@@ -311,7 +310,11 @@
     "src/views/finance/receiptAmounts.ts",
     "src/views/finance/statementAmounts.ts",
     "src/views/finance/supplierLedgerDisplay.ts",
-    "src/views/employees/EmployeeDirectoryLayout.vue"
+    "src/views/employees/EmployeeDirectoryLayout.vue",
+    "src/directives/glassSpotlight.ts",
+    "src/components/products/MaterialAttributeOptions.vue",
+    "src/components/products/MaterialCatalogSelect.vue",
+    "src/components/products/MaterialColorOptions.vue"
   ],
   "overrides": [
     "src/styles/crm/_tokens.scss"
@@ -501,6 +504,7 @@
     "src/composables/purchaseSheetPageStatus.ts",
     "src/composables/useAccountSwitchFlow.ts",
     "src/composables/useIdentityOwnedStorage.ts",
+    "src/composables/useImagePaste.ts",
     "src/composables/useOptions.ts",
     "src/composables/usePageActive.ts",
     "src/composables/usePageTabsIdentitySync.ts",
@@ -676,6 +680,7 @@
     "src/views/boms/BomProductInfoDialog.vue",
     "src/views/boms/BomPurchaseRequiredField.vue",
     "src/views/boms/bomEditorHelpers.ts",
+    "src/views/boms/pipeAllowance.ts",
     "src/views/boms/pipePurchaseIdentity.ts",
     "src/views/boms/useHardwareWeightPreview.ts",
     "src/views/boms/useTubeFormulaPreview.ts",
@@ -734,7 +739,6 @@
     "src/views/procurement/purchaseWeight.ts",
     "src/views/production/ProductionTaskCostPanel.vue",
     "src/views/production/productionTaskDisplay.ts",
-    "src/views/products/RawMaterialManagementView.vue",
     "src/views/tasks/factoryWorkPresentation.ts",
     "src/views/workbench/WarehouseWorkbenchDisplay.ts",
     "src/views/workbench/WorkshopDirectorDisplay.ts",

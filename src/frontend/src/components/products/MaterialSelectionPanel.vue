@@ -143,8 +143,13 @@ const newNameTemplate = computed(() => nameTemplates.value.length === 1
   ? nameTemplates.value[0]
   : nameTemplates.value.find(item => item.key === templateChoice.value))
 const showSprayColors = computed(() => isDropdown.value && !!catalog.value?.spray_enabled && !!templateDefinition.value?.supports_spray && ['TUBE', 'HARDWARE'].includes(catalog.value?.category_key || ''))
-const displayFields = computed(() => isBomDropdown.value && showSprayColors.value
-  ? [...fields.value, { key: 'spray_color', label: '喷塑颜色', kind: 'text' as const }] : fields.value)
+const displayFields = computed(() => {
+  const shown = isBomDropdown.value && showSprayColors.value
+    ? [...fields.value, { key: 'spray_color', label: '喷塑颜色', kind: 'text' as const }] : fields.value
+  if (!isBomDropdown.value || catalog.value?.category_key !== 'TUBE') return shown
+  // 管材的本色很少选，放到最后，前面先选材质、形状、规格、厚度。
+  return [...shown.filter(field => field.key !== 'color'), ...shown.filter(field => field.key === 'color')]
+})
 const sprayColors = computed(() => (publicSprayOptions.value?.values || []).filter(value => value.field_key === 'color' && value.value.trim() && !['/', '-', '—'].includes(value.value.trim())).map(value => value.value))
 const selectedSprayColor = computed(() => catalog.value?.category_key === 'TUBE' ? props.line.tube_coating_color : props.line.powder_coating_color)
 const usesProductColors = computed(() => catalog.value?.category_key === 'FABRIC' && (usesOwnOptions.value
@@ -570,7 +575,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
       </template>
   <section class="material-selection" :class="{ 'material-selection--dropdown': isDropdown }" :aria-label="usesOwnOptions ? sectionTitle + '品名及属性选择' : '品名及公共属性选择'" :aria-busy="loading" @keydown.esc="closeOnEscape">
     <div v-if="error" class="selection-error" role="alert">{{ error }} <button type="button" @click="reloadCurrent">重新读取</button></div>
-    <div v-else-if="line.material_catalog_archived" class="selection-error" role="status">档案已归档，请重新选档</div>
+    <div v-else-if="line.material_catalog_archived" class="selection-error" role="status">这个品名已停用，请重新选品名和规格</div>
     <div v-else-if="lacksFixedUnit" class="selection-error" role="status">请在原料管理中为该品名维护基础单位“{{ fixedUnit }}”。</div>
     <aside class="catalog-names">
       <header><strong>品名</strong>

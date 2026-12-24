@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useImagePaste } from '@/composables/useImagePaste'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import ProductImage from '@/components/products/ProductImage.vue'
@@ -130,12 +131,15 @@ function selectImage(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (file) applyImage(file)
+}
+function applyImage(file: File) {
   const invalid = validateProductImage(file)
   if (invalid) { error.value = invalid; return }
   imageFile.value = file; imageChanged.value = true; removeImage.value = false; error.value = ''
   replacePreview(URL.createObjectURL(file))
 }
+useImagePaste(() => props.modelValue && props.canUpload && !props.busy && props.scene !== 'bom', ([file]) => { if (file) applyImage(file) })
 function clearImage() {
   imageFile.value = null; removeImage.value = true; imageChanged.value = true
   replacePreview('')
@@ -213,7 +217,7 @@ onBeforeUnmount(() => replacePreview(''))
             <template v-else-if="scene === 'sales-order'"><label :data-error="fieldError('订单单价')"><span><i>*</i> 订单单价</span><el-input v-model="draft.target_unit_price" aria-label="订单单价" :aria-invalid="!!fieldError('订单单价')" inputmode="decimal" maxlength="19" placeholder="请输入订单单价"/></label><label><span>订单币种</span><el-input :model-value="quotationCurrency || '—'" aria-label="订单币种" disabled/></label></template>
             <template v-else><label :data-error="fieldError('目标价')"><span>目标价</span><el-input v-model="draft.target_unit_price" aria-label="目标价" :aria-invalid="!!fieldError('目标价')" inputmode="decimal" maxlength="19" placeholder="待填写"/></label><label :data-error="fieldError('币种')"><span>币种</span><el-select v-model="draft.target_currency_code" aria-label="币种" :aria-invalid="!!fieldError('币种')" filterable clearable placeholder="币种"><el-option v-if="draft.target_currency_code && !currencies.some(row => row.code === draft.target_currency_code)" :value="draft.target_currency_code" :label="draft.target_currency_code" disabled/><el-option v-for="currency in currencies" :key="currency.code" :value="currency.code" :label="currency.code"/></el-select></label><label :data-error="fieldError('期望日期')"><span>期望日期</span><el-date-picker v-model="draft.expected_date" aria-label="期望日期" :aria-invalid="!!fieldError('期望日期')" type="date" value-format="YYYY-MM-DD" :disabled-date="disabledDate" placeholder="可选"/></label></template>
           </div>
-          <h3 class="image-heading">产品图片 <small>单张主图</small></h3><div class="image-row"><ProductImage :src="preview" :name="imageName" large/><div class="image-note"><strong :title="imageName">{{ imageName }}</strong><p>JPG / JPEG / PNG，最大 10 MB</p><el-button :disabled="!canUpload" @click="imageInput?.click()">{{ preview ? '更换图片' : '选择图片' }}</el-button><el-button v-if="preview" link type="primary" :disabled="!canUpload" @click="clearImage">移除</el-button></div></div><input ref="imageInput" class="image-input" type="file" accept="image/jpeg,image/png" aria-label="上传产品图片" @change="selectImage"/>
+          <h3 class="image-heading">产品图片 <small>单张主图</small></h3><div class="image-row"><ProductImage :src="preview" :name="imageName" large/><div class="image-note"><strong :title="imageName">{{ imageName }}</strong><p>可按 Ctrl+V 直接粘贴。JPG / JPEG / PNG，最大 10 MB</p><el-button :disabled="!canUpload" @click="imageInput?.click()">{{ preview ? '更换图片' : '选择图片' }}</el-button><el-button v-if="preview" link type="primary" :disabled="!canUpload" @click="clearImage">移除</el-button></div></div><input ref="imageInput" class="image-input" type="file" accept="image/jpeg,image/png" aria-label="上传产品图片" @change="selectImage"/>
           </template>
         </aside>
       </div>

@@ -6,7 +6,7 @@ const { canEdit } = injectBomEditor();
 </script>
 
 <template>
-  <LineColumn label="是否采购" :width="116">
+  <LineColumn label="是否采购" :width="108">
     <template #default="{ row }">
       <ElSelect
         v-if="canEdit"

@@ -23,14 +23,6 @@ function imageFileIsAllowed(file: File) {
   return allowedTypes.has(file.type.toLocaleLowerCase()) || (!file.type && extensionAllowed);
 }
 
-/** 取出所选文件并清空输入框，便于再次选择同一文件 */
-function takeFiles(event: Event) {
-  const input = event.currentTarget as HTMLInputElement | null;
-  const files = Array.from(input?.files || []);
-  if (input) input.value = '';
-  return files;
-}
-
 /** 每次最多 10 张，每行最多 20 张 */
 function imageFilesError(files: File[], existingCount: number) {
   if (files.some(file => !imageFileIsAllowed(file))) return '仅支持 JPG、JPEG、PNG、GIF、WEBP 图片。';
@@ -96,8 +88,7 @@ export function useLineImages({ bom, etag, sections, canEdit }: BomDocument, edi
     });
   }
 
-  async function uploadLineImages(event: Event) {
-    const files = takeFiles(event);
+  async function uploadLineImages(files: File[]) {
     const line = editingLineDraft.value;
     const currentBom = bom.value;
     if (!files.length || !line || !editingSection.value || !currentBom) return;

@@ -59,15 +59,13 @@ const dialog = {
   props: ['modelValue', 'title', 'beforeClose'],
   template: '<section v-if="modelValue" :aria-label="title"><slot /><slot name="footer" /></section>'
 };
-const canLeaveCatalog = vi.fn<() => Promise<boolean>>();
 let wrapper: VueWrapper | undefined;
 let host: HTMLDivElement | undefined;
 interface Editor {
   sections: BomSectionInput[];
   activeSectionIndex: number;
   blankLine: (unit?: string) => BomLineInput;
-  catalogRefreshKey: number;
-  tableFullscreen: boolean;
+  requestComponentType: (line: BomLineInput, kind: 'SEWN_PART' | 'CUT_PIECE') => Promise<void>;
   editorReferenceOptions: { component_units?: unknown[] } | null;
 }
 type TooltipWrapper = VueWrapper<InstanceType<typeof ElTooltip>>;
@@ -85,18 +83,7 @@ async function open(specification?: string) {
         InquiryProductDialog: true,
         ProductCreateDialog: true,
         BomLineImageSummary: true,
-        BomProductImage: true,
-        ProductionDataView: {
-          name: 'ProductionDataView',
-          props: { initialCategory: String, embedded: Boolean },
-          template: '<div data-testid="production-maintenance" />'
-        },
-        RawMaterialManagementView: {
-          name: 'RawMaterialManagementView',
-          props: { fixedCategory: String, initialCatalogId: String, initialCatalogName: String, fromBom: Boolean },
-          setup: () => ({ canLeave: canLeaveCatalog }),
-          template: '<div />'
-        }
+        BomProductImage: true
       }
     }
   });
@@ -139,7 +126,6 @@ function button(page: VueWrapper, text: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  canLeaveCatalog.mockResolvedValue(true);
   vi.mocked(api.fetchBomForEdit).mockResolvedValue(structuredClone(versioned) as never);
   vi.mocked(api.fetchBomEditorReferenceOptions).mockResolvedValue({
     component_units: [{ id: 'unit', unit_name: '个', unit_code: 'PCS' }],
@@ -213,12 +199,9 @@ describe('裁剪规格提醒和新增裁片', () => {
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel');
     const notify = vi.spyOn(ElMessage, 'warning');
     try {
-      const types = page
-        .getComponent(MaterialTable)
-        .findAllComponents(ElSelect)
-        .filter(item => item.props('ariaLabel') === '类型');
-      types[1]!.vm.$emit('change', 'SEWN_PART');
-      await flushPromises();
+      // 类型只在编辑窗口里改，表格里不再有这一列
+      const { requestComponentType } = editorOf<Editor>(page);
+      await requestComponentType(cutting.lines[1]!, 'SEWN_PART');
       expect(confirm).toHaveBeenCalledOnce();
       expect(cutting.lines[1]).toMatchObject({
         component_kind: 'CUT_PIECE',
@@ -228,8 +211,7 @@ describe('裁剪规格提醒和新增裁片', () => {
         specification: '30×40cm',
         notes: '保留备注'
       });
-      types[0]!.vm.$emit('change', 'CUT_PIECE');
-      await flushPromises();
+      await requestComponentType(cutting.lines[0]!, 'CUT_PIECE');
       expect(notify).toHaveBeenCalledWith(expect.stringContaining('该部位已有裁片'));
       expect(confirm).toHaveBeenCalledOnce();
       expect(cutting.lines[0]!.component_kind).toBe('SEWN_PART');
@@ -617,74 +599,24 @@ describe('裁剪规格提醒和新增裁片', () => {
     expect(submitted).toMatchObject({ cutting_pieces_per_set: 2, cutting_sets_per_product: 1 });
   });
 
-  it('裁剪分区无所选品名时从维护配置打开本分区列表，不加载公共维护或新建档案', async () => {
-    const { page } = await open();
-    expect(button(page, '添加材料')).toBeDefined();
-    expect(button(page, '添加部位')).toBeUndefined();
-    expect(page.find('.composition-editor').exists()).toBe(false);
-    await button(page, '维护配置').trigger('click');
+  it('页签右边只有一个添加按钮，裁剪明细里加的是部位；没有维护配置和全屏', async () => {
+    const { page, cutting } = await open();
+    expect(button(page, '添加材料')).toBeUndefined();
+    expect(button(page, '维护配置')).toBeUndefined();
+    expect(button(page, '全屏')).toBeUndefined();
+    await button(page, '添加部位').trigger('click');
     await flushPromises();
-    const catalog = page.getComponent({ name: 'RawMaterialManagementView' });
-    expect(catalog.props()).toMatchObject({ fixedCategory: 'FABRIC_SEMI', fromBom: true });
-    expect(catalog.props('initialCatalogId')).toBeFalsy();
-    expect(page.find('[data-testid="production-maintenance"]').exists()).toBe(false);
-    expect(catalogApi.createMaterialCatalog).not.toHaveBeenCalled();
-    expect(api.saveBomDraft).not.toHaveBeenCalled();
-  });
-
-  it('全屏表格维护点击行的品名，确认关闭后切分区不沿用原品名', async () => {
-    const { page } = await open();
-    const vm = editorOf<Editor>(page);
-    const tube = vm.sections.find(section => section.title === '管材类')!;
-    tube.lines.push(
-      { ...vm.blankLine('根'), part_name: '横杆', material_catalog_id: 'tube-rail' },
-      { ...vm.blankLine('根'), part_name: '上下脚', material_catalog_id: 'tube-feet' }
-    );
-    const sectionButton = (label: string) => page.findAll('[role="tab"]').find(el => el.text().startsWith(label))!;
-    await sectionButton('型材').trigger('click');
-    await button(page, '全屏').trigger('click');
-    expect(vm.tableFullscreen).toBe(true);
+    expect(cutting.lines).toHaveLength(1);
+    expect(cutting.lines[0]).toMatchObject({ component_kind: 'SEWN_PART', parts_per_product: 1, unit: '套' });
     await page
-      .findAll('.material-table tbody td')
-      .find(cell => cell.text() === '上下脚')!
+      .findAll('[role="tab"]')
+      .find(el => el.text().startsWith('塑料'))!
       .trigger('click');
-    await button(page, '维护配置').trigger('click');
-    await flushPromises();
-    const catalog = page.getComponent({ name: 'RawMaterialManagementView' });
-    expect(catalog.props()).toMatchObject({ fixedCategory: 'TUBE', initialCatalogId: 'tube-feet' });
-    expect(page.find('[data-testid="production-maintenance"]').exists()).toBe(false);
-    const modal = page
-      .findAllComponents(dialog)
-      .find(component => component.classes().includes('material-catalog-maintenance-dialog'))!;
-    const close = modal.props('beforeClose') as (done: () => void) => Promise<void>;
-    const done = vi.fn(() => {
-      modal.vm.$emit('update:modelValue', false);
-      modal.vm.$emit('closed');
-    });
-    const version = vm.catalogRefreshKey;
-    canLeaveCatalog.mockResolvedValueOnce(false);
-    await close(done);
-    expect(done).not.toHaveBeenCalled();
-    expect(page.findComponent({ name: 'RawMaterialManagementView' }).exists()).toBe(true);
-    expect(vm.catalogRefreshKey).toBe(version);
-    catalog.vm.$emit('saved');
-    await flushPromises();
-    expect(vm.catalogRefreshKey).toBeGreaterThan(version);
-    const savedVersion = vm.catalogRefreshKey;
-    await close(done);
-    await flushPromises();
-    expect(done).toHaveBeenCalledOnce();
-    expect(vm.catalogRefreshKey).toBe(savedVersion);
-    await button(page, '退出全屏').trigger('click');
-    await sectionButton('面料').trigger('click');
-    await button(page, '维护配置').trigger('click');
-    const fabric = page.getComponent({ name: 'RawMaterialManagementView' });
-    expect(fabric.props()).toMatchObject({ fixedCategory: 'FABRIC', fromBom: true });
-    expect(fabric.props('initialCatalogId')).toBeFalsy();
-    expect(fabric.props('initialCatalogName')).toBeFalsy();
+    expect(button(page, '添加部位')).toBeUndefined();
+    expect(button(page, '添加材料')).toBeDefined();
   });
 
-  it('第二行应用更换的品名后从表头维护该档案，再点旧文字行仅带该行品名', async () => {
+  it('第二行在编辑窗口里更换品名，应用后写回该行', async () => {
     const { page } = await open();
     const vm = editorOf<Editor>(page);
     const section = vm.sections.find(item => item.title === '塑料件类')!;
@@ -746,27 +678,9 @@ describe('裁剪规格提醒和新增裁片', () => {
     await button(page, '应用修改').trigger('click');
     await flushPromises();
     expect(section.lines[1]).toMatchObject({ part_name: '方脚套', material_catalog_id: 'square-cap' });
-    await button(page, '维护配置').trigger('click');
-    expect(page.getComponent({ name: 'RawMaterialManagementView' }).props()).toMatchObject({
-      fixedCategory: 'PLASTIC',
-      initialCatalogId: 'square-cap'
-    });
-    const modal = page
-      .findAllComponents(dialog)
-      .find(component => component.classes().includes('material-catalog-maintenance-dialog'))!;
-    modal.vm.$emit('update:modelValue', false);
-    await flushPromises();
-    await page
-      .findAll('.el-table tbody td')
-      .find(cell => cell.text() === '旧脚套')!
-      .trigger('click');
-    await button(page, '维护配置').trigger('click');
-    const legacy = page.getComponent({ name: 'RawMaterialManagementView' });
-    expect(legacy.props('initialCatalogId')).toBeFalsy();
-    expect(legacy.props()).toMatchObject({ fixedCategory: 'PLASTIC', initialCatalogName: '旧脚套' });
   });
 
-  it('原抽屉选现有部位档案后可先应用，表格中选裁片与所属部位再保存刷新', async () => {
+  it('原抽屉选现有部位档案后可先应用，从部位加裁片再保存刷新', async () => {
     const { page, cutting } = await open();
     vi.mocked(catalogApi.fetchMaterialCatalogOptions).mockResolvedValue({
       categories: [
@@ -803,14 +717,12 @@ describe('裁剪规格提醒和新增裁片', () => {
       },
       etag: 'v1'
     }));
-    await button(page, '添加材料').trigger('click');
+    await button(page, '添加部位').trigger('click');
+    await flushPromises();
+    expect(page.findComponent({ name: 'BomLineEditorForm' }).exists()).toBe(false);
+    await page.get('.material-table [aria-label="编辑当前行"]').trigger('click');
     await flushPromises();
     const form = page.getComponent({ name: 'BomLineEditorForm' });
-    form
-      .findAllComponents(ElSelect)
-      .find(item => item.props('ariaLabel') === '类型')!
-      .vm.$emit('change', 'SEWN_PART');
-    await flushPromises();
     await (
       form.getComponent(BomCuttingCatalogSelect).getComponent(MaterialSelectionPanel).vm as unknown as {
         pickName: (id: string) => Promise<void>;
@@ -828,10 +740,9 @@ describe('裁剪规格提醒和新增裁片', () => {
       material_catalog_id: 'part-catalog',
       unit: '个'
     });
-    const vm = editorOf<Editor>(page);
-    cutting.lines.push({
-      ...vm.blankLine('片'),
-      component_kind: 'CUT_PIECE',
+    await button(page, '加裁片').trigger('click');
+    await flushPromises();
+    Object.assign(cutting.lines[1]!, {
       pieces_per_part: 2,
       specification: '212.5×86cm',
       fabric_source_line_id: 'fabric-1'
@@ -843,10 +754,6 @@ describe('裁剪规格提醒和新增裁片', () => {
         pickName: (id: string) => Promise<void>;
       }
     ).pickName('piece-catalog');
-    table
-      .findAllComponents(ElSelect)
-      .find(item => item.props('ariaLabel') === '所属部位')!
-      .vm.$emit('change', cutting.lines[0]!.client_key);
     await flushPromises();
     await button(page, '保存草稿').trigger('click');
     await flushPromises();
@@ -869,7 +776,7 @@ describe('裁剪规格提醒和新增裁片', () => {
       pieces_per_part: 2,
       unit: '片'
     });
-    expect(submitted[1]!.cutting_sets_per_product).toBeUndefined();
+    expect(submitted[1]!.cutting_sets_per_product).toBeNull();
     expect(submitted[0]!.material_catalog_id).toBe('part-catalog');
     expect(submitted[1]!.material_catalog_id).toBe('piece-catalog');
     expect(submitted[0]!.material_selection).toMatchObject({

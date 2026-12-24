@@ -1534,10 +1534,7 @@ function imageFileIsAllowed(file: File) {
   return allowedTypes.has(file.type.toLocaleLowerCase()) || (!file.type && extensionAllowed)
 }
 
-async function uploadLineImages(event: Event) {
-  const input = event.currentTarget as HTMLInputElement | null
-  const files = Array.from(input?.files || [])
-  if (input) input.value = ''
+async function uploadLineImages(files: File[]) {
   const line = editingLineDraft.value
   const currentBom = bom.value
   if (!files.length || !line || !editingSection.value || !currentBom) return

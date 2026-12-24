@@ -1,21 +1,16 @@
 <script setup lang="ts">
 import { compactDecimal } from '@/utils/compactDecimal';
-import type { BomLineInput } from '@/types/bom';
+import { tubeSpecification } from '../../tube-specification';
 import { injectBomEditor } from '../../use-bom-editor';
 import NameColumn from './name-column.vue';
 import TextColumn from './text-column.vue';
 import LineColumn from './line-column.vue';
 
 const { tubeCalculations } = injectBomEditor();
-
-function tubeSpecification(line: BomLineInput) {
-  if (line.tube_diameter && line.tube_thickness) return `${line.tube_diameter}*${line.tube_thickness}`;
-  return line.specification || `${line.tube_diameter || '—'} × ${line.tube_thickness || '—'}`;
-}
 </script>
 
 <template>
-  <NameColumn label="部件名称" :min-width="140" />
+  <NameColumn label="部件名称" />
   <TextColumn label="材质" :value="line => line.material" :width="88" />
   <TextColumn label="规格" :value="tubeSpecification" :min-width="120" />
   <TextColumn label="喷塑颜色" :value="line => line.tube_coating_color" :min-width="100" />

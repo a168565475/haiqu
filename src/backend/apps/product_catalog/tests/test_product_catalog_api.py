@@ -66,10 +66,15 @@ class ProductCatalogApiTests(APITestCase):
             self.assertEqual(current.data["data"]["product_code"], "  C  001  ")
             self.assertEqual(current.data["data"]["scale"], "按单定制 原值")
 
-    def test_list_puts_newest_product_first(self):
-        older, newer = self.create_product(item_number="旧"), self.create_product(item_number="新")
-        rows = self.client.get(ROOT).data["data"]
-        self.assertEqual([row["id"] for row in rows], [newer.data["data"]["id"], older.data["data"]["id"]])
+    def test_list_keeps_same_category_and_name_together(self):
+        bed = self.Name.objects.create(category=self.Category.objects.create(name="行军床"), name="行军床")
+        other = self.Name.objects.create(category=self.category, name="椅")
+        for name, number in ((other, "A 02"), (bed, "B 01"), (self.name, "A 09"), (other, "A 01"), (bed, "B 02"), (self.name, "A 03")):
+            self.create_product(name_id=str(name.pk), item_number=number)
+        rows = [(row["category_name"], row["name"], row["item_number"]) for row in self.client.get(ROOT).data["data"]]
+        self.assertEqual(rows, [("折叠椅", self.name.name, "A 03"), ("折叠椅", self.name.name, "A 09"),
+                                ("折叠椅", "椅", "A 01"), ("折叠椅", "椅", "A 02"),
+                                ("行军床", "行军床", "B 01"), ("行军床", "行军床", "B 02")])
 
     def test_list_filters_names_products_and_has_fifty_row_pagination(self):
         current = self.create_product()

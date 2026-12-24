@@ -7,6 +7,7 @@ import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListSearch from '@/components/list/list-search.vue';
 import ListTable from '@/components/list/list-table.vue';
+import { mergedSpan } from '@/components/list/merged-span';
 import RowActions from '@/components/list/row-actions.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { ProductCatalog, ProductCatalogOptions } from '@/types/productCatalog';
@@ -58,8 +59,22 @@ function openProduct(product?: ProductCatalog) {
   productVisible.value = true;
 }
 
-/** 新产品排在最前；带着筛选条件可能看不到，先清掉 */
-const handleSaved = () => (current.value ? list.load() : list.reset());
+/** 新产品排在自己的主品类里，新增后切到这个主品类才看得到 */
+function handleSaved(categoryId: string) {
+  if (current.value) return list.load();
+  Object.assign(draft, { q: '', category_id: categoryId });
+  return list.search();
+}
+
+/** 同一主品类、同一品名只写一次 */
+function mergeRepeated({ column, rowIndex }: { column: { property?: string }; rowIndex: number }) {
+  if (column.property === 'category_name') return mergedSpan(rows.value, rowIndex, row => row.category_id);
+  if (column.property === 'name') return mergedSpan(rows.value, rowIndex, row => row.name_id);
+  return undefined;
+}
+const rowClassName = ({ row, rowIndex }: { row: ProductCatalog; rowIndex: number }) =>
+  rowIndex > 0 && rows.value[rowIndex - 1].category_id !== row.category_id ? 'is-category-start' : '';
+
 const reloadAll = () => Promise.all([loadOptions(), list.load()]);
 const colorText = (row: ProductCatalog) => row.colors.map(color => color.value).join('、') || '—';
 
@@ -103,6 +118,7 @@ onMounted(() => {
     </template>
 
     <ListTable
+      class="product-table"
       :rows="rows"
       :total="total"
       :page="state.page"
@@ -110,12 +126,20 @@ onMounted(() => {
       :loading="loading"
       :error="error"
       error-title="产品列表加载失败"
+      :span-method="mergeRepeated"
+      :row-class-name="rowClassName"
       @retry="list.load"
       @update:page="list.changePage"
       @update:page-size="list.changePageSize"
     >
-      <ElTableColumn prop="category_name" label="主品类" min-width="120" show-overflow-tooltip />
-      <ElTableColumn label="品名" min-width="180" show-overflow-tooltip>
+      <ElTableColumn
+        prop="category_name"
+        class-name="merged-cell category-cell"
+        label="主品类"
+        min-width="120"
+        show-overflow-tooltip
+      />
+      <ElTableColumn prop="name" class-name="merged-cell" label="品名" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <strong class="font-600">{{ row.name }}</strong>
         </template>
@@ -163,3 +187,29 @@ onMounted(() => {
     <CategoryDialog v-model="categoryVisible" :can-add="canAdd" :can-change="canChange" @changed="reloadAll" />
   </ListPage>
 </template>
+
+<style scoped lang="scss">
+:deep(.product-table) {
+  // 合并后的格子可能有几十行高，文字跟着滚动，始终看得到是哪个品类、品名
+  .el-table__body td.merged-cell {
+    padding: 0;
+    border-right: 1px solid var(--el-table-border-color);
+    vertical-align: top;
+
+    .cell {
+      position: sticky;
+      top: 0;
+      line-height: 47px;
+    }
+  }
+
+  // 前面的格子被合并掉时，这一行的第一格不是最左边那列，不需要表格的左留白
+  .el-table__body td:first-child:not(.category-cell) .cell {
+    padding-left: 10px;
+  }
+
+  .is-category-start > td.el-table__cell {
+    box-shadow: inset 0 1px 0 var(--erp-color-control-border);
+  }
+}
+</style>

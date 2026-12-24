@@ -11,7 +11,7 @@ from rest_framework.exceptions import ValidationError
 from apps.mailer import queue as send_queue
 
 from . import finders, online_research, sequences, super_letters
-from .models import EmailStatus, GenerateStep, LeadContact, LeadGrade, LetterStage, Sequence, VerifyStatus
+from .models import EmailStatus, GenerateStep, LeadContact, LeadGrade, LeadStatus, LetterStage, Sequence, VerifyStatus
 
 logger = logging.getLogger(__name__)
 STUCK_AFTER = timedelta(minutes=20)  # 背调最多 10 分钟，进入写信那一步时会重新计时
@@ -35,7 +35,7 @@ def best_contact_per_company(contacts) -> list:
 
 
 def skipped_reasons(company_ids, contacts) -> tuple[int, int]:
-    """没排上队的公司：（没有能用的邮箱的家数，有邮箱但这次不能发的家数——无效、退订、已有进行中的开发信、排除级）。"""
+    """没排上队的公司：（没有能用的邮箱的家数，有邮箱但这次不能发的家数——无效、退订、已有进行中的开发信、排除级、不合适）。"""
     queued = {contact.company_id for contact in contacts}
     rest = [pk for pk in company_ids if pk not in queued]
     with_email = set(LeadContact.objects.filter(company_id__in=rest, archived_at__isnull=True).exclude(email_normalized="")
@@ -48,7 +48,7 @@ def eligible_contacts(company_ids):
     open_emails = Sequence.objects.filter(status__in=sequences.OPEN_SEQUENCE_STATUSES).values("to_email")
     contacts = (LeadContact.objects.filter(company_id__in=company_ids, archived_at__isnull=True, company__archived_at__isnull=True)
                 .exclude(email_normalized="").exclude(email_status=EmailStatus.INVALID)
-                .exclude(company__grade=LeadGrade.EXCLUDE)
+                .exclude(company__grade=LeadGrade.EXCLUDE).exclude(company__status=LeadStatus.DISQUALIFIED)
                 .exclude(email_normalized__in=open_emails)
                 .exclude(pk__in=sequences.undelivered_letters().values("sequence__contact_id"))
                 .exclude(generate_status__in=[VerifyStatus.PENDING, VerifyStatus.RUNNING]))

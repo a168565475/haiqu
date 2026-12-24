@@ -809,6 +809,7 @@ async function postPending() {
     if (!isCurrent()) return
     if (result.id !== action.order_id || !result.is_plan || !result.etag || !containsRequest(result, action)) throw new Error('返回结果不完整，请核对原请求。')
     if (!clearPending()) return
+    finished.value = true
     emit('updated', result)
     if (!isCurrent()) return
     mode.value = ''; ElMessage.success(action.kind === 'DISPATCH' ? '本次实际外发已登记。' : '本次入库已登记，总单进度已更新。')
@@ -1121,7 +1122,35 @@ const powderEntries = computed(() => cutting.value ? [] : entries.value.map(row 
     },
   }
 }))
+// 新前端的操作引导按这份状态说明还差什么，只读不改
+const finished = ref(false)
+const entryState = computed(() => {
+  const dispatch = mode.value === 'DISPATCH'
+  const sourceMissing = dispatch && !perLineSources.value ? [
+    ...(processorDispatch.value && !sourceFactory.value ? ['来源丝印厂'] : []),
+    ...(!direct.value && !zone.value && (!splitPrinted.value || entryRows.value.length) ? ['实际来源库区'] : []),
+  ] : []
+  const placeMissing = mode.value === 'RECEIPT' && !props.groupEntry ? [
+    ...(!warehouseId.value ? ['入库仓库'] : []),
+    ...(sewingReceipt.value && !sewingZone.value ? ['入库库区'] : []),
+  ] : []
+  return {
+    mode: mode.value, busy: Boolean(loading.value || saving.value || checkingPending.value || props.blocked), finished: finished.value,
+    pending: Boolean(pending.value), blocked: mode.value ? '' : actionUnavailable.value, issue: message.value,
+    colors: undefined as { label: string; count: number } | undefined,
+    missing: [...sourceMissing, ...placeMissing], perLineSources: perLineSources.value, filled: hasEntryQuantity.value,
+    rows: entryRows.value.map(row => {
+      const label = row.fieldLabel ?? row.name
+      const field = dispatch ? perLineSources.value && !row.sourceKey ? label + '发料来源' : ''
+        : rowReceiptZone.value && !row.zone ? row.name + '入库库区' : ''
+      return { id: row.id, name: label, quantity: row.quantity.trim(), unit: entryUnit(row.id), missing: Number(row.quantity) > 0 ? field : '',
+        invalid: Boolean(row.quantity.trim()) && wholeTubeQuantity(row.quantity) === null }
+    }),
+  }
+})
+export type OutsourcingEntryState = typeof entryState.value
 defineExpose({
+  entryState,
   prepareEntry, hasDispatchQuantity, powderEntries, focusEntryQuantity, sewingFieldIssue, receiptZones,
   setCount, setError, canFillSets, changeSets, setsReady, hasEntryQuantity,
 })

@@ -13,6 +13,7 @@ import StatusTag from '@/components/list/status-tag.vue';
 import TitleCell from '@/components/list/title-cell.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { WageScheme } from '@/types/workshopReporting';
+import GuideEntry from '../guide/guide-entry.vue';
 import WageSchemeDetailDialog from '../wage-schemes/WageSchemeDetailDialog.vue';
 import SchemeFilters from './modules/scheme-filters.vue';
 import { craftNames, schemeType, wageListError, wageStatusTone } from './scheme-display';
@@ -93,6 +94,7 @@ onMounted(() => {
         <ElOption v-for="item in orderingOptions" :key="item.value" v-bind="item" />
       </ElSelect>
       <ElButton :icon="Refresh" :loading="loading" @click="list.load">刷新</ElButton>
+      <GuideEntry v-if="canCreate" :topics="['wage']" />
       <ElButton v-if="canCreate" type="primary" :icon="Plus" @click="router.push({ name: 'wage-scheme-new' })">
         新增工价方案
       </ElButton>

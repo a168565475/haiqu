@@ -7,7 +7,7 @@ from rest_framework.test import APIClient, APITestCase
 
 from apps.mailer.models import InboundCategory, InboundMessage, Mailbox, OutboundMessage, OutboundStatus, SecurityMode
 from apps.organizations.models import Employee
-from apps.outreach import workbench
+from apps.outreach import selectors, workbench
 from apps.outreach.models import (Draft, InboundLink, LeadCompany, LeadContact, LeadGrade, ReplyLabel, Sequence, SequenceStatus)
 
 from .test_api import grant
@@ -59,6 +59,13 @@ class WorkbenchTests(APITestCase):
         everyone = workbench.summary(employee=self.me, see_all=True)
         self.assertEqual((everyone["replies"]["total"], everyone["replies"]["hot"]), (3, 2))
         self.assertEqual(everyone["leads"]["total"], 3)
+
+    def test_unfit_companies_are_not_waiting_for_letters(self):
+        LeadCompany.objects.filter(pk=self.mine_a.pk).update(status="DISQUALIFIED", unfit_reason="PEER")
+        self.assertEqual(workbench.summary(employee=self.me, see_all=False)["leads"]["total"], 1)
+        rows = selectors.lead_companies(grade="A,B", developed="false", owner=str(self.me.pk))
+        self.assertEqual([row.name for row in rows], ["Mine B"])  # 点进去的列表和工作台的数一致
+        self.assertEqual([row.name for row in selectors.lead_companies(developed="false", status="DISQUALIFIED")], ["Mine A"])
 
     def test_api_and_filters(self):
         grant(self.user, "outreach.view_leadcompany", "outreach.view_inboundlink")

@@ -51,7 +51,12 @@ const added = (pipeId: string, operationId: string) =>
     <template #footer>
       <div class="flex justify-end gap-8px">
         <ElButton @click="metalOperationPickerVisible = false">取消</ElButton>
-        <ElButton type="primary" :disabled="!selectedMetalOperationKeys.size" @click="addMetalOperationLines">
+        <ElButton
+          type="primary"
+          data-testid="generate-wage-lines"
+          :disabled="!selectedMetalOperationKeys.size"
+          @click="addMetalOperationLines"
+        >
           生成明细
         </ElButton>
       </div>

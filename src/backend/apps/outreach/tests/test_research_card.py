@@ -208,6 +208,95 @@ class CardFlowTests(Base, TestCase):
 
 
 @override_settings(OUTREACH_ENVIRONMENT="development", OUTREACH_KB_PROVIDER="fake")
+class AutoCardTests(Base, TestCase):
+    """新进来的 A 级客户自动背调：只查 A 级，每天有上限，业务员自己点的排在前面。"""
+
+    def setUp(self):
+        self.make_people()
+        SearchChannel.objects.filter(code="openai_web").update(is_enabled=True)
+        self.settings(limit=2)
+        self.company = self.lead("Auto A")
+
+    def settings(self, enabled=True, limit=2):
+        SearchSettings.load()
+        SearchSettings.objects.update(research_auto_enabled=enabled, research_auto_daily_limit=limit)
+
+    def lead(self, name, grade="A", **values):
+        site = f"https://{name.lower().replace(' ', '-')}.example"
+        return LeadCompany.objects.create(**{"name": name, "website_url": site, "country_code": "DE", "grade": grade,
+                                             "owner_employee": self.employee, "online_research_at": timezone.now()} | values)
+
+    def claim(self, later=timedelta(minutes=6)):
+        card = research_card.claim_next(timezone.now() + later)
+        return card and card.company.name
+
+    def test_which_companies_are_queued(self):
+        card = research_card.queue_auto(self.company)
+        self.assertEqual((card.auto, card.status, card.requested_by_employee), (True, "QUEUED", None))
+        self.assertIsNone(research_card.queue_auto(self.company))  # 已经排着
+        ResearchCard.objects.update(status="DONE", finished_at=timezone.now())
+        self.assertIsNone(research_card.queue_auto(self.company))  # 查过
+        for company in (self.lead("Only B", "B"), self.lead("No site", website_url=""), self.lead("Unfit", status="DISQUALIFIED"),
+                        self.lead("Gone", archived_at=timezone.now())):
+            self.assertIsNone(research_card.queue_auto(company), company.name)
+        self.settings(enabled=False)
+        self.assertIsNone(research_card.queue_auto(self.lead("Off")))
+
+    def test_waits_for_contact_lookup_then_keeps_to_the_daily_limit(self):
+        for name in ("Auto A", "Auto B", "Auto C"):
+            research_card.queue_auto(LeadCompany.objects.filter(name=name).first() or self.lead(name))
+        self.assertIsNone(self.claim(timedelta(minutes=1)))  # 先等 XFindly 查完联系人和海关
+        self.assertEqual([self.claim(), self.claim(), self.claim()], ["Auto A", "Auto B", None])  # 每天 2 家
+        ResearchCard.objects.exclude(status="QUEUED").update(status="DONE")
+        self.assertEqual(self.claim(timedelta(days=1)), "Auto C")  # 第二天接着查
+
+    def test_switched_off_or_channel_down_keeps_waiting(self):
+        research_card.queue_auto(self.company)
+        self.settings(enabled=False)
+        self.assertIsNone(self.claim())
+        self.settings()
+        SearchChannel.objects.filter(code="openai_web").update(is_enabled=False)
+        self.assertIsNone(self.claim())
+        self.assertEqual(ResearchCard.objects.get().status, "QUEUED")  # 不算失败，渠道好了再查
+
+    def test_no_longer_wanted_is_dropped(self):
+        for name, change in (("Down", {"grade": "C"}), ("Unfit", {"status": "DISQUALIFIED"}), ("Gone", {"archived_at": timezone.now()})):
+            company = self.lead(name)
+            research_card.queue_auto(company)
+            LeadCompany.objects.filter(pk=company.pk).update(**change)
+        research_card.queue_auto(self.company)
+        self.assertEqual([self.claim(), self.claim()], ["Auto A", None])
+        self.assertEqual(ResearchCard.objects.count(), 1)
+
+    def test_salesperson_goes_first_and_can_take_over(self):
+        research_card.queue_auto(self.company)
+        clicked = self.lead("Clicked", "C")
+        research_card.start(company=clicked, employee=self.employee)
+        waiting = research_card.payload(self.company, self.employee)
+        self.assertEqual((waiting["running"], waiting["auto_waiting"], waiting["blocked_reason"]), ("", True, ""))  # 等着的时候也能自己点
+        self.assertEqual(self.claim(), "Clicked")
+        ResearchCard.objects.filter(company=clicked).update(status="DONE")
+        self.settings(limit=1)
+        ResearchCard.objects.create(company=self.lead("Used up"), auto=True, status="DONE", started_at=timezone.now())
+        self.assertIsNone(self.claim())
+        card = research_card.start(company=self.company, employee=self.employee)
+        self.assertEqual((card.auto, card.requested_by_employee), (False, self.employee))
+        self.assertEqual(research_card.used_today(self.employee), 2)
+        taken = research_card.payload(self.company, self.employee)
+        self.assertEqual((taken["running"], taken["auto_waiting"]), ("排队中", False))
+        self.assertEqual(self.claim(timedelta()), "Auto A")
+
+    def test_finished_card_says_it_was_automatic(self):
+        research_card.queue_auto(self.company)
+        fake = FakeLLMClient({research_card.SEARCH_TASK: {"items": [], "searched": searched()}, research_card.WRITE_TASK: card_json()})
+        fake.search_sources = [SITE]
+        self.assertTrue(research_card.process_next("w", now=timezone.now() + timedelta(minutes=6), llm=logged(fake)))
+        card = research_card.payload(self.company, self.employee)["card"]
+        self.assertEqual((card["auto"], card["requested_by_name"]), (True, ""))
+        self.assertEqual(research_card.used_today(self.employee), 0)  # 不占业务员自己的次数
+
+
+@override_settings(OUTREACH_ENVIRONMENT="development", OUTREACH_KB_PROVIDER="fake")
 class CardApiTests(APITestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username=f"card_{uuid4().hex[:6]}")

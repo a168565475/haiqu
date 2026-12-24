@@ -20,6 +20,8 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm check:erp && pnpm build
 | --- | --- |
 | `src/hooks/use-guided-start.ts` | 空白新建时自动展开第一个下拉或选择窗口 |
 | `src/hooks/use-unsaved-changes.ts` | 填到一半离开的提醒 |
+| `src/hooks/use-step-guide.ts`、`src/components/guide/` | 操作引导：算出现在该做哪一步，亮框和气泡跟着走；各页的步骤写在自己目录里，点了才加载 |
+| `src/store/modules/menu-todos`、`src/layouts/use-menu-todos.ts` | 菜单角标：数字从后端 `apps/core/menu_todos.py` 一次取回，点进去带上筛选；加一项要同时改后端来源和这里的筛选，两边条数必须一致 |
 | `src/hooks/use-list-page.ts` | 列表的查询、分页、排序、加载、报错、地址栏保留筛选 |
 | `src/components/list/` | 列表页外框、搜索区、表格、状态标签、操作列 |
 | `src/components/page/` | 详情和表单页：加载与报错、头部、内容块、只读资料、底部操作栏 |

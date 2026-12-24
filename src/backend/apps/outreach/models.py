@@ -59,6 +59,15 @@ class LeadStatus(models.TextChoices):
     DISQUALIFIED = "DISQUALIFIED", "不开发"
 
 
+class UnfitReason(models.TextChoices):
+    """标「不合适」的原因（M8）。"""
+    PEER = "PEER", "同行工厂"
+    TOO_SMALL = "TOO_SMALL", "规模太小"
+    UNRELATED = "UNRELATED", "不卖相关产品"
+    COOPERATING = "COOPERATING", "已在合作"
+    OTHER = "OTHER", "其他"
+
+
 class LetterStage(models.TextChoices):
     """线索公司的开发信进度（按这家公司的联系人、开发信、发信、回信算出来，不存库）。"""
     QUEUED = "QUEUED", "排队中"
@@ -131,6 +140,13 @@ class LeadCompany(ArchivableModel):
     # 100 分评分（M7-T4）：有证据的维度得分之和、这些维度的满分之和；明细在 verify_result["score"]。
     score = models.PositiveSmallIntegerField(null=True, blank=True)
     score_max = models.PositiveSmallIntegerField(null=True, blank=True)
+    # 标了「不合适」（M8，见 unfit.py）：状态变成「不开发」，不再写开发信；恢复时清空。
+    unfit_reason = models.CharField(max_length=20, choices=UnfitReason.choices, blank=True)
+    unfit_note = models.CharField(max_length=100, blank=True)
+    unfit_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    unfit_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "outreach_lead_company"
@@ -682,8 +698,10 @@ class SearchSettings(TimeStampedModel):
     # 业务员一次最多选几个国家（每个国家单独搜一次，按次收费）
     max_markets_per_search = models.PositiveSmallIntegerField(default=5, validators=[MinValueValidator(1), MaxValueValidator(20)])
     guided_presets = models.JSONField(default=default_presets)  # 指令搜索的现成指令（M8）
-    # 背调卡（M9）：每个业务员每天最多查几家
+    # 背调卡（M9）：每个业务员每天最多查几家；新进来的 A 级客户要不要自动查、每天最多几家
     research_daily_limit = models.PositiveSmallIntegerField(default=10, validators=[MinValueValidator(1), MaxValueValidator(200)])
+    research_auto_enabled = models.BooleanField(default=True)
+    research_auto_daily_limit = models.PositiveSmallIntegerField(default=20, validators=[MinValueValidator(1), MaxValueValidator(200)])
     active_customers = models.JSONField(default=list, blank=True)  # 在合作客户的网站域名：不能写超级开发信（M10）
     auto_enabled = models.BooleanField(default=False)
     auto_searches_per_day = models.PositiveSmallIntegerField(default=10, validators=[MaxValueValidator(200)])
@@ -859,6 +877,7 @@ class ResearchCard(TimeStampedModel):
     status = models.CharField(max_length=10, choices=ResearchCardStatus.choices, default=ResearchCardStatus.QUEUED)
     verdict = models.CharField(max_length=10, choices=ResearchVerdict.choices, blank=True)
     result = models.JSONField(default=dict, blank=True)  # 见 research_card.write
+    auto = models.BooleanField(default=False)  # 系统自动排的（新进来的 A 级客户），没有发起人
     requested_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
     )

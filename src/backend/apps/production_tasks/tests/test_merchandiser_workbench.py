@@ -45,6 +45,9 @@ class MerchandiserTaskTests(DashboardFixture, APITestCase):
         self.assertEqual(resp.status_code, 200, resp.data)
         result = resp.data['data']
         self.assertEqual(result['counts']['past'], 1)
+        self.assertEqual([(row['task_number'], row['days_to_due'], row['count']) for row in result['past_tasks']],
+                         [(overdue.task_number, -1, None)])
+        self.assertEqual(result['need_tasks'], [])
         self.assertEqual([day['count'] for day in result['upcoming']], [1, 0, 0, 0, 0, 0, 0])
         row, = self.client.get(URL + 'items/', {'category': 'day', 'date': self.today}).data['data']['rows']
         self.assertEqual(row['task_id'], str(today.pk))
@@ -54,6 +57,23 @@ class MerchandiserTaskTests(DashboardFixture, APITestCase):
         self.assertEqual((selection['meta']['total'], len(selection['data']['rows'])), (count, 1))
         today.followers.remove(self.employee)
         self.assertEqual(self.client.get(URL).data['data']['upcoming'][0]['count'], 0)
+
+    def test_administrator_without_followed_tasks_sees_all_until_following_one(self):
+        first, second = self.task('ADMIN-1', -2), self.task('ADMIN-2', -1)
+        assign_merchandiser(self.employee)
+        self.grant('production_tasks.view_all_productiontask')
+        ordinary = self.client.get(URL).data['data']
+        self.assertEqual((ordinary['scope'], ordinary['counts']['past']), ('OWN', 0))
+        self.user.is_superuser = True
+        self.user.save(update_fields=['is_superuser'])
+        self.client.force_authenticate(type(self.user).objects.get(pk=self.user.pk))
+        everything = self.client.get(URL).data['data']
+        self.assertEqual((everything['scope'], everything['counts']['past']), ('ALL', 2))
+        rows = self.client.get(URL + 'items/', {'category': 'past'}).data['data']['rows']
+        self.assertEqual([row['task_id'] for row in rows], [str(first.pk), str(second.pk)])
+        second.followers.add(self.employee)
+        own = self.client.get(URL).data['data']
+        self.assertEqual((own['scope'], own['counts']['past']), ('OWN', 1))
 
     def test_missing_source_permission_and_invalid_filters(self):
         assign_merchandiser(self.employee)

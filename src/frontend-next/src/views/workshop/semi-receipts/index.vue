@@ -9,12 +9,15 @@ import ListTable from '@/components/list/list-table.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import ReceiptBatchColors from '@/views/inventory/ReceiptBatchColors.vue';
 import type { SemiReceiptRecord } from '@/types/internalReceipt';
+import GuideEntry from '../guide/guide-entry.vue';
+import { usePlanAccess } from '../plan-list/use-plan-access';
 import DetailDialog from './modules/detail-dialog.vue';
 import { batchProduct, receiptNumbers, rowQuantity, specification, statusTag } from './receipt-display';
 import { useReceiptDetail } from './use-receipt-detail';
 import { useSemiRecords } from './use-semi-records';
 
 /** 车间只读查看；待入库的确认和删除由仓库在「车间入库」办理 */
+const { canReceiveSemi } = usePlanAccess();
 const { visible, detail, detailLoading, detailError, open, close } = useReceiptDetail();
 const list = useSemiRecords(close);
 const { rows, total, loading, error, draft, state, hasFilters, load, search, reset } = list;
@@ -26,7 +29,10 @@ onMounted(load);
 
 <template>
   <ListPage title="半成品入库记录">
-    <template #actions><ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton></template>
+    <template #actions>
+      <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
+      <GuideEntry v-if="canReceiveSemi" :topics="['semi']" />
+    </template>
 
     <template #filters>
       <ListFilters label="筛选半成品入库记录" @search="search" @reset="reset">

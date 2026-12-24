@@ -8,8 +8,10 @@ import {
   fetchLeadCompany,
   fetchResearchCard,
   leadBulkAction,
+  markLeadUnfit,
   queueSequence,
   resendToAnother,
+  restoreLead,
   setLeadGrade,
   startResearchCard,
   verifyLeadCompany
@@ -28,6 +30,10 @@ vi.mock('@/api/outreach', () => ({
     company_types: [],
     grades: [{ value: 'A', label: 'A 级' }],
     statuses: [],
+    unfit_reasons: [
+      { value: 'PEER', label: '同行工厂' },
+      { value: 'OTHER', label: '其他' }
+    ],
     verify_statuses: [],
     letter_stages: [],
     owners: [{ value: '7', label: '业务员甲' }],
@@ -41,6 +47,8 @@ vi.mock('@/api/outreach', () => ({
   queueSequence: vi.fn(),
   resendToAnother: vi.fn(),
   leadBulkAction: vi.fn(),
+  markLeadUnfit: vi.fn(),
+  restoreLead: vi.fn(),
   setLeadGrade: vi.fn(),
   verifyLeadCompany: vi.fn(),
   outreachErrorMessage: (error: Error) => error.message
@@ -62,7 +70,10 @@ const row = {
   grade: 'A',
   grade_label: 'A 级',
   grade_source: 'RULE',
+  status: 'NEW',
   status_label: '新线索',
+  unfit_reason_label: '',
+  unfit_note: '',
   owner: null,
   contact_count: 1,
   created_at: '2026-12-01T01:00:00Z',
@@ -107,6 +118,7 @@ const detail = {
 const research = {
   card: null as object | null,
   running: '',
+  auto_waiting: false,
   error: '',
   blocked_reason: '',
   material: [{ label: '差评', text: '座布接缝撕裂', url: 'https://review.test/a' }],
@@ -142,6 +154,7 @@ const researchCard = {
     F2: { label: '网页', url: 'https://a.test/1' }
   },
   finished_at: '2026-12-24T01:00:00Z',
+  auto: false,
   requested_by_name: '业务员甲'
 };
 const researchBox = () => document.body.querySelector('[aria-label="背调"]')!;
@@ -311,6 +324,22 @@ describe('获客客户列表', () => {
       expect(startResearchCard).toHaveBeenCalledWith('c1', true);
     });
 
+    it('自动排着的写出来，业务员照样可以自己点；自动查的卡标“自动”', async () => {
+      allow(...all);
+      vi.mocked(fetchResearchCard).mockResolvedValue({ ...research, auto_waiting: true } as never);
+      vi.mocked(startResearchCard).mockResolvedValue({ ...research, running: '排队中' } as never);
+      await open('/list?open=c1');
+      expect(researchBox().textContent).toContain('已排自动背调');
+      await click('开始背调');
+      expect(startResearchCard).toHaveBeenCalledWith('c1', false);
+      expect(researchBox().textContent).not.toContain('已排自动背调');
+      wrapper.unmount();
+      const card = { ...researchCard, auto: true, requested_by_name: '' };
+      vi.mocked(fetchResearchCard).mockResolvedValue({ ...research, card } as never);
+      await open('/list?open=c1');
+      expect(researchBox().textContent).toContain('· 自动');
+    });
+
     it('不能背调时按钮不可点并说明原因；失败原因显示出来', async () => {
       allow(...all);
       const values = { blocked_reason: '今天的 10 家已经用完。', error: '背调没做成：额度用完' };
@@ -423,6 +452,62 @@ describe('获客客户列表', () => {
     expect(fetchLeadCompanies).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(8000);
     expect(fetchLeadCompany).toHaveBeenCalledTimes(2);
+  });
+
+  it('标不合适：选原因，选“其他”要写说明；标了以后不能写开发信，可以恢复', async () => {
+    allow(...all);
+    const unfit = {
+      ...detail,
+      status: 'DISQUALIFIED',
+      status_label: '不开发',
+      unfit_reason_label: '其他',
+      unfit_note: '只做租赁',
+      unfit_by_name: '业务员甲',
+      unfit_at: '2026-12-24T01:00:00Z'
+    };
+    vi.mocked(markLeadUnfit).mockResolvedValue(unfit as never);
+    vi.mocked(restoreLead).mockResolvedValue(detail as never);
+    await open('/list?open=c1');
+    expect(buttons('生成开发信')).toHaveLength(1);
+    await click('不合适');
+    const box = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label^="不合适"]')!;
+    const confirm = () => [...box.querySelectorAll('button')].find(item => item.textContent?.trim() === '确定')!;
+    expect(confirm().disabled).toBe(true);
+    const pick = async (name: string) => {
+      [...box.querySelectorAll('.el-radio')]
+        .find(item => item.textContent?.trim() === name)!
+        .querySelector('input')!
+        .click();
+      await flushPromises();
+    };
+    await pick('同行工厂');
+    expect(confirm().disabled).toBe(false);
+    await pick('其他');
+    expect(confirm().disabled).toBe(true);
+    const note = box.querySelector<HTMLInputElement>('input[aria-label="说明"]')!;
+    note.value = '只做租赁';
+    note.dispatchEvent(new Event('input'));
+    await flushPromises();
+    confirm().click();
+    await flushPromises();
+    expect(markLeadUnfit).toHaveBeenCalledWith('c1', 'OTHER', '只做租赁');
+    expect(document.body.textContent).toContain('不开发：其他，只做租赁（业务员甲');
+    expect(buttons('不合适')).toHaveLength(0);
+    expect(buttons('生成开发信')).toHaveLength(0);
+    await click('恢复');
+    expect(restoreLead).toHaveBeenCalledWith('c1');
+    expect(buttons('生成开发信')).toHaveLength(1);
+    expect(fetchLeadCompanies).toHaveBeenCalledTimes(3);
+  });
+
+  it('列表里显示不合适的原因', async () => {
+    allow(...all);
+    vi.mocked(fetchLeadCompanies).mockResolvedValue({
+      data: [{ ...row, status_label: '不开发', unfit_reason_label: '同行工厂', unfit_note: '自有工厂' }],
+      meta: { total: 1, total_pages: 1 }
+    } as never);
+    await open();
+    expect(wrapper.find('[title="自有工厂"]').text()).toBe('同行工厂');
   });
 
   it('人工定级要写理由；人工等级可以交回系统', async () => {

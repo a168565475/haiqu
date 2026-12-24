@@ -315,6 +315,7 @@ async function finish(detail: TubeOrderDetail, action: SewingOperation) {
   if (!current()) return
   if (visible.id !== ownerId || visible.sewing_group_id !== groupId) throw new Error('本次提交已保存，请重新核对当前外发单。')
   clearPending()
+  finished.value = action.kind !== 'CORRECTION'
   operationError.value = ''; mode.value = ''; selected.value = null
   ElMessage.success(action.kind === 'DISPATCH' ? '已登记整单材料发出。' : action.kind === 'RECEIPT' ? '已登记本次入库。' : '已更正本次凭证。')
   emit('updated',visible)
@@ -362,6 +363,37 @@ async function send(action: SewingOperation) {
     operationError.value = errorMessage(cause,'本次提交结果未知，请按原请求核对。')
   } finally { if (current()) posting.value = false }
 }
+// 新前端的操作引导按这份状态说明还差什么，只读不改
+const finished = ref(false)
+const entryState = computed(() => {
+  const receiving = mode.value === 'return'
+  const states = powder.value ? [] : selectedMembers.value.flatMap(member => {
+    const state = editors.get(member.id)?.entryState
+    return state ? [{ member, state }] : []
+  })
+  const several = selectedMembers.value.length > 1
+  return {
+    mode: mode.value === 'dispatch' ? 'DISPATCH' : receiving ? 'RECEIPT' : '',
+    busy: Boolean(loading.value || posting.value || powderSourcesLoading.value || materialOptionsPending.value || states.some(({ state }) => state.busy)),
+    finished: finished.value, pending: Boolean(pending.value || needsReload.value),
+    blocked: mode.value ? error.value : error.value || '当前没有可办理的产品，请核对单据状态及岗位权限。', issue: operationError.value,
+    colors: !powder.value && entryProducts.value.length > 1
+      ? { label: receiving ? '入库产品颜色' : '材料发出产品颜色', count: selectedIds.value.length } : undefined,
+    missing: [...new Set([
+      ...(receiving && !warehouseId.value ? ['入库仓库'] : []),
+      ...(sewingReceipt.value && !sewingZone.value ? ['入库库区'] : []),
+      ...states.flatMap(({ state }) => state.missing),
+    ])],
+    perLineSources: powder.value || states.some(({ state }) => state.perLineSources),
+    filled: powder.value ? powderMoves.value.some(move => move.total > 0) : states.some(({ state }) => state.filled),
+    rows: powder.value
+      ? powderMoves.value.map(move => ({ id: move.first.line.id, name: [move.first.row.name, move.first.line.spray_color].filter(Boolean).join(' '),
+        quantity: move.total ? String(move.total) : '', unit: '支', missing: '', invalid: false }))
+      : states.flatMap(({ member, state }) => state.rows.map(row => ({ ...row, id: member.id + ':' + row.id,
+        name: several ? name(member.id) + ' ' + row.name : row.name }))),
+  }
+})
+defineExpose({ entryState })
 async function submit() {
   if (locked.value || powderSourcesLoading.value || entryInvalid.value || !mode.value) return
   const invalid = powderMoves.value.map(g => invalidPowderQuantities.get(g.first.line.id)).find(Boolean)

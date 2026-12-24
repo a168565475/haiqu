@@ -83,3 +83,10 @@ def waiting_purchases(request, order_id=None):
                    date=due.isoformat() if due else None, status='部分收货' if pk in partial else '待收货')
         documents.append((row, detail_lines))
     return sorted(documents, key=lambda pair: (pair[0]['date'] or '9999', pair[0]['number'], pair[0]['id']))
+
+
+def waiting_inbound_ids(request):
+    """还没收齐的采购单落在采购入库列表的哪几行：生产采购按任务一行，其余按采购单一行。"""
+    orders = PurchaseOrder.objects.filter(pk__in=[row['id'] for row, _ in waiting_purchases(request)])
+    return {task if source == 'PRODUCTION' and task else pk
+            for pk, source, task in orders.values_list('pk', 'source_type', 'production_task_id')}

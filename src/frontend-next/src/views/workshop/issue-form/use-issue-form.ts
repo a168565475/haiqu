@@ -17,3 +17,5 @@ export function useIssueForm(partitions: Ref<InitialPicker | null>) {
   );
   return { ...context, ...sets, ...loading, ...useIssueSave(context, sets, { ...loading, markSaved }) };
 }
+
+export type IssueForm = ReturnType<typeof useIssueForm>;

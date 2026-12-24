@@ -1,5 +1,6 @@
 """背调卡（M9）：业务员在客户详情里点一下，后台查主体股东、自己采购、规模、付款风险、扩张信号，核对 5 项，出一张卡。
 
+- 新进来的 A 级客户核验完自动排一张（queue_auto），每天最多几家在搜索设置里定；业务员自己点的排在前面。
 - 先跑网上背调（亚马逊、差评、领英，30 天内做过就跳过），再联网搜一次，再整理一次。
 - AI 只回答 5 个问题并指明资料；结论由程序按规则算（decide），AI 说「值得做」不算数。
 - 风险、股东、规模判断只存在卡里。存进客户资料（写开发信会用）的只有扩张信号和话题里的事实。
@@ -10,7 +11,7 @@ import re
 from datetime import datetime, time, timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -21,8 +22,8 @@ from apps.ai_gateway.registry import get_llm_client
 from . import online_research, search
 from .generation.service import kb_pages
 from .models import (
-    OPEN_CARD_STATUSES, ContactLookupStatus, Evidence, EvidenceSource, LeadCompany, LeadGrade, ResearchCard, ResearchCardStatus,
-    ResearchVerdict, SearchSettings,
+    OPEN_CARD_STATUSES, ContactLookupStatus, Evidence, EvidenceSource, LeadCompany, LeadGrade, LeadStatus, ResearchCard,
+    ResearchCardStatus, ResearchVerdict, SearchSettings,
 )
 from .normalization import normalize_domain
 from .search_options import PRODUCT_NAMES
@@ -33,6 +34,7 @@ SEARCH_TASK = search.CARD_TASK
 WRITE_TASK = "outreach.research_card_write"
 VERSION = "card-1"
 REUSE_FOR = timedelta(days=30)
+AUTO_DELAY = timedelta(minutes=5)  # 自动排的等一会儿再查：核验完 XFindly 也在查，联系人、海关、展会都用得上
 STUCK_AFTER = timedelta(minutes=15)
 MARK = "[背调]"  # 存进客户资料的那几条的开头；重新背调时先删旧的
 KB_PAGES = ["目标客户类型", "产品与买家匹配"]
@@ -107,9 +109,12 @@ WRITE_SCHEMA = _object({
 
 # ── 发起 ──
 
+def _day_start(now=None):
+    return timezone.make_aware(datetime.combine(timezone.localtime(now or timezone.now()).date(), time.min))
+
+
 def used_today(employee, now=None) -> int:
-    start = timezone.make_aware(datetime.combine(timezone.localtime(now or timezone.now()).date(), time.min))
-    return ResearchCard.objects.filter(requested_by_employee=employee, created_at__gte=start) \
+    return ResearchCard.objects.filter(requested_by_employee=employee, created_at__gte=_day_start(now)) \
         .exclude(status=ResearchCardStatus.FAILED).count()
 
 
@@ -128,8 +133,14 @@ def blocked_reason(company: LeadCompany, employee, now=None) -> str:
 
 
 def start(*, company: LeadCompany, employee, force: bool = False) -> ResearchCard:
-    """排一次背调。正在查的直接返回；30 天内查过的直接用，force 才重新查。"""
+    """排一次背调。正在查的直接返回；30 天内查过的直接用，force 才重新查。自动排着还没轮到的，改成这个人点的，马上查。"""
     running = company.research_cards.filter(status__in=OPEN_CARD_STATUSES).first()
+    if running and _waiting(running):
+        if reason := blocked_reason(company, employee):
+            raise ValidationError({"detail": [reason]})
+        ResearchCard.objects.filter(pk=running.pk, status=ResearchCardStatus.QUEUED).update(
+            auto=False, requested_by_employee=employee, created_at=timezone.now())
+        running.refresh_from_db()
     if running:
         return running
     if not force:
@@ -143,6 +154,31 @@ def start(*, company: LeadCompany, employee, force: bool = False) -> ResearchCar
             return ResearchCard.objects.create(company=company, requested_by_employee=employee)
     except IntegrityError:  # 两个人同时点：用先排上的那张
         return company.research_cards.filter(status__in=OPEN_CARD_STATUSES).get()
+
+
+def _waiting(card: ResearchCard) -> bool:
+    return card.auto and card.status == ResearchCardStatus.QUEUED
+
+
+def queue_auto(company: LeadCompany) -> ResearchCard | None:
+    """第一次核验完是 A 级的，自动排一张。查过、排着的不再排；当天数量用完的先排着，第二天接着查。"""
+    if company.grade != LeadGrade.A or company.status == LeadStatus.DISQUALIFIED or company.archived_at or not company.website_domain:
+        return None
+    if not SearchSettings.load().research_auto_enabled or company.research_cards.exists():
+        return None
+    try:
+        with transaction.atomic():
+            return ResearchCard.objects.create(company=company, auto=True)
+    except IntegrityError:  # 业务员刚好点了
+        return None
+
+
+def _auto_ready(now) -> bool:
+    """现在能不能查自动排的：开着、渠道能用、今天的数量没用完。"""
+    config = SearchSettings.load()
+    if not config.research_auto_enabled or search.channel_state(search.search_channel(), now)[0] != "READY":
+        return False
+    return ResearchCard.objects.filter(auto=True, started_at__gte=_day_start(now)).count() < config.research_auto_daily_limit
 
 
 # ── 搜索 ──
@@ -319,7 +355,14 @@ def store_evidence(company: LeadCompany, result: dict, now) -> None:
 def claim_next(now) -> ResearchCard | None:
     ResearchCard.objects.filter(status__in=[ResearchCardStatus.SEARCHING, ResearchCardStatus.WRITING], started_at__lt=now - STUCK_AFTER) \
         .update(status=ResearchCardStatus.FAILED, finished_at=now, error="背调超时没有完成，请重新背调。")
-    for card in ResearchCard.objects.filter(status=ResearchCardStatus.QUEUED).order_by("created_at")[:3]:
+    queued = ResearchCard.objects.filter(status=ResearchCardStatus.QUEUED)
+    # 排着的时候改了分级、标了不合适、归档了的，不用查了
+    queued.filter(auto=True).exclude(pk__in=ResearchCard.objects.filter(company__grade=LeadGrade.A, company__archived_at__isnull=True)
+                                     .exclude(company__status=LeadStatus.DISQUALIFIED).values("pk")).delete()
+    ready = Q(auto=False)
+    if queued.filter(auto=True).exists() and _auto_ready(now):
+        ready |= Q(created_at__lte=now - AUTO_DELAY)
+    for card in queued.filter(ready).order_by("auto", "created_at")[:3]:
         if ResearchCard.objects.filter(pk=card.pk, status=ResearchCardStatus.QUEUED).update(status=ResearchCardStatus.SEARCHING, started_at=now):
             return ResearchCard.objects.select_related("company").get(pk=card.pk)
     return None
@@ -380,19 +423,20 @@ def _card_data(card: ResearchCard | None) -> dict | None:
         return None
     checks = [{"key": name, "label": label, **card.result["checks"][name]} for name, label in CHECKS.items()]
     return {**card.result, "id": str(card.pk), "verdict": card.verdict, "verdict_label": card.get_verdict_display(), "checks": checks,
-            "finished_at": card.finished_at, "requested_by_name": getattr(card.requested_by_employee, "display_name", "") or ""}
+            "finished_at": card.finished_at, "auto": card.auto, "requested_by_name": getattr(card.requested_by_employee, "display_name", "") or ""}
 
 
 def payload(company: LeadCompany, employee) -> dict:
     cards = company.research_cards.select_related("requested_by_employee")
     latest = cards.first()
-    running = latest is not None and latest.status in OPEN_CARD_STATUSES
+    waiting = latest is not None and _waiting(latest)  # 自动排着、还没轮到：业务员可以自己点，马上查
+    running = latest is not None and latest.status in OPEN_CARD_STATUSES and not waiting
     done = cards.filter(status=ResearchCardStatus.DONE).first()
     found = [{"label": KINDS[item["kind"]], "text": ("" if item["same_company"] else "（可能是同名公司）") + item["text"], "url": item["url"]}
              for item in (done.result["findings"] if done else []) if item["kind"] != "RISK"]  # 风险在卡上已经列了
     return {
         "card": _card_data(done),
-        "running": latest.get_status_display() if running else "",
+        "running": latest.get_status_display() if running else "", "auto_waiting": waiting,
         "error": latest.error if latest is not None and latest.status == ResearchCardStatus.FAILED else "",
         "blocked_reason": "" if running else blocked_reason(company, employee),
         "material": found + material(company), "extra": customs_and_fairs(company),

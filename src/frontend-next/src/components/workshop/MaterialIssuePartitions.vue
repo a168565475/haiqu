@@ -226,7 +226,8 @@ function openInitialRawPicker() {
   if (rawRows.value.length) open('RAW')
   else if ((props.taskSewing || props.taskAssembly) && availableSemi.value.length) open('SEMI')
 }
-defineExpose({ openInitialRawPicker })
+// 选料窗口的状态给新前端的操作引导用
+defineExpose({ openInitialRawPicker, visible, picker, draftSelectedIds, draftColors, sewingColors })
 function setDraftSelected(row: MaterialRequirement, checked: boolean) {
   const next = new Set(draftSelectedIds.value)
   if (checked) next.add(row.requirement_id)

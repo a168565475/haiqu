@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import type { MenuSection } from '../../use-erp-menu';
+import { useMenuTodos } from '../../use-menu-todos';
 
 /** 一个模块下的页面链接；展开的菜单和收起后弹出的菜单共用 */
 defineProps<{ sections: MenuSection[]; activeItemKey: string }>();
 const emit = defineEmits<{ select: [] }>();
+const { countOf, countText, linkTo } = useMenuTodos();
 </script>
 
 <template>
@@ -13,7 +15,7 @@ const emit = defineEmits<{ select: [] }>();
       <li v-for="item in section.items" :key="item.key">
         <RouterLink
           v-if="item.to"
-          :to="item.to"
+          :to="linkTo(item)"
           class="menu-link"
           :class="{ 'is-active': activeItemKey === item.key }"
           :aria-current="activeItemKey === item.key ? 'page' : undefined"
@@ -22,7 +24,10 @@ const emit = defineEmits<{ select: [] }>();
           :aria-label="item.openInNewTab ? `${item.label}（在新标签页打开）` : undefined"
           @click="emit('select')"
         >
-          {{ item.label }}
+          <span class="menu-link__label">{{ item.label }}</span>
+          <span v-if="countOf(item)" class="menu-link__count" :title="`${countOf(item)} 件要办`">
+            {{ countText(item) }}
+          </span>
         </RouterLink>
         <span v-else class="menu-link is-disabled" :title="`${item.label}（暂未开放）`">{{ item.label }}</span>
       </li>
@@ -55,16 +60,15 @@ const emit = defineEmits<{ select: [] }>();
 }
 
 .menu-link {
-  display: block;
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-top: 2px;
   padding: 6px 12px 6px var(--menu-link-indent, 12px);
   border-radius: var(--erp-radius-control);
   color: var(--erp-color-text-regular);
   font-size: 14px;
   line-height: 22px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 
   &:hover {
     background: var(--erp-color-neutral-hover);
@@ -87,6 +91,28 @@ const emit = defineEmits<{ select: [] }>();
 
   .is-grouped & {
     padding-left: var(--menu-group-link-indent, 24px);
+  }
+
+  &__label {
+    overflow: hidden;
+    min-width: 0;
+    flex: 1;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__count {
+    min-width: 18px;
+    flex: none;
+    padding: 0 5px;
+    border-radius: 9px;
+    color: #fff;
+    background: var(--erp-color-badge);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    line-height: 18px;
+    text-align: center;
   }
 }
 </style>

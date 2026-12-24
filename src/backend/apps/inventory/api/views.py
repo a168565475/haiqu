@@ -1250,6 +1250,11 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
             })
         if task_rows:
             data = sorted([*task_rows, *data], key=lambda row: row["updated_at"], reverse=True)[:500]
+        from apps.access_control.module_policy import has_permission
+        from ..warehouse_workbench_internal_purchase import RECEIVE, waiting_inbound_ids
+        waiting = waiting_inbound_ids(request) if has_permission(request, RECEIVE) else ()
+        for row in data:
+            row["waiting_receipt"] = row["id"] in waiting
         return Response({"data": data})
 
     @extend_schema(parameters=[InboundTaskQuerySerializer],

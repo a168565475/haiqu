@@ -65,13 +65,13 @@ export function useReportRecords() {
   const page = useReportPage();
   const { activeFilters, errorMessage, clearReports, loadReports, showReports } = page;
 
-  const canCreate = computed(
+  const mayReport = computed(
     () =>
-      Boolean(activeFilters.value?.schedule_product_id) &&
-      (auth.user?.is_superuser ||
-        (auth.hasPermission('workshop_reporting.add_workreport') &&
-          auth.hasPermission('workshop_reporting.view_workreport')))
+      Boolean(auth.user?.is_superuser) ||
+      (auth.hasPermission('workshop_reporting.add_workreport') &&
+        auth.hasPermission('workshop_reporting.view_workreport'))
   );
+  const canCreate = computed(() => Boolean(activeFilters.value?.schedule_product_id) && mayReport.value);
   const canEdit = computed(() => auth.user?.is_superuser || auth.hasPermission('workshop_reporting.change_workreport'));
   const activeWorkshopName = computed(() => {
     const { workshop_id: workshopId, plan_category: category } = activeFilters.value ?? {};
@@ -251,6 +251,7 @@ export function useReportRecords() {
     selectedWorkshop,
     fixedWorkshop,
     activeWorkshopName,
+    mayReport,
     canCreate,
     canEdit,
     applyFilters,

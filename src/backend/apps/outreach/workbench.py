@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from apps.mailer.models import InboundCategory, InboundMessage, Mailbox, OutboundMessage, OutboundStatus, SendSettings
 
-from .models import (AssistantMessage, AssistantStatus, AssistantThread, Draft, InboundLink, LeadCompany, LeadGrade,
+from .models import (AssistantMessage, AssistantStatus, AssistantThread, Draft, InboundLink, LeadCompany, LeadGrade, LeadStatus,
                      ReplyLabel, ReviewStatus, SearchRun, SearchRunStatus, Sequence, SequenceStatus, VerifyStatus)
 
 LIST_SIZE = 5
@@ -57,7 +57,7 @@ def _review(sequences):
 
 def _leads(companies, now):
     has_sequence = Sequence.objects.filter(contact__company=OuterRef("pk"))
-    fresh = companies.filter(grade__in=[LeadGrade.A, LeadGrade.B]).exclude(Exists(has_sequence))
+    fresh = companies.filter(grade__in=[LeadGrade.A, LeadGrade.B]).exclude(Exists(has_sequence)).exclude(status=LeadStatus.DISQUALIFIED)
     items = fresh.order_by("grade", F("score").desc(nulls_last=True), "-verified_at", "-created_at")[:LIST_SIZE]
     week = now - timedelta(days=7)
     return {
@@ -140,6 +140,12 @@ def _jobs(companies, employee):
 def _assistant(employee):
     threads = AssistantThread.objects.filter(employee=employee).select_related("company").order_by("-updated_at")[:4]
     return [{"id": str(item.pk), "title": item.title, "scenario": item.scenario, "updated_at": item.updated_at} for item in threads]
+
+
+def review_total(*, employee, see_all: bool) -> int:
+    """菜单角标：等人审核的开发信，范围和「开发信审核」列表一致。"""
+    sequences = Sequence.objects.filter(status=SequenceStatus.PENDING_REVIEW)
+    return (sequences if see_all else sequences.filter(owner_employee=employee)).count()
 
 
 def summary(*, employee, see_all: bool, now=None) -> dict:

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { watch } from 'vue';
+import { onBeforeUnmount, watch } from 'vue';
 import type { VNode } from 'vue';
 import type { RouteLocationNormalizedLoaded } from 'vue-router';
 import { AdminLayout } from '@sa/materials';
+import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import { useThemeStore } from '@/store/modules/theme';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { vGlassSpotlight } from '@/directives/glassSpotlight';
@@ -16,7 +17,7 @@ import GlobalMenu from '../modules/global-menu/index.vue';
 import GlobalTab from '../modules/global-tab/index.vue';
 import { useErpMenu } from '../use-erp-menu';
 
-defineProps<{
+const props = defineProps<{
   route: RouteLocationNormalizedLoaded;
   page?: VNode;
   /** 当前页面是否由当前身份打开；身份切换途中不渲染业务内容 */
@@ -41,6 +42,11 @@ watch(
   },
   { immediate: true }
 );
+
+const menuTodos = useMenuTodoStore();
+menuTodos.start();
+watch(() => props.route.path, menuTodos.refreshIfStale);
+onBeforeUnmount(menuTodos.stop);
 </script>
 
 <template>

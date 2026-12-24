@@ -15,12 +15,14 @@ export const receivingStates: Record<ReceivingStatus, { label: string; tone: Sta
 
 /** 收货状态以外的筛选：按待质检批次和退货进度看 */
 const progressFilters: Record<string, (row: ProcurementInboundOrder) => boolean> = {
+  WAITING_RECEIPT: row => row.waiting_receipt === true,
   PENDING_QUALITY: row => row.pending_quality_count > 0,
   PENDING_PROCUREMENT_CONFIRMATION: row => row.return_status === 'QUALITY_GENERATED',
   PENDING_RETURN: row => row.return_status === 'PROCUREMENT_CONFIRMED'
 };
 
 export const statusOptions = [
+  { value: 'WAITING_RECEIPT', label: '采购单没收齐' },
   ...Object.entries(receivingStates).map(([value, state]) => ({ value, label: state.label })),
   { value: 'PENDING_QUALITY', label: '有待质检批次' },
   { value: 'PENDING_PROCUREMENT_CONFIRMATION', label: '等待确认退货' },

@@ -16,7 +16,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from . import search_terms
+from . import search_terms, unfit
 from .countries import country_options
 from .generation.service import kb_pages
 from .guided_options import (
@@ -219,6 +219,7 @@ def prompt_lines(run: SearchRun, count: int) -> list[str]:
     return [
         f"Find up to {count} companies in country {run.market} that are {buyers} selling {run.product} or closely related outdoor / camping / garden products.",
         *brief, direction.text, *_direction_words(direction, run.market),
+        *unfit.prompt_lines(run),
         "found_on_url: the page where you found the company through this search direction.",
         "size_zh: number of employees with the year, only if you saw a figure on a page, and size_url: that page. Otherwise leave both empty; never estimate.",
         "pain_zh: a concrete sign of one of the situations above that you saw on a page (sold-out items, repeated complaints, a new range, looking for suppliers), and pain_url: that page. Otherwise leave both empty.",

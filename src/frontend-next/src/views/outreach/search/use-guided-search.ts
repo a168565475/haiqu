@@ -1,5 +1,5 @@
 import { computed, reactive, ref } from 'vue';
-import { createGuidedRun } from '@/api/outreach';
+import { createGuidedRun, readGuidedSentence } from '@/api/outreach';
 import type { GuidedRequest } from '@/types/outreach';
 import type { SearchPageState } from './use-search-page';
 
@@ -25,6 +25,10 @@ export function useGuidedSearch({ page, load, run }: SearchPageState) {
   const guidedError = ref('');
   /** 点过“开始搜索”后，没填的必填项标红 */
   const checked = ref(false);
+  /** 「自己写一句」：展开没有、写了什么 */
+  const writing = ref(false);
+  const sentence = ref('');
+  let opened = 0;
 
   const presets = computed(() => page.value?.settings.guided_presets ?? []);
   const options = computed(() => page.value?.guided);
@@ -55,6 +59,9 @@ export function useGuidedSearch({ page, load, run }: SearchPageState) {
 
   /** 打开窗口时：带出这个人上次的选择；第一次用就选第一套 */
   function resetGuided() {
+    opened += 1;
+    writing.value = false;
+    sentence.value = '';
     guidedError.value = '';
     checked.value = false;
     Object.assign(guidedForm, emptyRequest());
@@ -63,6 +70,20 @@ export function useGuidedSearch({ page, load, run }: SearchPageState) {
     else choosePreset(presets.value[0]?.id ?? '');
     // 上次用的那套后来被删了：内容照旧，只是不选中任何一套
     if (!presets.value.some(item => item.id === guidedForm.preset)) guidedForm.preset = '';
+  }
+
+  /** 认出来的填进表单，由业务员确认后再搜。国家、品类没说到就清空标红，其他没说到的保留 */
+  async function fillFromSentence() {
+    const window = opened;
+    const found = await run('sentence', () => readGuidedSentence(sentence.value.trim()), {
+      success: '',
+      errorTo: guidedError
+    });
+    if (!found || window !== opened) return;
+    const { preset, ...said } = found;
+    if (preset && preset !== guidedForm.preset) choosePreset(preset);
+    Object.assign(guidedForm, said);
+    checked.value = true;
   }
 
   /** 返回是否已经排上 */
@@ -78,5 +99,18 @@ export function useGuidedSearch({ page, load, run }: SearchPageState) {
     return true;
   }
 
-  return { guidedForm, guidedError, presets, options, missing, cost, choosePreset, resetGuided, startGuided };
+  return {
+    guidedForm,
+    guidedError,
+    presets,
+    options,
+    missing,
+    cost,
+    writing,
+    sentence,
+    choosePreset,
+    resetGuided,
+    fillFromSentence,
+    startGuided
+  };
 }

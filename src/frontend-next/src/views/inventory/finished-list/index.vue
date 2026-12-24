@@ -1,25 +1,30 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import type { LocationQueryRaw } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { onPageReturn } from '@/composables/usePageActive';
 import { formatDate, formatQuantity } from '@/utils/format';
 import { useAuthStore } from '@/stores/auth';
 import UnderlineTabs from '@/components/common/UnderlineTabs.vue';
 import WarehouseConfigurationDialogs from '@/components/inventory/WarehouseConfigurationDialogs.vue';
+import { guideState } from '@/components/guide/guide-start';
 import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListSearch from '@/components/list/list-search.vue';
 import ListTable from '@/components/list/list-table.vue';
 import RowActions from '@/components/list/row-actions.vue';
+import type { FinishedRecord } from '@/types/finishedReceipts';
 import AssemblyFinishedReceiptDialog from '../AssemblyFinishedReceiptDialog.vue';
 import AssemblyPlanPicker from '../AssemblyPlanPicker.vue';
 import ReceiptBatchColors from '../ReceiptBatchColors.vue';
 import InboundRecords from '../finished-inbound-records/index.vue';
 import StockActions from './modules/stock-actions.vue';
 import StockDetailDialog from './modules/stock-detail-dialog.vue';
-import { notCalculated, stockProduct, stockQuantity, stockScope } from './stock-display';
+import { notCalculated, outboundQuery, stockProduct, stockQuantity } from './stock-display';
 import type { StockRow } from './stock-display';
+import { isPlacement, stockGuides } from './stock-guides';
+import type { StockGuideValue } from './stock-guides';
 import { useFinishedStock } from './use-finished-stock';
 
 type StockTab = 'stock' | 'pending';
@@ -83,9 +88,27 @@ function openOutbound(row?: StockRow) {
     ElMessage.warning('请只选择同一生产任务单的库存。');
     return;
   }
-  const scope = stockScope(items[0]!, applied.value);
-  const query = Array.isArray(scope) ? { receipt_ids: items.flatMap(item => item.receipt_ids).join(',') } : scope;
+  const first = items[0]!;
+  const query = first.production_task_id
+    ? outboundQuery(first, applied.value)
+    : { receipt_ids: items.flatMap(item => item.receipt_ids).join(',') };
   router.push({ name: 'finished-goods-outbound-new', query });
+}
+
+const guides = computed(() =>
+  stockGuides({
+    confirm: auth.user?.is_superuser === true || auth.hasPermission('inventory.confirm_finishedgoodsreceipt'),
+    outbound: canOutbound.value
+  })
+);
+async function startGuide(value: StockGuideValue, key: string) {
+  if (!isPlacement(key)) {
+    router.push({ name: 'finished-goods-outbound-new', query: value as LocationQueryRaw, state: guideState });
+    return;
+  }
+  switchStockTab('pending');
+  await nextTick();
+  receiptRecords.value?.startGuide(value as FinishedRecord);
 }
 
 function rowActions(row: StockRow) {
@@ -122,6 +145,8 @@ onMounted(() => {
         <StockActions
           :can-configure="canConfigure"
           :can-inbound="canInbound"
+          :guides="guides"
+          @guide="startGuide"
           @configure="warehouseConfiguration?.open($event)"
           @inbound="planPickerVisible = true"
         />
@@ -142,6 +167,8 @@ onMounted(() => {
         <StockActions
           :can-configure="canConfigure"
           :can-inbound="canInbound"
+          :guides="guides"
+          @guide="startGuide"
           @configure="warehouseConfiguration?.open($event)"
           @inbound="planPickerVisible = true"
         />

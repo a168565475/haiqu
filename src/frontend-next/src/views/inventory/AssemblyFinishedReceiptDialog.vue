@@ -216,6 +216,8 @@ async function submit() {
   else error.value=code==='RECEIPT_REQUEST_CONFLICT'?message(cause):'提交结果尚未确认，请点击“核对本次提交”使用原编号核对，不要另建单据。'
  }finally{if(owned.isCurrent())saving.value=false}
 }
+// 新前端的操作引导按这些状态说明下一步，只读不改
+defineExpose({ preview, rows, quantities, date, pending, loading, saving, error, storageBlocked, unavailable, quantityError })
 onMounted(()=>{
  if(sourceError){error.value=sourceError;return}
  if (restorePending([planId])) void load()
@@ -278,7 +280,7 @@ onMounted(()=>{
    <ElButton v-if="preview" class="assembly-receipt-records" :disabled="saving" @click="viewRecords">入库记录</ElButton>
    <ElButton :disabled="saving" @click="visible=false">关闭</ElButton>
    <ElButton :disabled="storageBlocked||!owned.isCurrent()||!!sourceError||saving||loading" @click="load">刷新</ElButton>
-   <ElButton type="primary" :loading="saving" :disabled="storageBlocked||!owned.isCurrent()||!!sourceError||(!canEnter&&!pending)||loading" @click="submit">{{ pending ? '核对本次提交' : warehouseDirect ? '确认入库' : '提交' }}</ElButton>
+   <ElButton type="primary" data-testid="submit-finished-receipt" :loading="saving" :disabled="storageBlocked||!owned.isCurrent()||!!sourceError||(!canEnter&&!pending)||loading" @click="submit">{{ pending ? '核对本次提交' : warehouseDirect ? '确认入库' : '提交' }}</ElButton>
   </template>
  </AppWindowDialog>
 </template>

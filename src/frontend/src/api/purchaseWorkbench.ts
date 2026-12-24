@@ -9,9 +9,9 @@ export async function getPurchaseWorkbench(signal?: AbortSignal) {
   return (await apiClient.get<DataResponse<PurchaseWorkbenchSummary>>(`${base}workbench/`, { signal })).data.data
 }
 
-export async function getPurchaseWorkbenchItems(category: PurchaseWorkbenchCategory, page: number, signal?: AbortSignal) {
+export async function getPurchaseWorkbenchItems(category: PurchaseWorkbenchCategory, page: number, signal?: AbortSignal, supplier?: string) {
   return (await apiClient.get<PurchaseTrackingPage<PurchaseWorkbenchRow>>(`${base}workbench-items/`, {
-    params: { category, page, page_size: 20 }, signal,
+    params: { category, page, page_size: 20, supplier }, signal,
   })).data
 }
 

@@ -14,13 +14,15 @@ export function useRequest<Result>(
   const data = shallowRef<Result | null>(null);
   const error = ref('');
   const revision = ref(0);
+  let quiet = false;
 
   watch(
     [...sources, revision],
     async (_values, _previous, onCleanup) => {
       const request = new AbortController();
       onCleanup(() => request.abort());
-      data.value = null;
+      if (!quiet) data.value = null;
+      quiet = false;
       error.value = '';
       try {
         const result = await load(request.signal);
@@ -36,5 +38,11 @@ export function useRequest<Result>(
     revision.value += 1;
   }
 
-  return { data, error, retry };
+  /** 重新读取，读到之前保留旧内容，页面不闪 */
+  function refresh() {
+    quiet = true;
+    retry();
+  }
+
+  return { data, error, retry, refresh };
 }

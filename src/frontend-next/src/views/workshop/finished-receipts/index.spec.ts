@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { button } from '@/test/list-page';
 import FinishedReceipts from './index.vue';
 
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: {}, hasPermission: () => false }) }));
 const api = vi.hoisted(() => ({ records: vi.fn(), detail: vi.fn() }));
 vi.mock('@/api/finishedReceipts', () => ({ fetchFinishedRecords: api.records, fetchFinishedRecord: api.detail }));
 

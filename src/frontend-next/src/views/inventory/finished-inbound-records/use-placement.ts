@@ -46,6 +46,8 @@ export function usePlacement({ canConfirm, readOnly, list, closeDetail }: Placem
   const batchViewOnly = ref(false);
   const confirming = ref<string | null>(null);
   const deleting = ref<string | null>(null);
+  /** 正开着的这张刚确认入库 */
+  const confirmed = ref(false);
   /** 删除失败的原因；弹窗已关时显示在列表上方 */
   const actionError = ref('');
   let latest = 0;
@@ -93,6 +95,7 @@ export function usePlacement({ canConfirm, readOnly, list, closeDetail }: Placem
     placementTarget.value = row;
     placementOptions.value = undefined;
     placementError.value = '';
+    confirmed.value = false;
     placementLoading.value = false;
     placementVisible.value = true;
     batchRows.value = [];
@@ -134,6 +137,7 @@ export function usePlacement({ canConfirm, readOnly, list, closeDetail }: Placem
     confirming.value = row.id;
     try {
       await submitPlacement(row);
+      confirmed.value = true;
       placementVisible.value = false;
       await list.load();
     } catch (cause) {
@@ -203,6 +207,7 @@ export function usePlacement({ canConfirm, readOnly, list, closeDetail }: Placem
     placementReady,
     confirming,
     deleting,
+    confirmed,
     actionError,
     openPlacement,
     confirmPlacement,

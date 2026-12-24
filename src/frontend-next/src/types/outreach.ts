@@ -37,6 +37,9 @@ export interface LeadCompany {
   grade_label: string
   status: string
   status_label: string
+  /** 标了「不合适」的原因和说明；没标的为空 */
+  unfit_reason_label: string
+  unfit_note: string
   owner: { id: string; display_name: string } | null
   contact_count: number
   created_at: string
@@ -100,6 +103,8 @@ export interface CompanyScore {
 }
 
 export interface LeadCompanyDetail extends LeadCompany {
+  unfit_by_name: string
+  unfit_at: string | null
   grade_reason: string
   notes: string
   contacts: OutreachContact[]
@@ -122,6 +127,7 @@ export interface LeadCompanyOptions {
   company_types: OutreachChoice[]
   grades: OutreachChoice[]
   statuses: OutreachChoice[]
+  unfit_reasons: OutreachChoice[]
   verify_statuses: OutreachChoice[]
   letter_stages: OutreachChoice[]
   owners: OutreachChoice[]
@@ -890,6 +896,9 @@ export interface SearchSettings {
   guided_presets: GuidedPreset[]
   /** 背调卡：每个业务员每天最多几家 */
   research_daily_limit: number
+  /** 新进来的 A 级客户自动背调：开关、每天最多几家 */
+  research_auto_enabled: boolean
+  research_auto_daily_limit: number
   /** 在合作客户的网站：不能写超级开发信 */
   active_customers: string[]
   updated_at: string
@@ -917,6 +926,9 @@ export interface GuidedRequest extends GuidedChoice {
   note: string
   count: number
 }
+
+/** 「自己写一句」认出来的选项：国家、品类没说到就是空的，其他没说到就没有 */
+export type GuidedSentence = Partial<GuidedRequest> & Pick<GuidedRequest, 'markets' | 'products'>
 
 export interface GuidedOptions {
   directions: OutreachChoice[]
@@ -981,6 +993,8 @@ export interface SearchCandidate {
   result_label: string
   company_id: string | null
   company_grade: string
+  /** 已经标了「不合适」的原因 */
+  company_unfit: string
 }
 
 export interface SearchRunDetail extends SearchRun {
@@ -999,6 +1013,7 @@ export interface SearchPage {
     run_statuses: OutreachChoice[]
     lookalike_dimensions: OutreachChoice[]
     lookalike_default: string[]
+    unfit_reasons: OutreachChoice[]
     countries: { value: string; en: string; zh: string }[]
     products: { value: string; zh: string; group: string }[]
     buyer_types: { value: string; zh: string; group: string }[]
@@ -1271,6 +1286,8 @@ export interface ResearchCard {
   searched: Record<'owner' | 'sourcing' | 'scale' | 'insolvency' | 'lawsuits' | 'complaints' | 'growth', boolean>
   refs: Record<string, { label: string; url: string }>
   finished_at: string
+  /** 系统自动查的，没有发起人 */
+  auto: boolean
   requested_by_name: string
 }
 
@@ -1278,6 +1295,8 @@ export interface ResearchCardPage {
   card: ResearchCard | null
   /** 正在查时的进度，空 = 没在查 */
   running: string
+  /** 自动排着、还没轮到；业务员可以自己点，马上查 */
+  auto_waiting: boolean
   error: string
   blocked_reason: string
   material: { label: string; text: string; url: string }[]

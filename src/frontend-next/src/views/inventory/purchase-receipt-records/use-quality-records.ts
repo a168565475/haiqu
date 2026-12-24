@@ -44,6 +44,8 @@ export function useQualityRecords() {
   const pendingBySource = ref<Partial<Record<QualitySource, number>>>({});
   const countsByStatus = ref<Partial<Record<QualityStatus, number>>>({});
   let latest = 0;
+  /** 刚打开、还没点过任何东西 */
+  let opening = true;
 
   const outsourcing = computed(() => source.value === 'OUTSOURCING');
   const sourceTabs = computed(() =>
@@ -68,6 +70,16 @@ export function useQualityRecords() {
     return { data: response.data, total: response.meta.total };
   }
 
+  /** 默认来源没有待检、另一来源有，就直接停在有的那边，和菜单上的数字对得上 */
+  function openPendingSource() {
+    if (!opening) return;
+    const counts = sourceTabs.value.map(tab => tab.count);
+    if (counts.includes(undefined)) return;
+    opening = false;
+    const pending = sourceTabs.value.find(tab => tab.count);
+    if (pending && !pendingBySource.value[source.value]) showSource(pending.value);
+  }
+
   async function loadBatchList(request: ListRequest) {
     const { version, kind, status, q, showRows } = request;
     try {
@@ -76,6 +88,7 @@ export function useQualityRecords() {
       if (kind === source.value && q === appliedKeyword.value) countsByStatus.value[status] = response.total;
       if (status === 'PENDING' && !q) pendingBySource.value[kind] = response.total;
       if (showRows) result.value = response;
+      openPendingSource();
     } catch (cause) {
       if (version !== latest) return;
       if (showRows) {
@@ -113,6 +126,7 @@ export function useQualityRecords() {
   }
 
   function search() {
+    opening = false;
     appliedKeyword.value = keyword.value.trim();
     page.value = 1;
     load();
@@ -124,6 +138,7 @@ export function useQualityRecords() {
   }
 
   function changeTab(value: QualityStatus) {
+    opening = false;
     quality.value = value;
     page.value = 1;
     load();
@@ -139,16 +154,24 @@ export function useQualityRecords() {
     changePage(1);
   }
 
-  function switchSource(next: QualitySource) {
+  function showSource(next: QualitySource) {
     source.value = next;
     quality.value = 'PENDING';
     result.value = { data: [], total: 0 };
-    reset();
+    keyword.value = '';
+    appliedKeyword.value = '';
+    page.value = 1;
+    load();
+  }
+
+  function switchSource(next: QualitySource) {
+    opening = false;
+    showSource(next);
   }
 
   watch(
     [canPurchase, canOutsourcing],
-    ([purchase, external]) => switchSource(external && !purchase ? 'OUTSOURCING' : 'PURCHASE'),
+    ([purchase, external]) => showSource(external && !purchase ? 'OUTSOURCING' : 'PURCHASE'),
     { immediate: true }
   );
   onPageReturn(load);

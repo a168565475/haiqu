@@ -21,13 +21,13 @@ from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.auth import active_employee_for
 from apps.organizations.models import Employee, EmployeeStatus
 
-from .. import finders, guided, search, search_options, search_terms, visibility, xfindly
+from .. import finders, guided, guided_sentence, search, search_options, search_terms, visibility, xfindly
 from ..countries import country_code, country_options
 from ..guided_options import DIRECTION_BY_CODE, PAINS, SIZES
 from ..normalization import normalize_domain
 from ..models import (
     ChannelKind, ContactLookup, ContactLookupStatus, LeadGrade, LocalSearchTerm, SearchCandidate, SearchChannel, SearchRun,
-    SearchRunStatus, SearchSettings, SearchTermSource, XfindlyAccount, XfindlyAutoLimit,
+    SearchRunStatus, SearchSettings, SearchTermSource, UnfitReason, XfindlyAccount, XfindlyAutoLimit,
 )
 from .views import PERMISSIONS, choices, outreach_owner_options
 
@@ -75,7 +75,8 @@ class SearchSettingsSerializer(serializers.ModelSerializer):
         model = SearchSettings
         fields = ["markets", "products", "buyer_types", "exclude_domains", "companies_per_search", "max_markets_per_search",
                   "auto_enabled", "guided_presets",
-                  "auto_searches_per_day", "repeat_after_days", "research_daily_limit", "active_customers", "owner_id", "updated_at"]
+                  "auto_searches_per_day", "repeat_after_days", "research_daily_limit",
+                  "research_auto_enabled", "research_auto_daily_limit", "active_customers", "owner_id", "updated_at"]
         read_only_fields = ["updated_at"]
 
     def validate_markets(self, value):
@@ -289,22 +290,27 @@ class SearchRunSerializer(serializers.ModelSerializer):
 class SearchCandidateSerializer(serializers.ModelSerializer):
     result_label = serializers.CharField(source="get_result_display", read_only=True)
     company_grade = serializers.SerializerMethodField()
+    company_unfit = serializers.SerializerMethodField()
 
     class Meta:
         model = SearchCandidate
         fields = ["id", "name", "website", "domain", "country_code", "company_type", "products", "public_email", "reason", "proof",
-                  "result", "result_label", "company_id", "company_grade"]
+                  "result", "result_label", "company_id", "company_grade", "company_unfit"]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
         visible = self.context.get("visible_company_ids")
         if visible is not None and instance.company_id and instance.company_id not in visible:
             # 别人负责的公司：只说已有，不给链接和分级
-            data.update(company_id=None, company_grade="", result_label="已有，归其他人负责")
+            data.update(company_id=None, company_grade="", company_unfit="", result_label="已有，归其他人负责")
         return data
 
     def get_company_grade(self, obj) -> str:
         return obj.company.get_grade_display() if obj.company_id and obj.company.grade else ""
+
+    def get_company_unfit(self, obj) -> str:
+        """标了不合适的原因；没标的为空。"""
+        return obj.company.get_unfit_reason_display() if obj.company_id else ""
 
 
 class SearchRunDetailSerializer(SearchRunSerializer):
@@ -331,6 +337,10 @@ class GuidedSearchSerializer(serializers.Serializer):
     directions = serializers.ListField(child=serializers.ChoiceField(choices=list(DIRECTION_BY_CODE)), min_length=1)
     note = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
     count = serializers.IntegerField(min_value=1, max_value=guided.MAX_PER_COUNTRY)
+
+
+class GuidedSentenceSerializer(serializers.Serializer):
+    text = serializers.CharField(max_length=guided_sentence.TEXT_MAX)
 
 
 class TermsQuerySerializer(serializers.Serializer):
@@ -365,6 +375,7 @@ class SearchViewSet(viewsets.GenericViewSet):
         "test_channel": "outreach.change_searchsettings",
         "create_run": "outreach.add_searchrun",
         "create_guided": "outreach.add_searchrun",
+        "guided_sentence": "outreach.add_searchrun",
         "terms": "outreach.view_searchsettings",
         "update_term": "outreach.change_searchsettings",
         "fill_terms": "outreach.change_searchsettings",
@@ -397,6 +408,7 @@ class SearchViewSet(viewsets.GenericViewSet):
                         "lookalike_dimensions": [{"value": key, "label": label}
                                                  for key, (label, _) in search.LOOKALIKE_DIMENSIONS.items()],
                         "lookalike_default": search.DEFAULT_DIMENSIONS,
+                        "unfit_reasons": choices(UnfitReason),
                         "countries": country_options(),
                         "products": search_options.options(search_options.PRODUCTS),
                         "buyer_types": search_options.options(search_options.BUYER_TYPES)},
@@ -637,6 +649,14 @@ class SearchViewSet(viewsets.GenericViewSet):
                 raise ValidationError({"detail": [f"这条指令要搜 {len(runs)} 次，加上排队的 {waiting} 次超过 "
                                                   f"{self.GUIDED_QUEUE_LIMIT} 次。少选几个国家或方向，或等搜完再加。"]})
         return Response({"data": SearchRunSerializer(runs, many=True).data}, status=status.HTTP_201_CREATED)
+
+    @extend_schema(request=GuidedSentenceSerializer)
+    @action(detail=False, methods=["post"], url_path="guided/sentence")
+    def guided_sentence(self, request):
+        """「自己写一句」：认成表单上的选项，填回去由业务员确认，不开始搜。"""
+        serializer = GuidedSentenceSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response({"data": guided_sentence.parse(serializer.validated_data["text"])})
 
     QUEUE_LIMIT = 20
     GUIDED_QUEUE_LIMIT = 40

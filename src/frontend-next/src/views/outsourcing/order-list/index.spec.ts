@@ -1,5 +1,6 @@
 import { flushPromises } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import { AxiosError } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RowActions from '@/components/list/row-actions.vue';
@@ -79,6 +80,7 @@ const cell = (label: string, index = 0) =>
 const printDialog = () => wrapper.findComponent({ name: 'PrintDialog' });
 
 beforeEach(() => {
+  setActivePinia(createPinia());
   vi.resetAllMocks();
   permissions.superuser = true;
   permissions.values = [];

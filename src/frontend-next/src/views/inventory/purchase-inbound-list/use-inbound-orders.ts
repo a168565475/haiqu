@@ -1,14 +1,16 @@
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { fetchProcurementInboundOrders } from '@/api/inventory';
 import { onPageReturn } from '@/composables/usePageActive';
 import { apiErrorMessage } from '@/utils/api-error';
+import { guideState } from '@/components/guide/guide-start';
 import { useAuthStore } from '@/stores/auth';
 import type { ProcurementInboundOrder } from '@/types/inventory';
-import { acceptsReceiving, filterByStatus } from './inbound-order';
+import { acceptsReceiving, filterByStatus, statusOptions } from './inbound-order';
 
 export function useInboundOrders() {
   const auth = useAuthStore();
+  const route = useRoute();
   const router = useRouter();
   const allowed = (permission: string) => auth.user?.is_superuser === true || auth.hasPermission(permission);
   const canReceive = computed(() => allowed('inventory.receive_material'));
@@ -19,8 +21,12 @@ export function useInboundOrders() {
   const loading = ref(false);
   const listReady = ref(false);
   const loadError = ref('');
-  const keyword = ref('');
-  const workflowStatus = ref('');
+  /** 从仓库工作台点“去收货”进来时，直接定位到那张采购单 */
+  const located = () => (typeof route.query.q === 'string' ? route.query.q : '');
+  const keyword = ref(located());
+  /** 菜单上有角标时，带着“采购单没收齐”进来 */
+  const requestedStatus = () => statusOptions.find(item => item.value === route.query.status)?.value ?? '';
+  const workflowStatus = ref(requestedStatus());
   let latest = 0;
 
   const filteredRows = computed(() => filterByStatus(rows.value, workflowStatus.value));
@@ -69,14 +75,15 @@ export function useInboundOrders() {
     router.push({ name: 'purchase-returns', query: { purchase_order_id: row.id, from: 'inbound' } });
   }
 
-  function openReceiving(row: ProcurementInboundOrder, section?: string) {
+  function openReceiving(row: ProcurementInboundOrder, section?: string, guided = false) {
     if (!canOpenReceiving(row)) return;
     const query = { material_section: section };
+    const state = guided ? { state: guideState } : {};
     if (!row.task_receipts) {
       const params = { purchaseOrderId: row.id };
-      router.push({ name: 'material-purchase-inbound', params, ...(section ? { query } : {}) });
+      router.push({ name: 'material-purchase-inbound', params, ...(section ? { query } : {}), ...state });
     } else if (row.receiving_sections?.some(item => item.id === section)) {
-      router.push({ name: 'material-purchase-direct-inbound', params: { taskId: row.id }, query });
+      router.push({ name: 'material-purchase-direct-inbound', params: { taskId: row.id }, query, ...state });
     }
   }
 
@@ -93,6 +100,15 @@ export function useInboundOrders() {
     else openDetails(row);
   }
 
+  watch(located, value => {
+    if (!value) return;
+    keyword.value = value;
+    workflowStatus.value = '';
+    loadRows();
+  });
+  watch(requestedStatus, value => {
+    if (value) workflowStatus.value = value;
+  });
   onMounted(loadRows);
   onPageReturn(loadRows);
   onBeforeUnmount(() => {

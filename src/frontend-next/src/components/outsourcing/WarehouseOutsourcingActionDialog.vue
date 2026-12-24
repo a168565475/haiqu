@@ -25,6 +25,9 @@ const error = ref('')
 let requestSequence = 0
 let disposed = false
 const ready = computed(() => Boolean(order.value))
+// 新前端的操作引导要知道窗口里还差什么
+const entry = ref<InstanceType<typeof TubeOutsourcingPlanDetail> | InstanceType<typeof SewingGroupPlanDetail> | null>(null)
+defineExpose({ loading, error, entryState: computed(() => entry.value?.entryState) })
 
 async function load() {
   if (!allowed.value || identityBlocked.value) return
@@ -60,8 +63,8 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
     <template #footer><ElButton @click="close()">关闭</ElButton><ElButton v-if="!identityBlocked && allowed && error" :loading="loading" @click="load">重新读取</ElButton></template>
   </AppWindowDialog>
   <template v-else>
-    <SewingGroupPlanDetail v-if="order?.sewing_group_id" :order="order" warehouse action-only :blocked="loading || Boolean(error)" :entry-action="action" @updated="updatedPlan" @refresh="load" @closed="close()" />
-    <TubeOutsourcingPlanDetail v-else-if="order" :order="order" warehouse action-only :blocked="loading || Boolean(error)" :entry-action="action" @updated="updatedPlan" @refresh="load" @closed="close()" />
+    <SewingGroupPlanDetail v-if="order?.sewing_group_id" ref="entry" :order="order" warehouse action-only :blocked="loading || Boolean(error)" :entry-action="action" @updated="updatedPlan" @refresh="load" @closed="close()" />
+    <TubeOutsourcingPlanDetail v-else-if="order" ref="entry" :order="order" warehouse action-only :blocked="loading || Boolean(error)" :entry-action="action" @updated="updatedPlan" @refresh="load" @closed="close()" />
     <AppWindowDialog v-if="error && ready" :model-value="true" title="委外单读取失败" :width="720" @update:model-value="close">
       <ElAlert :title="error" type="error" :closable="false" />
       <template #footer><ElButton @click="close()">关闭</ElButton><ElButton :loading="loading" @click="load">重新读取</ElButton></template>

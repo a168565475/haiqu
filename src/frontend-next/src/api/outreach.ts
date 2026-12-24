@@ -58,6 +58,7 @@ import type {
   GuidedPreset,
   ResearchCardPage,
   GuidedRequest,
+  GuidedSentence,
   SearchTermsPage,
   SearchSettingsInput,
   AssistantAsk,
@@ -121,6 +122,15 @@ export async function addFoundContacts(companyId: string, lookupId: string, emai
 
 export async function setLeadGrade(id: string, grade: string, reason: string): Promise<LeadCompanyDetail> {
   return (await apiClient.post<ApiDataResponse<LeadCompanyDetail>>(`${base}/companies/${encodeURIComponent(id)}/grade/`, { grade, reason })).data.data
+}
+
+/** 标「不合适」：不再写开发信，指令搜索下次避开同类 */
+export async function markLeadUnfit(id: string, reason: string, note: string): Promise<LeadCompanyDetail> {
+  return (await apiClient.post<ApiDataResponse<LeadCompanyDetail>>(`${base}/companies/${encodeURIComponent(id)}/unfit/`, { reason, note })).data.data
+}
+
+export async function restoreLead(id: string): Promise<LeadCompanyDetail> {
+  return (await apiClient.post<ApiDataResponse<LeadCompanyDetail>>(`${base}/companies/${encodeURIComponent(id)}/restore/`)).data.data
 }
 
 export async function leadBulkAction(ids: string[], action: 'verify' | 'assign' | 'generate', ownerId?: string | null): Promise<LeadBulkResult> {
@@ -514,6 +524,11 @@ export async function testSearchChannel(id: string): Promise<{ ok: boolean; mess
 export async function createSearchRun(payload: SearchRunInput): Promise<SearchRun[]> {
   const { data } = await apiClient.post<ApiDataResponse<SearchRun[]>>(`${base}/search/runs/`, payload)
   return data.data
+}
+
+/** 「自己写一句」：认成表单上的选项，不开始搜 */
+export async function readGuidedSentence(text: string): Promise<GuidedSentence> {
+  return (await apiClient.post<ApiDataResponse<GuidedSentence>>(`${base}/search/guided/sentence/`, { text }, { timeout: 60000 })).data.data
 }
 
 export async function createGuidedRun(payload: GuidedRequest): Promise<SearchRun[]> {

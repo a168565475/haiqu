@@ -31,6 +31,8 @@ SCHEME_PERMISSION = "workshop_reporting.view_wagescheme"
 DUE_FIELDS = {"METAL": "metal_return_date", "SEWING": "sewing_return_date", "ASSEMBLY": "finished_inbound_date"}
 TASK = "schedule_product__schedule__production_task"
 OPEN_STAGES = ("working", "planned", "unknown")
+UNFINISHED_STAGES = ("working", "planned")
+URGENT_LIMIT = 8
 REPORT_ORDER = ("-report__production_date", "-report__created_at", "-report_id", "line_number", "id")
 REPORT_CONTEXT = "report__product_line__production_task"
 RECEIPT_CONTEXT = "production_task_product__production_task"
@@ -77,10 +79,11 @@ def group_stage(members):
 
 def in_category(row, key, today, date=None):
     stage, due = row["stage"], row["due_date"]
+    # 过了期限还没开工的同样是超期，只看已报工的会漏掉最该催的计划。
     if key == "today":
-        return stage == "working" and due == today
+        return stage in UNFINISHED_STAGES and due == today
     if key == "late":
-        return stage == "working" and due < today
+        return stage in UNFINISHED_STAGES and due < today
     if key == "day":
         return stage in OPEN_STAGES and due == date
     if key == "week":
@@ -119,6 +122,20 @@ def group_progress(plans, craft, shop, schemes, sewing, totals, last, today):
         if (last and (line.work_item_id, unit) == (last.work_item_id, last.unit_name_snapshot)) or (not last and len(requirements) == 1):
             current = value
     return progress, bool(counted), operations, current
+
+
+def late_plan_tasks(request, today):
+    """各车间计划里逾期没做完的生产任务，键是计划类别；没有报工查看权限的车间无法判断，不返回。"""
+    result = {}
+    for workshop in director_scopes(request):
+        board = DirectorWorkbench(request, workshop, today)
+        if not board.can_report:
+            continue
+        result.update({category: set() for category in CATEGORY_GROUPS[workshop]})
+        for row in board.plans():
+            if in_category(row, "late", today):
+                result[row["category"]].add(row["task_id"])
+    return result
 
 
 class DirectorWorkbench:
@@ -318,8 +335,12 @@ class DirectorWorkbench:
         days = [self.today + timedelta(days=i) for i in range(7)]
         daily = Counter(row["due_date"] for row in plans if row["stage"] in OPEN_STAGES)
         cards = [row for row in plans if row["stage"] == "working"][:3]
+        unfinished = sorted((row for row in plans if row["stage"] in UNFINISHED_STAGES), key=lambda row: row["due_date"])
+        late = Counter(row["stage"] for row in unfinished if in_category(row, "late", self.today))
         return {"as_of": self.today, "workshop": self.workshop, "workshops": self.workshops, "counts": counts,
-                "upcoming": [{"date": date, "count": daily[date]} for date in days], "jobs": cards}
+                "upcoming": [{"date": date, "count": daily[date]} for date in days], "jobs": cards,
+                "late_stages": {key: late[key] if self.can_report else None for key in UNFINISHED_STAGES},
+                "urgent": unfinished[:URGENT_LIMIT]}
 
     def activity(self, params):
         month = {"month": self.today.month, "quarter": (self.today.month - 1) // 3 * 3 + 1, "year": 1}[params["period"]]

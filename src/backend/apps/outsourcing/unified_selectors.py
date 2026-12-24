@@ -37,6 +37,7 @@ TUBE_STATUS_LABELS = {"PENDING_DISPATCH": "待外发", "PROCESSING": "加工中"
 
 class UnifiedOrderFilters(serializers.Serializer):
     warehouse_stage = serializers.ChoiceField(required=False, choices=['all'])
+    waiting = serializers.BooleanField(default=False, help_text='只看等仓库发出或收回的单，仅仓库委外管理可用。')
     search = serializers.CharField(required=False, allow_blank=True, max_length=200)
     status = serializers.ChoiceField(required=False, allow_blank=True, choices=list(TUBE_STATUS_LABELS))
     source_kind = serializers.ChoiceField(required=False, allow_blank=True, choices=list(SOURCE_LABELS))
@@ -45,6 +46,11 @@ class UnifiedOrderFilters(serializers.Serializer):
     factory_id = serializers.UUIDField(required=False)
     production_task_id = serializers.UUIDField(required=False)
     product_line_id = serializers.UUIDField(required=False)
+
+    def validate(self, attrs):
+        if attrs['waiting'] and 'warehouse_stage' not in attrs:
+            raise serializers.ValidationError({'waiting': '只有仓库委外管理可以筛选待办。'})
+        return attrs
 
 
 def workshop_regular_access(request):
@@ -80,6 +86,9 @@ def unified_order_sources(request, filters, *, workshop_list=False):
 def unified_order_candidates(request, filters):
     """只选择排序和定位列；统一计数、排序和分页。"""
     tubes = unified_order_sources(request, filters, workshop_list=True)
+    if filters.get('waiting'):
+        from apps.inventory.warehouse_workbench_external import waiting_order_ids
+        tubes = tubes.filter(group_key__in=waiting_order_ids(request) or [])
     fields = ("id", "updated_at", "record_type", "unified_source", "unified_access")
     return tubes.order_by().values(*fields).distinct().order_by("-updated_at", "-id")
 

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { Guide } from '@element-plus/icons-vue';
 import { materialIssueProductImageUrl } from '@/api/materialIssues';
 import DetailHeader from '@/components/page/detail-header.vue';
 import PagePanel from '@/components/page/page-panel.vue';
 import PageState from '@/components/page/page-state.vue';
 import MaterialIssuePartitions from '@/components/workshop/MaterialIssuePartitions.vue';
 import SewingColorQuantities from '@/components/workshop/SewingColorQuantities.vue';
+import { useGuideSwitch } from '@/components/guide/guide-start';
 import MaterialIssueConfirmation from '../material-issues/MaterialIssueConfirmation.vue';
 import MaterialIssueOverageDialog from '../material-issues/MaterialIssueOverageDialog.vue';
 import { issueFormTitle, planCategoryLabels } from './issue-scope';
@@ -16,6 +18,9 @@ import IssueFields from './modules/issue-fields.vue';
 import ProductStrip from './modules/product-strip.vue';
 import ReferenceSetField from './modules/reference-set-field.vue';
 import { useIssueForm } from './use-issue-form';
+
+/** 点了引导才加载 */
+const IssueGuide = defineAsyncComponent(() => import('./issue-guide.vue'));
 
 const router = useRouter();
 const partitions = ref<InstanceType<typeof MaterialIssuePartitions> | null>(null);
@@ -77,6 +82,9 @@ const {
   openDirectResult
 } = issueForm;
 
+const canGuide = computed(() => !warehouseDirect && !editing.value);
+const { guiding, closeGuide } = useGuideSwitch(() => canGuide.value);
+
 const headline = computed(() => [
   { label: '生产任务单号', value: [taskNumber.value, customerName.value].filter(Boolean).join(' · ') || '—' },
   { label: '领料车间', value: workshopName.value || '—' },
@@ -119,7 +127,11 @@ onMounted(initialize);
       </div>
       <div v-else class="h-full flex-col">
         <div class="min-h-0 flex-col flex-1 gap-12px overflow-auto pb-12px" :inert="saving || directPreview">
-          <DetailHeader :title="issueFormTitle(taskScope, editing)" :facts="headline" />
+          <DetailHeader :title="issueFormTitle(taskScope, editing)" :facts="headline">
+            <template v-if="canGuide && !guiding" #actions>
+              <ElButton :icon="Guide" @click="guiding = true">教我填</ElButton>
+            </template>
+          </DetailHeader>
 
           <PagePanel title="领料信息">
             <div class="flex flex-wrap items-center gap-x-40px gap-y-12px">
@@ -233,6 +245,7 @@ onMounted(initialize);
       </div>
       <template #actions><ElButton @click="router.back()">返回</ElButton></template>
     </PageState>
+    <IssueGuide v-if="guiding" :issue="issueForm" :materials="partitions" @close="closeGuide" />
   </section>
 </template>
 

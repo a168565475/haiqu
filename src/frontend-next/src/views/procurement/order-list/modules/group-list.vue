@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onDeactivated, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import type { RouteLocationRaw } from 'vue-router';
 import { Plus, Refresh } from '@element-plus/icons-vue';
 import { fetchPurchaseGroupFilterOptions, fetchPurchaseGroups } from '@/api/purchaseGroups';
+import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import { useListPage } from '@/hooks/use-list-page';
 import { formatDate } from '@/utils/format';
 import CellLink from '@/components/list/cell-link.vue';
@@ -12,6 +13,7 @@ import ListPage from '@/components/list/list-page.vue';
 import ListTable from '@/components/list/list-table.vue';
 import RowActions from '@/components/list/row-actions.vue';
 import StatusTag from '@/components/list/status-tag.vue';
+import TodoNotice from '@/components/list/todo-notice.vue';
 import type { PurchaseGroup, PurchaseGroupFilterOptions } from '@/types/purchaseGroup';
 import type { RowAction } from '@/components/list/row-action';
 import { errorResponse } from '../../list-error';
@@ -24,6 +26,15 @@ import ProductCell from './product-cell.vue';
 const props = defineProps<{ canAdd: boolean; canDelete?: boolean; packaging?: boolean }>();
 const router = useRouter();
 const newFilters = () => ({ production_task_id: '' });
+
+/** 还没下单的任务多数连采购需求都没建，列表里看不到 */
+const UnstartedDialog = defineAsyncComponent(() => import('@/views/workbench/purchase/modules/items-dialog.vue'));
+const todos = useMenuTodoStore();
+const unstarted = computed(() => (props.packaging ? 0 : (todos.counts['purchase-orders'] ?? 0)));
+const unstartedOpen = ref(false);
+onDeactivated(() => {
+  unstartedOpen.value = false;
+});
 
 let loadVersion = 0;
 
@@ -155,7 +166,8 @@ onMounted(() => {
       <ElButton v-if="canAdd" type="primary" :icon="Plus" @click="router.push(createRoute)">新建{{ title }}</ElButton>
     </template>
 
-    <template v-if="optionsError || deleteError" #notice>
+    <template v-if="unstarted || optionsError || deleteError" #notice>
+      <TodoNotice v-if="unstarted" :text="`${unstarted} 张任务的 BOM 已确认，还没下单`" @open="unstartedOpen = true" />
       <ElAlert v-if="optionsError" class="shrink-0" type="warning" :title="optionsError" :closable="false" show-icon>
         <ElButton link type="primary" @click="loadOptions">重试选项</ElButton>
       </ElAlert>
@@ -275,5 +287,11 @@ onMounted(() => {
         <ElButton v-if="hasFilters" @click="list.reset">清除筛选</ElButton>
       </template>
     </ListTable>
+    <UnstartedDialog
+      v-if="unstartedOpen"
+      category="unstarted"
+      title="BOM 已确认未下单"
+      @close="unstartedOpen = false"
+    />
   </ListPage>
 </template>

@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import type { Router } from 'vue-router';
+import { createPinia, setActivePinia } from 'pinia';
 import ElementPlus from 'element-plus';
 import { AxiosError } from 'axios';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -82,6 +83,7 @@ const select = async (key: string) => {
 const dialog = () => wrapper.findComponent({ name: 'ActionDialog' });
 
 beforeEach(() => {
+  setActivePinia(createPinia());
   vi.resetAllMocks();
   permissions.superuser = true;
   permissions.values = [];
@@ -165,4 +167,13 @@ it('后端拒绝时提示没有操作权限', async () => {
     .trigger('click');
   await flushPromises();
   expect(wrapper.text()).toContain('暂无委外管理操作权限');
+});
+
+it('“只看要发料或入库的”只发给仓库列表，从菜单角标进来时已经勾上', async () => {
+  await open();
+  expect(api.list.mock.lastCall![0].waiting).toBeUndefined();
+  await wrapper.get('.el-checkbox input').setValue(true);
+  await flushPromises();
+  expect(api.list.mock.lastCall![0].waiting).toBe(true);
+  expect(router.currentRoute.value.query.waiting).toBe('1');
 });

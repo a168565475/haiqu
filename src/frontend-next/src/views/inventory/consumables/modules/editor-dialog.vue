@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, reactive, ref, shallowRef, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import type { FormInstance } from 'element-plus';
 import { ArrowDown } from '@element-plus/icons-vue';
@@ -8,6 +8,9 @@ import { createClientUuid } from '@/utils/clientUuid';
 import { workbenchErrorMessage } from '@/utils/workbench';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import type { ConsumableOptionsResponse } from '@/types/consumables';
+
+/** 点了引导才加载 */
+const ConsumableGuide = defineAsyncComponent(() => import('../consumable-guide.vue'));
 
 const emit = defineEmits<{ saved: [] }>();
 
@@ -28,6 +31,9 @@ const editorTitle = computed(() => (inbound.value ? '耗材入库' : '耗材出�
 const editor = ref<FormInstance>();
 const saving = ref(false);
 const saveError = ref('');
+const guiding = ref(false);
+/** 刚保存成功一笔 */
+const saved = ref(false);
 const options = ref<ConsumableOptionsResponse>({ data: [], supplier_names: [] });
 const optionsRequest = shallowRef<Promise<void>>();
 const optionsError = ref('');
@@ -91,7 +97,9 @@ function loadOptions() {
     });
 }
 
-function openEditor(isInbound: boolean) {
+function openEditor(isInbound: boolean, guided = false) {
+  guiding.value = guided;
+  saved.value = false;
   Object.assign(form, emptyForm());
   editor.value?.clearValidate();
   inbound.value = isInbound;
@@ -128,6 +136,7 @@ async function save() {
   try {
     if (!(await editor.value.validate().catch(() => false))) return;
     await send();
+    saved.value = true;
     ElMessage.success(`${editorTitle.value}已保存`);
     editorOpen.value = false;
     emit('saved');
@@ -137,6 +146,13 @@ async function save() {
     saving.value = false;
   }
 }
+
+const loadingOptions = computed(() => Boolean(optionsRequest.value));
+const entry = { form, inbound, options, loadingOptions, saving, saveError, saved };
+// 引导只管这一次打开的窗口
+watch(editorOpen, open => {
+  if (!open) guiding.value = false;
+});
 
 defineExpose({ openEditor });
 </script>
@@ -165,7 +181,7 @@ defineExpose({ openEditor });
       @submit.prevent="save"
     >
       <template v-if="inbound">
-        <ElFormItem label="耗材名称" prop="name" :rules="required">
+        <ElFormItem label="耗材名称" prop="name" data-field="name" :rules="required">
           <ElAutocomplete
             v-model="form.name"
             maxlength="200"
@@ -176,7 +192,7 @@ defineExpose({ openEditor });
             placeholder="选择或输入"
           />
         </ElFormItem>
-        <ElFormItem label="规格" prop="specification" :rules="required">
+        <ElFormItem label="规格" prop="specification" data-field="specification" :rules="required">
           <ElAutocomplete
             v-model="form.specification"
             maxlength="200"
@@ -188,7 +204,7 @@ defineExpose({ openEditor });
             placeholder="选择或输入"
           />
         </ElFormItem>
-        <ElFormItem label="单位" prop="unit" :rules="required">
+        <ElFormItem label="单位" prop="unit" data-field="unit" :rules="required">
           <ElAutocomplete
             v-model="form.unit"
             maxlength="30"
@@ -201,7 +217,14 @@ defineExpose({ openEditor });
           />
         </ElFormItem>
       </template>
-      <ElFormItem v-else class="col-span-2" label="耗材及规格" prop="consumable_id" :rules="required">
+      <ElFormItem
+        v-else
+        class="col-span-2"
+        label="耗材及规格"
+        prop="consumable_id"
+        data-field="consumable_id"
+        :rules="required"
+      >
         <ElSelect
           v-model="form.consumable_id"
           filterable
@@ -216,11 +239,16 @@ defineExpose({ openEditor });
           />
         </ElSelect>
       </ElFormItem>
-      <ElFormItem :label="inbound ? '本次入库数量' : '本次出库数量'" prop="quantity" :rules="required">
+      <ElFormItem
+        :label="inbound ? '本次入库数量' : '本次出库数量'"
+        prop="quantity"
+        data-field="quantity"
+        :rules="required"
+      >
         <ElInput v-model="form.quantity" inputmode="decimal" maxlength="19" />
       </ElFormItem>
       <template v-if="inbound">
-        <ElFormItem class="col-span-2" label="供应商" prop="supplier_name" :rules="required">
+        <ElFormItem class="col-span-2" label="供应商" prop="supplier_name" data-field="supplier_name" :rules="required">
           <ElAutocomplete
             v-model="form.supplier_name"
             maxlength="255"
@@ -231,21 +259,28 @@ defineExpose({ openEditor });
             :placeholder="supplierPlaceholder"
           />
         </ElFormItem>
-        <ElFormItem label="单价" prop="unit_price">
+        <ElFormItem label="单价" prop="unit_price" data-field="unit_price">
           <ElInput v-model="form.unit_price" inputmode="decimal" maxlength="19" placeholder="选填" />
         </ElFormItem>
       </template>
-      <ElFormItem v-else label="领用人" prop="recipient_name" :rules="required">
+      <ElFormItem v-else label="领用人" prop="recipient_name" data-field="recipient_name" :rules="required">
         <ElInput v-model="form.recipient_name" maxlength="150" />
       </ElFormItem>
     </ElForm>
     <template #footer>
       <ElButton :disabled="saving" @click="editorOpen = false">取消</ElButton>
-      <ElButton type="primary" :loading="saving" :disabled="!inbound && Boolean(optionsRequest)" @click="save">
+      <ElButton
+        type="primary"
+        :loading="saving"
+        :disabled="!inbound && Boolean(optionsRequest)"
+        data-testid="save-consumable"
+        @click="save"
+      >
         保存
       </ElButton>
     </template>
   </AppWindowDialog>
+  <ConsumableGuide v-if="guiding" :entry="entry" @close="guiding = false" />
 </template>
 
 <style scoped lang="scss">

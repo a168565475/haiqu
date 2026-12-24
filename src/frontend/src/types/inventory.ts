@@ -174,6 +174,8 @@ export type PurchaseReceivingSection = WarehouseMaterialSection | 'A' | 'B' | 'C
 export interface ProcurementInboundOrder {
   id: string; order_number: string; source_type: 'PRODUCTION' | 'SAMPLE'; source_number: string; sales_order_number: string
   task_receipts?: boolean
+  /** 有采购单还没收齐，等仓库收货 */
+  waiting_receipt?: boolean
   receipt_batch_count?: number
   production_task_number: string
   batch_number: number | null

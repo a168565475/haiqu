@@ -1,10 +1,13 @@
+from importlib import import_module
+
+from django.apps import apps as django_apps
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
 
 from apps.organizations.models import Employee
-from apps.outreach import finders
-from apps.outreach.models import ContactLookup, ContactLookupStatus, EmailStatus, LeadCompany, SearchChannel
+from apps.outreach import finders, job_titles
+from apps.outreach.models import ContactLookup, ContactLookupStatus, EmailStatus, LeadCompany, LeadContact, SearchChannel
 
 from .test_api import grant
 
@@ -186,3 +189,33 @@ class FinderTests(TestCase):
         ok, message = finders.test_finder(SearchChannel.objects.get(code="hunter"), http=account)
         self.assertTrue(ok)
         self.assertIn("497", message)
+
+
+class DecisionMakerTests(SimpleTestCase):
+    """采购岗位在各国的叫法（M8-T6，资料包 buyer-titles.md）。"""
+
+    def test_every_title_in_the_list_counts(self):
+        for language, titles in job_titles.LOCAL_TITLES.items():
+            for title in titles:
+                with self.subTest(language=language, title=title):
+                    self.assertTrue(finders.is_decision_maker(title))
+        for title in ("Senior Buyer", "Supply Chain Manager", "Import Manager", "Head of Purchasing", "Leiter Einkauf", "EINKÄUFERIN", "Einka\u0308ufer"):
+            with self.subTest(title):
+                self.assertTrue(finders.is_decision_maker(title))
+
+    def test_other_jobs_do_not(self):
+        for title in ("Vertriebsleiter", "Kundenbetreuer", "Responsable Marketing", "Directeur Commercial", "Jefe de Ventas", "Addetto Vendite",
+                      "営業部長", "영업 매니저", "Gerente de Vendas", "Verkoopmanager", "Kierownik Sprzedaży", "Менеджер по продажам", "Export Manager"):
+            with self.subTest(title):
+                self.assertFalse(finders.is_decision_maker(title))
+
+
+class DecisionMakerBackfillTests(TestCase):
+    def test_existing_contacts_are_recognised(self):
+        company = LeadCompany.objects.create(name="Demo")
+        titles = {"Einkäufer": False, "Vertriebsleiter": False, "": False, "Vertrieb": True}
+        for title, flag in titles.items():
+            LeadContact.objects.create(company=company, full_name=title, title=title, is_decision_maker=flag)
+        import_module("apps.outreach.migrations.0029_local_job_titles").mark_decision_makers(django_apps, None)
+        marked = set(LeadContact.objects.filter(is_decision_maker=True).values_list("title", flat=True))
+        self.assertEqual(marked, {"Einkäufer", "Vertrieb"})  # 原来就标着的不取消

@@ -41,8 +41,13 @@ class TubePendingConfirmationTests(D1Fixture, APITestCase):
     def test_full_allowance_pending_receipt_confirms_once(self):
         receipt, etag = self.submit_pending(100)
         self.assertEqual(self.d1_preview()['lines'][0]['can_receive'], '0')
+        # 车间入库“只看待入库”和菜单角标数的是同一张单
+        listed = lambda **query: [row['receipt_number'] for row in self.client.get(URL, query).data['data']['items']]
+        todos = lambda: self.client.get('/api/v1/menu-todos/').data['data']['counts']['semi-receipt-records']
+        self.assertEqual((listed(pending='1'), todos()), ([receipt.receipt_number], 1))
 
         self.confirm_pending(receipt, etag)
+        self.assertEqual((listed(pending='1'), listed(), todos()), ([], [receipt.receipt_number], 0))
         receipt.refresh_from_db()
         line = receipt.lines.get()
         self.assertEqual(receipt.status, 'CONFIRMED')

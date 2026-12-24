@@ -1,3 +1,4 @@
+import { reactive } from 'vue';
 import type { Component } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
@@ -12,7 +13,8 @@ import { displayProductField, receivingActionLabel } from './inbound-order';
 import DirectReceivingDialog from './modules/direct-receiving-dialog.vue';
 
 const { push, auth } = vi.hoisted(() => ({ push: vi.fn(), auth: { permissions: [] as string[] } }));
-vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }));
+const route = reactive({ query: {} as Record<string, string> });
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push }) }));
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
     user: { is_superuser: false },
@@ -281,6 +283,20 @@ describe('入库进度和操作', () => {
 });
 
 describe('查询', () => {
+  it('从仓库工作台带着采购单号进来直接定位；列表已打开时再点另一张也会换过去', async () => {
+    route.query = { q: 'CGDD-1' };
+    const wrapper = await open(orders({}));
+    expect(fetchOrders).toHaveBeenLastCalledWith({ q: 'CGDD-1' });
+    route.query = { q: 'CGDD-2' };
+    await flushPromises();
+    expect(fetchOrders).toHaveBeenLastCalledWith({ q: 'CGDD-2' });
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="搜索采购入库"]').element.value).toBe('CGDD-2');
+    fetchOrders.mockClear();
+    route.query = {};
+    await flushPromises();
+    expect(fetchOrders).not.toHaveBeenCalled();
+  });
+
   it('支持回车、查询按钮和清空，并保留入库状态', async () => {
     const wrapper = await open(
       orders({ id: 'pending', workflow_status: 'PENDING_PROCUREMENT_CONFIRMATION' }, { ...completed, id: 'completed' })
@@ -434,4 +450,15 @@ describe('直接入库选任务', () => {
     await flushPromises();
     expect(wrapper.text()).not.toContain('生产任务单加载失败');
   });
+});
+
+it('从菜单角标进来只列采购单没收齐的，和角标一样多', async () => {
+  route.query = { status: 'WAITING_RECEIPT' };
+  const wrapper = await open([
+    { ...order, id: 'waiting', production_task_number: 'HT-等收货', waiting_receipt: true },
+    { ...order, id: 'other', production_task_number: 'HT-没下采购单', waiting_receipt: false }
+  ] as unknown as ProcurementInboundOrder[]);
+  expect(wrapper.findAll('.el-table__row')).toHaveLength(1);
+  expect(wrapper.get('.el-table__row').text()).toContain('HT-等收货');
+  route.query = {};
 });

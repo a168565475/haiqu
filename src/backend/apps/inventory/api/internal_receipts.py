@@ -163,6 +163,7 @@ DIRECT_ETAG = [OpenApiParameter('If-Match', str, location='header', required=Tru
 class RecordFilter(serializers.Serializer):
     direction = serializers.ChoiceField(choices=['IN','OUT'], default='IN')
     source = serializers.ChoiceField(choices=['','INTERNAL','EXTERNAL'], default='')
+    pending = serializers.BooleanField(default=False, help_text='只看待仓库确认的入库单。')
     search = serializers.CharField(required=False, allow_blank=True, max_length=100)
     date_from = serializers.DateField(required=False)
     date_to = serializers.DateField(required=False)
@@ -688,6 +689,8 @@ class InternalReceiptViewSet(viewsets.ViewSet):
         if params.get('date_to'):
             rows = rows.filter(business_date__lte=params['date_to'])
         if params['direction'] == 'IN':
+            if params['pending']:
+                rows = rows.none()
             workshops = receipt_record_workshops(request, self.action_permission_map['list'])
             pending = visible_internal_receipt_submissions(request, workshops).filter(
                 status=InternalReceiptStatus.PENDING,

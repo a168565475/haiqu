@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { Component } from 'vue';
+import type { TableInstance } from 'element-plus';
 import type { BomLineInput } from '@/types/bom';
 import { injectBomEditor } from '../use-bom-editor';
 import AuxiliaryColumns from './columns/auxiliary-columns.vue';
@@ -10,10 +12,10 @@ import PackagingColumns from './columns/packaging-columns.vue';
 import PlasticColumns from './columns/plastic-columns.vue';
 import ProfileColumns from './columns/profile-columns.vue';
 import PurchaseColumn from './columns/purchase-column.vue';
+import TubeColumns from './columns/tube-columns.vue';
 
-/** 当前分区的用料表。各分区只写自己的列，序号、采购、操作列共用 */
+/** 当前分区的用料表，直接在格子里填。各分区只写自己的列，序号、采购、操作列共用；偶尔才填的放在编辑窗口 */
 const columnsByTitle: Record<string, Component> = {
-  管材类: ProfileColumns,
   五金件: HardwareColumns,
   塑料件类: PlasticColumns,
   辅料类: AuxiliaryColumns,
@@ -22,35 +24,72 @@ const columnsByTitle: Record<string, Component> = {
   裁剪明细: CuttingColumns
 };
 
-const { activeSection, selectedLineIndex, canEdit, editorReferenceOptionsLoading, openLineDrawer, removeLine } =
-  injectBomEditor();
+const editor = injectBomEditor();
+const { activeSection, selectedLineIndex, canEdit, editorReferenceOptionsLoading, removeLine, copyToNextLine } = editor;
+const { choosingNameIndex } = editor;
 
-const rowClassName = ({ rowIndex }: { rowIndex: number }) =>
-  rowIndex === selectedLineIndex.value ? 'current-row' : '';
+const table = ref<TableInstance>();
+const columns = computed(() => {
+  if (activeSection.value?.title === '管材类') return canEdit.value ? TubeColumns : ProfileColumns;
+  return columnsByTitle[activeSection.value?.title ?? ''];
+});
+const rowKey = (line: BomLineInput) => line.id || line.client_key || '';
+const rowClassName = ({ row, rowIndex }: { row: BomLineInput; rowIndex: number }) =>
+  [rowIndex === selectedLineIndex.value && 'current-row', row.component_kind === 'SEWN_PART' && 'is-part']
+    .filter(Boolean)
+    .join(' ');
 
 function selectLine(line: BomLineInput) {
   selectedLineIndex.value = activeSection.value?.lines.indexOf(line) ?? -1;
 }
+
+/** 管材先等这一行算完，窗口里看到的才是最新的重量 */
+async function openDialog(line: BomLineInput) {
+  await editor.settleTube(line);
+  const index = activeSection.value?.lines.indexOf(line) ?? -1;
+  if (index >= 0) editor.openLineDrawer(index);
+}
+
+/** 新增一行后直接打开它的品名选择。要等这次点击完全结束，否则会被当成点了外面又关上 */
+let openTimer: number | undefined;
+function openNamePicker(index: number) {
+  const rows = (table.value?.$el as HTMLElement | undefined)?.querySelectorAll('.el-table__row');
+  const trigger = rows?.[index]?.querySelector<HTMLElement>('.material-name-trigger');
+  trigger?.scrollIntoView?.({ block: 'nearest' });
+  trigger?.click();
+}
+watch(choosingNameIndex, index => {
+  if (index < 0) return;
+  choosingNameIndex.value = -1;
+  window.clearTimeout(openTimer);
+  openTimer = window.setTimeout(() => openNamePicker(index), 50);
+});
+onBeforeUnmount(() => window.clearTimeout(openTimer));
 </script>
 
 <template>
   <ElTable
     v-if="activeSection"
+    ref="table"
     :key="activeSection.title"
     v-loading="editorReferenceOptionsLoading && ['辅料类', '面料类'].includes(activeSection.title)"
     class="material-table"
     :data="activeSection.lines"
+    :row-key="rowKey"
     :row-class-name="rowClassName"
     height="100%"
     scrollbar-always-on
     @row-click="selectLine"
   >
-    <ElTableColumn type="index" label="序号" width="56" align="center" fixed="left" />
-    <component :is="columnsByTitle[activeSection.title]" />
+    <ElTableColumn type="index" label="序号" width="46" align="center" fixed="left" />
+    <component :is="columns" />
     <PurchaseColumn v-if="activeSection.title !== '裁剪明细'" />
-    <ElTableColumn v-if="canEdit" label="操作" width="104" align="center" fixed="right">
-      <template #default="{ $index }">
-        <ElButton link type="primary" aria-label="编辑当前行" @click.stop="openLineDrawer($index)">编辑</ElButton>
+    <ElTableColumn v-if="canEdit" label="操作" width="120" align="center" fixed="right" class-name="whitespace-nowrap">
+      <template #default="{ row, $index }">
+        <ElButton link type="primary" aria-label="编辑当前行" @click.stop="openDialog(row)">编辑</ElButton>
+        <ElButton link type="primary" aria-label="复制到下一行" title="复制到下一行" @click.stop="copyToNextLine(row)">
+          复制
+        </ElButton>
         <ElButton link type="danger" aria-label="删除当前行" @click.stop="removeLine($index)">删除</ElButton>
       </template>
     </ElTableColumn>
@@ -62,22 +101,48 @@ function selectLine(line: BomLineInput) {
 
 <style scoped lang="scss">
 .material-table {
-  // 宽屏时列会变宽，输入框不跟着拉长
-  :deep(.el-select) {
-    width: 100%;
-    max-width: 200px;
-  }
-
-  :deep(.component-source .el-select) {
-    max-width: 260px;
-  }
-
-  :deep(.el-input) {
-    max-width: 200px;
-  }
+  // 品名框的边框、圆角和旁边的输入框一致
+  --erp-dialog-input-border: var(--el-input-border-color, var(--el-border-color));
 
   :deep(.cell) {
-    padding: 0 8px;
+    padding: 0 6px;
+  }
+
+  :deep(.el-table__body td.el-table__cell) {
+    padding: 6px 0;
+  }
+
+  :deep(.el-select) {
+    width: 100%;
+  }
+
+  // 裁剪明细：部位是一组的开头，底色和上边线把每组分开
+  :deep(.is-part > td.el-table__cell) {
+    box-shadow: inset 0 1px 0 var(--erp-color-control-border);
+  }
+
+  :deep(.is-part:not(.current-row, .hover-row, :hover) > td.el-table__cell) {
+    background: var(--erp-color-subtle);
+  }
+
+  // 列宽按最长的选项算，左右少留一点，文字才放得下
+  :deep(.el-select__wrapper) {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+
+  :deep(.material-name-trigger) {
+    border-radius: var(--erp-radius-control);
+  }
+
+  :deep(td.is-right .el-input__inner) {
+    text-align: right;
+  }
+
+  :deep(.is-invalid .el-input__wrapper),
+  :deep(.is-invalid .el-select__wrapper),
+  :deep(.is-invalid .material-name-trigger) {
+    box-shadow: 0 0 0 1px var(--erp-color-danger) inset;
   }
 }
 </style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, toRefs, watch } from 'vue'
-import { pipePurchaseIdentity } from './pipePurchaseIdentity'
+import { automaticPipeAllowanceLabel, customPipeAllowanceText, pipeIdentityKey, resetPipeAllowance, selectedPipeAllowance, selectPipeAllowance, setCustomPipeAllowance } from './pipeAllowance'
+import type { PipeAllowanceChoice } from './pipeAllowance'
 import { bomCatalogCategories, catalogLineSpecification } from '@/components/products/materialSelection'
 import MaterialSelectionPanel from '@/components/products/MaterialSelectionPanel.vue'
 import BomCuttingCatalogSelect from './BomCuttingCatalogSelect.vue'
@@ -11,8 +12,8 @@ import type { MaterialCatalog, PublicMaterialOptions } from '@/types/materialCat
 import { compactDecimal } from '@/utils/compactDecimal'
 import { packagingQuantity } from '@/utils/bomPackagingQuantity'
 import { componentDemand, componentKey, componentMaterialValue, setComponentParent, setComponentUnit } from '@/utils/bomComposition'
-import { defaultPurchaseAllowanceRule, purchaseAllowanceOptions } from '@/utils/materialFlow'
-import type { BomDetail, BomLineInput, BomSectionInput, HardwareWeightKind, PurchaseAllowanceRule } from '@/types/bom'
+import { purchaseAllowanceOptions } from '@/utils/materialFlow'
+import type { BomDetail, BomLineInput, BomSectionInput, HardwareWeightKind } from '@/types/bom'
 
 type AnyRecord = Record<string, any>
 type AnyFunction = (...args: any[]) => any
@@ -97,63 +98,19 @@ const isEstimatedHardwareWeight = computed(() => {
 })
 const catalogSprayOptions = ref<PublicMaterialOptions>()
 const currentPipeKey = computed(() => props.editingSection?.section_type === 'PROFILE' && props.editingLineDraft
-  ? JSON.stringify(pipePurchaseIdentity(props.editingLineDraft)) : '')
+  ? pipeIdentityKey(props.editingLineDraft) : '')
 watch([() => props.editingLineDraft, currentPipeKey, () => props.bom?.previous_pipe_purchases], ([line, key]) => {
-  if (!line || !key || !props.bom || line.purchase_allowance_user_selected || line.source_purchase_allowance_percent) return
-  const saved = line.id && props.bom?.sections.flatMap(section => section.lines).find(item => item.id === line.id)
-  if (saved && (key === JSON.stringify(pipePurchaseIdentity(saved)) || saved.raw_values?.workbook_pipe_fixed_quantity)) {
-    if (line.purchase_allowance_user_selected === false) {
-      line.purchase_allowance_mode = saved.purchase_allowance_mode || undefined
-      line.purchase_allowance_rule = saved.purchase_allowance_rule || undefined
-      line.purchase_allowance_custom_bar_count = saved.purchase_allowance_custom_bar_count
-      delete line.purchase_allowance_user_selected
-    }
-    return
-  }
-  if (!saved && line.purchase_allowance_user_selected === undefined && line.purchase_allowance_mode === 'MANUAL') return
-  if (key === 'null' && line.purchase_allowance_user_selected !== false) return
-  line.purchase_allowance_user_selected = false
-  line.purchase_allowance_mode = 'AUTO'
-  line.purchase_allowance_rule = ''
-  line.purchase_allowance_custom_bar_count = undefined
+  if (line && key && props.bom) resetPipeAllowance(line, props.bom)
 }, { immediate: true })
-const selectedPurchaseAllowance = computed(() => {
-  const line = props.editingLineDraft
-  if (line?.purchase_allowance_mode !== 'MANUAL') return line?.purchase_allowance_mode === 'AUTO' ? 'AUTO' : ''
-  if (line.purchase_allowance_rule === 'CUSTOM' && String(line.purchase_allowance_custom_bar_count).startsWith('-')) return 'DEDUCT'
-  return line.purchase_allowance_rule
-})
-const customAllowanceInput = computed(() => {
-  const value = props.editingLineDraft?.purchase_allowance_custom_bar_count
-  // 单独的负号只标记已选减余量，输入框留空，允许直接键入 -5。
-  return value === '-' ? '' : value ?? ''
-})
-const automaticPurchaseAllowanceLabel = computed(() => {
-  const order = props.bom?.pipe_allowance_order
-  if (order && order.product_count > 1) {
-    if (order.position < order.product_count) return '自动（前款不加）'
-    const extra = props.editingLineCalculations?.purchase_allowance_bar_count
-    return selectedPurchaseAllowance.value === 'AUTO' && extra && /^\d+$/.test(extra) ? `自动（整单补 ${extra} 根）` : '自动（按整单补余量）'
-  }
-  const baseCount = String(props.editingLineCalculations?.base_purchase_bar_count || '')
-  if (!/^\d+$/.test(baseCount)) return '自动（按采购根数选择）'
-  const rule = defaultPurchaseAllowanceRule(BigInt(baseCount))
-  return `自动（${purchaseAllowanceOptions.find(option => option.value === rule)?.label}）`
-})
-function selectPurchaseAllowance(value: PurchaseAllowanceRule | 'AUTO' | 'DEDUCT') {
-  const line = props.editingLineDraft
-  if (!line) return
-  line.purchase_allowance_user_selected = true
-  line.purchase_allowance_mode = value === 'AUTO' ? 'AUTO' : 'MANUAL'
-  line.purchase_allowance_rule = value === 'DEDUCT' ? 'CUSTOM' : value === 'AUTO' ? '' : value
-  line.purchase_allowance_custom_bar_count = value === 'DEDUCT' ? '-' : value === 'CUSTOM' ? '' : undefined
+const selectedPurchaseAllowance = computed(() => selectedPipeAllowance(props.editingLineDraft))
+const customAllowanceInput = computed(() => customPipeAllowanceText(props.editingLineDraft))
+const automaticPurchaseAllowanceLabel = computed(() =>
+  automaticPipeAllowanceLabel(props.editingLineDraft, props.bom, props.editingLineCalculations))
+function selectPurchaseAllowance(value: PipeAllowanceChoice) {
+  if (props.editingLineDraft) selectPipeAllowance(props.editingLineDraft, value)
 }
 function updateCustomAllowance(value: string) {
-  const line = props.editingLineDraft
-  if (!line) return
-  const text = value.trim().replace(/^[-−－—–]\s*/, '-')
-  line.purchase_allowance_custom_bar_count = selectedPurchaseAllowance.value === 'DEDUCT' && !text.startsWith('-')
-    ? `-${text}` : text
+  if (props.editingLineDraft) setCustomPipeAllowance(props.editingLineDraft, value)
 }
 const coatingOptions = computed(() => props.catalogMode ? (catalogSprayOptions.value?.values || []).filter(value => value.field_key === 'color').map(value => ({ id: value.id, color_name: value.value })) : props.tubeCoatingColors)
 const catalogCoatingEnabled = computed(() => !!currentCatalog.value?.spray_enabled && !!catalogSprayOptions.value && currentCatalog.value.id === props.editingLineDraft?.material_catalog_id)

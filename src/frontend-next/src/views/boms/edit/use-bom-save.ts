@@ -11,6 +11,8 @@ import type { FabricSources } from './use-fabric-sources';
 import type { LineValidation } from './use-line-validation';
 import type { PendingCatalog } from './use-pending-catalog';
 import type { ProductConfirm } from './use-product-confirm';
+import type { LineErrorState } from './use-line-errors';
+import type { TubeRows } from './use-tube-rows';
 
 interface PendingBomSave {
   bomId: string;
@@ -34,12 +36,16 @@ export function useBomSave(parts: {
   validation: LineValidation;
   catalog: PendingCatalog;
   product: ProductConfirm;
+  tubes: TubeRows;
+  errors: LineErrorState;
 }) {
   const { document } = parts;
   const { syncCuttingSourceAttributes } = parts.sources;
   const { lineFieldError } = parts.validation;
   const { pendingCatalogLines, pendingCatalogOpen, canReviewCatalog } = parts.catalog;
   const { openProductConfirmDialog } = parts.product;
+  const { settleTubes } = parts.tubes;
+  const { showLineErrors } = parts.errors;
   const { bom, etag, sections, pendingDeletedLineIds, quantityReason, canEdit, canVerify } = document;
   const { saving, verifying, checkingHardwareWeights, applyVersioned, showSection } = document;
   const quantityMismatch = computed(() => bom.value?.quantity_requires_confirmation ?? false);
@@ -122,10 +128,14 @@ export function useBomSave(parts: {
     }
   }
 
-  /** 保存前按当前参数重算五金重量，算不出来就不能保存 */
-  async function refreshHardwareWeights() {
+  /** 保存前等表格里的管材算完，并按当前参数重算五金重量，算不出来就不能保存 */
+  async function refreshWeights() {
     checkingHardwareWeights.value = true;
     try {
+      if (!(await settleTubes())) {
+        ElMessage.warning('管材参数刚改过，请重新保存。');
+        return false;
+      }
       for (const section of sections.value.filter(item => item.title === '五金件')) {
         for (const line of section.lines) {
           const unchanged = () => sections.value.includes(section) && section.lines.includes(line);
@@ -164,11 +174,14 @@ export function useBomSave(parts: {
   async function startMaterialSave(intent: 'draft' | 'verify', showMessage = true) {
     if (!bom.value || saving.value || verifying.value || checkingHardwareWeights.value) return false;
     if (intent === 'draft' ? !canEdit.value : !canVerify.value) return false;
-    if (!(await refreshHardwareWeights())) return false;
+    if (!(await refreshWeights())) return false;
     for (const section of sections.value) {
       if (section.section_type === 'PROFILE') section.lines.forEach(normalizeTubeCutPieceCount);
     }
-    if (!validateLines()) return false;
+    if (!validateLines()) {
+      showLineErrors();
+      return false;
+    }
     if (!etag.value) {
       ElMessage.error('当前页面缺少版本信息，请刷新后重试。');
       return false;

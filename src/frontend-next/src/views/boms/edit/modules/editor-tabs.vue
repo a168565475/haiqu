@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { Plus } from '@element-plus/icons-vue';
 import { injectBomEditor } from '../use-bom-editor';
 
-/** 「订单与产品」和七个用料分区放在同一排页签里，方向键可移动焦点 */
-const { sectionTabs, activeEditorTab, activeSectionIndex, selectEditorTab, selectSection } = injectBomEditor();
+/** 「订单与产品」和七个用料分区放在同一排页签里，方向键可移动焦点；添加按钮在同一行右边 */
+const editor = injectBomEditor();
+const { sectionTabs, activeEditorTab, activeSectionIndex, selectEditorTab, selectSection } = editor;
+const { canEdit, isCuttingSection, addCatalogLine } = editor;
 const tablist = ref<HTMLElement | null>(null);
 
 const isActive = (index: number) => activeEditorTab.value === 'materials' && activeSectionIndex.value === index;
@@ -24,31 +27,36 @@ function moveFocus(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div ref="tablist" class="editor-tabs" role="tablist" aria-label="BOM 编辑内容" @keydown="moveFocus">
-    <button
-      id="bom-product-tab"
-      type="button"
-      role="tab"
-      aria-controls="bom-product-panel"
-      :aria-selected="activeEditorTab === 'product'"
-      :tabindex="activeEditorTab === 'product' ? 0 : -1"
-      @click="selectEditorTab('product')"
-    >
-      订单与产品
-    </button>
-    <button
-      v-for="tab in sectionTabs"
-      :key="tab.label"
-      type="button"
-      role="tab"
-      aria-controls="bom-material-panel"
-      :aria-selected="isActive(tab.index)"
-      :tabindex="isActive(tab.index) ? 0 : -1"
-      @click="selectSection(tab.index)"
-    >
-      {{ tab.label }}
-      <span class="tab-count">{{ tab.count }}</span>
-    </button>
+  <div class="editor-tabs">
+    <div ref="tablist" class="tabs" role="tablist" aria-label="BOM 编辑内容" @keydown="moveFocus">
+      <button
+        id="bom-product-tab"
+        type="button"
+        role="tab"
+        aria-controls="bom-product-panel"
+        :aria-selected="activeEditorTab === 'product'"
+        :tabindex="activeEditorTab === 'product' ? 0 : -1"
+        @click="selectEditorTab('product')"
+      >
+        订单与产品
+      </button>
+      <button
+        v-for="tab in sectionTabs"
+        :key="tab.label"
+        type="button"
+        role="tab"
+        aria-controls="bom-material-panel"
+        :aria-selected="isActive(tab.index)"
+        :tabindex="isActive(tab.index) ? 0 : -1"
+        @click="selectSection(tab.index)"
+      >
+        {{ tab.label }}
+        <span class="tab-count">{{ tab.count }}</span>
+      </button>
+    </div>
+    <ElButton v-if="canEdit && activeEditorTab === 'materials'" type="primary" :icon="Plus" @click="addCatalogLine">
+      {{ isCuttingSection ? '添加部位' : '添加材料' }}
+    </ElButton>
   </div>
 </template>
 
@@ -56,16 +64,26 @@ function moveFocus(event: KeyboardEvent) {
 .editor-tabs {
   display: flex;
   flex: none;
-  gap: 4px;
-  padding: 0 8px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 14px 0 8px;
   border-bottom: 1px solid var(--erp-color-border);
 
-  button {
+  .tabs {
+    display: flex;
+    min-width: 0;
+    gap: 4px;
+    overflow-x: auto;
+  }
+
+  .tabs > button {
     position: relative;
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 40px;
+    flex: none;
+    height: 44px;
     padding: 0 12px;
     border: 0;
     color: var(--erp-color-text-secondary);
@@ -88,7 +106,7 @@ function moveFocus(event: KeyboardEvent) {
       &::after {
         position: absolute;
         right: 12px;
-        bottom: -1px;
+        bottom: 0;
         left: 12px;
         height: 2px;
         background: var(--erp-color-brand);

@@ -39,6 +39,16 @@ function editorStub(title: string, lines: BomLineInput[], overrides: Record<stri
     componentSourceLines: ref<BomLineInput[]>([]),
     componentSourceOptions: ref<BomLineInput[]>([]),
     openLineDrawer: vi.fn(),
+    copyToNextLine: vi.fn(),
+    settleTube: vi.fn().mockResolvedValue(true),
+    lineErrors: () => ({}),
+    choosingNameIndex: ref(-1),
+    addPiece: vi.fn(),
+    touchLine: vi.fn(),
+    tubeLoading: () => false,
+    hardwareLoading: () => false,
+    hardwareWeightProblem: () => '',
+    hardwareWeightReminder: () => '',
     removeLine: vi.fn(),
     openLineImageManager: vi.fn(),
     requestComponentType: vi.fn(),
@@ -165,13 +175,14 @@ describe('各分区共用的列', () => {
   it('编辑和删除按行号触发，只读时没有操作列', async () => {
     const { page, editor } = await open('塑料件类', [blankLine('个'), blankLine('个')]);
     await page.findAll('[aria-label="编辑当前行"]')[1].trigger('click');
+    await flushPromises();
     await page.findAll('[aria-label="删除当前行"]')[0].trigger('click');
     expect(editor.openLineDrawer).toHaveBeenCalledWith(1);
     expect(editor.removeLine).toHaveBeenCalledWith(0);
     editor.canEdit.value = false;
     await flushPromises();
     expect(page.find('[aria-label="编辑当前行"]').exists()).toBe(false);
-    expect(page.get('input[aria-label="备注"]').attributes('disabled')).toBeDefined();
+    expect(page.get('input[aria-label="单个用量"]').attributes('disabled')).toBeDefined();
   });
 
   it('点击行选中该行', async () => {
@@ -253,7 +264,7 @@ describe('包材、面料的专有列', () => {
 
   it('已选档面料的规格材质只显示文字，旧面料仍可选', async () => {
     const saved = { ...blankLine('米'), material_catalog_id: 'fabric', part_name: '牛津布', specification: '600D' };
-    const { page } = await open('面料类', [saved, { ...blankLine('米'), part_name: '旧面料' }]);
+    const { page } = await open('面料类', [saved, { ...blankLine('米'), id: 'old', part_name: '旧面料' }]);
     expect(selects(page, '规格')).toHaveLength(1);
     expect(cell(page, 0, '规格').text()).toBe('600D');
     expect(page.findAll('input[aria-label="裁片"]')).toHaveLength(1);

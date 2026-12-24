@@ -70,7 +70,6 @@ const formProps = computed(() => ({
     <BomLineEditorForm
       v-bind="formProps"
       v-model:editing-fabric-source-key="editingFabricSourceKey"
-      @maintain="editor.openMaterialMaintenance"
       @use-catalog="editingCatalogMode = true"
       @catalog-attribute-added="editor.updateCatalogDraftVersions"
     />

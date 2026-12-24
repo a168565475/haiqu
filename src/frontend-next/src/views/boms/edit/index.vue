@@ -12,7 +12,6 @@ import BomPrint from '../modules/bom-print.vue';
 import TaskPipeDialog from '../modules/task-pipe-dialog.vue';
 import EditorTabs from './modules/editor-tabs.vue';
 import LineDialog from './modules/line-dialog.vue';
-import MaterialMaintenance from './modules/material-maintenance.vue';
 import MaterialPanel from './modules/material-panel.vue';
 import ProductPanel from './modules/product-panel.vue';
 import QuantityBar from './modules/quantity-bar.vue';
@@ -22,7 +21,7 @@ const router = useRouter();
 const editor = useBomEditor();
 provideBomEditor(editor);
 const { bom, sections, loading, errorMessage, saving, verifying, canEdit, canVerify, structureMessage } = editor;
-const { activeEditorTab, tableFullscreen, editorReferenceOptions } = editor;
+const { activeEditorTab, editorReferenceOptions } = editor;
 const { productConfirmVisible, productConfirmItem, productConfirmLoading, productConfirmError, productInfoVisible } =
   editor;
 const { pendingCatalogOpen, pendingCatalogBusy, pendingCatalogLines, pendingCatalogIds, canReviewCatalog } = editor;
@@ -110,7 +109,7 @@ function printPage() {
       />
       <QuantityBar />
 
-      <div class="editor-body" :class="{ 'is-fullscreen': tableFullscreen }">
+      <div class="editor-body">
         <EditorTabs />
         <div
           v-show="activeEditorTab === 'product'"
@@ -162,7 +161,6 @@ function printPage() {
         @close="closePipePreview"
       />
       <LineDialog />
-      <MaterialMaintenance />
       <BomLineImageManager
         v-model="imageManagerVisible"
         :line="editingLineDraft"
@@ -196,13 +194,5 @@ function printPage() {
   border: 1px solid var(--erp-color-border);
   border-radius: var(--erp-radius-surface);
   background: var(--erp-color-surface);
-
-  &.is-fullscreen {
-    position: fixed;
-    z-index: 1000;
-    border: 0;
-    border-radius: 0;
-    inset: 0;
-  }
 }
 </style>

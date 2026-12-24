@@ -12,6 +12,7 @@ from .kb.obsidian import ObsidianKnowledgeBaseClient
 import time
 
 from .llm.base import LLMClient, LLMError, LLMRequest, LLMResponse, WebSearchOptions
+from .llm.chat import ChatCancelled, ChatClient, ChatRequest, ChatResponse, estimate_tokens
 from .llm.fake import FakeLLMClient
 from .llm.openai import OpenAIClient
 
@@ -40,7 +41,29 @@ class LoggedLLMClient:
             raise LLMError("SEARCH_UNSUPPORTED", "当前模型供应商不支持联网搜索。")
         return self._logged(request, lambda: search(request, options), price_per_call=options.price_per_call)
 
-    def _logged(self, request: LLMRequest, call, price_per_call=None) -> LLMResponse:
+    def chat(self, request: ChatRequest, on_text=None) -> ChatResponse:
+        pieces: list[str] = []
+
+        def collect(piece: str):
+            pieces.append(piece)
+            if on_text:
+                on_text(piece)
+
+        started = time.monotonic()
+        try:
+            return self._logged(request, lambda: self.inner.chat(request, collect))
+        except ChatCancelled as exc:
+            from .models import LLMCallLog
+
+            exc.input_tokens, exc.output_tokens = estimate_tokens(request, "".join(pieces))
+            exc.cost_usd = self._cost(exc.input_tokens, exc.output_tokens, 0)
+            LLMCallLog.objects.create(
+                provider=self.provider, model=getattr(self.inner, "model_name", ""), task=request.task, prompt_version=request.prompt_version,
+                succeeded=False, error_code="CANCELLED", input_tokens=exc.input_tokens, output_tokens=exc.output_tokens,
+                latency_ms=int((time.monotonic() - started) * 1000), api_key=self.api_key, cost_usd=exc.cost_usd)
+            raise
+
+    def _logged(self, request: LLMRequest | ChatRequest, call, price_per_call=None):
         from .models import LLMCallLog
 
         started = time.monotonic()
@@ -87,7 +110,10 @@ class FailoverOpenAIClient:
     def search_json(self, request: LLMRequest, options: WebSearchOptions) -> LLMResponse:
         return self._with_keys(lambda client: client.search_json(request, options))
 
-    def _with_keys(self, call) -> LLMResponse:
+    def chat(self, request: ChatRequest, on_text=None) -> ChatResponse:
+        return self._with_keys(lambda client: client.chat(request, on_text))
+
+    def _with_keys(self, call):
         from .services import SWITCH_KEY_ERRORS, _mark_key
 
         last_error = None
@@ -127,6 +153,16 @@ def get_llm_client() -> LLMClient:
     if config.provider == "openai":
         return FailoverOpenAIClient(config)
     return LoggedLLMClient(LLM_PROVIDERS[config.provider](), config.provider)
+
+
+def get_chat_client(*, model: str = "", reasoning_effort: str = "", config=None) -> ChatClient:
+    """带工具的对话。Key 和「AI 模型设置」共用，型号和推理强度可以另选。"""
+    from .services import chat_config
+
+    config = config or chat_config(model=model, reasoning_effort=reasoning_effort)
+    if config.provider != "openai":
+        raise LLMError("NOT_OPENAI", "当前用的不是 OpenAI，请先把「模型供应商」选成 OpenAI 并保存。")
+    return FailoverOpenAIClient(config)
 
 
 def get_kb_client() -> KnowledgeBaseClient:

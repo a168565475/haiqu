@@ -1,0 +1,201 @@
+"""企业智能体接口。对话只有本人能看；点过“答得不对”的那一问才给管理员看。"""
+from datetime import timedelta
+
+from django.contrib.auth import SESSION_KEY
+from django.contrib.auth import get_user_model
+from django.db.models import Exists, OuterRef, Prefetch, Sum
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.access_control.module_policy import has_permission
+from apps.ai_gateway.services import MODELS, REASONING_EFFORTS
+from apps.core import identity_switch_services as identity
+from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
+
+from .. import services
+from ..models import ACTIVE_STATUSES, AssistantSettings, Conversation, DailyUsage, Turn
+from ..permissions import MANAGE, USE
+from ..tools import TOOLS
+from .serializers import (
+    AskSerializer, ConversationDetailSerializer, ConversationSerializer, IssueSerializer, IssueUpdateSerializer, PollQuerySerializer,
+    ReportSerializer, SettingsSerializer, StatusSerializer, TurnSerializer,
+)
+
+PERMISSIONS = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
+
+
+def acting_admin(request):
+    """管理员切换成某员工时，返回这位管理员；平时返回 None。查不出是谁就拒绝，不能当成员工本人。"""
+    ctx = getattr(request._request, "_identity_context", None)
+    if not ctx or not ctx.control or not ctx.control.get("active"):
+        return None
+    row = identity.session_row(ctx.root)
+    user_id = row.get_decoded().get(SESSION_KEY) if row else None
+    admin = get_user_model().objects.filter(pk=user_id, is_active=True).first() if user_id else None
+    if admin is None:
+        raise PermissionDenied("身份会话已变化，请重新登录。")
+    return admin
+
+
+class AssistantStatusView(APIView):
+    """要不要显示入口。没有权限的人也能问，只回答能不能用。"""
+
+    permission_classes = [IsAuthenticated, HasActiveEmployee]
+
+    @extend_schema(responses=StatusSerializer)
+    def get(self, request):
+        config = AssistantSettings.load()
+        can_use = has_permission(request, USE)
+        reason = "" if config.enabled and can_use else ("" if not can_use else services.CLOSED)
+        return Response({"data": StatusSerializer({
+            "can_use": can_use, "can_manage": has_permission(request, MANAGE), "enabled": config.enabled,
+            "testing": acting_admin(request) is not None, "reason": reason}).data})
+
+
+class ConversationViewSet(viewsets.GenericViewSet):
+    permission_classes = PERMISSIONS
+    action_permission_map = dict.fromkeys(("list", "retrieve", "partial_update", "destroy"), USE)
+    serializer_class = ConversationSerializer
+    queryset = Conversation.objects.none()
+    lookup_value_converter = "uuid"
+
+    def get_queryset(self):
+        active = Turn.objects.filter(conversation=OuterRef("pk"), status__in=ACTIVE_STATUSES)
+        return services.own_conversations(self.request.employee, acting_admin(self.request)).annotate(active=Exists(active))
+
+    @extend_schema(responses=ConversationSerializer(many=True))
+    def list(self, request):
+        return Response({"data": ConversationSerializer(self.get_queryset()[:100], many=True).data})
+
+    @extend_schema(responses=ConversationDetailSerializer)
+    def retrieve(self, request, pk=None):
+        rows = self.get_queryset().prefetch_related(Prefetch("turns", queryset=Turn.objects.order_by("number").prefetch_related("steps")))
+        return Response({"data": ConversationDetailSerializer(get_object_or_404(rows, pk=pk)).data})
+
+    @extend_schema(request=ConversationSerializer, responses=ConversationSerializer)
+    def partial_update(self, request, pk=None):
+        conversation = get_object_or_404(self.get_queryset(), pk=pk)
+        form = ConversationSerializer(conversation, data=request.data, partial=True)
+        form.is_valid(raise_exception=True)
+        return Response({"data": ConversationSerializer(form.save()).data})
+
+    @extend_schema(responses={204: None})
+    def destroy(self, request, pk=None):
+        services.delete_conversation(get_object_or_404(self.get_queryset(), pk=pk))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def own_turn(request, pk) -> Turn:
+    rows = Turn.objects.filter(conversation__in=services.own_conversations(request.employee, acting_admin(request)))
+    return get_object_or_404(rows.prefetch_related("steps"), pk=pk)
+
+
+class TurnViewSet(viewsets.GenericViewSet):
+    permission_classes = PERMISSIONS
+    action_permission_map = dict.fromkeys(("create", "stop", "feedback"), USE)
+    serializer_class = TurnSerializer
+    queryset = Turn.objects.none()
+    lookup_value_converter = "uuid"
+
+    @extend_schema(request=AskSerializer, responses={201: TurnSerializer})
+    def create(self, request):
+        form = AskSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        turn = services.ask(employee=request.employee, question=form.validated_data["question"], tester=acting_admin(request),
+                            conversation_id=form.validated_data.get("conversation_id"), page_path=form.validated_data.get("page", ""))
+        return Response({"data": TurnSerializer(turn).data}, status=status.HTTP_201_CREATED)
+
+    @extend_schema(request=None, responses=TurnSerializer)
+    @action(detail=True, methods=["post"])
+    def stop(self, request, pk=None):
+        services.stop(own_turn(request, pk))
+        return Response({"data": TurnSerializer(own_turn(request, pk)).data})
+
+    @extend_schema(request=ReportSerializer, responses=TurnSerializer)
+    @action(detail=True, methods=["post"])
+    def feedback(self, request, pk=None):
+        form = ReportSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        services.report(own_turn(request, pk), **form.validated_data)
+        return Response({"data": TurnSerializer(own_turn(request, pk)).data})
+
+
+class PollView(APIView):
+    """取一问的进度和答案。路径固定，列入 IDENTITY_SHARED_READ_ENDPOINTS；只读，不能保存会话。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {"poll": USE}
+    action = "poll"
+
+    @extend_schema(parameters=[PollQuerySerializer], responses=TurnSerializer)
+    def get(self, request):
+        form = PollQuerySerializer(data=request.query_params)
+        form.is_valid(raise_exception=True)
+        turn = own_turn(request, form.validated_data["turn"])
+        if services.settle(turn):
+            turn = own_turn(request, turn.pk)
+        return Response({"data": TurnSerializer(turn).data})
+
+
+class ManageViewSet(viewsets.GenericViewSet):
+    """设置、用量、错题。用量只有次数和花费，不含问了什么。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = dict.fromkeys(("show_settings", "change_settings", "usage", "issues", "issue"), MANAGE)
+    serializer_class = SettingsSerializer
+    queryset = Turn.objects.none()
+
+    def _settings(self):
+        config = AssistantSettings.load()
+        return {
+            **SettingsSerializer(config).data, "month_cost_usd": str(services.spending()), "updated_at": config.updated_at,
+            "updated_by": config.updated_by_employee.display_name if config.updated_by_employee_id else "",
+            "models": [{"value": key, "label": price.name} for key, price in MODELS.items()], "efforts": REASONING_EFFORTS,
+            "tools": [{"name": name, "label": tool.label} for name, tool in TOOLS.items() if tool.topic],
+        }
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    def show_settings(self, request):
+        return Response({"data": self._settings()})
+
+    @extend_schema(request=SettingsSerializer, responses=OpenApiTypes.OBJECT)
+    def change_settings(self, request):
+        form = SettingsSerializer(data=request.data, partial=True)
+        form.is_valid(raise_exception=True)
+        services.update_settings(data=form.validated_data, employee=request.employee, request=request)
+        return Response({"data": self._settings()})
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    def usage(self, request):
+        since = timezone.localdate() - timedelta(days=29)
+        rows = DailyUsage.objects.filter(day__gte=since)
+        days = rows.order_by("day").values("day").annotate(total=Sum("questions"), cost=Sum("cost_usd"))
+        people = rows.order_by().values("employee_id", "employee__display_name").annotate(total=Sum("questions"), cost=Sum("cost_usd")).order_by("-total")
+        return Response({"data": {
+            "month_cost_usd": str(services.spending()),
+            "days": [{"day": row["day"], "questions": row["total"], "cost_usd": str(row["cost"])} for row in days],
+            "people": [{"id": row["employee_id"], "name": row["employee__display_name"], "questions": row["total"],
+                        "cost_usd": str(row["cost"])} for row in people],
+        }})
+
+    @extend_schema(responses=IssueSerializer(many=True))
+    def issues(self, request):
+        rows = Turn.objects.filter(reported_at__isnull=False).select_related("conversation__employee").prefetch_related("steps")
+        return Response({"data": IssueSerializer(rows.order_by("issue_closed_at", "-reported_at")[:200], many=True).data})
+
+    @extend_schema(request=IssueUpdateSerializer, responses=IssueSerializer)
+    def issue(self, request, pk=None):
+        turn = get_object_or_404(Turn, pk=pk, reported_at__isnull=False)
+        form = IssueUpdateSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        turn = services.classify_issue(turn, kind=data["issue_kind"], note=data["issue_note"], closed=data["closed"], employee=request.employee)
+        return Response({"data": IssueSerializer(turn).data})

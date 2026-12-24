@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import type { AssistantMethodDetail } from '@/types/outreach';
-import MarkdownText from './markdown-text.vue';
+import MarkdownText from '@/components/common/markdown-text.vue';
 
 const props = defineProps<{ detail: AssistantMethodDetail | null; loading: boolean }>();
 const visible = defineModel<boolean>({ required: true });

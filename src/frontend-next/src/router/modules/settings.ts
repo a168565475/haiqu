@@ -50,6 +50,18 @@ export const settingsRoutes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/settings/assistant',
+    name: 'settings-assistant',
+    component: () => import('@/views/settings/assistant/index.vue'),
+    meta: {
+      requiresAuth: true,
+      layout: 'erp',
+      activeMenu: 'settings',
+      headerTitle: '系统配置 / 企业智能体',
+      breadcrumbs: [{ label: '系统配置', to: '/settings' }, { label: '企业智能体' }]
+    }
+  },
+  {
     path: '/settings/reference-data',
     name: 'reference-data-settings',
     component: () => import('@/views/settings/reference-data/index.vue'),

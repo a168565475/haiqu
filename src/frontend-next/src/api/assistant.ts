@@ -1,0 +1,55 @@
+import type { ApiDataResponse } from '@/types/customer';
+import type {
+  AssistantAsk,
+  AssistantConversation,
+  AssistantConversationDetail,
+  AssistantIssue,
+  AssistantIssueKind,
+  AssistantSettings,
+  AssistantSettingsPage,
+  AssistantStatus,
+  AssistantTurn,
+  AssistantUsage
+} from '@/types/assistant';
+import { apiClient } from './request';
+
+const base = '/api/v1/assistant';
+
+async function read<T>(request: Promise<{ data: ApiDataResponse<T> }>): Promise<T> {
+  return (await request).data.data;
+}
+
+export const fetchAssistantStatus = () => read<AssistantStatus>(apiClient.get(`${base}/status/`));
+
+export const fetchConversations = () => read<AssistantConversation[]>(apiClient.get(`${base}/conversations/`));
+
+export const fetchConversation = (id: string) =>
+  read<AssistantConversationDetail>(apiClient.get(`${base}/conversations/${id}/`));
+
+export async function deleteConversation(id: string) {
+  await apiClient.delete(`${base}/conversations/${id}/`);
+}
+
+export const askAssistant = (payload: AssistantAsk) => read<AssistantTurn>(apiClient.post(`${base}/turns/`, payload));
+
+export const pollTurn = (id: string, signal?: AbortSignal) =>
+  read<AssistantTurn>(apiClient.get(`${base}/poll/`, { params: { turn: id }, signal }));
+
+export const stopTurn = (id: string) => read<AssistantTurn>(apiClient.post(`${base}/turns/${id}/stop/`));
+
+export const reportTurn = (id: string, wrong: boolean, note = '') =>
+  read<AssistantTurn>(apiClient.post(`${base}/turns/${id}/feedback/`, { wrong, note }));
+
+export const fetchAssistantSettings = () => read<AssistantSettingsPage>(apiClient.get(`${base}/settings/`));
+
+export const updateAssistantSettings = (payload: Partial<AssistantSettings>) =>
+  read<AssistantSettingsPage>(apiClient.patch(`${base}/settings/`, payload));
+
+export const fetchAssistantUsage = () => read<AssistantUsage>(apiClient.get(`${base}/usage/`));
+
+export const fetchAssistantIssues = () => read<AssistantIssue[]>(apiClient.get(`${base}/issues/`));
+
+export const updateAssistantIssue = (
+  id: string,
+  payload: { issue_kind: AssistantIssueKind; issue_note: string; closed: boolean }
+) => read<AssistantIssue>(apiClient.patch(`${base}/issues/${id}/`, payload));

@@ -1,14 +1,29 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { renderMarkdown } from '../../assistantMarkdown';
+import { useRouter } from 'vue-router';
+import { renderMarkdown } from '@/views/outreach/assistantMarkdown';
+import { markReferences, placeReferences } from './reference-links';
 
-const props = defineProps<{ source: string }>();
-const html = computed(() => renderMarkdown(props.source));
+/** links：单号 → 站内地址，正文里出现的单号变成能点的链接 */
+const props = defineProps<{ source: string; links?: Record<string, string> }>();
+const router = useRouter();
+
+const html = computed(() => {
+  const marked = markReferences(props.source, props.links ?? {});
+  return placeReferences(renderMarkdown(marked.text), marked.references);
+});
+
+function openLink(event: MouseEvent) {
+  const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[data-reference]');
+  if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  router.push(link.getAttribute('href')!);
+}
 </script>
 
 <template>
-  <!-- eslint-disable-next-line vue/no-v-html -- renderMarkdown 先转义全部文本 -->
-  <div class="markdown" v-html="html" />
+  <!-- eslint-disable-next-line vue/no-v-html -- renderMarkdown 先转义全部文本，链接只用校验过的站内地址 -->
+  <div class="markdown" @click="openLink" v-html="html" />
 </template>
 
 <style scoped lang="scss">
@@ -76,6 +91,14 @@ const html = computed(() => renderMarkdown(props.source));
   :deep(th) {
     background: var(--erp-color-subtle);
     font-weight: 600;
+  }
+
+  :deep(a) {
+    color: var(--erp-color-brand);
+
+    &:hover {
+      text-decoration: underline;
+    }
   }
 
   :deep(code) {

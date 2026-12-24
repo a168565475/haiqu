@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import MarkdownText from '@/components/common/markdown-text.vue';
 import AnswerConversation from './modules/answer-conversation.vue';
 import AskComposer from './modules/ask-composer.vue';
-import MarkdownText from './modules/markdown-text.vue';
 import MethodDialog from './modules/method-dialog.vue';
 import MethodList from './modules/method-list.vue';
 import ThreadList from './modules/thread-list.vue';

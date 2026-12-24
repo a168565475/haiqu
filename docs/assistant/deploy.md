@@ -1,0 +1,58 @@
+# 企业智能体：第一次上线
+
+> 状态：2026-12-24 写好，**没有在服务器上执行过**。动正式站前要用户同意。
+
+上线后总开关是关的，员工看不到变化；管理员在「系统配置 → 企业智能体」打开后才能用。
+
+> **先建表，再换后端镜像。** 代码合并到主线后，就算这次上线的是别的功能、还不启用智能体，只要换后端镜像，都要先用新镜像跑 `python manage.py migrate assistant`（只新增表）。不跑的话员工看不出异常，但每次打开页面 `/api/v1/assistant/status/` 都会报错并进日志。
+
+## 启用前要让客户知道
+
+- **会发给 OpenAI 的**：单号、数量、日期、产品、材料，还有**供应商名、加工厂名、员工姓名，都是原样发出**。
+- **换成代号再发的**：客户名。手机号、邮箱、证件号会遮掉。打错的客户名、写在句子里的一个字中文名和纯数字名认不出来，会原样发出。
+- **不发的**：价格、金额、工资。
+
+## 上线前先核对
+
+1. **服务器还放不放得下。** 新增一个常驻容器，内存上限 600 MB、1 个处理器。只读查看：
+   ```sh
+   free -m && nproc && docker stats --no-stream
+   ```
+   剩余内存不足 1 GB 就先停下，商量减少同时回答的人数（`--threads`）或加配置。
+2. **OpenAI 能不能用。** 后台程序和获客 worker 用同一个代理网络和同一批 Key，在后端容器里跑 `python manage.py check_llm_connection`。
+3. **`release.py` 要先更新到本次版本。** 旧版不认识 `assistant-worker`，加进去会拒绝执行。先备份服务器上的 `/opt/haiqu-erp/release.py`，再换上，跑一次 `status` 确认正常。
+4. **避开上班时间。** 后端、通知进程要一起换，约一分钟内页面可能报错。
+
+## 步骤
+
+1. 按 [发布步骤](../../deploy/server/README.md) 构建并载入 `backend` 和 `web` 镜像，上传清单。
+2. 只跑本功能的迁移，全部是新增表：
+   ```sh
+   python manage.py migrate assistant
+   ```
+   先用新镜像跑 `python manage.py showmigrations assistant` 和 `sqlmigrate assistant 0001` 核对。
+3. 生成计划。输出里 `add` 应该是 `["assistant-worker"]`，其他服务不变：
+   ```sh
+   python3 -B /opt/haiqu-erp/release.py plan "$RID" --base "$BASE" --services backend notification-worker assistant-worker web
+   ```
+4. 核对后用同样的参数 `publish`，加上 `--confirm`。
+5. 发布后看三处：
+   - `release.py status` 健康。
+   - `docker logs haiqu-erp-server-assistant-worker-1` 有 `STARTED 6 threads`，没有反复重启。
+   - 管理员打开总开关，问一句“现在有几张单在生产”，能答，且和生产总览页一致。
+6. 在角色设置里给老板和厂长勾上「企业智能体：使用」。其他人先不给。
+
+以后每次更新后端，`assistant-worker` 都要和 `backend`、`notification-worker` 一起换，脚本会检查。
+
+## 出问题怎么办
+
+- **第一次加入时发布失败**：发布器会恢复配置文件，但新容器可能已经建出来，之后 `status` 和 `plan` 都会报“线上服务集合有变化”。先核实其他服务都还是上一版且健康，再只删这一个新容器：`docker rm -f haiqu-erp-server-assistant-worker-1`，然后重跑 `status`。它没有自己的数据，删了不丢东西。
+- **先关总开关**：「系统配置 → 企业智能体」关掉，入口、接口和后台程序同时停，不用发布。
+- **只停后台程序**：`docker stop haiqu-erp-server-assistant-worker-1`。ERP 照常，员工再问会直接提示“后台程序没有在运行”，已经在排队的一分钟后也会提示。停着的时候 `release.py status` 会报未就绪，恢复后再发布。
+- **退回上一个版本**：上一版没有 `assistant-worker`，脚本不能直接减少服务，要按 [回退说明](../../deploy/server/README.md) 单独核对。新表留着不影响旧代码，不用删。
+
+## 平时留意
+
+- 花费在「系统配置 → 企业智能体 → 用量」；到上限会自动停并提示。
+- 每周看一次「错题」。
+- 对话保留 180 天，查询结果原文保留 30 天，后台程序每 6 小时清理一次。

@@ -155,7 +155,7 @@ def read_section(request, name, params, pk=None):
         dates = defaultdict(set)
         incoming = available('采购到料', notes, lambda: brief.arrivals(request, today, dates))
         gaps = available('整单缺料', notes, lambda: brief.material_shortages(
-            request, sources['tasks'], notes, dates, limit=None)) if permissions['tasks'] else None
+            request, sources['tasks'], notes, dates, limit=None, task_numbers=params.get('task_numbers', ()))) if permissions['tasks'] else None
         if not permissions['tasks']:
             notes.append('缺少生产任务读取权限，整单缺料未知。')
         data = {'shortages': gaps, 'arriving_today': incoming['today'] if incoming is not None else None,

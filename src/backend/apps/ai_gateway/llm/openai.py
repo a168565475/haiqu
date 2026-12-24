@@ -6,6 +6,7 @@
 - 联网搜索用后台模式：先提交（几秒返回），再每隔几秒问一次结果。连接都很短，代理断长连接也不影响；
   问结果时断线只是再问一次，不会让 OpenAI 重新搜（重新扣费）。
 - 错误信息里不包含密钥和提示词内容。
+- 带工具的多轮对话在 ``openai_chat.py``。
 """
 import http.client
 import json
@@ -19,6 +20,8 @@ from typing import Any
 from django.conf import settings
 
 from .base import LLMError, LLMFile, LLMRequest, LLMResponse, WebSearchOptions, missing_required_keys
+from .chat import ChatRequest, ChatResponse
+from .openai_chat import stream_chat
 
 RETRY_DELAYS = (1.0, 4.0)
 SEARCH_TIMEOUT = 240.0  # 后台模式不能用时，直接等结果最多等这么久
@@ -63,24 +66,31 @@ class OpenAIClient:
                 with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
                     return json.loads(response.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
-                code, message = _error_code_from_body(exc.read())
-                if code == "insufficient_quota":
-                    raise LLMError("QUOTA_EXCEEDED", "OpenAI 额度已用完，请到 OpenAI 后台充值。") from None
-                if exc.code == 401:
-                    raise LLMError("AUTH_FAILED", "OpenAI API Key 无效或已被停用。") from None
-                if exc.code == 404:
-                    raise LLMError("MODEL_NOT_FOUND", f"模型 {self.model_name!r} 不存在或当前账号不能用：{message}") from None
-                if exc.code == 400 and "reasoning" in (code + message).lower():
-                    raise LLMError("REASONING_UNSUPPORTED", f"这个型号不支持当前的推理强度设置：{message}") from None
-                if exc.code not in TEMPORARY_STATUS:
-                    raise LLMError(f"HTTP_{exc.code}", message or f"OpenAI 返回 {exc.code}") from None
-                last_error = LLMError(f"HTTP_{exc.code}", message or f"OpenAI 返回 {exc.code}")
+                last_error, temporary = self._http_error(exc)
+                if not temporary:
+                    raise last_error from None
             except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
                 reason = getattr(exc, "reason", exc)
                 last_error = LLMError("CONNECTION_FAILED", f"连不上 OpenAI（{type(reason).__name__}）。")
             except ValueError:
                 raise LLMError("BAD_RESPONSE", "OpenAI 返回的内容不是 JSON。") from None
         raise last_error
+
+    def _http_error(self, exc: urllib.error.HTTPError) -> tuple[LLMError, bool]:
+        """换成我们的错误码；第二个值表示是不是临时错误（可以重试）。"""
+        code, message = _error_code_from_body(exc.read())
+        if code == "insufficient_quota":
+            return LLMError("QUOTA_EXCEEDED", "OpenAI 额度已用完，请到 OpenAI 后台充值。"), False
+        if exc.code == 401:
+            return LLMError("AUTH_FAILED", "OpenAI API Key 无效或已被停用。"), False
+        if exc.code == 404:
+            return LLMError("MODEL_NOT_FOUND", f"模型 {self.model_name!r} 不存在或当前账号不能用：{message}"), False
+        if exc.code == 400 and "reasoning" in (code + message).lower():
+            return LLMError("REASONING_UNSUPPORTED", f"这个型号不支持当前的推理强度设置：{message}"), False
+        return LLMError(f"HTTP_{exc.code}", message or f"OpenAI 返回 {exc.code}"), exc.code in TEMPORARY_STATUS
+
+    def chat(self, request: ChatRequest, on_text=None) -> ChatResponse:
+        return stream_chat(self, request, on_text)
 
     def list_models(self) -> list[str]:
         """当前账号能用的模型名（只用于配置时挑选型号）。"""

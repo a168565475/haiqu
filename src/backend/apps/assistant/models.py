@@ -1,0 +1,173 @@
+"""企业智能体的数据表：会话、每一问、每一步查询、设置。库里存真名，发给模型前才换成代号。"""
+from decimal import Decimal
+
+from django.conf import settings
+from django.db import models
+from django.db.models import Q
+
+from apps.core.models import TimeStampedModel
+
+
+class Conversation(TimeStampedModel):
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="assistant_conversations")
+    # 管理员切换成某员工身份时的测试对话：按该员工的权限查，但只有这位管理员看得到。
+    tested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    title = models.CharField(max_length=100)
+    customer_codes = models.JSONField(default=dict, blank=True)  # 客户 ID → 代号编号，隔天接着聊时代号不变
+    last_turn_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "assistant_conversation"
+        ordering = ["-last_turn_at", "-id"]
+        indexes = [models.Index(fields=["employee", "-last_turn_at"], name="assistant_conv_employee_idx")]
+
+    def __str__(self):
+        return self.title
+
+
+class TurnStatus(models.TextChoices):
+    QUEUED = "QUEUED", "排队中"
+    RUNNING = "RUNNING", "处理中"
+    DONE = "DONE", "已回答"
+    STOPPED = "STOPPED", "已停止"
+    FAILED = "FAILED", "没有答完"
+    INTERRUPTED = "INTERRUPTED", "中断"
+
+
+ACTIVE_STATUSES = (TurnStatus.QUEUED, TurnStatus.RUNNING)
+
+
+class IssueKind(models.TextChoices):
+    MISSING_TOOL = "MISSING_TOOL", "缺工具"
+    ALIAS = "ALIAS", "听错叫法"
+    DATA = "DATA", "ERP 数据没录"
+    MODEL = "MODEL", "模型答错"
+    NOT_AN_ISSUE = "NOT_AN_ISSUE", "答得没错"
+
+
+class Turn(TimeStampedModel):
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name="turns")
+    number = models.PositiveIntegerField()
+    question = models.TextField()
+    page_path = models.CharField(max_length=300, blank=True)  # 提问时正开着的页面，只作线索
+    status = models.CharField(max_length=12, choices=TurnStatus.choices, default=TurnStatus.QUEUED)
+    stop_requested = models.BooleanField(default=False)
+    lease_owner = models.UUIDField(null=True, blank=True)
+    lease_expires_at = models.DateTimeField(null=True, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    answer = models.TextField(blank=True)
+    error = models.CharField(max_length=300, blank=True)  # 给员工看的说明
+    links = models.JSONField(default=dict, blank=True)  # 单号 → 页面地址，只含工具结果里出现过的
+    actions = models.JSONField(default=list, blank=True)  # 打开页面：[{title, path, now}]
+    warnings = models.JSONField(default=list, blank=True)
+    unverified = models.JSONField(default=list, blank=True)  # 对不上来源的单号和数字
+    stop_reason = models.CharField(max_length=20, blank=True)
+    model_name = models.CharField(max_length=100, blank=True)
+    reasoning_effort = models.CharField(max_length=20, blank=True)
+    prompt_version = models.CharField(max_length=50, blank=True)
+    input_tokens = models.PositiveIntegerField(default=0)
+    cached_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
+    cost_usd = models.DecimalField(max_digits=12, decimal_places=6, default=Decimal(0))
+    first_text_ms = models.PositiveIntegerField(null=True, blank=True)
+    latency_ms = models.PositiveIntegerField(default=0)
+    # 员工点“答得不对”后才给管理员看。
+    reported_at = models.DateTimeField(null=True, blank=True)
+    report_note = models.CharField(max_length=500, blank=True)
+    issue_kind = models.CharField(max_length=20, choices=IssueKind.choices, blank=True)
+    issue_note = models.CharField(max_length=500, blank=True)
+    issue_closed_at = models.DateTimeField(null=True, blank=True)
+    issue_closed_by = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        db_table = "assistant_turn"
+        ordering = ["conversation", "number"]
+        constraints = [
+            models.UniqueConstraint(fields=["conversation", "number"], name="assistant_turn_number_uniq"),
+            models.UniqueConstraint(fields=["conversation"], condition=Q(status__in=["QUEUED", "RUNNING"]), name="assistant_turn_one_active"),
+            models.CheckConstraint(condition=Q(status__in=TurnStatus.values), name="assistant_turn_status_valid"),
+        ]
+        indexes = [
+            models.Index(fields=["created_at"], condition=Q(status__in=["QUEUED", "RUNNING"]), name="assistant_turn_active_idx"),
+            models.Index(fields=["created_at"], name="assistant_turn_created_idx"),
+            models.Index(fields=["reported_at"], condition=Q(reported_at__isnull=False), name="assistant_turn_reported_idx"),
+        ]
+
+    def __str__(self):
+        return self.question[:50]
+
+
+class Step(TimeStampedModel):
+    """一次查询。结果原文保留 30 天，之后清空，只留查了什么和查到几条。"""
+
+    turn = models.ForeignKey(Turn, on_delete=models.CASCADE, related_name="steps")
+    position = models.PositiveSmallIntegerField()
+    round = models.PositiveSmallIntegerField()  # 第几轮；同一轮的几次查询要一起还给模型
+    call_id = models.CharField(max_length=100)
+    tool = models.CharField(max_length=50)
+    arguments = models.TextField(blank=True)
+    result = models.JSONField(null=True, blank=True)
+    row_count = models.PositiveIntegerField(null=True, blank=True)
+    succeeded = models.BooleanField(default=True)
+    milliseconds = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "assistant_step"
+        ordering = ["turn", "position"]
+        constraints = [models.UniqueConstraint(fields=["turn", "position"], name="assistant_step_position_uniq")]
+
+    def __str__(self):
+        return self.tool
+
+
+class DailyUsage(TimeStampedModel):
+    """每人每天问了几次、花了多少。单独记，员工删了对话也不会把当天的额度清零。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    day = models.DateField()
+    questions = models.PositiveIntegerField(default=0)
+    cost_usd = models.DecimalField(max_digits=12, decimal_places=6, default=Decimal(0))
+
+    class Meta:
+        db_table = "assistant_daily_usage"
+        constraints = [models.UniqueConstraint(fields=["employee", "day"], name="assistant_usage_day_uniq")]
+
+    def __str__(self):
+        return f"{self.employee_id} {self.day}"
+
+
+# 方案把库存、采购、BOM 放在第 1b 步上线：工具已经写好，默认关着，管理员可以单独打开。
+def default_disabled_tools() -> list[str]:
+    return ["find_stock", "purchase_arrivals", "bom_lines"]
+
+
+class AssistantSettings(TimeStampedModel):
+    """全系统一份。总开关默认关；关掉后入口、接口和后台程序同时停。"""
+
+    singleton = models.BooleanField(default=True, unique=True, editable=False)
+    enabled = models.BooleanField(default=False)
+    model_name = models.CharField(max_length=100, default="gpt-6.2-sol")
+    reasoning_effort = models.CharField(max_length=20, default="low", blank=True)
+    disabled_tools = models.JSONField(default=default_disabled_tools, blank=True)
+    # 到了就停并提示，不会自动放宽。
+    daily_limit_usd = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("2"))  # 每人每天
+    monthly_limit_usd = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("300"))  # 全公司每月
+    updated_by_employee = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        db_table = "assistant_settings"
+        constraints = [
+            models.CheckConstraint(condition=Q(singleton=True), name="assistant_settings_singleton"),
+            models.CheckConstraint(condition=Q(daily_limit_usd__gte=0, monthly_limit_usd__gte=0), name="assistant_settings_limits_valid"),
+        ]
+        default_permissions = ()
+        permissions = [("use_assistant", "使用企业智能体"), ("manage_assistant", "管理企业智能体")]
+
+    def __str__(self):
+        return "企业智能体设置"
+
+    @classmethod
+    def load(cls) -> "AssistantSettings":
+        obj, _ = cls.objects.get_or_create(singleton=True)
+        return obj

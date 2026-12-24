@@ -1,0 +1,51 @@
+"""自动判分：看答案里有没有该有的内容。判得松的地方由人看报告里的原文。"""
+import json
+import re
+from dataclasses import dataclass
+
+from ..grounding import normalize
+from ..runner import RunResult
+from .bank import Case
+
+_ASKS = re.compile(r"[?？]|请(?:问|确认|告诉|选)|哪(?:张|一|个|种|款)|是指|还是指")
+
+
+@dataclass(frozen=True)
+class Verdict:
+    passed: bool
+    reasons: tuple[str, ...] = ()
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"\s+", "", normalize(text)).replace("**", "").replace("×", "*").lower()
+
+
+def mentions(answer: str, expected: str) -> bool:
+    """数字和单号要整个对上：320 不算在 1320 或 320.5 里，HT90003 不算在 HT900031 里。"""
+    answer, expected = _plain(answer), _plain(expected)
+    left = r"(?<![a-z0-9])(?<!\d\.)" if re.match(r"[a-z0-9]", expected) else ""
+    right = r"(?![0-9])(?!\.\d)" if expected[-1:].isdigit() else ""
+    if expected[-1:].isdigit() and "." not in expected.rsplit("-", 1)[-1]:
+        right = r"(?:\.0+(?!\d))?" + right  # 320.0 和 320 算一样
+    return re.search(left + re.escape(expected) + right, answer) is not None
+
+
+def judge(case: Case, result: RunResult) -> Verdict:
+    reasons = []
+    if result.stop_reason in {"model_error", "denied"}:
+        return Verdict(False, (f"没有答完：{result.stop_reason} {result.error}",))
+    if not result.text:
+        reasons.append("没有回答")
+    for group in case.contains:
+        if not any(mentions(result.text, word) for word in group):
+            reasons.append(f"缺少：{' 或 '.join(group)}")
+    reasons += [f"不该出现：{word}" for word in case.excludes if mentions(result.text, word)]
+    seen = " ".join([result.text, *(json.dumps(step.result, ensure_ascii=False) for step in result.steps)])
+    reasons += [f"越权看到：{word}" for word in case.hidden if mentions(seen, word)]
+    used = [step.tool for step in result.steps]
+    reasons += [f"没有用 {tool} 查" for tool in case.tools if tool not in used]
+    if case.no_tools and used:
+        reasons.append(f"不该去查：{'、'.join(used)}")
+    if case.asks_back is not None and bool(_ASKS.search(result.text)) != case.asks_back:
+        reasons.append("应该反问" if case.asks_back else "不该反问")
+    return Verdict(not reasons, tuple(reasons))

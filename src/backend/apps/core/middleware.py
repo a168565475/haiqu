@@ -91,7 +91,8 @@ IDENTITY_LIFECYCLE_ENDPOINTS = {
 IDENTITY_TRANSITION_ENDPOINTS = {"/api/auth/switch/", "/api/auth/return-admin/"}
 IDENTITY_TRANSACTION_ENDPOINTS = IDENTITY_LIFECYCLE_ENDPOINTS | IDENTITY_TRANSITION_ENDPOINTS
 IDENTITY_VERSION_EXEMPT = IDENTITY_READ_ENDPOINTS | IDENTITY_LIFECYCLE_ENDPOINTS | {"/api/health/"}
-IDENTITY_SHARED_READ_ENDPOINTS = {"/api/v1/sample-requests/", "/api/v1/sample-requests/options/"}
+# 智能体取进度的接口约每秒一次，管理员的请求若都独占会话锁，会把同一人的其他请求堵住。
+IDENTITY_SHARED_READ_ENDPOINTS = {"/api/v1/sample-requests/", "/api/v1/sample-requests/options/", "/api/v1/assistant/poll/"}
 
 
 def identity_error(request, exc):

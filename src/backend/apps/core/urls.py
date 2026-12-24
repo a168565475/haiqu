@@ -27,6 +27,7 @@ urlpatterns = [
     path("v1/", include("apps.production_task_imports.urls")),
     path("v1/attendance/", include("apps.attendance.urls")),
     path("v1/outreach/", include("apps.outreach.api.urls")),
+    path("v1/assistant/", include("apps.assistant.api.urls")),
     path("v1/workshop-reporting/", include("apps.workshop_reporting.api.urls")),
 ]
 

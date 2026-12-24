@@ -1,0 +1,251 @@
+import { computed, ref } from 'vue';
+import { defineStore } from 'pinia';
+import { isCancel } from 'axios';
+import {
+  askAssistant,
+  deleteConversation,
+  fetchAssistantStatus,
+  fetchConversation,
+  fetchConversations,
+  pollTurn,
+  reportTurn,
+  stopTurn
+} from '@/api/assistant';
+import { apiErrorMessage } from '@/utils/api-error';
+import type { AssistantConversation, AssistantStatus, AssistantTurn } from '@/types/assistant';
+
+const FAST_POLL = 700;
+const SLOW_POLL = 1500;
+/** 等了这么久还没答完，就放慢 */
+const SLOW_AFTER = 30_000;
+const MAX_FAILURES = 5;
+
+/** 企业智能体的对话。放在全局，换页面、切页签都不断。 */
+export const useAssistantStore = defineStore('assistant', () => {
+  const status = ref<AssistantStatus | null>(null);
+  const opened = ref(false);
+  const view = ref<'chat' | 'history'>('chat');
+  const conversations = ref<AssistantConversation[]>([]);
+  const conversationId = ref('');
+  const title = ref('');
+  const turns = ref<AssistantTurn[]>([]);
+  const draft = ref('');
+  const sending = ref(false);
+  const loading = ref(false);
+  const errorText = ref('');
+
+  /** 身份变化后，还在路上的旧请求一律作废 */
+  let generation = 0;
+  let owner = '';
+  let polling: { turnId: string; controller: AbortController } | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let openPage: (path: string) => void = () => {};
+  const openedActions = new Set<string>();
+
+  const activeTurn = computed(() => turns.value.find(turn => turn.active) ?? null);
+  const visible = computed(() => Boolean(status.value?.can_use));
+  const usable = computed(() => Boolean(status.value?.can_use && status.value.enabled));
+
+  function stopPolling() {
+    clearTimeout(timer);
+    polling?.controller.abort();
+    polling = null;
+  }
+
+  function putTurn(turn: AssistantTurn) {
+    if (turn.conversation_id !== conversationId.value) return;
+    const index = turns.value.findIndex(item => item.id === turn.id);
+    if (index === -1) turns.value.push(turn);
+    else turns.value[index] = turn;
+  }
+
+  function runActions(turn: AssistantTurn) {
+    turn.actions.forEach((action, index) => {
+      const key = `${turn.id}:${index}`;
+      if (!action.now || openedActions.has(key)) return;
+      openedActions.add(key);
+      openPage(action.path);
+    });
+  }
+
+  /** 同时最多一个取进度的请求：上一个回来了才排下一个 */
+  function startPolling(turnId: string) {
+    stopPolling();
+    const current = { turnId, controller: new AbortController() };
+    polling = current;
+    const startedAt = Date.now();
+    let failures = 0;
+    const next = () => {
+      timer = setTimeout(tick, Date.now() - startedAt > SLOW_AFTER ? SLOW_POLL : FAST_POLL);
+    };
+    async function tick() {
+      try {
+        const turn = await pollTurn(turnId, current.controller.signal);
+        if (polling !== current) return;
+        failures = 0;
+        putTurn(turn);
+        runActions(turn);
+        if (turn.active) next();
+        else polling = null;
+      } catch (error) {
+        if (polling !== current || isCancel(error)) return;
+        failures += 1;
+        if (failures < MAX_FAILURES) next();
+        else {
+          polling = null;
+          errorText.value = '暂时取不到回答，请重新打开这个对话。';
+        }
+      }
+    }
+    next();
+  }
+
+  function newConversation() {
+    stopPolling();
+    conversationId.value = '';
+    title.value = '';
+    turns.value = [];
+    errorText.value = '';
+    view.value = 'chat';
+  }
+
+  /** key 代表当前是谁；空表示已退出。换了人就清空上一个人的内容，同一个人重复调用没有影响 */
+  async function syncIdentity(key: string) {
+    if (key === owner) return;
+    owner = key;
+    generation += 1;
+    const current = generation;
+    newConversation();
+    openedActions.clear();
+    conversations.value = [];
+    draft.value = '';
+    status.value = null;
+    if (!key) return;
+    try {
+      const value = await fetchAssistantStatus();
+      if (current === generation) status.value = value;
+    } catch {
+      // 取不到状态就不显示入口，不影响 ERP
+    }
+  }
+
+  async function loadConversations() {
+    const current = generation;
+    loading.value = true;
+    errorText.value = '';
+    try {
+      const rows = await fetchConversations();
+      if (current === generation) conversations.value = rows;
+    } catch (error) {
+      if (current === generation) errorText.value = apiErrorMessage(error, { fallback: '历史对话加载失败。' });
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  function showHistory() {
+    view.value = 'history';
+    return loadConversations();
+  }
+
+  async function openConversation(id: string) {
+    const current = generation;
+    newConversation();
+    conversationId.value = id;
+    loading.value = true;
+    try {
+      const detail = await fetchConversation(id);
+      if (current !== generation || conversationId.value !== id) return;
+      title.value = detail.title;
+      turns.value = detail.turns;
+      const active = detail.turns.find(turn => turn.active);
+      // 以前要求打开的页面不再打开一次
+      detail.turns.forEach(turn => turn.actions.forEach((_, index) => openedActions.add(`${turn.id}:${index}`)));
+      if (active) startPolling(active.id);
+    } catch (error) {
+      if (current === generation) errorText.value = apiErrorMessage(error, { fallback: '对话加载失败。' });
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  async function removeConversation(id: string) {
+    await deleteConversation(id);
+    conversations.value = conversations.value.filter(item => item.id !== id);
+    if (conversationId.value !== id) return;
+    const { value } = view;
+    newConversation();
+    view.value = value;
+  }
+
+  async function send(question: string, page: string) {
+    if (!question.trim() || sending.value || activeTurn.value) return false;
+    const current = generation;
+    const from = conversationId.value;
+    sending.value = true;
+    errorText.value = '';
+    try {
+      const turn = await askAssistant({ question, conversation_id: from || undefined, page });
+      if (current !== generation || conversationId.value !== from) return true;
+      conversationId.value = turn.conversation_id;
+      title.value ||= question.trim().slice(0, 30);
+      putTurn(turn);
+      startPolling(turn.id);
+      return true;
+    } catch (error) {
+      if (current === generation) errorText.value = apiErrorMessage(error, { fallback: '没有发出去，请再试一次。' });
+      return false;
+    } finally {
+      sending.value = false;
+    }
+  }
+
+  async function stop() {
+    const turn = activeTurn.value;
+    if (!turn) return;
+    try {
+      const stopped = await stopTurn(turn.id);
+      // 停的时候可能已经换到别的对话，不能把那边的进度也停了
+      if (!stopped.active && polling?.turnId === stopped.id) stopPolling();
+      putTurn(stopped);
+    } catch (error) {
+      errorText.value = apiErrorMessage(error, { fallback: '没有停下来，请再试一次。' });
+    }
+  }
+
+  async function report(turnId: string, wrong: boolean, note = '') {
+    putTurn(await reportTurn(turnId, wrong, note));
+  }
+
+  function setPageOpener(opener: (path: string) => void) {
+    openPage = opener;
+  }
+
+  return {
+    status,
+    opened,
+    view,
+    conversations,
+    conversationId,
+    title,
+    turns,
+    draft,
+    sending,
+    loading,
+    errorText,
+    activeTurn,
+    visible,
+    usable,
+    syncIdentity,
+    newConversation,
+    showHistory,
+    loadConversations,
+    openConversation,
+    removeConversation,
+    send,
+    stop,
+    stopPolling,
+    report,
+    setPageOpener
+  };
+});

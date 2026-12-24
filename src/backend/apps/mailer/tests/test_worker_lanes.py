@@ -139,5 +139,5 @@ class RegisteredLanesTests(SimpleTestCase):
         self.assertEqual(threads, {
             "send_queue": 1, "read_inbox": 1, "changyou_events": 1,
             "verify_companies": 2, "generate_sequences": 2, "search_companies": 4, "assistant": 2,
-            "find_contacts": 1, "weekly_report": 1,
+            "find_contacts": 1, "research_cards": 1, "weekly_report": 1,
         })

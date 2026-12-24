@@ -670,6 +670,8 @@ class SearchSettings(TimeStampedModel):
     # 业务员一次最多选几个国家（每个国家单独搜一次，按次收费）
     max_markets_per_search = models.PositiveSmallIntegerField(default=5, validators=[MinValueValidator(1), MaxValueValidator(20)])
     guided_presets = models.JSONField(default=default_presets)  # 指令搜索的现成指令（M8）
+    # 背调卡（M9）：每个业务员每天最多查几家
+    research_daily_limit = models.PositiveSmallIntegerField(default=10, validators=[MinValueValidator(1), MaxValueValidator(200)])
     auto_enabled = models.BooleanField(default=False)
     auto_searches_per_day = models.PositiveSmallIntegerField(default=10, validators=[MaxValueValidator(200)])
     repeat_after_days = models.PositiveSmallIntegerField(default=30, validators=[MinValueValidator(1), MaxValueValidator(365)])
@@ -778,6 +780,53 @@ class SearchCandidate(TimeStampedModel):
     class Meta:
         db_table = "outreach_search_candidate"
         ordering = ["created_at"]
+
+
+# ── 背调卡（M9） ──────────────────────────────────────────────
+
+
+class ResearchVerdict(models.TextChoices):
+    GOOD = "GOOD", "值得做"
+    TRY = "TRY", "可以试试"
+    HOLD = "HOLD", "先放一放"
+    UNKNOWN = "UNKNOWN", "查不清"
+
+
+class ResearchCardStatus(models.TextChoices):
+    QUEUED = "QUEUED", "排队中"
+    SEARCHING = "SEARCHING", "搜索中"
+    WRITING = "WRITING", "整理中"
+    DONE = "DONE", "完成"
+    FAILED = "FAILED", "失败"
+
+
+OPEN_CARD_STATUSES = (ResearchCardStatus.QUEUED, ResearchCardStatus.SEARCHING, ResearchCardStatus.WRITING)
+
+
+class ResearchCard(TimeStampedModel):
+    """一次背调。结论由程序按 5 项核对算出来；风险、股东这些只存在这里，不进 Evidence，写开发信读不到。"""
+
+    company = models.ForeignKey(LeadCompany, on_delete=models.CASCADE, related_name="research_cards")
+    status = models.CharField(max_length=10, choices=ResearchCardStatus.choices, default=ResearchCardStatus.QUEUED)
+    verdict = models.CharField(max_length=10, choices=ResearchVerdict.choices, blank=True)
+    result = models.JSONField(default=dict, blank=True)  # 见 research_card.write
+    requested_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    cost_usd = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
+    model_name = models.CharField(max_length=100, blank=True)
+    error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "outreach_research_card"
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(condition=Q(status__in=ResearchCardStatus.values), name="outreach_research_card_status_valid"),
+            models.UniqueConstraint(fields=["company"], condition=Q(status__in=OPEN_CARD_STATUSES), name="outreach_research_card_one_open"),
+        ]
+        indexes = [models.Index(fields=["status", "created_at"], name="outreach_card_status_idx")]
 
 
 # ── 业务助手（M7-T1） ──────────────────────────────────────────────

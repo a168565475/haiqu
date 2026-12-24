@@ -54,6 +54,9 @@ const termsOpen = ref(false);
         <ElFormItem label="同一组合不重复搜（天内）">
           <ElInputNumber v-model="form.repeat_after_days" class="w-136px!" :min="1" :max="365" />
         </ElFormItem>
+        <ElFormItem label="每人每天背调（家）">
+          <ElInputNumber v-model="form.research_daily_limit" class="w-136px!" :min="1" :max="200" />
+        </ElFormItem>
       </div>
 
       <h3 class="mb-8px mt-4px font-600">自动搜索</h3>

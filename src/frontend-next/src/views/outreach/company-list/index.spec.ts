@@ -6,9 +6,11 @@ import {
   createLeadCompany,
   fetchLeadCompanies,
   fetchLeadCompany,
+  fetchResearchCard,
   leadBulkAction,
   queueSequence,
   setLeadGrade,
+  startResearchCard,
   verifyLeadCompany
 } from '@/api/outreach';
 import { mountListPage } from '@/test/list-page';
@@ -33,6 +35,8 @@ vi.mock('@/api/outreach', () => ({
     contact_finders: [{ code: 'x', name: '渠道甲' }]
   })),
   createLeadCompany: vi.fn(),
+  fetchResearchCard: vi.fn(),
+  startResearchCard: vi.fn(),
   queueSequence: vi.fn(),
   leadBulkAction: vi.fn(),
   setLeadGrade: vi.fn(),
@@ -97,6 +101,48 @@ const detail = {
   contacts: [contact]
 };
 
+const research = {
+  card: null as object | null,
+  running: '',
+  error: '',
+  blocked_reason: '',
+  material: [{ label: '差评', text: '座布接缝撕裂', url: 'https://review.test/a' }],
+  extra: null
+};
+const researchCard = {
+  id: 'k1',
+  verdict: 'HOLD',
+  verdict_label: '先放一放',
+  reason_zh: '母公司是虚构集团',
+  checks: [
+    { key: 'fits', label: '产品对口', answer: 'yes', why_zh: '常年卖折叠椅', ids: ['E1'] },
+    { key: 'independent', label: '独立经营', answer: 'no', why_zh: '母公司是虚构集团', ids: ['F1', 'F2'] }
+  ],
+  watch_zh: '母公司是虚构集团',
+  timing: [],
+  topics: [{ fact_zh: '座布接缝撕裂', offer_zh: '可以讲车缝加强', ids: ['E1'] }],
+  products: ['折叠椅'],
+  next_steps: ['先问主管'],
+  findings: [],
+  searched: {
+    owner: true,
+    sourcing: true,
+    scale: true,
+    insolvency: true,
+    lawsuits: true,
+    complaints: false,
+    growth: true
+  },
+  refs: {
+    E1: { label: '海关', url: '' },
+    F1: { label: '网页', url: 'https://a.test/1' },
+    F2: { label: '网页', url: 'https://a.test/1' }
+  },
+  finished_at: '2026-12-24T01:00:00Z',
+  requested_by_name: '业务员甲'
+};
+const researchBox = () => document.body.querySelector('[aria-label="背调"]')!;
+
 let wrapper: VueWrapper;
 const open = async (url = '/list') => {
   const page = await mountListPage(CompanyList, url, [
@@ -127,6 +173,7 @@ beforeEach(() => {
     async () => ({ data: [row], meta: { total: 1, total_pages: 1 } }) as never
   );
   vi.mocked(fetchLeadCompany).mockResolvedValue(detail as never);
+  vi.mocked(fetchResearchCard).mockResolvedValue(research as never);
 });
 afterEach(() => {
   wrapper.unmount();
@@ -176,13 +223,76 @@ describe('获客客户列表', () => {
     allow('view_leadcompany');
     await open('/list?open=c1');
     await selectRow();
-    const names = ['新建客户', '导入名单', '重新核验', '改负责人', '生成开发信', '人工定级', '找同类', 'AI 背调'];
+    const names = [
+      '新建客户',
+      '导入名单',
+      '重新核验',
+      '改负责人',
+      '生成开发信',
+      '人工定级',
+      '找同类',
+      '接着问 AI',
+      '开始背调'
+    ];
     expect(names.filter(name => buttons(name).length)).toEqual([]);
     wrapper.unmount();
     allow(...all, 'add_assistantthread');
     await open('/list?open=c1');
     await selectRow();
     expect(names.filter(name => !buttons(name).length)).toEqual([]);
+  });
+
+  describe('背调卡', () => {
+    it('没背调过也能看到以前查到的资料；开始后每 4 秒刷新，出卡后停止', async () => {
+      allow(...all);
+      await open('/list?open=c1');
+      expect(researchBox().textContent).toContain('查到的资料：差评 1');
+      vi.useFakeTimers();
+      vi.mocked(startResearchCard).mockResolvedValue({ ...research, running: '搜索中' } as never);
+      vi.mocked(fetchResearchCard).mockResolvedValue({ ...research, card: researchCard } as never);
+      await click('开始背调');
+      expect(startResearchCard).toHaveBeenCalledWith('c1', false);
+      expect(buttons('搜索中')).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(researchBox().textContent).toContain('先放一放');
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(fetchResearchCard).toHaveBeenCalledTimes(2);
+    });
+
+    it('卡片显示结论、核对项和出处；没查到风险写“没查到记录”，没查过的不写', async () => {
+      allow(...all);
+      vi.mocked(fetchResearchCard).mockResolvedValue({ ...research, card: researchCard } as never);
+      await open('/list?open=c1');
+      const text = researchBox().textContent!;
+      for (const part of [
+        '母公司是虚构集团',
+        '座布接缝撕裂',
+        '可以讲车缝加强',
+        '先问主管',
+        '破产停业、诉讼：没查到记录'
+      ])
+        expect(text).toContain(part);
+      expect(text).not.toContain('欠款投诉');
+      // 同一个网页只列一次
+      expect(researchBox().querySelectorAll('a[href="https://a.test/1"]')).toHaveLength(1);
+      vi.mocked(startResearchCard).mockResolvedValue({ ...research, running: '排队中' } as never);
+      const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel');
+      await click('重新背调');
+      expect(startResearchCard).not.toHaveBeenCalled();
+      confirm.mockResolvedValueOnce('confirm' as never);
+      await click('重新背调');
+      expect(startResearchCard).toHaveBeenCalledWith('c1', true);
+    });
+
+    it('不能背调时按钮不可点并说明原因；失败原因显示出来', async () => {
+      allow(...all);
+      const values = { blocked_reason: '今天的 10 家已经用完。', error: '背调没做成：额度用完' };
+      vi.mocked(fetchResearchCard).mockResolvedValue({ ...research, ...values } as never);
+      await open('/list?open=c1');
+      const [button] = buttons('开始背调') as HTMLButtonElement[];
+      expect([button.disabled, button.title]).toEqual([true, '今天的 10 家已经用完。']);
+      expect(researchBox().textContent).toContain('背调没做成：额度用完');
+    });
   });
 
   it('批量生成开发信要先确认，取消不提交', async () => {

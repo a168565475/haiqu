@@ -809,6 +809,8 @@ export interface SearchSettings {
   repeat_after_days: number
   owner_id: string | null
   guided_presets: GuidedPreset[]
+  /** 背调卡：每个业务员每天最多几家 */
+  research_daily_limit: number
   updated_at: string
 }
 
@@ -1128,6 +1130,43 @@ export interface LookupExtra {
     top_products: { hs_code: string; product: string }[]
     suppliers: { company: string; country: string; trade_count: number | null; latest_trade_date: string }[]
   } | null
+}
+
+/** 背调卡（M9）：ids 是用到的资料编号，在 refs 里查出处 */
+export interface ResearchCard {
+  id: string
+  verdict: 'GOOD' | 'TRY' | 'HOLD' | 'UNKNOWN'
+  verdict_label: string
+  reason_zh: string
+  checks: { key: string; label: string; answer: 'yes' | 'no' | 'unknown'; why_zh: string; ids: string[] }[]
+  watch_zh: string
+  timing: { text_zh: string; ids: string[] }[]
+  topics: { fact_zh: string; offer_zh: string; ids: string[] }[]
+  products: string[]
+  next_steps: string[]
+  findings: {
+    id: string
+    kind: 'OWNER' | 'SOURCING' | 'SCALE' | 'RISK' | 'GROWTH'
+    text: string
+    date: string
+    severity: 'HIGH' | 'MEDIUM' | 'LOW' | ''
+    url: string
+    same_company: boolean
+  }[]
+  searched: Record<'owner' | 'sourcing' | 'scale' | 'insolvency' | 'lawsuits' | 'complaints' | 'growth', boolean>
+  refs: Record<string, { label: string; url: string }>
+  finished_at: string
+  requested_by_name: string
+}
+
+export interface ResearchCardPage {
+  card: ResearchCard | null
+  /** 正在查时的进度，空 = 没在查 */
+  running: string
+  error: string
+  blocked_reason: string
+  material: { label: string; text: string; url: string }[]
+  extra: LookupExtra | null
 }
 
 export interface ContactLookupPage {

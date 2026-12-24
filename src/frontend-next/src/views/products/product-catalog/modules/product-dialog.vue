@@ -8,7 +8,7 @@ import { listFields } from '../draft';
 import { productRules, useProductForm } from '../use-product-form';
 
 const props = defineProps<{ modelValue: boolean; product?: ProductCatalog; readonly?: boolean }>();
-const emit = defineEmits<{ saved: []; 'update:modelValue': [value: boolean] }>();
+const emit = defineEmits<{ saved: [categoryId: string]; 'update:modelValue': [value: boolean] }>();
 
 const formRef = ref<FormInstance>();
 const state = useProductForm({ visible: () => props.modelValue, product: () => props.product }, emit, formRef);

@@ -102,7 +102,7 @@ TOOLS = {tool.name: tool for tool in (
     Tool("workforce_today", "查出勤报工", "查今天的出勤和报工：到岗、迟到、没报工的人，各车间各工序报了多少。", _object({}),
          queries.workforce_today,
          lambda actor, granted: granted["reports"] or has_permission(actor, "attendance.view_attendance"), "出勤和报工"),
-    Tool("find_stock", "查库存", "查现有库存：原料和半成品，按名称、规格、材质、颜色找，返回数量、单位和仓库库区。没有查到就是没有库存。",
+    Tool("find_stock", "查库存", "查现有库存：原料和半成品，按名称、规格、材质、颜色找，返回数量、单位和仓库库区。管材按名称、颜色和前几段规格找，不要带长度：BOM 里最后一段是下料长度，库存里是原管长度。",
          _object({"keyword": {**TEXT, "minLength": 1, "description": "名称、规格、颜色等，多个词用空格隔开，要同时符合"},
                   "kind": {"type": "string", "enum": ["ALL", "RAW", "SEMI"], "description": "RAW 原料，SEMI 半成品"}}, "keyword"),
          queries.find_stock, lambda actor, granted: can_read_stock(actor), "库存"),

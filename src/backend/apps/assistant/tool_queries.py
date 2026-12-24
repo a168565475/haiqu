@@ -1,4 +1,5 @@
 """各查询工具的取数。只调用现有页面用的查询和权限判断，不另写一套口径；合计、差额、超期天数在这里算好。"""
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
@@ -59,12 +60,17 @@ def _lines(rows: list[dict], **options) -> Found:
     return _page(rows, limit=MAX_LINES, same_in_every_row=shared, **options)
 
 
+def _spec(text: str) -> str:
+    """规格里的乘号写法不一：25×25、25x25、25*25 算一样。"""
+    return re.sub(r"(?<=\d)\s*[×xX＊]\s*(?=\d)", "*", text)
+
+
 def _words(text: str) -> list[str]:
-    return [word.lower() for word in (text or "").replace("，", " ").replace(",", " ").split()]
+    return [word.lower() for word in _spec(text or "").replace("，", " ").replace(",", " ").split()]
 
 
 def _has_words(words: list[str], *values) -> bool:
-    haystack = " ".join(str(value) for value in values if value).lower()
+    haystack = _spec(" ".join(str(value) for value in values if value)).lower()
     return all(word in haystack for word in words)
 
 
@@ -308,14 +314,30 @@ def find_stock(actor, args) -> Found:
         } for row in page["results"]]
     if total_read > READ_SIZE:
         warnings.append("库存条目太多，没有全部读完，结果可能不全。")
-    rows = [row for row in rows if _has_words(words, row["name"], row["specification"], row["material"], row["color"],
-                                              row["category"], row.get("stage"))]
+
+    def matching(wanted):
+        return [row for row in rows if _has_words(wanted, row["name"], row["specification"], row["material"], row["color"],
+                                                  row["category"], row.get("stage"))]
+
+    found, shorter = matching(words), [_without_length(word) for word in words]
+    if not found and shorter != words:
+        found = matching(shorter)
+        if found:
+            warnings.append(f"整串规格没有对上。管材规格的最后一段是长度，BOM 写下料长度，库存是原管长度，所以按 {' '.join(shorter)} 查的。")
+    if not found:
+        warnings.append("没有对上的库存。先只用名称，或名称加颜色再查一次；还是没有，才能说没有库存。")
+    rows = found
     totals = defaultdict(Decimal)
     for row in rows:
         totals[row["kind"], row["unit"]] += row["quantity"] or 0
     rows.sort(key=lambda row: (row["kind"], str(row["name"]), str(row["specification"]), str(row["warehouse"])))
     return _page(rows, warnings=warnings,
                  total_by_unit=[{"kind": k, "unit": unit, "quantity": total} for (k, unit), total in sorted(totals.items())])
+
+
+def _without_length(word: str) -> str:
+    """25*25*1.2*700 → 25*25*1.2；20*1.0*590 → 20*1.0。"""
+    return word.rsplit("*", 1)[0] if re.fullmatch(r"\d+(?:\.\d+)?(?:\*\d+(?:\.\d+)?){2,}", word) else word
 
 
 # ── 采购 ──

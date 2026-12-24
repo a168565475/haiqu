@@ -79,6 +79,16 @@ class ToolDataTests(DemoCase):
         self.assertEqual(self.call("find_stock", keyword="圆管")["data"]["total_by_unit"],
                          [{"kind": "半成品", "unit": "支", "quantity": 300}, {"kind": "原料", "unit": "根", "quantity": 365}])
 
+    def test_stock_is_found_by_the_size_written_in_a_bom(self):
+        """BOM 写的是下料长度，库存是原管长度；整串去查不能变成“0 根”。"""
+        for keyword in ("25*25*1.2*700", "25×25×1.2×700", "方管 25x25x1.2"):
+            with self.subTest(keyword=keyword):
+                result = self.call("find_stock", keyword=keyword, kind="RAW")
+                self.assertEqual([row["quantity"] for row in result["data"]["rows"]], [80])
+        self.assertIn("按 25*25*1.2 查的", self.call("find_stock", keyword="25*25*1.2*700")["warnings"][0])
+        self.assertNotIn("warnings", self.call("find_stock", keyword="方管 25*25*1.2"))
+        self.assertIn("才能说没有库存", self.call("find_stock", keyword="不锈钢管 50*50")["warnings"][0])
+
     def test_purchases_filter_by_status_supplier_and_number(self):
         row, = self.rows("purchase_arrivals", status="OVERDUE")
         self.assertEqual((row["task_number"], row["not_received"], row["overdue_days"]), ("HT90001", 2000, 5))

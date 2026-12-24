@@ -148,7 +148,13 @@ async function submit() {
           <ElButton class="login__submit" type="primary" native-type="submit" :loading="submitting">登录</ElButton>
           <p class="mt-16px text-13px text-secondary">如无法登录，请联系系统管理员。</p>
         </ElForm>
-        <WeComQrLogin v-if="mode === 'qr'" ref="qrLogin" :next-path="qrNextPath" @authenticated="continueSession" />
+        <WeComQrLogin
+          v-if="mode === 'qr'"
+          ref="qrLogin"
+          :next-path="qrNextPath"
+          :prepare="() => auth.initialize()"
+          @authenticated="continueSession"
+        />
       </div>
       <p class="login__footer">企业数据仅供授权人员使用</p>
     </section>

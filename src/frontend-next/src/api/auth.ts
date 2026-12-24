@@ -73,6 +73,13 @@ function firstFieldError(responseData: unknown): string | null {
   return null
 }
 
+/** 发布新版本时后端重启，代理会直接返回 502～504；后端自己报的 503 带有 detail，不算更新 */
+export function isServerUpdating(error: unknown): boolean {
+  if (!isAxiosError(error) || !error.response) return false
+  const { status, data } = error.response
+  return [502, 503, 504].includes(status) && !(data && typeof data === 'object')
+}
+
 export function getAuthErrorMessage(error: unknown): string {
   if (!isAxiosError(error)) {
     return '登录失败，请稍后重试'
@@ -103,6 +110,10 @@ export function getAuthErrorMessage(error: unknown): string {
 
   if (error.response.status === 403) {
     return '登录请求已失效，请刷新页面后重试'
+  }
+
+  if (isServerUpdating(error)) {
+    return '系统正在更新，请等半分钟再登录'
   }
 
   if (error.response.status >= 500) {

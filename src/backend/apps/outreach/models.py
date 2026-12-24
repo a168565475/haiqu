@@ -698,8 +698,10 @@ class SearchSettings(TimeStampedModel):
     # 业务员一次最多选几个国家（每个国家单独搜一次，按次收费）
     max_markets_per_search = models.PositiveSmallIntegerField(default=5, validators=[MinValueValidator(1), MaxValueValidator(20)])
     guided_presets = models.JSONField(default=default_presets)  # 指令搜索的现成指令（M8）
-    # 背调卡（M9）：每个业务员每天最多查几家
+    # 背调卡（M9）：每个业务员每天最多查几家；新进来的 A 级客户要不要自动查、每天最多几家
     research_daily_limit = models.PositiveSmallIntegerField(default=10, validators=[MinValueValidator(1), MaxValueValidator(200)])
+    research_auto_enabled = models.BooleanField(default=True)
+    research_auto_daily_limit = models.PositiveSmallIntegerField(default=20, validators=[MinValueValidator(1), MaxValueValidator(200)])
     active_customers = models.JSONField(default=list, blank=True)  # 在合作客户的网站域名：不能写超级开发信（M10）
     auto_enabled = models.BooleanField(default=False)
     auto_searches_per_day = models.PositiveSmallIntegerField(default=10, validators=[MaxValueValidator(200)])
@@ -875,6 +877,7 @@ class ResearchCard(TimeStampedModel):
     status = models.CharField(max_length=10, choices=ResearchCardStatus.choices, default=ResearchCardStatus.QUEUED)
     verdict = models.CharField(max_length=10, choices=ResearchVerdict.choices, blank=True)
     result = models.JSONField(default=dict, blank=True)  # 见 research_card.write
+    auto = models.BooleanField(default=False)  # 系统自动排的（新进来的 A 级客户），没有发起人
     requested_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
     )

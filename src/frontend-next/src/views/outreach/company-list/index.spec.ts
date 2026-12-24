@@ -118,6 +118,7 @@ const detail = {
 const research = {
   card: null as object | null,
   running: '',
+  auto_waiting: false,
   error: '',
   blocked_reason: '',
   material: [{ label: '差评', text: '座布接缝撕裂', url: 'https://review.test/a' }],
@@ -153,6 +154,7 @@ const researchCard = {
     F2: { label: '网页', url: 'https://a.test/1' }
   },
   finished_at: '2026-12-24T01:00:00Z',
+  auto: false,
   requested_by_name: '业务员甲'
 };
 const researchBox = () => document.body.querySelector('[aria-label="背调"]')!;
@@ -320,6 +322,22 @@ describe('获客客户列表', () => {
       confirm.mockResolvedValueOnce('confirm' as never);
       await click('重新背调');
       expect(startResearchCard).toHaveBeenCalledWith('c1', true);
+    });
+
+    it('自动排着的写出来，业务员照样可以自己点；自动查的卡标“自动”', async () => {
+      allow(...all);
+      vi.mocked(fetchResearchCard).mockResolvedValue({ ...research, auto_waiting: true } as never);
+      vi.mocked(startResearchCard).mockResolvedValue({ ...research, running: '排队中' } as never);
+      await open('/list?open=c1');
+      expect(researchBox().textContent).toContain('已排自动背调');
+      await click('开始背调');
+      expect(startResearchCard).toHaveBeenCalledWith('c1', false);
+      expect(researchBox().textContent).not.toContain('已排自动背调');
+      wrapper.unmount();
+      const card = { ...researchCard, auto: true, requested_by_name: '' };
+      vi.mocked(fetchResearchCard).mockResolvedValue({ ...research, card } as never);
+      await open('/list?open=c1');
+      expect(researchBox().textContent).toContain('· 自动');
     });
 
     it('不能背调时按钮不可点并说明原因；失败原因显示出来', async () => {

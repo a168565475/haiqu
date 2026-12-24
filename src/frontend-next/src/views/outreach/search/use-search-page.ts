@@ -19,6 +19,8 @@ const emptySettings = (): Omit<SearchSettings, 'updated_at' | 'guided_presets'> 
   auto_searches_per_day: 10,
   repeat_after_days: 30,
   research_daily_limit: 10,
+  research_auto_enabled: true,
+  research_auto_daily_limit: 20,
   active_customers: [],
   owner_id: null
 });

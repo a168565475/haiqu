@@ -5,6 +5,7 @@
 
 后台排队：导入后自动排队，worker 每轮核验一家，每分钟不超过 OUTREACH_VERIFY_PER_MINUTE 家。
 核验完是 A、B 级的，按负责人每天的数量自动排一次 XFindly 找关键人（finders.queue_auto_lookup）。
+第一次核验完是 A 级的，自动排一张背调卡（research_card.queue_auto）。
 """
 import logging
 import re
@@ -328,6 +329,7 @@ def verify_company(company: LeadCompany, *, fetcher=None, llm: LLMClient | None 
     with transaction.atomic():
         company = LeadCompany.objects.select_for_update().get(pk=company.pk)
         company.verify_result = verdict
+        first_time = company.verified_at is None
         found = {}
         for page in pages:
             found = {**page.get("social", {}), **found}  # 首页的优先
@@ -352,8 +354,13 @@ def verify_company(company: LeadCompany, *, fetcher=None, llm: LLMClient | None 
 
     emailcheck.check_contacts(company.contacts.filter(archived_at__isnull=True),
                               lookup=email_lookup or emailcheck.lookup_mail_domain, now=now)
-    from . import finders
+    from . import finders, research_card
 
+    if first_time:  # 只管新进来的；以前的客户重新核验不自动查
+        try:
+            research_card.queue_auto(company)
+        except Exception:  # noqa: BLE001 - 排不上不影响核验结果
+            logger.exception("核验后排背调失败：%s", company.pk)
     try:
         finders.queue_auto_lookup(company)  # A、B 级自动排 XFindly 找关键人
     except Exception:  # noqa: BLE001 - 排不上不影响核验结果

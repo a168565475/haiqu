@@ -66,8 +66,25 @@ const termsOpen = ref(false);
         <ElFormItem label="同一组合不重复搜（天内）">
           <ElInputNumber v-model="form.repeat_after_days" class="w-136px!" :min="1" :max="365" />
         </ElFormItem>
-        <ElFormItem label="每人每天背调（家）">
+      </div>
+
+      <h3 class="mb-8px mt-4px font-600">背调</h3>
+      <div class="flex flex-wrap gap-x-24px">
+        <ElFormItem label="每人每天最多（家）">
           <ElInputNumber v-model="form.research_daily_limit" class="w-136px!" :min="1" :max="200" />
+        </ElFormItem>
+        <ElFormItem label="新的 A 级客户自动查">
+          <ElSwitch v-model="form.research_auto_enabled" aria-label="自动背调新的 A 级客户" />
+        </ElFormItem>
+        <ElFormItem label="自动查每天最多（家）">
+          <ElInputNumber
+            v-model="form.research_auto_daily_limit"
+            class="w-136px!"
+            aria-label="自动背调每天最多几家"
+            :min="1"
+            :max="200"
+            :disabled="!form.research_auto_enabled || !canEdit"
+          />
         </ElFormItem>
       </div>
 

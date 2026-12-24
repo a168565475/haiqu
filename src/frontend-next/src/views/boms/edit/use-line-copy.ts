@@ -41,7 +41,7 @@ export function useLineCopy(document: BomDocument, tubes: TubeRows, hardware: Ha
     }
     return line.material_catalog_id && !line.material_catalog_archived
       ? ''
-      : '这一行的品名还没选好或已归档，请先重新选品名再复制。';
+      : '这一行的品名还没选好或已停用，请先重新选品名再复制。';
   }
 
   async function insertCopies(section: BomSectionInput, line: BomLineInput) {

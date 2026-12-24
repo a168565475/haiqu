@@ -21,7 +21,8 @@ const isPart = (line: BomLineInput) => line.component_kind === 'SEWN_PART';
 /** 有“待核”“AI 新建”标记时加宽，平时保持窄 */
 const nameWidth = computed(() => {
   const marked = (line: BomLineInput) =>
-    aiCreatedByLine.value.has(line.id || '') || (canReviewCatalog.value && pendingCatalogIds.value.has(line.id || ''));
+    aiCreatedByLine.value.has(line.id || '') ||
+    (canReviewCatalog.value && !line.material_catalog_archived && pendingCatalogIds.value.has(line.id || ''));
   return lines.value.some(marked) ? 330 : 268;
 });
 const orderDemand = (line: BomLineInput) =>

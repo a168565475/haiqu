@@ -20,6 +20,7 @@ import { useLineValidation } from './use-line-validation';
 import { usePendingCatalog } from './use-pending-catalog';
 import { useProductConfirm } from './use-product-confirm';
 import { useReferenceOptions } from './use-reference-options';
+import { useRetiredNames } from './use-retired-names';
 import { useSectionLines } from './use-section-lines';
 import { useTubeRows } from './use-tube-rows';
 
@@ -31,6 +32,7 @@ export function useBomEditor() {
   const loading = useBomLoading(document, product);
   const sources = useFabricSources(document);
   const catalog = usePendingCatalog(document);
+  const retired = useRetiredNames(document);
   const editing = useEditingLine(document, sources);
   const images = useLineImages(document, editing);
   const validation = useLineValidation(document, sources);
@@ -52,6 +54,7 @@ export function useBomEditor() {
     ...loading,
     ...sources,
     ...catalog,
+    ...retired,
     ...editing,
     ...images,
     ...validation,
@@ -61,7 +64,7 @@ export function useBomEditor() {
     ...errors,
     ...useLineCopy(document, tubes, hardware),
     ...useSectionLines({ document, editing, images, references }),
-    ...useBomSave({ document, sources, validation, catalog, product, tubes, errors }),
+    ...useBomSave({ document, sources, validation, catalog, retired, product, tubes, errors }),
     structureMessage: computed(() => componentStructureMessage(document.bom.value, document.sections.value)),
     catalogRefreshKey,
     blankLine,

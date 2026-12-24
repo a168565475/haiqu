@@ -4,7 +4,7 @@ import { injectBomEditor } from '../use-bom-editor';
 import MaterialTable from './material-table.vue';
 
 const editor = injectBomEditor();
-const { bom, activeSection, materialReferenceHint, editorReferenceOptionsError } = editor;
+const { bom, activeSection, editorReferenceOptionsError } = editor;
 
 const showReferenceError = computed(
   () =>
@@ -25,14 +25,6 @@ const calculationRows = computed(() => {
 
 <template>
   <div class="h-full min-h-0 flex-col">
-    <ElAlert
-      v-if="materialReferenceHint"
-      class="shrink-0"
-      type="warning"
-      :title="materialReferenceHint"
-      show-icon
-      :closable="false"
-    />
     <ElAlert
       v-if="showReferenceError"
       class="reference-options-error shrink-0"

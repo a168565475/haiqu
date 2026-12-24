@@ -575,7 +575,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
       </template>
   <section class="material-selection" :class="{ 'material-selection--dropdown': isDropdown }" :aria-label="usesOwnOptions ? sectionTitle + '品名及属性选择' : '品名及公共属性选择'" :aria-busy="loading" @keydown.esc="closeOnEscape">
     <div v-if="error" class="selection-error" role="alert">{{ error }} <button type="button" @click="reloadCurrent">重新读取</button></div>
-    <div v-else-if="line.material_catalog_archived" class="selection-error" role="status">档案已归档，请重新选档</div>
+    <div v-else-if="line.material_catalog_archived" class="selection-error" role="status">这个品名已停用，请重新选品名和规格</div>
     <div v-else-if="lacksFixedUnit" class="selection-error" role="status">请在原料管理中为该品名维护基础单位“{{ fixedUnit }}”。</div>
     <aside class="catalog-names">
       <header><strong>品名</strong>

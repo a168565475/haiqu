@@ -20,6 +20,7 @@ vi.mock('@/api/boms', async original => ({
   previewBomHardwareWeight: vi.fn(),
   previewBomMaterialSave: vi.fn(),
   saveBomDraft: vi.fn(),
+  uploadBomLineImages: vi.fn(),
   fetchBomEditorReferenceOptions: vi.fn().mockResolvedValue({ component_units: [] })
 }));
 vi.mock('@/api/productionData', async original => ({
@@ -297,4 +298,57 @@ describe('复制到下一行', () => {
     expect(lines()).toHaveLength(1);
     expect(catalogApi.fetchMaterialCatalog).not.toHaveBeenCalled();
   });
+});
+
+describe('已停用的旧品名', () => {
+  const retired = { ...washer, part_name: '放松螺帽', material_catalog_archived: true };
+  const replaced = {
+    data: [{ id: 'c2', name: '防松螺母', via_archived_name: true }],
+    meta: { total: 1, total_pages: 1 }
+  };
+
+  it('在那一行写明改用什么，确认时切过去说明是哪一行', async () => {
+    vi.mocked(catalogApi.fetchMaterialCatalogs).mockResolvedValue(replaced as never);
+    const warn = vi.spyOn(ElMessage, 'warning');
+    const { vm } = await open('五金件', [washer, retired]);
+    expect(errors()).toEqual(['已停用，改用：防松螺母']);
+    expect(rowAt(1).get('.cell-error').classes()).toContain('is-warning');
+    expect(wrapper.text()).not.toContain('归档');
+    vm.activeSectionIndex = 0;
+    await wrapper
+      .findAll('button')
+      .find(item => item.text() === '确认 BOM')!
+      .trigger('click');
+    expect(warn).toHaveBeenCalledWith('“五金件”第 2 行的“放松螺帽”已停用，请改用“防松螺母”后再确认。');
+    expect(vm.sections[vm.activeSectionIndex]!.title).toBe('五金件');
+    expect(api.saveBomDraft).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('查不到新品名时只提示重选', async () => {
+    vi.mocked(catalogApi.fetchMaterialCatalogs).mockRejectedValue(new Error('offline'));
+    await open('五金件', [retired]);
+    expect(errors()).toEqual(['已停用，请重选品名']);
+  });
+});
+
+it('编辑窗口打开时按 Ctrl+V 直接上传用料图片，没打开时不上传', async () => {
+  const image = { id: 'img', position: 1, name: '截图.png', size_bytes: 1, content_url: '/x' };
+  vi.mocked(api.uploadBomLineImages).mockResolvedValue({ images: [image], etag: 'v2' } as never);
+  const { vm, lines } = await open('五金件', [washer]);
+  const paste = async () => {
+    const file = new File(['x'], 'image.png', { type: 'image/png' });
+    const clipboardData = { getData: () => '', items: [{ kind: 'file', type: file.type, getAsFile: () => file }] };
+    document.dispatchEvent(Object.assign(new Event('paste', { cancelable: true }), { clipboardData }));
+    await flushPromises();
+  };
+  await paste();
+  expect(api.uploadBomLineImages).not.toHaveBeenCalled();
+  await rowAt(0).get('[aria-label="编辑当前行"]').trigger('click');
+  await flushPromises();
+  expect(vm.lineDrawerVisible).toBe(true);
+  await paste();
+  expect(api.uploadBomLineImages).toHaveBeenCalledOnce();
+  expect(api.uploadBomLineImages).toHaveBeenCalledWith('b1', 'washer', [expect.any(File)], 'v1');
+  expect(lines()[0]!.images).toEqual([image]);
 });

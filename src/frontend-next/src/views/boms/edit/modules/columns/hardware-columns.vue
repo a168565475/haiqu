@@ -44,9 +44,8 @@ const weightProblem = (line: BomLineInput) =>
   />
   <LineColumn label="喷塑颜色" :width="150">
     <template #default="{ row }">
-      <span v-if="sprayState(row) === 'archived'" class="text-warning">档案已归档，请重新选档</span>
       <ElSelect
-        v-else-if="sprayState(row) === 'on'"
+        v-if="sprayState(row) === 'on'"
         v-model="row.powder_coating_color"
         filterable
         clearable

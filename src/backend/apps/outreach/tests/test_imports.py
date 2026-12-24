@@ -18,7 +18,7 @@ from apps.mailer.models import Suppression
 from apps.organizations.models import Employee
 from apps.outreach import emailcheck, generation_queue, imports, scoring, verification
 from apps.outreach.countries import country_code
-from apps.outreach.models import Evidence, LeadCompany, LeadContact, Sequence, TemplateSet
+from apps.outreach.models import Evidence, LeadCompany, LeadContact, ResearchCard, Sequence, TemplateSet
 from apps.outreach.providers.base import ProviderError
 from apps.outreach.providers.fake import FakePageFetcher
 from apps.outreach.providers.web import check_url_allowed, html_to_text
@@ -284,6 +284,18 @@ class VerificationTests(Base, TestCase):
     def run_verify(self, llm=None, company=None):
         return verification.verify_company(company or self.company, fetcher=FakePageFetcher(SITE), llm=llm, pause=0,
                                            email_lookup=lambda d: "MX")
+
+    def test_new_a_grade_gets_a_research_card_once(self):
+        self.run_verify(FakeLLMClient({"outreach.verify": VERDICT | {"suggested_grade": "B"}}))
+        self.assertFalse(ResearchCard.objects.exists())  # 只查 A 级
+        self.run_verify(FakeLLMClient({"outreach.verify": VERDICT}))
+        self.assertFalse(ResearchCard.objects.exists())  # 以前核验过的客户重新核验，不自动查
+        LeadCompany.objects.filter(pk=self.company.pk).update(verified_at=None)
+        with patch("apps.outreach.research_card.SearchSettings.load", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.run_verify(FakeLLMClient({"outreach.verify": VERDICT})).verify_status, "DONE")  # 排不上不影响核验
+        LeadCompany.objects.filter(pk=self.company.pk).update(verified_at=None)
+        self.run_verify(FakeLLMClient({"outreach.verify": VERDICT}))
+        self.assertTrue(ResearchCard.objects.get(company=self.company).auto)
 
     def test_a_grade_queues_auto_xfindly_for_owner_with_daily_number(self):
         from apps.outreach import xfindly

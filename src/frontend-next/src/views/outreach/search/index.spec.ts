@@ -65,6 +65,8 @@ const settings = {
   auto_searches_per_day: 10,
   repeat_after_days: 30,
   research_daily_limit: 10,
+  research_auto_enabled: true,
+  research_auto_daily_limit: 20,
   active_customers: [],
   owner_id: null,
   guided_presets: [
@@ -262,6 +264,24 @@ describe('全球猎手', () => {
     await open('/list?market=DE&product=tent');
     await click('开始搜索');
     expect(dialog('搜索').querySelector('.el-alert')?.textContent).toContain('今天的次数用完了');
+  });
+
+  it('搜索设置里可以关掉 A 级客户的自动背调', async () => {
+    allowAll();
+    vi.mocked(updateSearchSettings).mockResolvedValue(page({}, 'e2'));
+    await open();
+    await click('搜索设置');
+    const box = dialog('搜索设置');
+    const limit = () => box.querySelector<HTMLInputElement>('input[aria-label="自动背调每天最多几家"]')!;
+    expect([limit().value, limit().disabled]).toEqual(['20', false]);
+    box.querySelector<HTMLElement>('[aria-label="自动背调新的 A 级客户"]')!.click();
+    await flushPromises();
+    expect(limit().disabled).toBe(true);
+    await click('保存', box);
+    expect(vi.mocked(updateSearchSettings).mock.calls[0][0]).toMatchObject({
+      research_auto_enabled: false,
+      research_auto_daily_limit: 20
+    });
   });
 
   describe('指令搜索', () => {
@@ -505,7 +525,7 @@ describe('全球猎手', () => {
     const save = [...box.querySelectorAll('button')].find(item => item.textContent?.trim() === '保存')!;
     expect(save.disabled).toBe(true);
     const toggle = async () => {
-      box.querySelector<HTMLInputElement>('.el-switch input')!.click();
+      box.querySelector<HTMLInputElement>('input[aria-label="开启自动搜索"]')!.click();
       await flushPromises();
     };
     await toggle();

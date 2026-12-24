@@ -1,7 +1,7 @@
 import { ref, watch } from 'vue';
 import type { ComputedRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useGuideSwitch } from '../guide/guide-start';
+import { useGuideSwitch } from '@/components/guide/guide-start';
 import type { PlanConfig } from './plan-config';
 
 /** 装配计划的成品入库窗口；其他页面可带 ?receipt_plan_id= 直接打开 */

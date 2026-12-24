@@ -45,7 +45,7 @@ const severalGroups = computed(() => groups.value.length > 1);
 </script>
 
 <template>
-  <div v-loading="loading" class="quality-tables">
+  <div v-loading="loading" class="quality-tables" data-testid="quality-lines">
     <section
       v-for="group in groups"
       :key="group.key"
@@ -88,7 +88,7 @@ const severalGroups = computed(() => groups.value.length > 1);
           </tr>
         </thead>
         <tbody>
-          <tr v-for="{ row, number, attributes } in group.rows" :key="row.line.id">
+          <tr v-for="{ row, number, attributes } in group.rows" :key="row.line.id" :data-line-id="row.line.id">
             <td class="select-cell">
               <ElCheckbox v-model="row.included" :aria-label="`勾选第 ${number} 项`" :disabled="locked" />
             </td>
@@ -123,7 +123,7 @@ const severalGroups = computed(() => groups.value.length > 1);
             </td>
             <td>{{ row.line.warehouse_name }}</td>
             <td>{{ row.line.zone_name }}</td>
-            <td>
+            <td class="quality-remark-cell">
               <ElInput
                 v-model="row.qualityRemark"
                 :aria-label="`第 ${number} 项质检说明`"

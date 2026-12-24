@@ -18,10 +18,13 @@ import ListTable from '@/components/list/list-table.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import TitleCell from '@/components/list/title-cell.vue';
 import type { MaterialIssueOptions } from '@/types/materialIssue';
+import DocGuideEntry from '@/components/guide/doc-guide-entry.vue';
+import { guideState } from '@/components/guide/guide-start';
 import GuideEntry from '../guide/guide-entry.vue';
 import DirectIssuePicker from '../material-issues/DirectIssuePicker.vue';
 import { issueOrderingOptions, issueStatusOptions, statusTag, toListRow } from './issue-row';
 import type { IssueListRow, IssueOrdering } from './issue-row';
+import { reviewGuide } from './review-guide';
 
 const newFilters = () => ({
   search: '',
@@ -44,6 +47,9 @@ const canCreate = computed(
   () =>
     Boolean(auth.user?.is_superuser) ||
     ['add_materialissue', 'view_materialissue'].every(code => auth.hasPermission(`material_issues.${code}`))
+);
+const canReview = computed(
+  () => Boolean(auth.user?.is_superuser) || auth.hasPermission('material_issues.review_materialissue')
 );
 const options = ref<MaterialIssueOptions>({ production_tasks: [], workshops: [], recipients: [] });
 
@@ -119,6 +125,11 @@ onMounted(() => {
       <span v-if="!canIssueDirectly" class="self-center text-secondary">生产领料从作业计划发起。</span>
       <ElButton :icon="Refresh" :loading="loading" @click="list.load">刷新</ElButton>
       <GuideEntry v-if="canCreate" :topics="['issue']" />
+      <DocGuideEntry
+        v-if="canReview"
+        :guides="[reviewGuide]"
+        @pick="router.push({ ...detailRoute($event), state: guideState })"
+      />
       <ElButton v-if="canIssueDirectly" type="primary" @click="directPicker = true">直接领料</ElButton>
     </template>
 

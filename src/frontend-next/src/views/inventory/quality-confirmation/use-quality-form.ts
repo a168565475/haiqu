@@ -33,6 +33,8 @@ export function useQualityForm() {
   const loading = ref(false);
   const confirming = ref(false);
   const confirmed = ref(false);
+  /** 正开着最后一次确认的窗口 */
+  const asking = ref(false);
   const loadError = ref('');
 
   const owned = useIdentityOwnedStorage({
@@ -43,7 +45,6 @@ export function useQualityForm() {
   let draftRaw: string | null = null;
   let latest = 0;
   let disposed = false;
-  let dialogOpen = false;
 
   const locked = computed(
     () => !owned.isCurrent() || loading.value || confirming.value || confirmed.value || !canConfirm.value
@@ -192,7 +193,7 @@ export function useQualityForm() {
   }
 
   async function askConfirm(count: number): Promise<boolean> {
-    dialogOpen = true;
+    asking.value = true;
     try {
       await ElMessageBox.confirm(
         `确认本批次全部 ${count} 项质检结果？系统会根据质检结果更新库存和应付，有退货时生成退货单。`,
@@ -203,7 +204,7 @@ export function useQualityForm() {
     } catch {
       return false;
     } finally {
-      dialogOpen = false;
+      asking.value = false;
     }
   }
 
@@ -270,7 +271,7 @@ export function useQualityForm() {
   onBeforeUnmount(() => {
     disposed = true;
     latest += 1;
-    if (dialogOpen) ElMessageBox.close();
+    if (asking.value) ElMessageBox.close();
   });
 
   return {
@@ -284,6 +285,8 @@ export function useQualityForm() {
     bulkUnit,
     loading,
     confirming,
+    confirmed,
+    asking,
     loadError,
     locked,
     materialTables,

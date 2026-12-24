@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import { Guide, Plus } from '@element-plus/icons-vue';
 import PagePanel from '@/components/page/page-panel.vue';
 import PageState from '@/components/page/page-state.vue';
-import { useGuideSwitch } from '../guide/guide-start';
+import { useGuideSwitch } from '@/components/guide/guide-start';
 import HistoryDialog from './modules/history-dialog.vue';
 import LineTable from './modules/line-table.vue';
 import MetalOperationDialog from './modules/metal-operation-dialog.vue';

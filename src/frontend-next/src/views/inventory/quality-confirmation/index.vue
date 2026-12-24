@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { Refresh } from '@element-plus/icons-vue';
+import { computed, defineAsyncComponent } from 'vue';
+import { Guide, Refresh } from '@element-plus/icons-vue';
+import { useGuideSwitch } from '@/components/guide/guide-start';
 import DetailHeader from '@/components/page/detail-header.vue';
 import FormActions from '@/components/page/form-actions.vue';
 import PagePanel from '@/components/page/page-panel.vue';
 import type { MaterialInbound } from '@/types/inventory';
 import QualityTable from './modules/quality-table.vue';
 import { useQualityForm } from './use-quality-form';
+
+/** 点了引导才加载 */
+const QualityGuide = defineAsyncComponent(() => import('./quality-guide.vue'));
 
 const quality = useQualityForm();
 const { canConfirm, recordId, batches, selectedBatchId, batch, rows, bulk, bulkUnit, loading } = quality;
@@ -36,6 +40,7 @@ const progress = computed(() =>
 );
 const emptyText = computed(() => loadError.value || (loading.value ? '正在加载…' : '暂无待质检明细'));
 
+const { guiding, closeGuide } = useGuideSwitch(() => canConfirm.value);
 const batchLabel = (item: MaterialInbound) =>
   `${item.inbound_number} · ${item.purchase_order_number || '—'} · ${item.lines[0]?.supplier_name_snapshot || '—'}`;
 </script>
@@ -62,6 +67,7 @@ const batchLabel = (item: MaterialInbound) =>
           >
             <ElOption v-for="item in batches" :key="item.id" :value="item.id" :label="batchLabel(item)" />
           </ElSelect>
+          <ElButton v-if="!guiding" :icon="Guide" :disabled="locked" @click="guiding = true">教我填</ElButton>
           <ElButton :icon="Refresh" :disabled="locked" @click="loadBatches">刷新</ElButton>
         </template>
       </DetailHeader>
@@ -131,5 +137,6 @@ const batchLabel = (item: MaterialInbound) =>
       <p class="mr-auto min-w-0 text-secondary">有退货时填写数量和原因。确认质检后生成退货单，并同步调整库存和应付。</p>
       <ElButton :disabled="locked || !batch" @click="saveDraft">保存质检草稿</ElButton>
     </FormActions>
+    <QualityGuide v-if="guiding" :form="quality" @close="closeGuide" />
   </section>
 </template>

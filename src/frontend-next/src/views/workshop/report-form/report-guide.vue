@@ -3,9 +3,9 @@ import { computed, ref, watch } from 'vue';
 import { usePageActive } from '@/composables/usePageActive';
 import { useStepGuide } from '@/hooks/use-step-guide';
 import type { PlanCategory } from '@/types/productionScheduling';
-import { leaveField, useGuideFinish } from '../guide/guide-finish';
+import { leaveField, useGuideFinish } from '@/components/guide/guide-finish';
+import { followFocusedRow } from '@/components/guide/table-rows';
 import PageGuide from '../guide/page-guide.vue';
-import { followFocusedRow } from '../guide/table-rows';
 import { reportPhases, reportSteps, reportTable } from './report-steps';
 import { injectReportForm } from './use-report-form';
 

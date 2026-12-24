@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Plus } from '@element-plus/icons-vue';
+import { Guide, Plus } from '@element-plus/icons-vue';
 import { fetchMaterialReturns } from '@/api/materialReturns';
 import { useListPage } from '@/hooks/use-list-page';
 import { formatDateTime } from '@/utils/format';
 import { workbenchErrorMessage } from '@/utils/workbench';
+import { guideState } from '@/components/guide/guide-start';
 import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListSearch from '@/components/list/list-search.vue';
@@ -40,6 +41,9 @@ onMounted(list.load);
 <template>
   <ListPage title="退料记录">
     <template #actions>
+      <ElButton :icon="Guide" @click="router.push({ name: 'material-return-new', state: guideState })">
+        教我退料
+      </ElButton>
       <ElButton type="primary" :icon="Plus" @click="router.push({ name: 'material-return-new' })">登记退料</ElButton>
     </template>
 

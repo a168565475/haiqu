@@ -3,6 +3,7 @@ import { useRouter } from 'vue-router';
 import { fetchProcurementInboundOrders } from '@/api/inventory';
 import { onPageReturn } from '@/composables/usePageActive';
 import { apiErrorMessage } from '@/utils/api-error';
+import { guideState } from '@/components/guide/guide-start';
 import { useAuthStore } from '@/stores/auth';
 import type { ProcurementInboundOrder } from '@/types/inventory';
 import { acceptsReceiving, filterByStatus } from './inbound-order';
@@ -69,14 +70,15 @@ export function useInboundOrders() {
     router.push({ name: 'purchase-returns', query: { purchase_order_id: row.id, from: 'inbound' } });
   }
 
-  function openReceiving(row: ProcurementInboundOrder, section?: string) {
+  function openReceiving(row: ProcurementInboundOrder, section?: string, guided = false) {
     if (!canOpenReceiving(row)) return;
     const query = { material_section: section };
+    const state = guided ? { state: guideState } : {};
     if (!row.task_receipts) {
       const params = { purchaseOrderId: row.id };
-      router.push({ name: 'material-purchase-inbound', params, ...(section ? { query } : {}) });
+      router.push({ name: 'material-purchase-inbound', params, ...(section ? { query } : {}), ...state });
     } else if (row.receiving_sections?.some(item => item.id === section)) {
-      router.push({ name: 'material-purchase-direct-inbound', params: { taskId: row.id }, query });
+      router.push({ name: 'material-purchase-direct-inbound', params: { taskId: row.id }, query, ...state });
     }
   }
 

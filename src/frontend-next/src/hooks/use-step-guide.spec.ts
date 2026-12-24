@@ -7,13 +7,13 @@ import type { GuideStep } from './use-step-guide';
 const wrappers: ReturnType<typeof mount>[] = [];
 afterEach(() => wrappers.splice(0).forEach(wrapper => wrapper.unmount()));
 
-function setup() {
+function setup(before?: () => void) {
   const form = reactive({ first: '', second: '' });
-  const running = ref(true);
+  const running = ref(!before);
   let guide!: ReturnType<typeof useStepGuide>;
   const find = (id: string) => () => document.getElementById(id);
   const steps = (): GuideStep[] => [
-    { key: 'first', phase: 0, text: '填第一格', target: find('first'), done: Boolean(form.first), hold: 'typing' },
+    { key: 'first', phase: 0, text: '填第一格', target: find('first'), done: Number(form.first) > 0, hold: 'typing' },
     { key: 'second', phase: 0, text: '填第二格', target: find('second'), done: Boolean(form.second), hold: 'typing' },
     { key: 'submit', phase: 1, text: '提交', target: find('submit'), done: false }
   ];
@@ -30,6 +30,7 @@ function setup() {
     }
   });
   const wrapper = mount(Page, { attachTo: document.body });
+  before?.();
   wrappers.push(wrapper);
   const enter = async (id: string) => {
     await wrapper.get(`#${id}`).trigger('keydown', { key: 'Enter' });
@@ -73,6 +74,21 @@ describe('一步步引导', () => {
     expect(document.activeElement?.id).not.toBe('submit');
   });
 
+  it('填得不对按回车留在原处改，表格也不往下跳；空着按回车照表格的规矩跳', async () => {
+    const { guide, wrapper, enter } = setup();
+    const jump = vi.fn();
+    wrapper.element.addEventListener('keydown', jump);
+    const first = wrapper.get<HTMLInputElement>('#first');
+    first.element.focus();
+    await enter('first');
+    expect(jump).toHaveBeenCalledOnce();
+    await first.setValue('abc');
+    await enter('first');
+    expect(jump).toHaveBeenCalledOnce();
+    expect(guide.current.value?.key).toBe('first');
+    expect(document.activeElement?.id).toBe('first');
+  });
+
   it('离开输入框就继续；回头改填好的一格时跟回去', async () => {
     const { guide, wrapper } = setup();
     const first = wrapper.get<HTMLInputElement>('#first');
@@ -83,6 +99,14 @@ describe('一步步引导', () => {
     first.element.focus();
     await first.setValue('');
     await first.setValue('2');
+    expect(guide.current.value?.key).toBe('first');
+  });
+
+  it('页面自己先把光标放好的，也要等填完离开才往下走', async () => {
+    const { guide, running, wrapper } = setup(() => document.getElementById('first')!.focus());
+    running.value = true;
+    await flushPromises();
+    await wrapper.get<HTMLInputElement>('#first').setValue('1');
     expect(guide.current.value?.key).toBe('first');
   });
 

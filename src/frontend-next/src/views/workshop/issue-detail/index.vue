@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, defineAsyncComponent, onMounted } from 'vue';
+import { Guide } from '@element-plus/icons-vue';
 import { formatDateTime } from '@/utils/format';
 import { isRawIssuePipe, issueLineQuantityText } from '@/utils/materialIssueQuantities';
 import DetailHeader from '@/components/page/detail-header.vue';
+import { useGuideSwitch } from '@/components/guide/guide-start';
 import PagePanel from '@/components/page/page-panel.vue';
 import PageState from '@/components/page/page-state.vue';
 import { statusTag } from '../issue-list/issue-row';
@@ -16,6 +18,10 @@ import ReturnDialog from './modules/return-dialog.vue';
 import SemiLinesTable from './modules/semi-lines-table.vue';
 import { useIssueDetail } from './use-issue-detail';
 
+/** 点了引导才加载 */
+const ReviewGuide = defineAsyncComponent(() => import('./review-guide.vue'));
+
+const issueDetail = useIssueDetail();
 const {
   issue,
   loading,
@@ -40,7 +46,8 @@ const {
   edit,
   openRoot,
   openMetalProcessing
-} = useIssueDetail();
+} = issueDetail;
+const { guiding, closeGuide } = useGuideSwitch(() => true);
 
 const rawLines = computed(() => issue.value?.lines.filter(line => line.line_type === 'RAW') || []);
 const semiLines = computed(() => issue.value?.lines.filter(line => line.line_type === 'SEMI') || []);
@@ -93,6 +100,12 @@ const conflict = computed(() => {
   };
 });
 
+/** 引导里说明为什么发不了 */
+const shortage = computed(() => {
+  if (issue.value?.stock_quantities_unavailable) return '这张单的库存对不上，要先核对库存。';
+  return conflict.value ? `${conflict.value.title}${conflict.value.text}` : '';
+});
+
 onMounted(load);
 </script>
 
@@ -124,9 +137,11 @@ onMounted(load);
             修改领料单
           </ElButton>
           <template v-if="canReview && issue.status === 'PENDING_REVIEW'">
-            <ElButton :disabled="acting" @click="returnVisible = true">退回修改</ElButton>
+            <ElButton v-if="!guiding" :icon="Guide" @click="guiding = true">教我发料</ElButton>
+            <ElButton :disabled="acting" data-testid="return-issue" @click="returnVisible = true">退回修改</ElButton>
             <ElButton
               type="primary"
+              data-testid="approve-issue"
               :loading="acting"
               :disabled="Boolean(conflictLine) || issue.stock_quantities_unavailable"
               @click="openConfirmation"
@@ -246,6 +261,7 @@ onMounted(load);
         :acting="acting"
         @submit="submitReturn"
       />
+      <ReviewGuide v-if="guiding" :detail="issueDetail" :shortage="shortage" @close="closeGuide" />
     </section>
     <template #actions>
       <ElButton @click="back">{{ backText }}</ElButton>

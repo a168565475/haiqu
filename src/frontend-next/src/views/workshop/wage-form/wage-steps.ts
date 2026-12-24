@@ -1,6 +1,6 @@
 import type { GuideStep } from '@/hooks/use-step-guide';
 import { isPlainWageMoney } from '@/utils/wageMoney';
-import { fromRow, tableRows } from '../guide/table-rows';
+import { fromRow, tableRows } from '@/components/guide/table-rows';
 import { linesProblem, scopeProblem } from './submit-check';
 import { suggestScheme } from './suggest-scheme';
 import type { WageForm } from './use-wage-form';

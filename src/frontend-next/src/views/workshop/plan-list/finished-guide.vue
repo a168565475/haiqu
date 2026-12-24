@@ -2,9 +2,9 @@
 import { computed, ref, toRef } from 'vue';
 import { usePageActive } from '@/composables/usePageActive';
 import { useStepGuide } from '@/hooks/use-step-guide';
-import { leaveField, useGuideFinish } from '../guide/guide-finish';
+import { leaveField, useGuideFinish } from '@/components/guide/guide-finish';
+import { followFocusedRow } from '@/components/guide/table-rows';
 import PageGuide from '../guide/page-guide.vue';
-import { followFocusedRow } from '../guide/table-rows';
 import { finishedArea, finishedPhases, finishedSteps } from './finished-steps';
 import type { FinishedReceipt } from './finished-steps';
 

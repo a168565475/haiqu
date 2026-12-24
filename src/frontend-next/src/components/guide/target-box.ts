@@ -26,7 +26,11 @@ export function targetFrame(element: Element): TargetFrame {
     if ([overflowX, overflowY].some(value => value && value !== 'visible')) parents.push(parent);
   }
   const cell = element.closest('td, th');
-  const isFixed = (item: Element, side: 'left' | 'right') => item.classList.contains(`el-table-fixed-column--${side}`);
+  const isFixed = (item: Element, side: 'left' | 'right') => {
+    if (item.classList.contains(`el-table-fixed-column--${side}`)) return true;
+    const style = getComputedStyle(item);
+    return style.position === 'sticky' && Boolean(style[side]) && style[side] !== 'auto';
+  };
   if (!cell || isFixed(cell, 'left') || isFixed(cell, 'right')) return { parents };
   const cells = [...(cell.parentElement?.children ?? [])];
   return {
@@ -59,12 +63,15 @@ const isClipped = (element: Element, box: Box | null) => {
 };
 
 /** 目标没露全时滚到眼前。表格横向只滚表体，表头会跟着走 */
-export function reveal(element: Element, frame: TargetFrame) {
+export function reveal(element: Element, frame: TargetFrame, behavior: ScrollBehavior = 'smooth') {
   if (!isClipped(element, visibleBox(element, frame))) return;
-  const row = element.closest('.el-table tr');
-  const body = row?.closest('.el-table')?.querySelector('.el-table__body-wrapper .el-scrollbar__wrap');
+  const row = element.closest('tr');
+  const table = row?.closest('.el-table');
+  const body = table
+    ? table.querySelector('.el-table__body-wrapper .el-scrollbar__wrap')
+    : frame.parents.find(parent => parent.scrollWidth > parent.clientWidth + 1);
   if (!row || !body) {
-    element.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    element.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior });
     return;
   }
   const { from, to } = freeSides(frame);
@@ -74,8 +81,8 @@ export function reveal(element: Element, frame: TargetFrame) {
   const before = box.left - 8 - Math.max(from, area.left);
   const shift = past > 0 ? past : Math.min(before, 0);
   // 同一个滚动区不能同时做两次平滑滚动
-  row.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: shift ? 'auto' : 'smooth' });
-  if (shift) body.scrollBy?.({ left: shift, behavior: 'smooth' });
+  row.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: shift ? 'auto' : behavior });
+  if (shift) body.scrollBy?.({ left: shift, behavior });
 }
 
 /** 目标里正展开的下拉列表，气泡要避开它 */

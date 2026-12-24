@@ -39,6 +39,18 @@ function render(step: Partial<GuideStep> = {}) {
 }
 
 describe('引导的亮框和气泡', () => {
+  it('平滑滚动被打字打断、目标还没露全时，过一会儿直接滚到位', async () => {
+    const scroll = vi.fn();
+    button.scrollIntoView = scroll;
+    place = box(100, window.innerHeight + 200, 200, 32);
+    render();
+    expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: 'smooth' }));
+    await vi.waitFor(() => expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: 'auto' })), {
+      timeout: 2000
+    });
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
   it('写明第几步和要做什么，亮框套住目标', async () => {
     render({ tip: '只填数字', list: ['订中皮：0.5 元'] });
     await nextFrame();

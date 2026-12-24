@@ -10,8 +10,8 @@ import {
 } from '@/utils/materialIssueQuantities';
 import { decimalUnits } from '@/utils/outsourcingQuantities';
 import type { MaterialRequirement } from '@/types/materialIssue';
-import { openedColors } from '../guide/color-counts';
-import { fromRow, tableRows } from '../guide/table-rows';
+import { openedColors } from '@/components/guide/color-counts';
+import { fromRow, tableRows } from '@/components/guide/table-rows';
 import { specificationValue } from '../material-issues/materialIssueDisplay';
 import { omittedQuantity } from './issue-lines';
 import type { IssueForm } from './use-issue-form';

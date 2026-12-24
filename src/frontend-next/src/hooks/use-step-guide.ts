@@ -40,18 +40,27 @@ export function useStepGuide(steps: () => GuideStep[], running: () => boolean) {
     heldKey.value = '';
   }
 
+  /** 记下光标在哪一步里；在那里停着，离开后才往下走 */
+  function track(element: Element) {
+    focused.value = element;
+    heldKey.value = steps().find(step => step.hold && step.target?.()?.contains(element))?.key ?? '';
+  }
+
   function focusStep(step: GuideStep | undefined) {
     const input = inputOf(step?.target?.());
-    if (!input || input === document.activeElement) return;
+    if (!input) return;
+    // 页面自己已经把光标放好了，不会再有获得光标的事件
+    if (input === document.activeElement) {
+      track(input);
+      return;
+    }
     // 滚到眼前由亮框负责，浏览器自带的滚动只露出光标，还会打断它
     input.focus({ preventScroll: true });
     if (step?.hold === 'typing') input.select();
   }
 
   function handleFocus(event: FocusEvent) {
-    const element = event.target as Element;
-    focused.value = element;
-    heldKey.value = steps().find(step => step.hold && step.target?.()?.contains(element))?.key ?? '';
+    track(event.target as Element);
   }
 
   function handleBlur(event: FocusEvent) {
@@ -62,12 +71,20 @@ export function useStepGuide(steps: () => GuideStep[], running: () => boolean) {
   async function handleKeydown(event: KeyboardEvent) {
     if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
     const held = current.value;
-    if (held?.hold !== 'typing' || held.key !== heldKey.value || !held.done) return;
+    if (held?.hold !== 'typing' || held.key !== heldKey.value) return;
+    const input = event.target as HTMLInputElement;
+    // 空着按回车，照表格自己的规矩跳到下一行
+    if (!held.done && !input.value?.trim()) return;
     // 表格自己也用回车往下跳，这里先处理，按引导的顺序走
     event.preventDefault();
     event.stopPropagation();
+    // 填得不对就留在原处改
+    if (!held.done) {
+      input.select?.();
+      return;
+    }
     release();
-    (event.target as HTMLElement).blur();
+    input.blur();
     await nextTick();
     // 只把光标送到下一处要填的地方，不送到提交按钮，免得多按一次回车就提交了
     if (current.value?.hold) focusStep(current.value);
@@ -85,6 +102,7 @@ export function useStepGuide(steps: () => GuideStep[], running: () => boolean) {
     on => {
       listen(on);
       if (!on) release();
+      else if (document.activeElement instanceof HTMLInputElement) track(document.activeElement);
     },
     { immediate: true }
   );

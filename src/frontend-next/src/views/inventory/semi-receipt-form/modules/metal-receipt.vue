@@ -10,7 +10,7 @@ import ReceiptSetInput from '@/components/inventory/ReceiptSetInput.vue';
 import FactList from '@/components/page/fact-list.vue';
 import PageState from '@/components/page/page-state.vue';
 import StatusTag from '@/components/list/status-tag.vue';
-import { useGuideSwitch } from '@/views/workshop/guide/guide-start';
+import { useGuideSwitch } from '@/components/guide/guide-start';
 import DirectReceiptZoneFields from '../../DirectReceiptZoneFields.vue';
 import { capacity, format, missingReason } from '../metal-receipt-view';
 import type { ReceiptRow } from '../metal-receipt-view';

@@ -13,7 +13,7 @@ import SewingColorQuantities from '@/components/workshop/SewingColorQuantities.v
 import FactList from '@/components/page/fact-list.vue';
 import PageState from '@/components/page/page-state.vue';
 import StatusTag from '@/components/list/status-tag.vue';
-import { useGuideSwitch } from '@/views/workshop/guide/guide-start';
+import { useGuideSwitch } from '@/components/guide/guide-start';
 import DirectReceiptZoneFields from '../../DirectReceiptZoneFields.vue';
 import { lineSpecification, number, remainingTitle } from '../color-receipt-view';
 import { useColorReceipt } from '../use-color-receipt';

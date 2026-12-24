@@ -32,6 +32,12 @@ export function stockScope(row: FinishedTaskStock, applied: StockScope) {
   return row.production_task_id ? { production_task_id: row.production_task_id, ...applied } : row.receipt_ids;
 }
 
+/** 带进出库页的参数 */
+export function outboundQuery(row: FinishedTaskStock, applied: StockScope) {
+  const scope = stockScope(row, applied);
+  return Array.isArray(scope) ? { receipt_ids: scope.join(',') } : { ...scope };
+}
+
 export function remainingTotal(rows: FinishedGoodsReceipt[]) {
   const quantities = new Map<string, number>();
   for (const row of rows) {

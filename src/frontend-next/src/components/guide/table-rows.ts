@@ -1,7 +1,8 @@
 import { watch } from 'vue';
 import type { Ref } from 'vue';
 
-const bodies = ':is(.el-table__body, .metal-receipt-table, .assembly-receipt-table)';
+// 组件表格只有这一层是数据；页面自己写的表格直接取
+const bodies = ':is(.el-table__body, table:not([class*="el-table"]))';
 
 /** 某个明细表里的全部数据行，按显示顺序 */
 export const tableRows = (selector: string) => [

@@ -4,10 +4,10 @@ import { useRoute } from 'vue-router';
 import { usePageActive } from '@/composables/usePageActive';
 import { useStepGuide } from '@/hooks/use-step-guide';
 import type { PlanCategory } from '@/types/productionScheduling';
-import { closeOpenedColors } from '@/views/workshop/guide/color-counts';
-import { leaveField, useGuideFinish } from '@/views/workshop/guide/guide-finish';
+import { closeOpenedColors } from '@/components/guide/color-counts';
+import { leaveField, useGuideFinish } from '@/components/guide/guide-finish';
 import PageGuide from '@/views/workshop/guide/page-guide.vue';
-import { followFocusedRow } from '@/views/workshop/guide/table-rows';
+import { followFocusedRow } from '@/components/guide/table-rows';
 import { colorReceiptSteps, countArea, metalReceiptSteps, receiptArea, receiptPhases } from './receipt-steps';
 import type { ColorReceiptForm, MetalReceiptForm, ReceiptGuideActions } from './receipt-steps';
 

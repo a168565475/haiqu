@@ -37,6 +37,8 @@ export function useRecordDetail({ outgoing, canConfirm, list }: DetailOptions) {
   const actionError = ref('');
   const confirming = ref<string | null>(null);
   const deleting = ref<string | null>(null);
+  /** 正开着的这张刚确认入库 */
+  const confirmed = ref(false);
   const placement = usePlacement(detail, () => !outgoing.value && canConfirm.value);
   let latest = 0;
 
@@ -47,6 +49,7 @@ export function useRecordDetail({ outgoing, canConfirm, list }: DetailOptions) {
     detailLoading.value = true;
     detail.value = null;
     detailError.value = '';
+    confirmed.value = false;
     placement.clearPlacement();
     try {
       const result = await fetchSemiReceiptRecord(row.id, outgoing.value ? 'OUT' : 'IN');
@@ -93,6 +96,7 @@ export function useRecordDetail({ outgoing, canConfirm, list }: DetailOptions) {
     confirming.value = row.id;
     try {
       await submitPlacement(row);
+      confirmed.value = true;
       if (detail.value?.id === row.id) close();
       await list().load();
     } catch (cause) {
@@ -157,6 +161,7 @@ export function useRecordDetail({ outgoing, canConfirm, list }: DetailOptions) {
     actionError,
     confirming,
     deleting,
+    confirmed,
     placement,
     open,
     close,

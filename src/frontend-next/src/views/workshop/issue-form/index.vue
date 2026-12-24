@@ -8,7 +8,7 @@ import PagePanel from '@/components/page/page-panel.vue';
 import PageState from '@/components/page/page-state.vue';
 import MaterialIssuePartitions from '@/components/workshop/MaterialIssuePartitions.vue';
 import SewingColorQuantities from '@/components/workshop/SewingColorQuantities.vue';
-import { useGuideSwitch } from '../guide/guide-start';
+import { useGuideSwitch } from '@/components/guide/guide-start';
 import MaterialIssueConfirmation from '../material-issues/MaterialIssueConfirmation.vue';
 import MaterialIssueOverageDialog from '../material-issues/MaterialIssueOverageDialog.vue';
 import { issueFormTitle, planCategoryLabels } from './issue-scope';

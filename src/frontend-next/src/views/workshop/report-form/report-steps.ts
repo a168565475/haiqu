@@ -1,7 +1,7 @@
 import type { GuideStep } from '@/hooks/use-step-guide';
 import { formatWageMoney } from '@/utils/wageMoney';
 import type { WageSchemeLine } from '@/types/workshopReporting';
-import { fromRow, tableRows } from '../guide/table-rows';
+import { fromRow, tableRows } from '@/components/guide/table-rows';
 import { quantityText } from '../report-list/report-format';
 import { countUnit, isBlankOrZeroQuantity, isPositiveInteger } from './report-rows';
 import type { ReportRow } from './report-rows';

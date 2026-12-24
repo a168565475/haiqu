@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { ArrowDown, Guide } from '@element-plus/icons-vue';
 import { formatDateTime, formatQuantity } from '@/utils/format';
 import { useAuthStore } from '@/stores/auth';
 import UnderlineTabs from '@/components/common/UnderlineTabs.vue';
@@ -61,6 +62,18 @@ onMounted(loadStock);
     <header class="min-h-32px flex-y-center shrink-0 gap-12px">
       <h1 class="text-20px font-600 leading-28px">耗材管理</h1>
       <div v-if="canRegister" class="ml-auto flex gap-8px" data-testid="consumable-actions">
+        <ElDropdown trigger="click" @command="editor?.openEditor($event === 'in', true)">
+          <ElButton :icon="Guide">
+            教我操作
+            <ElIcon class="el-icon--right"><ArrowDown /></ElIcon>
+          </ElButton>
+          <template #dropdown>
+            <ElDropdownMenu>
+              <ElDropdownItem command="in">教我耗材入库</ElDropdownItem>
+              <ElDropdownItem command="out">教我耗材出库</ElDropdownItem>
+            </ElDropdownMenu>
+          </template>
+        </ElDropdown>
         <ElButton type="primary" @click="editor?.openEditor(true)">耗材入库</ElButton>
         <ElButton @click="editor?.openEditor(false)">耗材出库</ElButton>
       </div>

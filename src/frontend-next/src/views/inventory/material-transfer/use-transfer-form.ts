@@ -57,6 +57,8 @@ export function useTransferForm() {
   /** 上次保存没有明确结果，锁住页面避免重复收发 */
   const blocked = ref(false);
   const submitError = ref('');
+  /** 刚保存成功一张 */
+  const saved = ref(false);
   const draftDisabled = computed(() => !canEdit.value || loading.value || submitting.value || blocked.value);
 
   const source = useTransferCatalogs({ rows, options, categories });
@@ -205,6 +207,7 @@ export function useTransferForm() {
     }
     submitting.value = true;
     submitError.value = '';
+    saved.value = false;
     const submitted = payload();
     try {
       const record = await createMaterialTransfer(submitted);
@@ -213,6 +216,7 @@ export function useTransferForm() {
       form.remark = '';
       submitted.items.forEach(item => source.forgetMaterial(item.material_catalog_id));
       markSaved();
+      saved.value = true;
     } catch (error) {
       submitError.value = apiErrorMessage(error, { fallback: SAVE_FAILED });
       ElMessage.error(submitError.value);
@@ -242,6 +246,8 @@ export function useTransferForm() {
     submitting,
     blocked,
     submitError,
+    saved,
+    validationHint,
     draftDisabled,
     canAddRow,
     firstError,

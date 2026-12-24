@@ -28,6 +28,9 @@ export function useIssueDetail() {
   const loading = ref(false);
   const loadError = ref('');
   const acting = ref(false);
+  /** 刚在本页办完出库、退回 */
+  const issued = ref(false);
+  const returned = ref(false);
 
   const returnVisible = ref(false);
   const returnReason = ref('');
@@ -140,6 +143,7 @@ export function useIssueDetail() {
       issue.value = result.data;
       etag.value = result.etag;
       confirmVisible.value = false;
+      issued.value = true;
       const direct = result.data.lines.some(line => line.line_type === 'SEMI' && isDirectLine(line));
       ElMessage.success(direct ? '领料已确认，直交已记录，库存来源按明细扣减。' : '已确认出库，库存按明细扣减。');
     } catch (error) {
@@ -163,6 +167,7 @@ export function useIssueDetail() {
       etag.value = result.etag;
       returnVisible.value = false;
       returnReason.value = '';
+      returned.value = true;
       ElMessage.success('领料单已退回申请人修改。');
     } catch (error) {
       ElMessage.error(actionMessage(error));
@@ -210,6 +215,8 @@ export function useIssueDetail() {
     loading,
     loadError,
     acting,
+    issued,
+    returned,
     returnVisible,
     returnReason,
     confirmVisible,

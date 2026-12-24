@@ -1,16 +1,18 @@
 import { receiptLineUnit, receiptQuantityError } from '@/composables/useSemiReceiptColors';
 import type { GuideStep } from '@/hooks/use-step-guide';
 import { validSetCount } from '@/utils/materialIssueQuantities';
-import { openedColors } from '@/views/workshop/guide/color-counts';
+import { openedColors } from '@/components/guide/color-counts';
 import {
-  isReceived,
-  receiptBlockedStep,
-  receiptCount,
-  receiptPendingStep,
-  receiptQuantitySteps,
-  receivedText
-} from '@/views/workshop/guide/receipt-quantity';
-import type { ReceiptGuideRow } from '@/views/workshop/guide/receipt-quantity';
+  blockedStep,
+  countText,
+  countedText,
+  distinctNames,
+  isCounted,
+  pendingStep,
+  quantitySteps
+} from '@/components/guide/quantity-steps';
+import type { QuantityRow } from '@/components/guide/quantity-steps';
+import { find, inputBox, selectBox } from '@/components/guide/guide-targets';
 import { lineSpecification } from './color-receipt-view';
 import { capacity, missingReason, wholeQuantity } from './metal-receipt-view';
 import type { ReceiptRow } from './metal-receipt-view';
@@ -40,17 +42,7 @@ export const countArea = `${receiptArea} .d1-fields`;
 const SETS = 'sets';
 const REST = 'rest';
 
-const find = (selector: string) => () => document.querySelector(selector);
 const submitButton = find(`${receiptArea} .footer-actions .el-button--primary`);
-
-/** 同名的部位要带上规格才分得清 */
-function namesOf<Row>(rows: Row[], nameOf: (row: Row) => string, detailOf: (row: Row) => string) {
-  const names = rows.map(nameOf);
-  return rows.map((row, index) => {
-    const repeated = names.filter(name => name === names[index]).length > 1;
-    return repeated ? `${names[index]} ${detailOf(row)}` : names[index]!;
-  });
-}
 
 /** 填一个套数，各部位自动算好 */
 function setStep(input: { value: string; error: string; done: boolean; settle: () => void }): GuideStep {
@@ -71,19 +63,19 @@ const dateStep = (date: string): GuideStep => ({
   key: 'date',
   phase: 2,
   text: '选收货日期，就是交货那天。',
-  target: () => document.querySelector(`${receiptArea} input[aria-label="收货日期"]`)?.closest('.el-date-editor'),
+  target: inputBox('收货日期', receiptArea),
   done: Boolean(date)
 });
 
-function metalRows({ rows, overLimit }: MetalReceiptForm): ReceiptGuideRow[] {
-  const names = namesOf(
+function metalRows({ rows, overLimit }: MetalReceiptForm): QuantityRow[] {
+  const names = distinctNames(
     rows.value,
     row => row.part,
     row => row.spec
   );
   const errorOf = (row: ReceiptRow) => {
     if (wholeQuantity(row.quantity) === null) return '只能填整数，比如 50';
-    return overLimit(row) ? `最多 ${receiptCount(capacity(row))} 支` : '';
+    return overLimit(row) ? `最多 ${countText(capacity(row))} 支` : '';
   };
   return rows.value.map((row, index) => ({
     name: names[index]!,
@@ -114,9 +106,9 @@ export function metalReceiptSteps(
   state: ReceiptGuideState,
   actions: ReceiptGuideActions
 ): GuideStep[] {
-  if (form.pending.value) return [receiptPendingStep(2, submitButton)];
+  if (form.pending.value) return [pendingStep(2, submitButton)];
   const reason = metalDeadEnd(form);
-  if (reason) return [receiptBlockedStep(reason, actions.changeTask)];
+  if (reason) return [blockedStep('这张单现在不能入库。', reason, actions.changeTask)];
   if (form.dialog.value === 'confirm') {
     return [
       {
@@ -130,7 +122,7 @@ export function metalReceiptSteps(
     ];
   }
   const rows = metalRows(form);
-  const received = rows.filter(isReceived);
+  const received = rows.filter(isCounted);
   const settle = () => actions.settle(SETS);
   const sets = setStep({
     value: form.setCount.value,
@@ -140,7 +132,8 @@ export function metalReceiptSteps(
   });
   return [
     ...(form.canFillSets.value ? [sets] : []),
-    ...receiptQuantitySteps({
+    ...quantitySteps({
+      verb: '入库',
       phase: 1,
       area: receiptArea,
       rows,
@@ -153,16 +146,16 @@ export function metalReceiptSteps(
       key: 'submit',
       phase: 2,
       text: '核对一下，对了就点「提交待入库」。',
-      list: received.map(receivedText),
-      tip: `收货日期 ${form.receiptDate.value}，一共 ${receiptCount(form.total.value)} 支。`,
+      list: received.map(row => countedText(row, '入库')),
+      tip: `收货日期 ${form.receiptDate.value}，一共 ${countText(form.total.value)} 支。`,
       target: submitButton,
       done: false
     }
   ];
 }
 
-function colorRows({ entryLines, colors, multi }: ColorReceiptForm): ReceiptGuideRow[] {
-  const names = namesOf(
+function colorRows({ entryLines, colors, multi }: ColorReceiptForm): QuantityRow[] {
+  const names = distinctNames(
     entryLines.value,
     row => [multi.value && colors.value.get(row.productId), row.attributes.part_name].filter(Boolean).join(' '),
     lineSpecification
@@ -195,7 +188,7 @@ function choosingSteps(form: ColorReceiptForm, actions: ReceiptGuideActions): Gu
     phase: 1,
     text: '先选这次交的是哪几种颜色。',
     tip: `可以选好几种，已选 ${colorCount} 种。`,
-    target: () => document.querySelector(`${countArea} input[aria-label="入库颜色"]`)?.closest('.el-select'),
+    target: selectBox('入库颜色', countArea),
     done: ids.value.length > 0 && !changed.value,
     hold: 'choosing',
     action: colorCount ? { label: '选好了', run: actions.applyColors } : undefined
@@ -246,14 +239,14 @@ export function colorReceiptSteps(
   state: ReceiptGuideState,
   actions: ReceiptGuideActions
 ): GuideStep[] {
-  if (form.pending.value) return [receiptPendingStep(2, submitButton)];
+  if (form.pending.value) return [pendingStep(2, submitButton)];
   const reason = colorDeadEnd(form);
-  if (reason) return [receiptBlockedStep(reason, actions.changeTask)];
+  if (reason) return [blockedStep('这张单现在不能入库。', reason, actions.changeTask)];
   const choosing = choosingSteps(form, actions);
   if (choosing.some(step => !step.done)) return choosing;
 
   const rows = colorRows(form);
-  const received = rows.filter(isReceived);
+  const received = rows.filter(isCounted);
   const [draft] = form.drafts.value;
   const single = setStep({
     value: draft?.setCount ?? '',
@@ -265,7 +258,8 @@ export function colorReceiptSteps(
   return [
     ...choosing,
     ...sets,
-    ...receiptQuantitySteps({
+    ...quantitySteps({
+      verb: '入库',
       phase: 1,
       area: receiptArea,
       rows,
@@ -278,7 +272,7 @@ export function colorReceiptSteps(
       key: 'submit',
       phase: 2,
       text: '核对一下，对了就点「提交待入库」。',
-      list: received.map(receivedText),
+      list: received.map(row => countedText(row, '入库')),
       tip: form.error.value || `收货日期 ${form.receiptDate.value}，一共 ${form.quantityTotal.value}。`,
       target: submitButton,
       done: false

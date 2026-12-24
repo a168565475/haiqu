@@ -65,7 +65,9 @@ const {
       >
         <ElOption v-for="item in bulkZones" :key="item.id" :label="item.zone_name" :value="item.id" />
       </ElSelect>
-      <ElButton :disabled="!bulkReadyToApply" @click="applyBulkZone">{{ bulkApplyLabel }}</ElButton>
+      <ElButton :disabled="!bulkReadyToApply" data-testid="apply-bulk-zone" @click="applyBulkZone">
+        {{ bulkApplyLabel }}
+      </ElButton>
       <span v-if="bulkWarehouseHint" class="bulk-warehouse-hint text-warning" role="status">
         {{ bulkWarehouseHint }}
       </span>

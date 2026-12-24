@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDateTime } from '@/utils/format';
+import DocGuideEntry from '@/components/guide/doc-guide-entry.vue';
 import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListSearch from '@/components/list/list-search.vue';
@@ -22,6 +23,7 @@ import {
 } from './inbound-order';
 import DirectReceivingDialog from './modules/direct-receiving-dialog.vue';
 import ProgressCell from './modules/progress-cell.vue';
+import { receivingGuide } from './receiving-docs';
 import { useInboundOrders } from './use-inbound-orders';
 
 const {
@@ -37,6 +39,7 @@ const {
   loadRows,
   reset,
   canOpenReceiving,
+  openReceiving,
   rowClicked,
   runAction
 } = useInboundOrders();
@@ -50,6 +53,7 @@ const { page, pageSize, pageRows } = useLocalPaging(filteredRows);
   </section>
   <ListPage v-else title="采购入库" data-testid="purchase-inbound-list-page">
     <template v-if="canReceive" #actions>
+      <DocGuideEntry :guides="[receivingGuide]" @pick="openReceiving($event.row, $event.section, true)" />
       <ElButton type="primary" title="没有采购单时，按生产任务单直接收货" @click="directPicker = true">
         直接入库
       </ElButton>

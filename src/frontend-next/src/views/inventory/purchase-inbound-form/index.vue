@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, defineAsyncComponent } from 'vue';
 import { useRouter } from 'vue-router';
-import { Refresh } from '@element-plus/icons-vue';
+import { Guide, Refresh } from '@element-plus/icons-vue';
+import { useGuideSwitch } from '@/components/guide/guide-start';
 import type { StatusTone } from '@/components/list/status-tone';
 import DetailHeader from '@/components/page/detail-header.vue';
 import FormActions from '@/components/page/form-actions.vue';
@@ -11,6 +12,9 @@ import { provideInboundForm } from './form-context';
 import BatchSettings from './modules/batch-settings.vue';
 import LineTables from './modules/line-tables.vue';
 import { useInboundForm } from './use-inbound-form';
+
+/** 点了引导才加载 */
+const ReceivingGuide = defineAsyncComponent(() => import('./receiving-guide.vue'));
 
 const router = useRouter();
 const inbound = useInboundForm();
@@ -97,6 +101,7 @@ const facts = computed(() => {
   ];
 });
 
+const { guiding, closeGuide } = useGuideSwitch(() => canReceive.value);
 const backToList = () => router.push({ name: 'purchase-inbounds' });
 </script>
 
@@ -114,6 +119,7 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
         :facts="facts"
       >
         <template #actions>
+          <ElButton v-if="!guiding" :icon="Guide" :disabled="locked" @click="guiding = true">教我填</ElButton>
           <ElButton :icon="Refresh" :loading="loading" :disabled="locked" @click="loadBase">刷新</ElButton>
         </template>
       </DetailHeader>
@@ -189,6 +195,7 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
       />
       <ElButton :disabled="locked || !rows.length" @click="saveDraft">保存草稿</ElButton>
     </FormActions>
+    <ReceivingGuide v-if="guiding" :form="inbound" :submit-text="text.submit" @close="closeGuide" />
   </section>
 </template>
 

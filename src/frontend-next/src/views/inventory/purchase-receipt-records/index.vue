@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { formatDateTime } from '@/utils/format';
+import { useAuthStore } from '@/stores/auth';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import ReceiptRecordMaterialTables from '@/components/inventory/ReceiptRecordMaterialTables.vue';
+import DocGuideEntry from '@/components/guide/doc-guide-entry.vue';
+import { guideState } from '@/components/guide/guide-start';
 import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListSearch from '@/components/list/list-search.vue';
@@ -15,10 +18,14 @@ import PurchaseInboundHistory from '@/components/procurement/PurchaseInboundHist
 import type { PurchaseReceiptRecord } from '@/types/inventory';
 import { formatInboundProductField } from '@/views/procurement/purchaseOrderDetailDisplay';
 import CountTabs from './modules/count-tabs.vue';
+import { outsourcingQualityGuide, qualityGuide } from './quality-docs';
 import { rowActions, rowNumber, rowStatus } from './quality-records';
 import type { QualityRow, QualitySource } from './quality-records';
 import { useQualityRecords } from './use-quality-records';
 import { useRecordDetail } from './use-record-detail';
+
+/** 点了引导才加载 */
+const OutsourcingCheckGuide = defineAsyncComponent(() => import('./outsourcing-check-guide.vue'));
 
 const router = useRouter();
 const records = useQualityRecords();
@@ -49,6 +56,30 @@ function runAction(row: QualityRow, key: string) {
   else openDetail(row as PurchaseReceiptRecord);
 }
 
+const auth = useAuthStore();
+const sources = computed(() => sourceTabs.value.map(tab => tab.value));
+const canCheck = computed(
+  () => auth.user?.is_superuser === true || auth.hasPermission('inventory.quality_confirm_material')
+);
+const guides = computed(() => [
+  ...(canCheck.value && sources.value.includes('PURCHASE') ? [qualityGuide] : []),
+  ...(sources.value.includes('OUTSOURCING') ? [outsourcingQualityGuide] : [])
+]);
+const guiding = ref(false);
+const checkDialog = ref<InstanceType<typeof OutsourcingQualityDialog>>();
+function startOutsourcingCheck(id: string) {
+  guiding.value = true;
+  outsourcingDialog.value = { id, edit: true };
+}
+function startGuide(id: string, key: string) {
+  if (key === outsourcingQualityGuide.key) startOutsourcingCheck(id);
+  else router.push({ name: 'material-quality-confirmation', query: { receipt: id }, state: guideState });
+}
+// 引导只管这一次打开的窗口
+watch(outsourcingDialog, dialog => {
+  if (!dialog) guiding.value = false;
+});
+
 function refreshAfterQualityChange() {
   outsourcingDialog.value = null;
   changePage(1);
@@ -58,6 +89,7 @@ function refreshAfterQualityChange() {
 <template>
   <ListPage title="品质检验" data-testid="purchase-receipt-records-page">
     <template #actions>
+      <DocGuideEntry :guides="guides" @pick="startGuide" />
       <CountTabs label="品质检验状态" :model-value="quality" :options="statusTabs" @change="changeTab" />
     </template>
     <template #notice>
@@ -175,9 +207,17 @@ function refreshAfterQualityChange() {
       v-if="outsourcingDialog"
       :id="outsourcingDialog.id"
       :key="outsourcingDialog.id"
+      ref="checkDialog"
       :edit="outsourcingDialog.edit"
       @close="outsourcingDialog = null"
       @updated="refreshAfterQualityChange"
+    />
+    <OutsourcingCheckGuide
+      v-if="guiding && checkDialog"
+      :key="`guide:${outsourcingDialog?.id}`"
+      :check="checkDialog"
+      @pick="startOutsourcingCheck"
+      @close="guiding = false"
     />
     <AppWindowDialog v-model="detailOpen" title="入库记录详情" width="80vw" :height="600" @closed="dropDetail">
       <div v-loading="detailLoading" class="min-h-120px">

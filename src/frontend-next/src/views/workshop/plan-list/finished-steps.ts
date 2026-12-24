@@ -1,13 +1,7 @@
 import type { GuideStep } from '@/hooks/use-step-guide';
 import type { AssemblyPreview } from '@/types/finishedReceipts';
-import {
-  isReceived,
-  receiptBlockedStep,
-  receiptPendingStep,
-  receiptQuantitySteps,
-  receivedText
-} from '../guide/receipt-quantity';
-import type { ReceiptGuideRow } from '../guide/receipt-quantity';
+import { blockedStep, countedText, isCounted, pendingStep, quantitySteps } from '@/components/guide/quantity-steps';
+import type { QuantityRow } from '@/components/guide/quantity-steps';
 
 /** 成品入库窗口公开的状态 */
 export interface FinishedReceipt {
@@ -53,7 +47,7 @@ function deadEnd(receipt: FinishedReceipt) {
   return [...new Set(receipt.rows.map(receipt.unavailable))].map(reason => reasons[reason] ?? reason).join('');
 }
 
-function guideRows({ rows, quantities, quantityError }: FinishedReceipt): ReceiptGuideRow[] {
+function guideRows({ rows, quantities, quantityError }: FinishedReceipt): QuantityRow[] {
   return rows.map(row => ({
     name: rows.length > 1 ? row.actual_color || row.product_name : '',
     unit: row.unit_name,
@@ -69,17 +63,17 @@ export function finishedSteps(
   state: FinishedGuideState,
   actions: FinishedGuideActions
 ): GuideStep[] {
-  if (receipt.pending) return [receiptPendingStep(2, submitButton)];
+  if (receipt.pending) return [pendingStep(2, submitButton)];
   const reason = deadEnd(receipt);
-  if (reason) return [receiptBlockedStep(reason, actions.changeTask)];
+  if (reason) return [blockedStep('这张单现在不能入库。', reason, actions.changeTask)];
   const rows = guideRows(receipt);
   return [
-    ...receiptQuantitySteps({ phase: 1, area: finishedArea, rows, ...state, skipRest: actions.skipRest }),
+    ...quantitySteps({ verb: '入库', phase: 1, area: finishedArea, rows, ...state, skipRest: actions.skipRest }),
     {
       key: 'submit',
       phase: 2,
       text: '核对一下，对了就点「提交」。',
-      list: rows.filter(isReceived).map(receivedText),
+      list: rows.filter(isCounted).map(row => countedText(row, '入库')),
       tip: receipt.error || `入库日期 ${receipt.date}。`,
       target: submitButton,
       done: false

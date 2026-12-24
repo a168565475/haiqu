@@ -14,6 +14,7 @@ const RING_GAP = 4;
 const MOVE_TIME = 220;
 /** 隔这么久重新找一次目标：点开浮层后，要填的地方会换成浮层 */
 const LOOKUP_TIME = 150;
+const RECHECK_TIME = 500;
 
 const ring = useTemplateRef<HTMLElement>('ring');
 const bubble = useTemplateRef<HTMLElement>('bubble');
@@ -27,6 +28,8 @@ let lastPlace = '';
 let movingUntil = 0;
 /** 换步后还没把目标滚到眼前；目标可能要等列表加载完才出来 */
 let needsReveal = false;
+/** 平滑滚动会被打字打断，过一会儿还没露全就直接滚到位 */
+let recheckAt = 0;
 
 function findTarget() {
   const found = props.step.target?.() ?? null;
@@ -38,6 +41,7 @@ function findTarget() {
   if (!target || !needsReveal) return;
   needsReveal = false;
   reveal(target, around);
+  recheckAt = performance.now() + RECHECK_TIME;
 }
 
 function follow(now: number) {
@@ -47,6 +51,10 @@ function follow(now: number) {
   if (!target?.isConnected || now >= nextLookup) {
     nextLookup = now + LOOKUP_TIME;
     findTarget();
+  }
+  if (recheckAt && now >= recheckAt) {
+    recheckAt = 0;
+    if (target) reveal(target, around, 'auto');
   }
   const box = target && visibleBox(target, around);
   const size = { width: bubble.value.offsetWidth, height: bubble.value.offsetHeight };

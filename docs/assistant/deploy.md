@@ -21,7 +21,7 @@
 - **“岗位知识”**：新表 `assistant_role_note`、`assistant_role_note_role`，设置表加一列，迁移 `0006`。开关默认关，关着时不带岗位内容，管理员可以先把内容写好。
 - **打开“岗位知识”之前，提醒用户备份的事。** 记忆、叫法和岗位知识只存在 ERP 数据库里，库现在没有自动备份（用户以前定过先不做）。
 
-- **“能办的事”（第 2a 步）**：新表 `assistant_proposal`、`assistant_proposal_item`，设置表加一列，迁移 `0007`、`0008`、`0009`。每个操作单独开关，默认一个都不开。`backend` 和 `assistant-worker` 必须是同一个镜像版本：拟卡和确认在两个进程里算签名，版本不同会对不上，点确认时报“请重新准备”。
+- **“能办的事”（第 2a 步）**：新表 `assistant_proposal`、`assistant_proposal_item`，设置表加一列，迁移 `0007` 到 `0010`。每个操作单独开关，默认一个都不开。`backend` 和 `assistant-worker` 必须是同一个镜像版本：拟卡和确认在两个进程里算签名，版本不同会对不上，点确认时报“请重新准备”。
 - 上线前只读核对正式站的 `PRODUCTION_TASK_PMC_APPROVAL_ENABLED` 和 `FACTORY_WORK_ENABLED`，动正式站前先问用户。
 - **建喷塑外发单** 的单价由本人在卡片上填，只存在 `assistant_proposal_item.prices`，不发给模型，也不写进对话和日志。以后给这张表加字段或加给模型看的内容时，不要把这一列带出去。
 - **派工作、改安排、催办、验收** 靠现有的“我的工作”模块：`FACTORY_WORK_ENABLED` 没开时，设置页里看不到这四项。只有“厂长”岗位（`FACTORY_MANAGER`）能用，老板的账号没有这个岗位也用不了。`FACTORY_WORK_WECOM_ENABLED` 开着时，通知还会发到员工的企业微信。

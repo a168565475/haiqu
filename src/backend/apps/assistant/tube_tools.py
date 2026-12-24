@@ -89,4 +89,4 @@ def create_tube_order(actor, args) -> Found:
     product, craft = _product(actor, number)
     factory_id = _factory(actor, craft, args.get("factory", ""))
     lines = _lines(actor, tube_parts(actor, product.pk), args.get("parts", []), factory_id)
-    return offer(actor, CREATE, None, number, {"task_number": number, "schedule_product_id": str(product.pk), **_dates(actor, args), "lines": lines})
+    return offer(actor, CREATE, [(None, number)], {"task_number": number, "schedule_product_id": str(product.pk), **_dates(actor, args), "lines": lines})

@@ -78,7 +78,7 @@ def create_schedule(actor, args) -> Found:
     plan = {**_dates(actor, args), "craft_ids": _crafts(actor, args.get("crafts", []))}
     items = [{"product_line_id": str(line.pk), "planned_quantity": quantity or int(line.quantity), **plan} for line in lines]
     try:
-        return offer(actor, CREATE, task.pk, task.task_number, {"items": items})
+        return offer(actor, CREATE, [(task.pk, task.task_number)], {"items": items})
     except ValidationError as exc:
         if isinstance(exc.detail, dict) and "start_waiver_reason" in exc.detail:
             raise ValidationError(f"{number} 的定金还没有登记到账，不能在这里排产，也不要问他放行原因。{GO_TO_PAGE}") from None

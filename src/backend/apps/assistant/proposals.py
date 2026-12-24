@@ -22,6 +22,7 @@ TESTING = "现在是管理员在用这位员工的身份测试，不能替他办
 GONE = "没有找到这张单，或本人已经没有权限。"
 BUSY = "这张单正被别人改着，请稍后重新准备。"
 LATE = "这张卡过了 15 分钟，请重新准备。"
+MOST = 20  # 一张卡最多几条
 OPEN = (ProposalStatus.PRICING, ProposalStatus.WAITING)
 
 
@@ -76,15 +77,33 @@ def _preview(actor, proposal: Proposal, item: ProposalItem) -> None:
     item.save()
 
 
-def propose(actor, name: str, targets, *, turn_id=None, reverses: Proposal | None = None) -> Proposal:
-    """``targets`` 是（单据编号，单号，参数）。只算不改；算不出来就不留卡，原因交还给模型。"""
+def _preview_all(actor, proposal: Proposal, items: list[ProposalItem]) -> None:
+    """只有一条时，不能办就报错。几条时逐条来：不能办的写明原因留在卡上，不能勾；一条都不能办才报错。"""
+    if len(items) == 1:
+        return _preview(actor, proposal, items[0])
+    for item in items:
+        try:
+            with transaction.atomic():
+                _preview(actor, proposal, item)
+        except (APIException, Http404, DatabaseError) as exc:
+            item.status, item.error, item.confirmation = ProposalStatus.FAILED, reason_of(exc), ""
+            item.save()
+    if all(item.status == ProposalStatus.FAILED for item in items):
+        raise ValidationError("；".join(f"{item.title}：{item.error}" for item in items))
+
+
+def propose(actor, name: str, targets, *, turn_id=None, reverses: Proposal | None = None, by_request: bool = False) -> Proposal:
+    """``targets`` 是（单据编号，单号，参数）。只算不改；算不出来就不留卡，原因交还给模型。``by_request`` 是本人明说要办的。"""
     if actor.tester_id is not None:
         raise ValidationError(TESTING)
+    if len(targets) > MOST:
+        raise ValidationError(f"一张卡最多 {MOST} 条，这里有 {len(targets)} 条。请他分几次办。")
     now = timezone.now()
     with quick_locks():
-        proposal = Proposal.objects.create(employee=actor.employee, turn_id=turn_id, action=name, prepared_at=now, expires_at=now + KEEP, reverses=reverses)
-        for number, (target_id, title, parameters) in enumerate(targets, 1):
-            _preview(actor, proposal, ProposalItem(proposal=proposal, number=number, target_id=target_id, title=title, parameters=parameters))
+        proposal = Proposal.objects.create(employee=actor.employee, turn_id=turn_id, action=name, prepared_at=now, expires_at=now + KEEP,
+                                           reverses=reverses, by_request=by_request)
+        _preview_all(actor, proposal, [ProposalItem(proposal=proposal, number=number, target_id=target_id, title=title, parameters=parameters)
+                                       for number, (target_id, title, parameters) in enumerate(targets, 1)])
         _settle(proposal)
     return proposal
 
@@ -101,8 +120,7 @@ def _again(actor, proposal: Proposal) -> None:
     proposal.prepared_at = timezone.now()
     proposal.expires_at, proposal.finished_at = proposal.prepared_at + KEEP, None
     proposal.save()
-    for item in proposal.items.all():
-        _preview(actor, proposal, item)
+    _preview_all(actor, proposal, list(proposal.items.all()))
     _settle(proposal)
 
 
@@ -133,8 +151,22 @@ def _execute(actor, proposal: Proposal, item: ProposalItem) -> None:
     item.save()
 
 
-def confirm(actor, pk) -> Proposal:
-    """本人点了确认。只认卡的编号，参数用拟卡时存下的那份。重复点看到同一个结果。"""
+def _choose(items: list[ProposalItem], chosen: list[int] | None) -> set[int]:
+    """勾了哪几条。只有一条的卡不用勾；几条的必须带，而且只能是还能办的。"""
+    ready = {item.number for item in items if item.status == ProposalStatus.WAITING}
+    if chosen is None:
+        if len(items) == 1:
+            return ready
+        raise ValidationError("请先勾选要办的。")
+    if not chosen:
+        raise ValidationError("一条都没有选。")
+    if set(chosen) - ready:
+        raise ValidationError("选的里面有不能办的，请刷新后重选。")
+    return set(chosen)
+
+
+def confirm(actor, pk, chosen: list[int] | None = None) -> Proposal:
+    """本人点了确认。只认卡的编号和勾选的序号，参数用拟卡时存下的那份。重复点看到同一个结果。"""
     with quick_locks():
         proposal = _locked(actor, pk)
         if proposal.status == ProposalStatus.DONE:
@@ -146,8 +178,13 @@ def confirm(actor, pk) -> Proposal:
         if proposal.status == ProposalStatus.PRICING:
             raise Conflict("还没有填单价。")
         items = list(proposal.items.all())
+        numbers = _choose(items, chosen)
         for item in items:
-            _execute(actor, proposal, item)
+            if item.number in numbers:
+                _execute(actor, proposal, item)
+            elif item.status == ProposalStatus.WAITING:
+                item.status = ProposalStatus.CANCELLED  # 没选
+                item.save(update_fields=["status", "updated_at"])
         done = any(item.status == ProposalStatus.DONE for item in items)
         proposal.status, proposal.finished_at = ProposalStatus.DONE if done else ProposalStatus.FAILED, timezone.now()
         proposal.save(update_fields=["status", "finished_at", "updated_at"])
@@ -204,7 +241,7 @@ def undo(actor, pk) -> Proposal:
             raise Conflict("已经撤回过了。")
         targets = [(item.target_id, item.title, {"reason": f"撤回：{item.parameters['reason']}"[:500]})
                    for item in proposal.items.filter(status=ProposalStatus.DONE)]
-        return propose(actor, reverse, targets, turn_id=proposal.turn_id, reverses=proposal)
+        return propose(actor, reverse, targets, turn_id=proposal.turn_id, reverses=proposal, by_request=True)
 
 
 # ── 下一问告诉模型 ──
@@ -219,13 +256,23 @@ def wording(proposal: Proposal) -> Wording:
 def heading(proposal: Proposal) -> str:
     if proposal.action not in ACTIONS:
         return "这件事"
-    return f"{wording(proposal).label} {'、'.join(item.title for item in proposal.items.all())}"
+    items = list(proposal.items.all())
+    able = [item for item in items if item.status != ProposalStatus.FAILED] if proposal.status in OPEN else items
+    return f"{wording(proposal).label} {'、'.join(item.title for item in able)}"
+
+
+def _told_each(proposal: Proposal) -> str:
+    """几条的卡办完以后，逐条说成没成。"""
+    told = {ProposalStatus.DONE: "执行了", ProposalStatus.CANCELLED: "他没有选，没有执行"}
+    return "；".join(f"{item.title} {told.get(item.status) or f'没有执行成：{item.error}'}" for item in proposal.items.all())
 
 
 def told_later(proposal: Proposal) -> str:
     label = heading(proposal)
     if expired(proposal):
         return f"{label}：过了 15 分钟，他没有确认，没有执行"
+    if len(proposal.items.all()) > 1 and proposal.status in (ProposalStatus.DONE, ProposalStatus.FAILED):
+        return f"{wording(proposal).label}，他点了确认：{_told_each(proposal)}"
     errors = "；".join(item.error for item in proposal.items.all() if item.error)
     return f"{label}：" + {
         ProposalStatus.PRICING: "他还没有在卡片上填单价，没有执行",

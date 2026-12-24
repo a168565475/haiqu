@@ -49,7 +49,7 @@ class WorkCase(ApiCase):
         return self.call("assign_work", words, who, **context, **{key: value for key, value in args.items() if value is not None})
 
     def change(self, change, title, asked, **args):
-        return self.call("change_work", asked, change=change, number=self.number(title), **args)
+        return self.call("change_work", asked, change=change, numbers=[self.number(title)], **args)
 
     def day(self, days):
         return (timezone.localdate() + timedelta(days=days)).isoformat()

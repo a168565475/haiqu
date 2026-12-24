@@ -19,6 +19,7 @@ const card = (values: Partial<AssistantProposal> = {}): AssistantProposal => ({
   impact: '暂停期间不能领料。',
   change_back: '可以撤回。',
   final: false,
+  by_request: true,
   state: 'WAITING',
   can_undo: false,
   reverses_id: null,
@@ -81,7 +82,7 @@ describe('确认卡', () => {
     expect(wrapper.text()).toContain('暂停期间不能领料。');
     mocked.pressProposal.mockResolvedValue(done);
     await press('确认');
-    expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm');
+    expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm', undefined);
     expect(refresh).toHaveBeenCalledWith([
       { type: 'PRODUCTION_TASK', id: 'a1', path: '/production-tasks/a1', title: 'HT90001' }
     ]);
@@ -126,6 +127,53 @@ describe('确认卡', () => {
     expect(refresh).toHaveBeenCalledWith([expect.objectContaining({ type: 'PRODUCTION_TASK', id: 'a1' })]);
   });
 
+  describe('一次办几条', () => {
+    const several = (values: Partial<AssistantProposal> = {}) => {
+      const made = card(values);
+      const [one] = made.items;
+      made.items = [
+        one,
+        { ...one, number: 2, title: 'HT90003-1', record: { ...one.record, id: 'a2' } },
+        { ...one, number: 3, title: 'HT90005', changes: [], status: 'FAILED', error: '只有生产中的任务可以暂停。' }
+      ];
+      return made;
+    };
+    const ticks = (wrapper: ReturnType<typeof open>['wrapper']) =>
+      wrapper.findAll<HTMLInputElement>('input[type="checkbox"]').map(box => box.element.checked);
+
+    it('默认全选，办不了的不能勾；共同的内容只写一次；只把勾了的序号交上去', async () => {
+      const { wrapper, press, buttons } = open(several());
+      expect(ticks(wrapper)).toEqual([true, true, true]);
+      expect(wrapper.text().match(/等客户确认颜色/g)).toHaveLength(1);
+      expect(wrapper.text()).toContain('办不了');
+      expect(wrapper.text()).toContain('只有生产中的任务可以暂停。');
+      expect(buttons()).toEqual(['确认（2 项）', '取消']);
+      await wrapper.findAll('input[type="checkbox"]')[1].setValue(false);
+      expect(ticks(wrapper)).toEqual([false, false, true]);
+      const result = several({ state: 'DONE', finished_at: '2026-12-24T13:01:00Z' });
+      result.items[0].status = 'CANCELLED';
+      result.items[1].status = 'DONE';
+      mocked.pressProposal.mockResolvedValue(result);
+      await press('确认（1 项）');
+      expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm', [2]);
+      expect(refresh).toHaveBeenCalledWith([expect.objectContaining({ id: 'a2', title: 'HT90003-1' })]);
+      expect(wrapper.text()).toContain('已执行 1 项');
+      expect(wrapper.text()).toMatch(/HT90001\s*没选/);
+      expect(wrapper.text()).toMatch(/HT90003-1\s*已执行/);
+      expect(wrapper.text()).toMatch(/HT90005\s*没有执行/);
+    });
+
+    it('不是本人明说的默认不选，一条没选不能确认', async () => {
+      const { wrapper } = open(several({ by_request: false }));
+      expect(ticks(wrapper)).toEqual([false, false, false]);
+      const confirm = wrapper.findAll('footer button')[0];
+      expect(confirm.text()).toBe('确认（0 项）');
+      expect(confirm.attributes('disabled')).toBeDefined();
+      await wrapper.findAll('input[type="checkbox"]')[0].setValue(true);
+      expect(ticks(wrapper)).toEqual([true, true, true]);
+    });
+  });
+
   describe('单价本人填', () => {
     const line = {
       id: 'l1',
@@ -168,7 +216,7 @@ describe('确认卡', () => {
       expect(buttons()).toEqual(['确认', '取消']);
       mocked.pressProposal.mockResolvedValue(tube('WAITING', '7.77', '1554.00'));
       await press('确认');
-      expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm');
+      expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm', undefined);
     });
 
     it('按平方米算的写出面积', () => {
@@ -225,7 +273,7 @@ describe('确认卡', () => {
       ]
     });
     await press('确认');
-    expect(mocked.pressProposal).toHaveBeenLastCalledWith('p2', 'confirm');
+    expect(mocked.pressProposal).toHaveBeenLastCalledWith('p2', 'confirm', undefined);
     expect(wrapper.findAll('button').map(button => button.text())).not.toContain('撤回');
   });
 

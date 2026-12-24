@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { useAssistantStore } from '@/store/modules/assistant';
@@ -7,7 +7,13 @@ import { apiErrorMessage } from '@/utils/api-error';
 import { formatDateTime } from '@/utils/format';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { StatusTone } from '@/components/list/status-tone';
-import type { AssistantPriceInput, AssistantProposal, AssistantProposalState } from '@/types/assistant';
+import type {
+  AssistantPriceInput,
+  AssistantProposal,
+  AssistantProposalItem,
+  AssistantProposalPress,
+  AssistantProposalState
+} from '@/types/assistant';
 import { useRecordRefresh } from '../use-record-refresh';
 import ProposalPrices from './proposal-prices.vue';
 
@@ -39,6 +45,51 @@ const working = ref('');
 /** 正在改填过的单价；没重新算完之前不能确认 */
 const repricing = ref(false);
 const pricing = computed(() => state.value === 'PRICING' || (state.value === 'WAITING' && repricing.value));
+
+/** 几条的卡：逐条勾选，共同的内容只写一次 */
+const batch = computed(() => props.proposal.items.length > 1);
+const ready = computed(() => props.proposal.items.filter(item => item.status === 'WAITING').map(item => item.number));
+const chosen = ref<number[]>([]);
+watch(
+  () => `${props.proposal.expires_at} ${ready.value.join()}`,
+  () => (chosen.value = props.proposal.by_request ? [...ready.value] : []),
+  { immediate: true }
+);
+function toggle(number: number) {
+  chosen.value = chosen.value.includes(number) ? chosen.value.filter(one => one !== number) : [...chosen.value, number];
+}
+/** 几条里只办了一部分时，卡头写明办了几项 */
+const headline = computed(() => {
+  const done = props.proposal.items.filter(item => item.status === 'DONE').length;
+  return batch.value && state.value === 'DONE' ? `已执行 ${done} 项` : states[state.value].label;
+});
+const allChosen = computed({
+  get: () => chosen.value.length === ready.value.length,
+  set: on => (chosen.value = on ? [...ready.value] : [])
+});
+
+type Change = AssistantProposalItem['changes'][number];
+const same = (one: Change, other: Change) =>
+  one.name === other.name && one.before === other.before && one.after === other.after;
+const shared = computed(() => {
+  const [first, ...rest] = props.proposal.items.filter(item => item.changes.length);
+  if (!batch.value || !first) return [];
+  return first.changes.filter(row => rest.every(item => item.changes.some(other => same(row, other))));
+});
+const ownChanges = (item: AssistantProposalItem) =>
+  item.changes.filter(row => !shared.value.some(common => same(common, row)));
+
+const results: Partial<Record<AssistantProposalItem['status'], { label: string; tone: StatusTone }>> = {
+  DONE: { label: '已执行', tone: 'done' },
+  FAILED: { label: '没有执行', tone: 'danger' },
+  CANCELLED: { label: '没选', tone: 'neutral' }
+};
+/** 还没确认时，只标出办不了的 */
+function resultOf(item: AssistantProposalItem) {
+  if (!batch.value || state.value === 'CANCELLED' || state.value === 'EXPIRED') return undefined;
+  if (isOpen(state.value)) return item.status === 'FAILED' ? { label: '办不了', tone: 'danger' as const } : undefined;
+  return results[item.status];
+}
 
 /** 出错时以服务器为准：可能在别的窗口办过了，或已经过期 */
 async function run(action: string, work: () => Promise<void>, failed: (text: string) => void = ElMessage.error) {
@@ -73,9 +124,10 @@ const savePrices = (prices: AssistantPriceInput[]) =>
     text => (priceError.value = text)
   );
 
-const press = (action: 'confirm' | 'cancel' | 'refresh' | 'undo') =>
+const press = (action: AssistantProposalPress) =>
   run(action, async () => {
-    const saved = await assistant.pressProposal(props.turnId, props.proposal.id, action);
+    const items = action === 'confirm' && batch.value ? [...chosen.value].sort((one, other) => one - other) : undefined;
+    const saved = await assistant.pressProposal(props.turnId, props.proposal.id, { action, items });
     if (action === 'confirm') {
       const done = saved.items.filter(item => item.status === 'DONE');
       refreshRecords(done.map(item => ({ ...item.record, title: item.title })));
@@ -88,15 +140,29 @@ const press = (action: 'confirm' | 'cancel' | 'refresh' | 'undo') =>
   <section class="proposal-card" :aria-label="proposal.label">
     <header class="flex flex-wrap items-center gap-8px">
       <strong class="font-600">{{ proposal.label }}</strong>
-      <StatusTag :tone="states[state].tone" :label="states[state].label" />
+      <StatusTag :tone="states[state].tone" :label="headline" />
     </header>
+    <ElCheckbox v-if="batch && isOpen(state)" v-model="allChosen" class="h-auto!" :disabled="Boolean(working)">
+      全选（{{ ready.length }} 项）
+    </ElCheckbox>
     <div v-for="item in proposal.items" :key="item.number" class="flex-col gap-4px">
-      <ElButton v-if="item.record.path" link type="primary" class="self-start" @click="router.push(item.record.path)">
-        {{ item.title }}
-      </ElButton>
-      <b v-else class="font-600">{{ item.title }}</b>
-      <dl class="changes">
-        <template v-for="(row, index) in item.changes" :key="index">
+      <div class="flex flex-wrap items-center gap-8px">
+        <ElCheckbox
+          v-if="batch && isOpen(state) && item.status === 'WAITING'"
+          class="h-auto!"
+          :model-value="chosen.includes(item.number)"
+          :aria-label="`选 ${item.title}`"
+          :disabled="Boolean(working)"
+          @update:model-value="toggle(item.number)"
+        />
+        <ElButton v-if="item.record.path" link type="primary" class="self-start" @click="router.push(item.record.path)">
+          {{ item.title }}
+        </ElButton>
+        <b v-else class="font-600">{{ item.title }}</b>
+        <StatusTag v-if="resultOf(item)" v-bind="resultOf(item)!" />
+      </div>
+      <dl v-if="ownChanges(item).length" class="changes">
+        <template v-for="(row, index) in ownChanges(item)" :key="index">
           <dt>{{ row.name }}</dt>
           <dd>
             <template v-if="row.before">{{ `${row.before} → ` }}</template>
@@ -116,6 +182,15 @@ const press = (action: 'confirm' | 'cancel' | 'refresh' | 'undo') =>
         @edit="editPrices"
       />
     </div>
+    <dl v-if="shared.length" class="changes" aria-label="每一项都一样的">
+      <template v-for="(row, index) in shared" :key="index">
+        <dt>{{ row.name }}</dt>
+        <dd>
+          <template v-if="row.before">{{ `${row.before} → ` }}</template>
+          <b class="font-600">{{ row.after }}</b>
+        </dd>
+      </template>
+    </dl>
     <template v-if="isOpen(state)">
       <p class="text-13px">{{ proposal.impact }}</p>
       <p class="text-13px" :class="proposal.final ? 'text-danger font-600' : 'text-secondary'">
@@ -126,10 +201,10 @@ const press = (action: 'confirm' | 'cancel' | 'refresh' | 'undo') =>
           v-if="!pricing"
           type="primary"
           :loading="working === 'confirm'"
-          :disabled="Boolean(working)"
+          :disabled="Boolean(working) || (batch && !chosen.length)"
           @click="press('confirm')"
         >
-          确认
+          {{ batch ? `确认（${chosen.length} 项）` : '确认' }}
         </ElButton>
         <ElButton class="ml-0!" :disabled="Boolean(working)" @click="press('cancel')">取消</ElButton>
         <span class="text-12px text-secondary">{{ formatDateTime(proposal.expires_at) }} 前有效</span>

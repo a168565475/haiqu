@@ -310,6 +310,7 @@ class Proposal(TimeStampedModel):
     employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
     turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.CASCADE, related_name="proposals")
     action = models.CharField(max_length=30)  # 见 actions.py
+    by_request = models.BooleanField(default=False)  # 本人明说要办的，卡上默认全选；别处带出来的建议默认不选
     status = models.CharField(max_length=10, choices=ProposalStatus.choices, default=ProposalStatus.WAITING)
     prepared_at = models.DateTimeField()  # 签名里用它，拟卡和确认在两个进程里算，必须一字不差
     expires_at = models.DateTimeField()

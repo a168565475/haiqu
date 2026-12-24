@@ -15,6 +15,7 @@ import type {
   AssistantOwnAlias,
   AssistantPriceInput,
   AssistantProposal,
+  AssistantProposalPress,
   AssistantRemembered,
   AssistantRoleNote,
   AssistantRoleNoteInput,
@@ -72,13 +73,16 @@ export const fetchDraft = (id: string) => read<AssistantDraftContent>(apiClient.
 
 export const reportDraftSaved = (id: string) => read<AssistantDraft>(apiClient.post(`${base}/drafts/${id}/saved/`));
 
-/** 确认卡上的按钮；不带任何参数，服务器只认拟卡时存下的那份 */
-export const pressProposal = (id: string, action: 'confirm' | 'cancel' | 'refresh' | 'undo') =>
-  read<AssistantProposal>(apiClient.post(`${base}/proposals/${id}/${action}/`));
+/** 单据正被别人改着时服务器最多等 5 秒，页面要等得比它久，不然会以为没成功 */
+const SLOW = { timeout: 60_000 };
+
+/** 确认卡上的按钮；服务器只认拟卡时存下的那份，确认时只多带勾了哪几条的序号 */
+export const pressProposal = (id: string, action: AssistantProposalPress, items?: number[]) =>
+  read<AssistantProposal>(apiClient.post(`${base}/proposals/${id}/${action}/`, items && { items }, SLOW));
 
 /** 本人填的单价；填完服务器重新预览，确认时不再带单价 */
 export const priceProposal = (id: string, prices: AssistantPriceInput[]) =>
-  read<AssistantProposal>(apiClient.post(`${base}/proposals/${id}/price/`, { prices }));
+  read<AssistantProposal>(apiClient.post(`${base}/proposals/${id}/price/`, { prices }, SLOW));
 
 export const fetchMine = () => read<AssistantMine>(apiClient.get(`${base}/memories/`));
 

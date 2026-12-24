@@ -4,6 +4,7 @@
 """
 import re
 from datetime import date, datetime, time
+from functools import partial
 
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -11,8 +12,9 @@ from rest_framework.exceptions import ValidationError
 from apps.workflow.factory_access import manager_work
 from apps.workflow.factory_selectors import OPEN, list_work, search_assignees, work_state
 
-from .action_tools import Intent, can_any, check, offer, said_reason
+from .action_tools import Intent, can_any, check, offer, one_each, said_reason
 from .actions import WORK_STATUS
+from .batch import Target, check_together, names_number
 from .memory import plain
 from .pages import work_path
 from .prompts import as_material
@@ -123,6 +125,34 @@ def _overlap(title: str, words: str) -> int:
     return sum(title[index:index + 2] in words for index in range(len(title) - 1))
 
 
+def _named_work(rows, work, text: str) -> bool:
+    """这句话点到这项工作了：说了编号，或者说了负责人，而且他手上只有这一项，或内容只有这一项最像。"""
+    if names_number(text, work.task.task_number):
+        return True
+    who = work.task.assignee_employee.display_name
+    if plain(who) not in plain(text):
+        return False
+    scores = {row.pk: _overlap(row.task.title, plain(text)) for row in rows if row.task.assignee_employee.display_name == who}
+    return [pk for pk, score in scores.items() if score == max(scores.values())] == [work.pk]
+
+
+def _works(actor, intent: Intent, numbers: list[str], *, submitted: bool) -> list:
+    if len(numbers) == 1:
+        return [_work(actor, numbers[0], submitted=submitted)]
+    said, mine = actor.said, manager_work(actor).select_related("task__assignee_employee")
+    found = {work.task.task_number: work for work in mine.filter(task__task_number__in=numbers)}
+    missing = [number for number in numbers if number not in found]
+    if missing:
+        raise ValidationError(f"没有查到他安排的工作 {'、'.join(missing)}。先用 factory_work 查出编号。")
+    works = [found[number] for number in numbers]
+    states = ("SUBMITTED",) if submitted else OPEN
+    likely = [row for row in mine.exclude(task__status="COMPLETED") if row in works or work_state(row) in states]
+    check_together(said, intent.wants, intent.unless, [
+        Target(work.task.title, partial(_named_work, likely, work), names_number(said.shown, work.task.task_number) or said.showed(work.task.title),
+               work.task.assignee_employee.display_name) for work in works], names={row.task.assignee_employee.display_name for row in likely})
+    return works
+
+
 def _work(actor, number: str, *, submitted: bool):
     """他说的是哪项：编号或标题刚给他看过、正开着它的页面，或者按他说的人名和内容只对得上这一项。"""
     said, rows = actor.said, manager_work(actor).select_related("task__assignee_employee")
@@ -162,14 +192,16 @@ def assign_work(actor, args) -> Found:
         if not knows_task(actor.said, number):
             raise ValidationError(f"他没有说过 {number}，task_number 不要填。")
         parameters["task_number"] = number
-    return offer(actor, ASSIGN, None, title, parameters)
+    return offer(actor, ASSIGN, [(None, title)], parameters)
 
 
 def change_work(actor, args) -> Found:
     change = args["change"]
     intent = CHANGES[change]
     check(actor, intent)
-    work = _work(actor, args["number"], submitted=change in ("APPROVE", "RETURN"))
+    works = _works(actor, intent, one_each(args["numbers"]), submitted=change in ("APPROVE", "RETURN"))
+    if change == "RETURN" and len(works) > 1:
+        raise ValidationError("退回一次只能一项，每项的原因要分开说。")
     words = args.get("words", "")
     due = {"due_at": _due(actor, args["due_date"], args.get("due_time", ""))} if args.get("due_date") else {}
     if change == "UPDATE":
@@ -188,7 +220,7 @@ def change_work(actor, args) -> Found:
         if not due:
             raise ValidationError("退回要有新的截止时间，先问他改到哪天。")
         parameters = {"decision": "return", "note": said_reason(actor, words), **due}
-    return offer(actor, intent, work.pk, work.task.title, parameters)
+    return offer(actor, intent, [(work.pk, work.task.title) for work in works], parameters)
 
 
 def can_see_work(actor) -> bool:

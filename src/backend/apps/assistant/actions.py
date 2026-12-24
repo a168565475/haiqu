@@ -178,7 +178,7 @@ def _update_wording(parameters: dict) -> Wording | None:
 def _verify_wording(parameters: dict) -> Wording:
     if parameters["decision"] == "return":
         return Wording("退回工作", "他会收到通知，按新的截止时间补充后重新提交。", "不能撤回。他重新提交后你再验收。")
-    return Wording("验收通过", "这项工作算完成，他会收到通知，到期不再催。不改生产任务和库存。", "验收通过后不能改回。", final=True)
+    return Wording("验收通过", "工作算完成，负责人会收到通知，到期不再催。不改生产任务和库存。", "验收通过后不能改回。", final=True)
 
 
 def _work_supported() -> bool:
@@ -191,7 +191,7 @@ def _work(name, label, impact, change_back, rows, **options) -> Action:
 
 
 ACTIONS = {action.name: action for action in (
-    Action("task-pause", "暂停生产任务", "暂停期间这张任务不能领料、下采购、外发和成品入库；报工照常可以录。", "可以撤回，或到生产任务页面点“恢复任务”。",
+    Action("task-pause", "暂停生产任务", "暂停期间不能领料、下采购、外发和成品入库；报工照常可以录。", "可以撤回，或到生产任务页面点“恢复任务”。",
            PRODUCTION_TASK, _may("task-pause"), _on_task_page("pause"), _task_rows, _task_path, undo="task-resume"),
     Action("task-resume", "恢复生产任务", "任务回到暂停前的状态，领料、下采购、外发和入库都恢复。", "可以撤回，或到生产任务页面点“暂停任务”。",
            PRODUCTION_TASK, _may("task-resume"), _on_task_page("resume"), _task_rows, _task_path, undo="task-pause"),
@@ -204,14 +204,14 @@ ACTIONS = {action.name: action for action in (
            OUTSOURCING, may_create_tube, run_tube, tube_rows, lambda pk, result: outsourcing_path(pk), priced=True),
     _work("work-create", "派工作", "他会收到通知，要先接单，做完提交结果由你验收；到期没提交会提醒你们两个。不改生产任务和排产。",
           "派出去以后不能撤掉，只能改时间、换人，或等他提交后验收。", _create_rows),
-    _work("work-update", "改安排", "他会收到通知，到期提醒按新的来。", "不能撤回。要改回来就再改一次，他会再收到一次通知。", _update_rows, vary=_update_wording),
-    _work("work-remind", "催办", "给他发一次催办，截止时间不变。", "发出去就收不回。", _remind_rows),
+    _work("work-update", "改安排", "负责人会收到通知，到期提醒按新的来。", "不能撤回。要改回来就再改一次，负责人会再收到一次通知。", _update_rows, vary=_update_wording),
+    _work("work-remind", "催办", "给负责人发一次催办，截止时间不变。", "发出去就收不回。", _remind_rows),
     _work("work-verify", "验收工作", "通过后这项工作算完成，不能改回；也可以退回让他补充。", "验收通过后不能改回。", _verify_rows, vary=_verify_wording),
 )}
 
 
 # 办事题库里写着“要有什么才考得了”，除了操作名，还有这些；做到哪一段就加到哪一段。
-FEATURES: frozenset[str] = frozenset()
+FEATURES: frozenset[str] = frozenset({"batch"})
 
 
 def supported_actions() -> dict[str, Action]:

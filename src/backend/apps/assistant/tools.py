@@ -28,7 +28,7 @@ from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
 from .models import DraftForm
 from .pages import PAGE_NAMES
-from .proposals import enabled_actions
+from .proposals import MOST, enabled_actions
 
 logger = logging.getLogger(__name__)
 
@@ -170,11 +170,12 @@ TOOLS = {tool.name: tool for tool in (
                   "workshop": {"type": "string", "enum": ["METAL", "CUTTING", "SEWING", "ASSEMBLY"], "description": "领料才用：金工、裁剪、车缝、装配。他没说就不给"}},
                  "form", "task_number"),
          forms.prepare, lambda actor, granted: forms.can_prepare(actor), "开采购单、领料单", isolation="own"),
-    Tool("change_task", "备好确认卡", "他要暂停（PAUSE）或恢复（RESUME）一张生产任务时用：在回答下面放一张确认卡，他自己点“确认”才会执行。一次一张单。"
+    Tool("change_task", "备好确认卡", "他要暂停（PAUSE）或恢复（RESUME）生产任务时用：在回答下面放一张确认卡，他自己点“确认”才会执行。同一个原因的几张单放在一张卡里，最多 20 张。"
+         "几张一起时，只放他点了名的；他说“这些都”，就放上一次回答里列出的。没有列给他看过的先列出来。"
          "只是问停没停、为什么停，不要用它。原因必须照抄他说的话；他没说原因就先问，不要替他编。",
          _object({"change": {"type": "string", "enum": list(action_tools.CHANGES)},
-                  "task_number": {"type": "string", "maxLength": 50, "description": "完整生产任务单号"},
-                  "reason": {"type": "string", "maxLength": 500, "description": "照抄他说的原因"}}, "change", "task_number"),
+                  "task_numbers": {"type": "array", "items": {"type": "string", "maxLength": 50}, "minItems": 1, "maxItems": MOST, "description": "完整生产任务单号"},
+                  "reason": {"type": "string", "maxLength": 500, "description": "照抄他说的原因"}}, "change", "task_numbers"),
          action_tools.change_task, lambda actor, granted: action_tools.can_change_task(actor), "暂停和恢复生产任务",
          actions=tuple(intent.action for intent in action_tools.CHANGES.values()), makes_card=True, isolation="own"),
     Tool("create_schedule", "备好确认卡", "他要给一张生产任务建排产时用：放一张确认卡，他点“确认”才生成排产单。四个日期和工艺都要他说，缺的一次问全。"
@@ -209,11 +210,13 @@ TOOLS = {tool.name: tool for tool in (
                   "task_number": {"type": "string", "maxLength": 50, "description": "他说了是哪张生产任务单才填"}, "priority": PRIORITY}, "title", "assignee"),
          work_tools.assign_work, lambda actor, granted: work_tools.can_assign(actor), "派工作", actions=("work-create",), makes_card=True, isolation="own"),
     Tool("change_work", "备好确认卡", "他要动一项已经安排的工作时用：UPDATE 换人、改时间、改急不急；REMIND 催一次；APPROVE 验收通过；RETURN 退回重做。"
-         "放一张确认卡，他点“确认”才执行。一次一项。number 先用 factory_work 查。验收通过后改不回来，他没有明说通过就不要用 APPROVE。",
-         _object({"change": {"type": "string", "enum": list(work_tools.CHANGES)}, "number": {"type": "string", "maxLength": 50, "description": "工作编号，TASK- 开头"},
+         "放一张确认卡，他点“确认”才执行。编号先用 factory_work 查。改法一样的几项放在一张卡里，最多 20 项；RETURN 一次只能一项。"
+         "几项一起时，只放他点了名的；他说“这些都”，就放上一次回答里列出的。没有列给他看过的先列出来。"
+         "验收通过后改不回来，他没有明说通过就不要用 APPROVE。",
+         _object({"change": {"type": "string", "enum": list(work_tools.CHANGES)}, "numbers": {"type": "array", "items": {"type": "string", "maxLength": 50}, "minItems": 1, "maxItems": MOST, "description": "工作编号，TASK- 开头"},
                   "words": {"type": "string", "maxLength": 500, "description": "用他的原话：UPDATE 和 RETURN 是原因，必填；REMIND 是催什么，APPROVE 是意见，没说就不填"},
                   "assignee": {**TEXT, "description": "UPDATE 换给谁，全名"}, "department": {**TEXT, "description": "有同名的人时，他说的部门"},
-                  "due_date": {**DATE, "description": "UPDATE 改到哪天；RETURN 必填"}, "due_time": CLOCK, "priority": PRIORITY}, "change", "number"),
+                  "due_date": {**DATE, "description": "UPDATE 改到哪天；RETURN 必填"}, "due_time": CLOCK, "priority": PRIORITY}, "change", "numbers"),
          work_tools.change_work, lambda actor, granted: work_tools.can_change_work(actor), "改安排、催办和验收",
          actions=tuple(dict.fromkeys(intent.action for intent in work_tools.CHANGES.values())), makes_card=True, isolation="own"),
 )}

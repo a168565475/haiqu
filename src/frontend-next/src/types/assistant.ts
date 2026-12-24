@@ -91,6 +91,7 @@ export interface AssistantProposalItem {
   title: string;
   /** before 为空表示只写改成什么 */
   changes: Array<{ name: string; before: string; after: string }>;
+  /** 几条的卡里：FAILED 是办不了或没执行成，CANCELLED 是没选 */
   status: Exclude<AssistantProposalState, 'EXPIRED'>;
   error: string;
   /** 新建的单据执行前还没有编号，id 和 path 是空的 */
@@ -124,6 +125,9 @@ export interface AssistantPriceInput {
   price_unit: AssistantPriceUnit;
 }
 
+/** 卡片上的按钮 */
+export type AssistantProposalPress = 'confirm' | 'cancel' | 'refresh' | 'undo';
+
 /** 确认卡：AI 只拟，本人点了才执行 */
 export interface AssistantProposal {
   id: string;
@@ -133,6 +137,8 @@ export interface AssistantProposal {
   change_back: string;
   /** 改不回来，要醒目 */
   final: boolean;
+  /** 本人明说要办的，几条时默认全选；别处带出来的建议默认不选 */
+  by_request: boolean;
   state: AssistantProposalState;
   can_undo: boolean;
   /** 撤回的是哪张卡 */

@@ -32,7 +32,7 @@ from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, Assista
 from ..permissions import MANAGE, USE
 from ..tools import TOOLS
 from .serializers import (
-    AskSerializer, CompanyAliasInputSerializer, CompanyAliasSerializer, CompanyAliasUpdateSerializer,
+    AskSerializer, CompanyAliasInputSerializer, CompanyAliasSerializer, CompanyAliasUpdateSerializer, ConfirmSerializer,
     ConversationDetailSerializer, ConversationSerializer, DraftContentSerializer, DraftSerializer, FileSerializer, FileUploadSerializer, IssueSerializer,
     IssueUpdateSerializer, MemorySerializer, MineSerializer, OwnAliasSerializer, PollQuerySerializer, PricesInputSerializer, ProposalSerializer, RoleNoteCreateSerializer, RoleNoteInputSerializer,
     RoleNoteListSerializer, RoleNoteSerializer,
@@ -253,7 +253,7 @@ class DraftViewSet(viewsets.GenericViewSet):
 
 
 class ProposalViewSet(viewsets.GenericViewSet):
-    """确认卡上的按钮。只收卡的编号，不收参数，唯一例外是本人填的单价；执行用本人现在的权限重查一遍。管理员切换成某员工时不能点。"""
+    """确认卡上的按钮。只收卡的编号，不收参数；例外只有两样：本人填的单价，和勾了哪几条的序号。执行用本人现在的权限重查一遍。管理员切换成某员工时不能点。"""
 
     permission_classes = PERMISSIONS
     action_permission_map = dict.fromkeys(("price", "confirm", "cancel", "refresh", "undo"), USE)
@@ -287,11 +287,13 @@ class ProposalViewSet(viewsets.GenericViewSet):
         form.is_valid(raise_exception=True)
         return self._run(request, pk, lambda actor, pk: proposals.price(actor, pk, form.validated_data["prices"]))
 
-    @extend_schema(request=None, responses=ProposalSerializer)
+    @extend_schema(request=ConfirmSerializer, responses=ProposalSerializer)
     @action(detail=True, methods=["post"])
     def confirm(self, request, pk=None):
-        """本人点了确认：执行。重复点返回同一个结果。"""
-        return self._run(request, pk, proposals.confirm)
+        """本人点了确认：执行勾选的几条。重复点返回同一个结果。"""
+        form = ConfirmSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        return self._run(request, pk, lambda actor, pk: proposals.confirm(actor, pk, form.validated_data.get("items")))
 
     @extend_schema(request=None, responses=ProposalSerializer)
     @action(detail=True, methods=["post"])

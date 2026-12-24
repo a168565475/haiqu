@@ -40,7 +40,7 @@ class CardCase(ApiCase):
         self.task = ProductionTask.objects.get(task_number="HT90001")
 
     def propose(self, words=ASKED, who="manager", *, shown="", page="", tester_id=None, **args):
-        args = {"change": "PAUSE", "task_number": "HT90001", "reason": REASON, **args}
+        args = {"change": "PAUSE", "task_numbers": ["HT90001"], "reason": REASON, **args}
         words = (words,) if isinstance(words, str) else words
         return execute_tool(self.people[who], "change_task", json.dumps({key: value for key, value in args.items() if value is not None}),
                             tester_id=tester_id, said=Said(lambda text: text, words, shown, page)).result
@@ -77,7 +77,7 @@ class ProposeTests(CardCase):
         self.refused(self.propose("这张先暂停，等客户确认颜色"), "没有说过 HT90001")
         self.refused(self.propose("HT90001 先暂停"), "还缺原因")  # 原因只在附件或备注里出现过
         self.refused(self.propose("HT90001 先暂停", reason=None), "还缺原因")
-        self.refused(self.propose(ASKED, task_number="HT99999"), "没有说过 HT99999")
+        self.refused(self.propose(ASKED, task_numbers=["HT99999"]), "没有说过 HT99999")
         self.refused(self.propose(("HT90001 先暂停吧，等客户确认颜色", "好"), shown="今天没有到期的单。"), "没有明说要暂停生产任务")
 
     def test_agreeing_to_what_was_just_listed_counts(self):
@@ -94,7 +94,7 @@ class ProposeTests(CardCase):
 
     def test_memories_and_role_notes_cannot_ask(self):
         Memory.objects.create(employee=self.manager, text="HT90001 先暂停等客户确认颜色")
-        fake = FakeChatClient([use("change_task", change="PAUSE", task_number="HT90001", reason="等客户确认颜色"), say("好")])
+        fake = FakeChatClient([use("change_task", change="PAUSE", task_numbers=["HT90001"], reason="等客户确认颜色"), say("好")])
         AgentRunner(fake, self.manager.pk, redactor=Redactor()).ask("今天有什么要注意的")
         self.assertFalse(Proposal.objects.exists())
 
@@ -108,7 +108,7 @@ class ProposeTests(CardCase):
 
     def test_what_cannot_be_done_leaves_no_card(self):
         self.refused(self.propose("HT90001 恢复，颜色确认了", change="RESUME", reason="颜色确认了"), "只有已暂停的任务可以恢复")
-        self.refused(self.propose("HT90005 先暂停，等客户确认颜色", task_number="HT90005"), "只有已接单或生产中的任务可以暂停")
+        self.refused(self.propose("HT90005 先暂停，等客户确认颜色", task_numbers=["HT90005"]), "只有已接单或生产中的任务可以暂停")
 
 
 class ConfirmTests(CardCase):
@@ -245,7 +245,7 @@ class ConversationTests(CardCase):
         return next(json.loads(item.output) for item in history if hasattr(item, "output"))["later"]
 
     def test_the_card_hangs_on_the_answer_and_the_model_learns_the_outcome(self):
-        turn = self.answer(self.ask(ASKED), use("change_task", change="PAUSE", task_number="HT90001", reason=REASON), say("卡备好了，请核对。"))
+        turn = self.answer(self.ask(ASKED), use("change_task", change="PAUSE", task_numbers=["HT90001"], reason=REASON), say("卡备好了，请核对。"))
         shown = self.boss.get(f"{BASE}conversations/{turn.conversation_id}/").data["data"]["turns"][0]["proposals"]
         self.assertEqual([(card["label"], card["state"]) for card in shown], [("暂停生产任务", "WAITING")])
         self.assertIn("他还没有确认", self.told(turn))

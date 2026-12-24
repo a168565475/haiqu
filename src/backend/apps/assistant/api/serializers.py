@@ -147,7 +147,7 @@ class ProposalItemSerializer(serializers.ModelSerializer):
     @extend_schema_field(ChangeRowSerializer(many=True))
     def get_changes(self, obj):
         action = ACTIONS.get(obj.proposal.action)
-        return action.rows(obj.before, obj.after, obj.parameters) if action else []
+        return action.rows(obj.before, obj.after, obj.parameters) if action and obj.after else []  # 拟卡时就办不了的，没有改前改后
 
     @extend_schema_field(PricesSerializer(allow_null=True))
     def get_prices(self, obj):
@@ -159,6 +159,12 @@ class ProposalItemSerializer(serializers.ModelSerializer):
         action = ACTIONS.get(obj.proposal.action)
         path = obj.receipt.get("path") or (action.path(obj.target_id, {}) if action and obj.target_id else "")
         return {"type": action.record if action else "", "id": str(obj.target_id or ""), "path": path}
+
+
+class ConfirmSerializer(serializers.Serializer):
+    """勾了哪几条；只有一条的卡不用带。"""
+
+    items = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, max_length=proposals.MOST)
 
 
 class ProposalSerializer(serializers.ModelSerializer):
@@ -174,7 +180,7 @@ class ProposalSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Proposal
-        fields = ["id", "label", "impact", "change_back", "final", "state", "can_undo", "reverses_id", "expires_at", "finished_at", "items"]
+        fields = ["id", "label", "impact", "change_back", "final", "state", "by_request", "can_undo", "reverses_id", "expires_at", "finished_at", "items"]
         read_only_fields = fields
 
     def _action(self, obj):

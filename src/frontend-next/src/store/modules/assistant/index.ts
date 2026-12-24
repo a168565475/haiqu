@@ -22,6 +22,7 @@ import type {
   AssistantDraft,
   AssistantPriceInput,
   AssistantProposal,
+  AssistantProposalPress,
   AssistantRemembered,
   AssistantStatus,
   AssistantTurn
@@ -299,8 +300,12 @@ export const useAssistantStore = defineStore('assistant', () => {
   }
 
   /** 点了确认卡上的按钮；撤回会多出一张卡，接在后面 */
-  async function pressProposal(turnId: string, id: string, action: Parameters<typeof sendPress>[1]) {
-    return keepProposal(turnId, await sendPress(id, action));
+  async function pressProposal(
+    turnId: string,
+    id: string,
+    { action, items }: { action: AssistantProposalPress; items?: number[] }
+  ) {
+    return keepProposal(turnId, await sendPress(id, action, items));
   }
 
   /** 本人在卡片上填了单价 */

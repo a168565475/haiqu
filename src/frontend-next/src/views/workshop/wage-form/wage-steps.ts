@@ -1,0 +1,300 @@
+import type { GuideStep } from '@/hooks/use-step-guide';
+import { isPlainWageMoney } from '@/utils/wageMoney';
+import { fromRow, tableRows } from '../guide/table-rows';
+import { linesProblem, scopeProblem } from './submit-check';
+import { suggestScheme } from './suggest-scheme';
+import type { WageForm } from './use-wage-form';
+import type { FormLine } from './wage-line';
+
+export interface WageGuideState {
+  /** 用户正在填或刚填过的那一行 */
+  line: number;
+  /** 用户已说明其余工序不做 */
+  restSkipped: boolean;
+  /** 金工正在给第几根管子选工序；等于管子数时说明都看过了 */
+  pipe: number;
+}
+
+export interface WageGuideActions {
+  release: () => void;
+  skipRest: () => void;
+  showPipe: (index: number) => void;
+  changeTask: () => void;
+}
+
+const find = (selector: string) => () => document.querySelector(selector);
+const byTestId = (id: string) => find(`[data-testid="${id}"]`);
+
+export const wageTable = '[data-testid="wage-lines"]';
+
+/** 明细第几行里的某个输入框 */
+const cell = (index: number, testIds: string[]) => () => {
+  const input = tableRows(wageTable)[index]?.querySelector(testIds.map(id => `[data-testid="${id}"]`).join());
+  return input?.closest('.el-input, .el-select');
+};
+
+export function wageGuidePhases({ isMetalWorkshop }: WageForm) {
+  return ['选任务单', isMetalWorkshop.value ? '选工序' : '选方案', '填工价', '核对提交'];
+}
+
+/** 选完单和工艺仍做不下去的原因；还能继续时为空 */
+function deadEnd(form: WageForm) {
+  const { context, usesBomName, bomItemsForCraft, isMetalWorkshop, metalOperationOptions } = form;
+  const noProduct = context.value?.task_member_ids?.length === 0;
+  const noPart = usesBomName.value && !bomItemsForCraft.value.length;
+  if (noProduct || noPart) {
+    // 方案还没选时，检查会先提示选方案，这里要的是真正的原因
+    return noProduct ? scopeProblem(form) : '这个产品的 BOM 里还没有可选的部件，请先让技术把 BOM 配齐。';
+  }
+  if (isMetalWorkshop.value)
+    return metalOperationOptions.value.length ? '' : '这道工艺还没有工序，请管理员先建好工序。';
+  return form.operationProductNameOptions.value.length ? '' : '这道工艺还没有工价方案，请管理员先建好方案。';
+}
+
+function scopeSteps({ form, selectedCraftId }: WageForm): GuideStep[] {
+  return [
+    {
+      key: 'task',
+      phase: 0,
+      text: '先选要定工价的生产任务单。',
+      tip: '可以直接打单号找。',
+      target: byTestId('wage-task-select'),
+      done: Boolean(form.scheduleProductId)
+    },
+    {
+      key: 'workshop',
+      phase: 0,
+      text: '选你的车间。',
+      target: byTestId('wage-workshop-select'),
+      done: Boolean(form.workshopId)
+    },
+    {
+      key: 'craft',
+      phase: 0,
+      text: '选工艺。',
+      target: byTestId('wage-craft-select'),
+      done: Boolean(selectedCraftId.value)
+    }
+  ];
+}
+
+const pipeSections = () => document.querySelectorAll('[data-testid="metal-pipe"]');
+
+function metalSteps(wage: WageForm, { pipe: current }: WageGuideState, { showPipe }: WageGuideActions): GuideStep[] {
+  const { form, metalOperationPickerVisible, selectedMetalOperationKeys, bomItemsForCraft: pipes } = wage;
+  const selected = [...selectedMetalOperationKeys.value];
+  if (!metalOperationPickerVisible.value) {
+    return [
+      {
+        key: 'open-metal',
+        phase: 1,
+        text: '点「工价选择」，挑要做的工序。',
+        target: byTestId('choose-metal-operations'),
+        done: form.lines.length > 0
+      }
+    ];
+  }
+  const total = pipes.value.length;
+  return [
+    ...pipes.value.map((pipe, index): GuideStep => {
+      const count = selected.filter(key => key.startsWith(`${pipe.id}:`)).length;
+      return {
+        key: `pipe:${index}`,
+        phase: 1,
+        text: `第 ${index + 1} 根，共 ${total} 根：「${pipe.name}」要做哪几道工序，就点哪几个。`,
+        tip: count
+          ? `可以点好几个，已选 ${count} 道。`
+          : '可以点好几个，点错了再点一下就取消。这根不做就点「下一根」。',
+        target: () => pipeSections()[index],
+        done: index < current,
+        action: { label: index + 1 < total ? '下一根' : '都选好了', run: () => showPipe(index + 1) }
+      };
+    }),
+    {
+      key: 'generate-metal',
+      phase: 1,
+      text: selected.length ? `一共选了 ${selected.length} 道，点「生成明细」。` : '还没选工序，回去点一下要做的工序。',
+      target: byTestId('generate-wage-lines'),
+      done: false,
+      action: { label: '再看一遍', run: () => showPipe(0) }
+    }
+  ];
+}
+
+/** 选方案窗口里名字对得上的那张卡片 */
+const schemeCard = (name: string) => () =>
+  [...document.querySelectorAll('.wage-operation-dialog .operation-scheme-card')].find(
+    card => card.querySelector('h3')?.title === name
+  );
+
+function pickSchemeStep({ scheduleProduct, operationProductNameOptions }: WageForm): GuideStep {
+  const product = scheduleProduct.value?.product_name ?? '';
+  const suggested = suggestScheme(product, operationProductNameOptions.value);
+  const base = { key: 'pick-scheme', phase: 1, done: false };
+  if (suggested) {
+    return {
+      ...base,
+      text: `这张单做的是「${product}」，看看「${suggested}」这个方案对不对。`,
+      tip: '对就点方案上的「选用」，工序会自动列出来。不对就找别的。',
+      target: schemeCard(suggested)
+    };
+  }
+  return {
+    ...base,
+    text: `这张单做的是「${product}」，找做法一样的方案，点它上面的「选用」。`,
+    tip: '看方案里列的工序，和你车间实际做的一样就对了。拿不准先问厂长。',
+    target: find('.wage-operation-dialog .operation-scheme-grid')
+  };
+}
+
+function schemeSteps(wage: WageForm): GuideStep[] {
+  const { form, operationManagerVisible } = wage;
+  const chosen = Boolean(form.operationProductName);
+  if (operationManagerVisible.value && !chosen) return [pickSchemeStep(wage)];
+  if (operationManagerVisible.value) {
+    return [
+      {
+        key: 'close-scheme',
+        phase: 1,
+        text: '看完了点右上角关闭，接着填工价。',
+        target: find('.wage-operation-dialog [aria-label="关闭"]'),
+        done: false
+      }
+    ];
+  }
+  return [
+    {
+      key: 'open-scheme',
+      phase: 1,
+      text: '点这里选工价方案。',
+      target: byTestId('choose-operation-scheme'),
+      done: chosen
+    }
+  ];
+}
+
+const partIds = ['cutting-group-select', 'metal-bom-display-select', 'bom-display-select'];
+const perTime = (line: FormLine) => (line.counting_mode === 'SET' || line.counting_mode === 'GROUP' ? '套' : '次');
+const isPriced = ({ declared_price: price }: FormLine) => price.trim() !== '' && isPlainWageMoney(price);
+
+interface LineView {
+  line: FormLine;
+  index: number;
+  name: string;
+  /** 不做的工序，提交时会略过 */
+  skipped: boolean;
+  /** 可以不做的工序才有这句 */
+  hint: string;
+  skip?: GuideStep['action'];
+}
+
+function partStep(wage: WageForm, view: LineView, release: () => void): GuideStep {
+  const { line, index, name, skipped, hint, skip } = view;
+  const target = cell(index, partIds);
+  const count = wage.isCuttingCraft.value ? wage.cuttingIds(line).length : Number(Boolean(line.bom_line_id));
+  const base = { key: `part:${index}`, phase: 2, target };
+  if (count && wage.requiredQuantity(line) === null) {
+    return {
+      ...base,
+      text: '这个部位的用量在 BOM 里还没配齐，换一个，或者去掉这一行。',
+      done: skipped,
+      action: { label: '去掉这一行', run: () => wage.removeLine(index) }
+    };
+  }
+  const done = skipped || count > 0;
+  if (!wage.isCuttingCraft.value) {
+    return { ...base, text: `「${name}」做的是哪个部位？选一下。`, tip: hint, done, action: skip };
+  }
+  return {
+    ...base,
+    text: `「${name}」：哪几种裁片算一套，都勾上。`,
+    tip: `可以勾好几种，已勾 ${count} 种。`,
+    done,
+    hold: 'choosing',
+    action: count ? { label: '勾好了', run: release } : skip
+  };
+}
+
+function priceStep(wage: WageForm, { line, index, name, skipped, hint, skip }: LineView): GuideStep {
+  const wrong = line.declared_price.trim() !== '' && !isPriced(line);
+  const part = wage.usesBomName.value && line.display_name ? `${line.display_name}。` : '';
+  return {
+    key: `price:${index}`,
+    phase: 2,
+    text: wrong ? '工价只能填数字，比如 0.5。' : `「${name}」做一${perTime(line)}给多少钱？`,
+    tip: `${part}填数字就行，比如 0.5，填完按回车。${hint}`,
+    target: cell(index, ['wage-declared-price']),
+    done: skipped || isPriced(line),
+    hold: 'typing',
+    autoFocus: true,
+    action: skip
+  };
+}
+
+function lineSteps(wage: WageForm, state: WageGuideState, actions: WageGuideActions): GuideStep[] {
+  const { form, usesBomName, operationName, lineStarted } = wage;
+  const anyPriced = form.lines.some(line => line.status === 'ACTIVE' && lineStarted(line) && isPriced(line));
+
+  function stepsOf(line: FormLine, index: number): GuideStep[] {
+    // 方案带出来但还没动过的工序可以不做
+    const optional = !lineStarted(line);
+    const view: LineView = {
+      line,
+      index,
+      name: operationName(line.operation_id) || '这道工序',
+      skipped: optional && state.restSkipped,
+      hint: optional && form.lines.length > 1 ? '这道不做就空着，直接点你要做的那一行。' : '',
+      skip: optional && anyPriced ? { label: '其余的不做，去提交', run: actions.skipRest } : undefined
+    };
+    return [
+      ...(usesBomName.value ? [partStep(wage, view, actions.release)] : []),
+      {
+        key: `operation:${index}`,
+        phase: 2,
+        text: '这一行做哪道工序？选一下。',
+        target: cell(index, ['wage-operation-select']),
+        done: view.skipped || Boolean(line.operation_id)
+      },
+      priceStep(wage, view)
+    ];
+  }
+
+  const rows = form.lines.map((line, index) => ({ line, index }));
+  return fromRow(rows, state.line)
+    .filter(({ line }) => line.status === 'ACTIVE')
+    .flatMap(({ line, index }) => stepsOf(line, index));
+}
+
+function submitStep(wage: WageForm): GuideStep {
+  const lines = wage.form.lines.filter(wage.lineStarted);
+  const problem = scopeProblem(wage) || linesProblem(wage, lines);
+  const base = { key: 'submit', phase: 3, target: byTestId('submit-wage'), done: false };
+  if (problem) return { ...base, text: '还差一点才能提交。', tip: problem };
+  return {
+    ...base,
+    text: '核对一下，对了就点「提交」。',
+    list: lines
+      .filter(line => line.status === 'ACTIVE')
+      .map(line => {
+        const part = wage.usesBomName.value && line.display_name ? `${line.display_name} · ` : '';
+        return `${part}${wage.operationName(line.operation_id)}：${line.declared_price} 元 / ${perTime(line)}`;
+      }),
+    tip: '不对就直接在表格里改。提交后交给厂长审批。'
+  };
+}
+
+/** 新建工价的每一步，全部由表单当前的内容推出 */
+export function wageSteps(wage: WageForm, state: WageGuideState, actions: WageGuideActions): GuideStep[] {
+  const scope = scopeSteps(wage);
+  if (scope.some(step => !step.done)) return scope;
+  const reason = deadEnd(wage);
+  if (reason) {
+    const action = { label: '换一张单', run: actions.changeTask };
+    return [{ key: 'blocked', phase: 0, text: '这张单现在定不了工价。', tip: reason, done: false, action }];
+  }
+  return [
+    ...(wage.isMetalWorkshop.value ? metalSteps(wage, state, actions) : schemeSteps(wage)),
+    ...lineSteps(wage, state, actions),
+    submitStep(wage)
+  ];
+}

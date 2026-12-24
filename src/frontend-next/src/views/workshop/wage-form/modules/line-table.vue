@@ -117,6 +117,7 @@ function bomPlaceholder(line: FormLine) {
       <template #default="{ row }">
         <ElInput
           v-model="row.declared_price"
+          data-testid="wage-declared-price"
           :data-operation="operationName(row.operation_id)"
           aria-label="申报工价"
           inputmode="decimal"

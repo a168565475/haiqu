@@ -1,4 +1,4 @@
-import { inject, provide } from 'vue';
+import { inject, provide, ref } from 'vue';
 import type { InjectionKey } from 'vue';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { useReportLines } from './use-report-lines';
@@ -14,10 +14,18 @@ export function useReportForm() {
     () => source.form,
     () => !loading.loading.value
   );
-  return { ...source, ...lines, ...loading, ...useReportSave(source, lines, { etag: loading.etag, markSaved }) };
+  const submitted = ref(false);
+  const saving = useReportSave(source, lines, {
+    etag: loading.etag,
+    markSaved: () => {
+      markSaved();
+      submitted.value = true;
+    }
+  });
+  return { ...source, ...lines, ...loading, ...saving, submitted };
 }
 
-type ReportForm = ReturnType<typeof useReportForm>;
+export type ReportForm = ReturnType<typeof useReportForm>;
 const formKey: InjectionKey<ReportForm> = Symbol('work-report-form');
 
 /** 资料区、明细表和单元格浮层共用同一份填写状态 */

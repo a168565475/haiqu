@@ -9,6 +9,8 @@ import StatusTag from '@/components/list/status-tag.vue';
 import TitleCell from '@/components/list/title-cell.vue';
 import AssemblyFinishedReceiptDialog from '@/views/inventory/AssemblyFinishedReceiptDialog.vue';
 import WageSchemeDetailDialog from '@/views/workshop/wage-schemes/WageSchemeDetailDialog.vue';
+import GuideEntry from '../guide/guide-entry.vue';
+import type { GuideTopic } from '../guide/guide-topics';
 import WorkshopPlanTaskActions from '../WorkshopPlanTaskActions.vue';
 import ColorCell from './modules/color-cell.vue';
 import PlanFilters from './modules/plan-filters.vue';
@@ -57,6 +59,13 @@ const { finishedReceiptPlanId, closeFinishedReceipt } = useFinishedReceipt(confi
 const receipts = usePlanReceipts(pending, config, finishedReceiptPlanId);
 const { wageDetailVisible, wageDetailSchemeId, actionsForTask } = usePlanActions(list, access, receipts);
 const { canViewWorkReport } = access;
+const guides = computed(() => {
+  const topics: GuideTopic[] = [];
+  if (access.canCreateWageScheme.value) topics.push('wage');
+  if (access.canCreateWorkReport.value) topics.push('report');
+  if (access.canCreateMaterialIssue.value) topics.push('issue');
+  return topics;
+});
 
 const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boolean(wageStatusError.value) }));
 </script>
@@ -65,6 +74,7 @@ const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boole
   <ListPage title="作业计划" :data-testid="`workshop-plan-${config.category.toLowerCase()}`">
     <template #actions>
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
+      <GuideEntry :topics="guides" :category="config.category" />
       <ElButton
         v-if="canViewWorkReport && planCategories?.includes(config.category)"
         type="primary"

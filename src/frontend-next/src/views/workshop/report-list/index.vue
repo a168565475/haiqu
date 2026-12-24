@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Plus, Refresh } from '@element-plus/icons-vue';
 import ListPage from '@/components/list/list-page.vue';
+import GuideEntry from '../guide/guide-entry.vue';
 import PendingWorkReportDialog from '../work-reports/PendingWorkReportDialog.vue';
 import ReportDetail from './modules/report-detail.vue';
 import ReportFilters from './modules/report-filters.vue';
@@ -35,6 +36,7 @@ const {
   selectReport,
   changePage,
   changePageSize,
+  mayReport,
   canCreate,
   canEdit,
   applyFilters,
@@ -49,6 +51,7 @@ const {
   <ListPage title="报工记录" data-testid="work-report-days">
     <template #actions>
       <ElButton :icon="Refresh" :loading="reportLoading" :disabled="contextLoading" @click="refresh">刷新</ElButton>
+      <GuideEntry v-if="mayReport" :topics="['report']" />
       <PendingWorkReportDialog @confirmed="refresh" />
       <ElButton v-if="canCreate" type="primary" :icon="Plus" data-testid="create-work-report" @click="createReport">
         新增报工

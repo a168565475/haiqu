@@ -20,7 +20,11 @@ export function useWageForm() {
     () => scope.form,
     () => loaded.value
   );
-  const { source, etag, ...submission } = useSchemeSubmit(scope, lines, markSaved);
+  const submitted = ref(false);
+  const { source, etag, ...submission } = useSchemeSubmit(scope, lines, () => {
+    markSaved();
+    submitted.value = true;
+  });
   const loader = useSchemeLoading(scope, { lines, picker, source, etag });
   watch(loader.loading, loading => {
     if (!loading) loaded.value = true;
@@ -31,7 +35,7 @@ export function useWageForm() {
     return source.value.status === 'APPROVED' ? '变更工价方案' : '修改工价申请';
   });
 
-  return { ...scope, ...lines, ...picker, ...history, ...submission, ...loader, title };
+  return { ...scope, ...lines, ...picker, ...history, ...submission, ...loader, submitted, title };
 }
 
 export type WageForm = ReturnType<typeof useWageForm>;

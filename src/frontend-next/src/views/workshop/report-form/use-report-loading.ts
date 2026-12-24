@@ -12,6 +12,8 @@ export function useReportLoading(source: ReportSource, lines: ReportLines) {
   const { isEdit, context, scheme, form, scheduleProduct, craftOptions, employeeOptions } = source;
   const loading = ref(false);
   const etag = ref('');
+  /** 没有取得适用工价方案的原因 */
+  const priceError = ref('');
   /** 编辑回填期间，范围变化不能触发重新生成 */
   const hydrating = ref(false);
   let priceRequestSequence = 0;
@@ -31,6 +33,7 @@ export function useReportLoading(source: ReportSource, lines: ReportLines) {
     priceRequestSequence += 1;
     const current = priceRequestSequence;
     scheme.value = null;
+    priceError.value = '';
     if (!scheduleProduct.value || !form.workshopId || !form.craftId || !form.productionDate) {
       form.lines = [];
       return;
@@ -44,7 +47,9 @@ export function useReportLoading(source: ReportSource, lines: ReportLines) {
       scheme.value = result;
       lines.buildInitialLines(result);
     } catch (error) {
-      if (current === priceRequestSequence) ElMessage.warning(errorText(error));
+      if (current !== priceRequestSequence) return;
+      priceError.value = errorText(error);
+      ElMessage.warning(priceError.value);
     }
   }
 
@@ -112,7 +117,7 @@ export function useReportLoading(source: ReportSource, lines: ReportLines) {
     { immediate: true }
   );
 
-  return { loading, etag, load, refreshEmployees };
+  return { loading, etag, priceError, load, refreshEmployees };
 }
 
 export type ReportLoading = ReturnType<typeof useReportLoading>;

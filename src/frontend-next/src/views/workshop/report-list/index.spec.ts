@@ -218,7 +218,7 @@ it('今日角标计明细，选择任务单后仅整单提交该单所有员工�
       .get('header')
       .findAll('button')
       .map(item => item.text())
-  ).toEqual(['刷新', '今日待提交3', '新增报工']);
+  ).toEqual(['刷新', '教我报工', '今日待提交3', '新增报工']);
   await wrapper.get('.wr-pending-entry').trigger('click');
   await flushPromises();
   expect(api.pending).toHaveBeenCalledWith(1, 20, undefined, 'PENDING');

@@ -1,23 +1,14 @@
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
+import type { LocationQueryRaw } from 'vue-router';
 import type { ScheduleItem } from '@/types/productionScheduling';
 import type { PlanWageStatus } from '@/types/workshopReporting';
 import type { WorkshopPlanAction, WorkshopPlanTask } from '../workshopPlanTasks';
+import { issueEntry } from './plan-issue';
+import { firstByKey, productQuery, reportTargets, wageTargets } from './plan-wage';
 import type { PlanAccess } from './use-plan-access';
 import type { PlanList } from './use-plan-list';
-import { hasWork } from './use-plan-receipts';
 import type { PlanReceipts } from './use-plan-receipts';
-
-/** 每个键只留第一款；没有键的款不要 */
-function firstByKey(members: ScheduleItem[], keyOf: (row: ScheduleItem) => string | null | undefined) {
-  const seen = new Set<string>();
-  return members.filter(row => {
-    const key = keyOf(row);
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
 
 /** 一行任务的「选择」菜单：入库、领料、工价、报工 */
 export function usePlanActions(
@@ -30,13 +21,6 @@ export function usePlanActions(
   const wageDetailSchemeId = ref<string | null>(null);
 
   const wageStatus = (row: ScheduleItem): PlanWageStatus | undefined => wageStatuses.value[row.id];
-
-  /** 新建工价和报工都按这一款所在的车间、工艺带入 */
-  const productQuery = (row: ScheduleItem) => ({
-    schedule_product_id: row.id,
-    workshop_id: wageStatus(row)?.workshop_id || undefined,
-    craft_id: wageStatus(row)?.craft_id || undefined
-  });
 
   function openMetalProcessing(row: ScheduleItem) {
     if (config.value.category !== 'METAL' || !access.canViewMetalProcessing.value) return;
@@ -53,7 +37,7 @@ export function usePlanActions(
       wageDetailVisible.value = true;
       return;
     }
-    router.push({ name: 'wage-scheme-new', query: productQuery(row) });
+    router.push({ name: 'wage-scheme-new', query: productQuery(row, wageStatus(row)) });
   }
 
   function openWorkReportRecords(task: WorkshopPlanTask) {
@@ -93,36 +77,10 @@ export function usePlanActions(
   }
 
   function createIssueAction(task: WorkshopPlanTask): WorkshopPlanAction {
-    const { category } = config.value;
-    const members = task.members.filter(
-      row => ['READY', 'IN_PRODUCTION'].includes(row.production_task_status) && hasWork(category, row)
-    );
-    // 金工单款仍按这一款领料，其余车间一律按整张任务领料
-    const byTask = members.length > (category === 'METAL' ? 1 : 0);
-    if (!byTask) {
-      return {
-        label: '生产领料',
-        members,
-        run: row =>
-          router.push({
-            name: 'material-issue-new',
-            query: {
-              production_task_id: row.production_task_id,
-              product_line_id: row.product_line_id,
-              schedule_product_id: row.id,
-              plan_category: category
-            }
-          })
-      };
-    }
-    return {
-      label: '生产领料',
-      run: () =>
-        router.push({
-          name: 'material-issue-new',
-          query: { production_task_id: task.id, plan_category: category, issue_scope: `TASK_${category}` }
-        })
-    };
+    const { members, byTask, taskQuery, productQuery: query } = issueEntry(task, config.value.category);
+    const open = (value: LocationQueryRaw) => router.push({ name: 'material-issue-new', query: value });
+    if (byTask) return { label: '生产领料', run: () => open(taskQuery) };
+    return { label: '生产领料', members, run: row => open(query(row)) };
   }
 
   function issueActions(task: WorkshopPlanTask): WorkshopPlanAction[] {
@@ -141,7 +99,7 @@ export function usePlanActions(
     if (!access.canManageWageScheme.value) return [];
     const actions: WorkshopPlanAction[] = [];
     const existing = firstByKey(members, row => wageStatus(row)?.scheme_id);
-    const available = firstByKey(members, row => (wageStatus(row)?.scheme_id ? null : wageStatus(row)?.craft_id));
+    const available = wageTargets(members, wageStatuses.value);
     if (existing.length) actions.push({ label: '查看工价', members: existing, run: openWageScheme });
     if (access.canCreateWageScheme.value && (available.length || !existing.length)) {
       actions.push({
@@ -159,10 +117,8 @@ export function usePlanActions(
     if (access.canCreateWorkReport.value) {
       actions.push({
         label: '计件报工',
-        members: firstByKey(task.members, row =>
-          wageStatus(row)?.can_report ? String(wageStatus(row)!.scheme_id) : null
-        ),
-        run: row => router.push({ name: 'work-report-new', query: productQuery(row) })
+        members: reportTargets(task.members, wageStatuses.value),
+        run: row => router.push({ name: 'work-report-new', query: productQuery(row, wageStatus(row)) })
       });
     }
     if (access.canViewWorkReport.value) {

@@ -5,14 +5,12 @@ import { metalReceiptPendingKey } from '@/utils/metalReceipt';
 import type { MetalReceiptSource } from '@/types/internalReceipt';
 import type { ScheduleItem } from '@/types/productionScheduling';
 import type { WorkshopPlanAction, WorkshopPlanTask } from '../workshopPlanTasks';
+import { hasWork } from './plan-issue';
 import type { PendingReceipt } from './use-pending-receipt';
 import type { PlanList } from './use-plan-list';
 
 const NOT_IN_PRODUCTION = '仅生产中的订单可入库';
 const inProduction = (row: ScheduleItem) => row.production_task_status === 'IN_PRODUCTION';
-
-/** 车缝计划里数量为 0 的款没有分给本厂的部位 */
-export const hasWork = (category: string, row: ScheduleItem) => category !== 'SEWING' || row.planned_quantity > 0;
 
 /** 各车间的入库入口：只有生产中的订单能新入库，但已提交未确认的请求始终能重新进入核对 */
 export function usePlanReceipts(

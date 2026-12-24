@@ -18,6 +18,7 @@ import ListTable from '@/components/list/list-table.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import TitleCell from '@/components/list/title-cell.vue';
 import type { MaterialIssueOptions } from '@/types/materialIssue';
+import GuideEntry from '../guide/guide-entry.vue';
 import DirectIssuePicker from '../material-issues/DirectIssuePicker.vue';
 import { issueOrderingOptions, issueStatusOptions, statusTag, toListRow } from './issue-row';
 import type { IssueListRow, IssueOrdering } from './issue-row';
@@ -39,6 +40,11 @@ const errorMessage = (error: unknown) => apiErrorMessage(error, { fallback: '车
 
 const canIssueDirectly = computed(() => canOpenPage('material-issue-direct-new', auth));
 const directPicker = ref(false);
+const canCreate = computed(
+  () =>
+    Boolean(auth.user?.is_superuser) ||
+    ['add_materialissue', 'view_materialissue'].every(code => auth.hasPermission(`material_issues.${code}`))
+);
 const options = ref<MaterialIssueOptions>({ production_tasks: [], workshops: [], recipients: [] });
 
 /** 从排产进来时只看这个任务和产品的领料单，不显示筛选区 */
@@ -112,6 +118,7 @@ onMounted(() => {
     <template #actions>
       <span v-if="!canIssueDirectly" class="self-center text-secondary">生产领料从作业计划发起。</span>
       <ElButton :icon="Refresh" :loading="loading" @click="list.load">刷新</ElButton>
+      <GuideEntry v-if="canCreate" :topics="['issue']" />
       <ElButton v-if="canIssueDirectly" type="primary" @click="directPicker = true">直接领料</ElButton>
     </template>
 

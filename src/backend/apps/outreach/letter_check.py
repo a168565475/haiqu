@@ -16,7 +16,7 @@ from apps.ai_gateway.llm.base import LLMError, LLMRequest
 from apps.ai_gateway.registry import get_llm_client
 
 from .generation.service import kb_pages
-from .models import Sequence, SequenceStatus
+from .models import Sequence, SequenceKind, SequenceStatus
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +105,10 @@ def _user_prompt(sequence: Sequence) -> str:
 def check(sequence: Sequence, *, llm=None) -> Sequence:
     if sequence.status != SequenceStatus.PENDING_REVIEW:
         raise ValidationError({"detail": ["只有待审核的开发信能检查。"]})
+    if sequence.kind == SequenceKind.SUPER:
+        from . import super_letters
+
+        return super_letters.check(sequence, llm)
     drafts = {d.step_number for d in sequence.drafts.all()}
     if not drafts:
         raise ValidationError({"detail": ["还没有信件。"]})
@@ -128,12 +132,16 @@ def check(sequence: Sequence, *, llm=None) -> Sequence:
             "quote": str(item.get("quote") or "")[:300], "problem_zh": str(item["problem_zh"])[:500],
         })
     problems.sort(key=lambda p: (p["severity"] != "error", p["step"]))
-    result = {"fingerprint": fingerprint(sequence), "checked_at": timezone.now().isoformat(), "problems": problems[:20],
-              "summary_zh": str(response.data.get("summary_zh") or "")[:300]}
-    Sequence.objects.filter(pk=sequence.pk).update(generation={**sequence.generation, "ai_check": result},
-                                                   updated_at=timezone.now())
+    save_result(sequence, problems[:20], str(response.data.get("summary_zh") or "")[:300])
     sequence.refresh_from_db()
     return sequence
+
+
+def save_result(sequence: Sequence, problems: list[dict], summary_zh: str) -> None:
+    """存下检查结果，带上现在信件内容的指纹。"""
+    result = {"fingerprint": fingerprint(sequence), "checked_at": timezone.now().isoformat(), "problems": problems, "summary_zh": summary_zh}
+    Sequence.objects.filter(pk=sequence.pk).update(generation={**sequence.generation, "ai_check": result},
+                                                   updated_at=timezone.now())
 
 
 def auto_check(sequence: Sequence, *, llm=None) -> None:

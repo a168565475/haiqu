@@ -321,7 +321,10 @@ class ApiTests(APITestCase):
         self.assertEqual(meta["method_total"], 137)
         self.assertEqual(len(meta["method_groups"]), 14)
         self.assertIn({"code": "DEAL", "name": "成交八大模型", "count": 8}, meta["method_groups"])
-        self.assertIn("deal", [item["id"] for item in meta["scenarios"]])
+        self.assertCountEqual([item["id"] for item in meta["scenarios"]], [item.id for item in SCENARIOS])  # 每个场景页面上都有
+        self.assertEqual(list(dict.fromkeys(item["group"] for item in meta["scenarios"])), meta["scenario_groups"])
+        inquiry = next(item for item in meta["scenarios"] if item["id"] == "inquiry")
+        self.assertEqual((inquiry["title"], inquiry["give"], inquiry["get"], inquiry["need"]), ("客户来信，怎么回", "贴来信", "回复草稿", "PASTE"))
         deal = self.client.get(f"{BASE}/assistant/methods/", {"group": "DEAL"}).data["data"]
         self.assertEqual([row["id"] for row in deal], [f"DEAL-0{n}" for n in range(1, 9)])
         stage = self.client.get(f"{BASE}/assistant/methods/DEAL-06/").data["data"]

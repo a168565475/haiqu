@@ -1,16 +1,20 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import StatusTag from '@/components/list/status-tag.vue';
-import type { LeadCompanyDetail } from '@/types/outreach';
+import type { LeadCompanyDetail, OutreachContact } from '@/types/outreach';
 import { canWriteLetter, generateStepLabel, isRunning } from '../lead-display';
 import { useLeadDetailContext } from '../use-lead-detail';
 import { useLeadPermissions } from '../use-lead-permissions';
+import SuperLetterDialog from './super-letter-dialog.vue';
 
 const props = defineProps<{ company: LeadCompanyDetail; canFind: boolean }>();
 
 const router = useRouter();
-const { finderVisible, generatingId, generate } = useLeadDetailContext();
+const { finderVisible, generatingId, generate, reloadAll } = useLeadDetailContext();
 const { canChange, canGenerate } = useLeadPermissions();
+
+const superContact = ref<OutreachContact | null>(null);
 
 const openSequence = (id: string) => router.push({ name: 'outreach-sequence-review', params: { id } });
 </script>
@@ -41,7 +45,7 @@ const openSequence = (id: string) => router.push({ name: 'outreach-sequence-revi
           <StatusTag v-if="row.is_generic_email" class="ml-6px" tone="neutral" label="通用" />
         </template>
       </ElTableColumn>
-      <ElTableColumn label="开发信" width="200">
+      <ElTableColumn label="开发信" width="264">
         <template #default="{ row }">
           <div class="flex-y-center gap-10px">
             <ElButton v-if="row.sequence" link type="primary" @click="openSequence(row.sequence.id)">
@@ -58,6 +62,15 @@ const openSequence = (id: string) => router.push({ name: 'outreach-sequence-revi
             >
               生成开发信
             </ElButton>
+            <ElButton
+              v-if="canGenerate && canWriteLetter(props.company, row)"
+              class="ml-0!"
+              size="small"
+              :disabled="Boolean(generatingId)"
+              @click="superContact = row"
+            >
+              超级开发信
+            </ElButton>
             <span v-if="isRunning(row.generate_status)" class="text-secondary">{{ generateStepLabel(row) }}</span>
             <ElTooltip v-else-if="row.generate_status === 'FAILED'" :content="row.generate_error" placement="top">
               <span class="cursor-help text-danger underline underline-dashed">生成失败</span>
@@ -67,6 +80,14 @@ const openSequence = (id: string) => router.push({ name: 'outreach-sequence-revi
         </template>
       </ElTableColumn>
     </ElTable>
+    <SuperLetterDialog
+      v-if="superContact"
+      :company-id="props.company.id"
+      :company-name="props.company.name"
+      :contact="superContact"
+      @close="superContact = null"
+      @started="reloadAll"
+    />
     <p v-if="generatingId" class="mt-8px text-primary">
       AI 正在研究这家公司并填写开发信，大约需要半分钟到一分钟，请不要关闭…
     </p>

@@ -3,9 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PunchPage from './punch.vue'
 
 const mock = vi.hoisted(() => ({ read: vi.fn(), assignments: vi.fn(), submit: vi.fn(), position: vi.fn(), inWeCom: vi.fn(), verify: vi.fn() }))
-const trainingApi = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
-vi.mock('@/utils/request', () => ({ apiClient: trainingApi }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { employee: { display_name: '练习员工甲' } } }) }))
 vi.mock('@/api/attendancePunch', () => ({ getPunchStatus: mock.read, getPunchAssignments: mock.assignments, submitPunch: mock.submit }))
 vi.mock('@/utils/wecomLocation', () => ({ getCurrentPunchLocation: mock.position }))
 vi.mock('@/utils/wecom', () => ({ isWeComBrowser: mock.inWeCom, startWeComLogin: mock.verify }))
@@ -33,30 +30,6 @@ beforeEach(() => {
 afterEach(() => { for (const page of pages.splice(0)) page.unmount() })
 
 describe('手机打卡', () => {
-  it('练习员工在原下班弹窗提交练习派工，全程不读取企业微信或手机定位', async () => {
-    vi.stubGlobal('__HQ_TRAINING__', { workshop: 'ASSEMBLY' })
-    try {
-      const endpoint = '/api/workshop-training/employee-punch/'
-      trainingApi.get.mockResolvedValue({ data: { data: { etag: '"training"', assignments: [task] } } })
-      trainingApi.post.mockResolvedValue({ data: { data: { count: 1 } } })
-      const page = await open()
-      expect(page.get('.person').text()).toContain('练习员工甲')
-      expect(page.get('#tab-morning').attributes('disabled')).toBeDefined()
-      await page.get('.punch-button').trigger('click')
-      await flushPromises()
-      expect(page.get('dialog[open]').text()).toContain(task.operation_name)
-      await page.get('#quantity-form').trigger('submit')
-      expect(trainingApi.post).not.toHaveBeenCalled()
-      await page.get('.quantity-field').setValue('1')
-      await page.get('#quantity-form').trigger('submit')
-      await flushPromises()
-      expect(trainingApi.post).toHaveBeenCalledExactlyOnceWith(endpoint, {
-        report_lines: [{ assignment_id: 'a', quantity: 1 }], client_request_id: expect.any(String),
-      }, { headers: { 'If-Match': '"training"' } })
-      expect(page.get('.receipt').text()).toContain('报工已提交，等待主管核实')
-      for (const fn of [mock.read, mock.verify, mock.assignments, mock.position, mock.submit]) expect(fn).not.toHaveBeenCalled()
-    } finally { vi.unstubAllGlobals() }
-  })
   it('独立页面省去返回入口，阻止整页拖动和缩放，长提示仍能在卡片内滑动', async () => {
     const page = await open()
     expect(page.find('nav, a[href="/m/"]').exists()).toBe(false)

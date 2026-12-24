@@ -17,7 +17,7 @@ from apps.ai_gateway.registry import get_kb_client, get_llm_client
 from .. import research_card
 from ..models import (AssistantFile, AssistantMessage, AssistantStatus, AssistantThread, CompanyResearch, Evidence,
                       InboundLink, LeadCompany, SearchChannel, Sequence)
-from . import files, library
+from . import files, library, reactivation
 from .scenarios import BY_ID, Scenario
 
 logger = logging.getLogger(__name__)
@@ -79,11 +79,15 @@ SCHEMA = {
 # ── 发起 ──
 
 def ask(*, employee, scenario_id: str, question: str, attachment: str = "", company: LeadCompany | None = None,
-        use_web: bool = False, thread: AssistantThread | None = None, file_id=None, file_ids=()) -> AssistantMessage:
+        use_web: bool = False, thread: AssistantThread | None = None, file_id=None, file_ids=(), details=None) -> AssistantMessage:
     scenario = BY_ID.get(scenario_id if thread is None else thread.scenario)
     if scenario is None:
         raise ValidationError({"scenario": ["没有这个场景。"]})
     question, attachment = question.strip(), attachment.strip()
+    filled = {}
+    if scenario.id == reactivation.SCENARIO and thread is None:  # 点选组成的指令；追问时照常打字
+        filled = reactivation.clean(details, company)
+        question = reactivation.instruction(filled, company)
     wanted = list(dict.fromkeys(str(item) for item in [*(file_ids or ()), *([file_id] if file_id else [])]))
     if len(wanted) > MAX_FILES:
         raise ValidationError({"file_ids": [f"一次最多带 {MAX_FILES} 个文件。"]})
@@ -104,7 +108,7 @@ def ask(*, employee, scenario_id: str, question: str, attachment: str = "", comp
             AssistantThread.objects.filter(pk=thread.pk).update(updated_at=timezone.now())
         message = AssistantMessage.objects.create(
             thread=thread, question=question[:QUESTION_CHARS] or scenario.title, attachment=attachment[:ATTACHMENT_CHARS],
-            use_web=bool(use_web and scenario.web),
+            use_web=bool(use_web and scenario.web), details=filled,
         )
         if uploads:
             AssistantFile.objects.filter(pk__in=[item.pk for item in uploads]).update(message=message)
@@ -209,7 +213,7 @@ def build(message: AssistantMessage) -> tuple[LLMRequest, list[dict], list[dict]
         hunter = library.hunter_text(scenario.source)[:2000] + "\n\n" + hunter
     if scenario.task == "inquiry_reply":
         hunter += "\n\n[询盘回复主指令]\n" + library.inquiry_guide()[:5000]
-    kb_text, kb_refs = knowledge(focus, KB_ALWAYS + (KB_DEAL if scenario.deal else ()))
+    kb_text, kb_refs = knowledge(focus, KB_ALWAYS + (KB_DEAL if scenario.deal or message.details else ()))
     parts = [f"【场景】{scenario.title}\n{scenario.prompt}"]
     if not scenario.methods:
         parts.append(f"【八大模型工作指令（原智能体的设置，按它的流程做；其中的输出格式按后面的输出要求落到 JSON 字段）】\n"
@@ -233,10 +237,13 @@ def build(message: AssistantMessage) -> tuple[LLMRequest, list[dict], list[dict]
     parts.append(f"【业务员的问题】\n{message.question}")
     if scenario.deal:
         parts.append(DEAL_OUTPUT)
+    if message.details:
+        parts.append(reactivation.material(message.details))
     if message.use_web:
         parts.append("【联网】请上网查最新公开资料，每条重要结论写上网址。")
     attached = tuple(LLMFile(item.filename, files.mime_type(item.filename), bytes(item.content)) for item in uploads)
-    request = LLMRequest(task=TASK, system=POLICY, user="\n\n".join(parts), schema=SCHEMA, prompt_version=PROMPT_VERSION,
+    schema = reactivation.schema(SCHEMA) if message.details else SCHEMA
+    request = LLMRequest(task=TASK, system=POLICY, user="\n\n".join(parts), schema=schema, prompt_version=PROMPT_VERSION,
                          max_tokens=6000, files=attached)
     return request, refs, kb_refs
 
@@ -298,8 +305,9 @@ def answer(message: AssistantMessage, llm=None) -> AssistantMessage:
         response = llm.complete_json(request)
     cost = LLMCallLog.objects.filter(task=TASK, created_at__gte=since, succeeded=True).order_by("-created_at") \
         .values_list("cost_usd", flat=True).first()
+    result = _clean(response.data) | (reactivation.finish(message.details, response.data) if message.details else {})
     AssistantMessage.objects.filter(pk=message.pk).update(
-        status=AssistantStatus.DONE, finished_at=timezone.now(), result=_clean(response.data), methods=methods,
+        status=AssistantStatus.DONE, finished_at=timezone.now(), result=result, methods=methods,
         kb_refs=kb_refs, sources=sources, model_name=response.model[:100], cost_usd=cost, error="",
     )
     return AssistantMessage.objects.get(pk=message.pk)

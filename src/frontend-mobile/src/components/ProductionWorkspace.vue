@@ -3,7 +3,6 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isCancel } from 'axios'
 import WorkPage from '@/components/WorkPage.vue'
-import WorkshopTrainingLink from '@/components/WorkshopTrainingLink.vue'
 import PlanSearch from '@/components/PlanSearch.vue'
 import ProductionPlanList from '@/components/ProductionPlanList.vue'
 import ProductionSectionTabs from '@/components/ProductionSectionTabs.vue'
@@ -108,7 +107,6 @@ onUnmounted(() => controller?.abort())
 
 <template>
   <WorkPage :title="title" :section="section" home>
-    <template v-if="allowed && section === 'issue' && !records" #header-action><WorkshopTrainingLink class="training-shortcut" /></template>
     <van-empty v-if="!allowed" class="task-empty" image-size="72" :description="`当前账号没有查看${title}的权限`" />
     <template v-else>
     <ProductionSectionTabs v-if="section !== 'receipt'" :section="section" :records="records" />
@@ -142,7 +140,6 @@ onUnmounted(() => controller?.abort())
 </template>
 
 <style scoped>
-.training-shortcut { display: inline-flex; align-items: center; min-height: 44px; color: var(--mobile-primary); font-size: 14px; text-decoration: none; }
 .task-tools { background: var(--mobile-surface); border-radius: 12px; overflow: hidden; }
 .has-workshops :deep(.task-search) { padding-bottom: 4px; }
 .workshop-tabs :deep(.van-tabs__wrap) { height: 50px; }

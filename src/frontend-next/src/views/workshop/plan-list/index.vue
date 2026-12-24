@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Reading, Refresh } from '@element-plus/icons-vue';
+import { Refresh } from '@element-plus/icons-vue';
 import EmployeeAssignmentsDialog from '@/components/workshop/EmployeeAssignmentsDialog.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListTable from '@/components/list/list-table.vue';
@@ -10,7 +10,6 @@ import TitleCell from '@/components/list/title-cell.vue';
 import AssemblyFinishedReceiptDialog from '@/views/inventory/AssemblyFinishedReceiptDialog.vue';
 import WageSchemeDetailDialog from '@/views/workshop/wage-schemes/WageSchemeDetailDialog.vue';
 import WorkshopPlanTaskActions from '../WorkshopPlanTaskActions.vue';
-import type { WorkshopPlanTask } from '../workshopPlanTasks';
 import ColorCell from './modules/color-cell.vue';
 import PlanFilters from './modules/plan-filters.vue';
 import { taskJobStatus, taskProgress, taskWage, taskWageStatus } from './plan-status';
@@ -20,7 +19,6 @@ import { usePlanAccess } from './use-plan-access';
 import { usePlanActions } from './use-plan-actions';
 import { usePlanList } from './use-plan-list';
 import { usePlanReceipts } from './use-plan-receipts';
-import { useTrainingEntry } from './use-training-entry';
 
 /** 金工、裁剪、车缝、装配计划共用本页，车间由路由名决定 */
 const route = useRoute();
@@ -58,19 +56,15 @@ const {
 const { finishedReceiptPlanId, closeFinishedReceipt } = useFinishedReceipt(config, access.canReceiveFinished);
 const receipts = usePlanReceipts(pending, config, finishedReceiptPlanId);
 const { wageDetailVisible, wageDetailSchemeId, actionsForTask } = usePlanActions(list, access, receipts);
-const { showTraining, openTraining } = useTrainingEntry(list);
 const { canViewWorkReport } = access;
 
 const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boolean(wageStatusError.value) }));
-/** 有工艺的款才算工价状态已就绪 */
-const isReady = (task: WorkshopPlanTask) => task.members.some(row => Boolean(wageStatuses.value[row.id]?.craft_id));
 </script>
 
 <template>
   <ListPage title="作业计划" :data-testid="`workshop-plan-${config.category.toLowerCase()}`">
     <template #actions>
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
-      <ElButton v-if="showTraining" :icon="Reading" @click="openTraining">新手引导</ElButton>
       <ElButton
         v-if="canViewWorkReport && planCategories?.includes(config.category)"
         type="primary"
@@ -161,7 +155,7 @@ const isReady = (task: WorkshopPlanTask) => task.members.some(row => Boolean(wag
       </ElTableColumn>
       <ElTableColumn label="操作" width="84" fixed="right" align="center">
         <template #default="{ row }">
-          <WorkshopPlanTaskActions :task="row" :actions="actionsForTask(row)" :ready="isReady(row)" />
+          <WorkshopPlanTaskActions :task="row" :actions="actionsForTask(row)" />
         </template>
       </ElTableColumn>
       <template #empty>暂无符合条件的任务</template>

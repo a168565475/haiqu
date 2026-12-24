@@ -10,7 +10,6 @@ import type { TodoItem } from '../../components/todo-item';
 import TodoStrip from '../../components/todo-strip.vue';
 import { useRequest } from '../../components/use-request';
 import WorkbenchFrame from '../../components/workbench-frame.vue';
-import { useTrainingEntry } from '../use-training-entry';
 import ActivityPanel from './activity-panel.vue';
 import CalendarPanel from './calendar-panel.vue';
 import DetailsDialog from './details-dialog.vue';
@@ -30,7 +29,6 @@ const auth = useAuthStore();
 const requested = ref<DirectorWorkshop>();
 const showRule = ref(false);
 const selection = ref<DirectorSelection | null>(null);
-const showTraining = useTrainingEntry();
 
 // 先清掉选过的车间再读取，换账号后才会按新账号自己的岗位加载
 watch(
@@ -86,7 +84,6 @@ function openQueue(key: Queue) {
         </ElSelect>
         <span v-else class="current-workshop text-15px font-500">{{ workshopName[overview.workshop] }}车间</span>
       </template>
-      <a v-if="showTraining" class="text-primary" href="/api/workshop-training/open/?device=desktop">新手引导</a>
     </template>
 
     <template v-if="overview">

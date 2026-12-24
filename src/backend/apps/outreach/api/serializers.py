@@ -9,6 +9,7 @@ from apps.mailer.models import InboundCategory, Mailbox, OutboundMessage, Securi
 
 from .. import templates as template_rules
 from ..guided_options import DIRECTION_BY_CODE
+from ..sequences import undelivered_text
 from ..models import CompanyType, Draft, ImportBatch, InboundLink, LeadCompany, LeadGrade, LeadContact, LetterStage, LetterVariant, SearchMethod, Sequence, TemplateLetter, TemplateSet
 
 
@@ -45,6 +46,14 @@ class LeadContactSerializer(serializers.ModelSerializer):
         return {"id": latest.pk, "status": latest.status, "status_label": latest.get_status_display(), "created_at": latest.created_at}
 
 
+class ResendContactSerializer(serializers.ModelSerializer):
+    id = serializers.CharField()
+
+    class Meta:
+        model = LeadContact
+        fields = ["id", "full_name", "title", "email"]
+
+
 class LeadCompanyListSerializer(serializers.ModelSerializer):
     company_type_label = serializers.CharField(source="get_company_type_display", read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
@@ -55,15 +64,16 @@ class LeadCompanyListSerializer(serializers.ModelSerializer):
     import_file_name = serializers.SerializerMethodField()
     letter_stage = serializers.CharField(read_only=True, default="")
     letter_stage_label = serializers.SerializerMethodField()
+    letter_error = serializers.SerializerMethodField()
+    resend_contact = serializers.SerializerMethodField()
     contact_form_url = serializers.SerializerMethodField()
-    letter_error = serializers.CharField(read_only=True, default="", allow_null=True)
 
     class Meta:
         model = LeadCompany
         fields = [
             "id", "name", "website_url", "website_domain", "country_code", "company_type", "company_type_label",
             "grade", "grade_label", "status", "status_label", "owner", "contact_count", "created_at",
-            "letter_stage", "letter_stage_label", "letter_error", "contact_form_url",
+            "letter_stage", "letter_stage_label", "letter_error", "resend_contact", "contact_form_url",
             "grade_source", "verify_status", "verify_status_label", "verify_error", "verified_at", "import_batch_id", "score", "score_max",
             "import_file_name", "source_channel_name", "search_method", "search_method_label", "search_direction_label",
         ]
@@ -91,6 +101,21 @@ class LeadCompanyListSerializer(serializers.ModelSerializer):
     def get_letter_stage_label(self, obj):
         stage = getattr(obj, "letter_stage", "")
         return LetterStage(stage).label if stage in LetterStage.values else ""
+
+    @extend_schema_field(serializers.CharField())
+    def get_letter_error(self, obj):
+        """生成失败、没发成的原因。"""
+        if getattr(obj, "letter_stage", "") == LetterStage.UNDELIVERED:
+            return undelivered_text(obj.undelivered_step, obj.undelivered_code, obj.undelivered_detail)
+        return getattr(obj, "letter_error", None) or ""
+
+    @extend_schema_field(ResendContactSerializer(allow_null=True))
+    def get_resend_contact(self, obj):
+        """没发成时可以换谁重发；没有能换的为空。"""
+        from ..generation_queue import resend_contact
+
+        contact = resend_contact(obj) if getattr(obj, "letter_stage", "") == LetterStage.UNDELIVERED else None
+        return ResendContactSerializer(contact).data if contact else None
 
     @extend_schema_field(serializers.CharField())
     def get_source_channel_name(self, obj):
@@ -614,17 +639,18 @@ class SequenceListSerializer(serializers.ModelSerializer):
     variant = serializers.SerializerMethodField()
     needs_attention = serializers.SerializerMethodField()
     step_count = serializers.SerializerMethodField()
+    kind_label = serializers.CharField(source="get_kind_display")
 
     class Meta:
         model = Sequence
-        fields = ["id", "company_id", "company_name", "contact_id", "contact_name", "to_email", "language_code", "status", "status_label",
+        fields = ["id", "kind", "kind_label", "company_id", "company_name", "contact_id", "contact_name", "to_email", "language_code", "status", "status_label",
                   "stop_reason", "owner_name", "variant", "needs_attention", "step_count", "created_at", "started_at"]
 
     @extend_schema_field(serializers.CharField())
     def get_owner_name(self, obj):
         return getattr(obj.owner_employee, "display_name", "") or ""
 
-    @extend_schema_field(serializers.ChoiceField(choices=["STANDARD", "EXPLORATORY"]))
+    @extend_schema_field(serializers.ChoiceField(choices=["STANDARD", "EXPLORATORY", ""]))
     def get_variant(self, obj):
         return obj.generation.get("variant", "")
 
@@ -685,23 +711,38 @@ class SequenceEvidenceSerializer(serializers.Serializer):
 
 
 class SequenceDetailSerializer(SequenceListSerializer):
+    email_status = serializers.CharField(source="contact.email_status")
+    email_status_label = serializers.CharField(source="contact.get_email_status_display")
     drafts = serializers.SerializerMethodField()
     generation = serializers.JSONField()
     research = serializers.SerializerMethodField()
     evidence = serializers.SerializerMethodField()
     mailbox = serializers.SerializerMethodField()
     reply_to = serializers.SerializerMethodField()
-    template_version = serializers.CharField(source="template_set.version", allow_null=True)
+    template_version = serializers.CharField(source="template_set.version", allow_null=True, default=None)
+    poster = serializers.SerializerMethodField()
     reviewed_by_name = serializers.SerializerMethodField()
     ai_check = serializers.SerializerMethodField()
     local_language_label = serializers.SerializerMethodField()
 
     class Meta(SequenceListSerializer.Meta):
         fields = SequenceListSerializer.Meta.fields + [
-            "drafts", "generation", "research", "evidence", "mailbox", "reply_to", "template_version",
+            "email_status", "email_status_label", "poster", "drafts", "generation", "research", "evidence", "mailbox", "reply_to", "template_version",
             "reviewed_by_name", "reviewed_at", "ai_check", "local_language", "local_language_label", "send_english",
         ]
 
+
+    @extend_schema_field(serializers.JSONField(allow_null=True))
+    def get_poster(self, obj):
+        """超级开发信第 2 封的海报；图片另外取（sequences/{id}/poster/）。"""
+        from .. import super_letters
+
+        poster = getattr(obj, "poster", None)
+        if poster is None:
+            return None
+        words = {name: poster.texts[name] for name in ("kicker", "headline", "sub")}
+        return {"photo": poster.photo, "photos": [{"id": photo.id, "caption": photo.caption} for photo in super_letters.poster_photos(poster)],
+                **words, "zh": poster.texts_zh, "has_local": bool(poster.texts_local), "version": poster.updated_at.isoformat()}
 
     @extend_schema_field(serializers.CharField())
     def get_local_language_label(self, obj):
@@ -760,6 +801,32 @@ class SequenceGenerateSerializer(serializers.Serializer):
 class LetterEditSerializer(serializers.Serializer):
     subject = serializers.CharField(max_length=400, allow_blank=True, trim_whitespace=False)
     body = serializers.CharField(max_length=8000, allow_blank=True, trim_whitespace=False)
+
+
+class SuperOptionsSerializer(serializers.Serializer):
+    """超级开发信的指令。pain 是痛点清单里的第几个；own_pain 是业务员自己写的。"""
+    contact_id = serializers.UUIDField()
+    pain = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    own_pain = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    product = serializers.CharField(max_length=40)
+    second_product = serializers.CharField(max_length=40, required=False, allow_blank=True)
+    model = serializers.CharField(max_length=20)
+    hook = serializers.CharField(max_length=20)
+    tone = serializers.CharField(max_length=20)
+    follow_up = serializers.CharField(max_length=20)
+    wait_days = serializers.IntegerField(min_value=1, max_value=10)
+    note = serializers.CharField(max_length=300, required=False, allow_blank=True)
+
+
+class SuperSentenceSerializer(serializers.Serializer):
+    text = serializers.CharField(max_length=500)
+
+
+class PosterEditSerializer(serializers.Serializer):
+    photo = serializers.CharField(max_length=100, required=False)
+    kicker = serializers.CharField(max_length=80, required=False)
+    headline = serializers.ListField(child=serializers.CharField(max_length=60), min_length=2, max_length=2, required=False)
+    sub = serializers.CharField(max_length=160, required=False)
 
 
 class SequenceValuesSerializer(serializers.Serializer):

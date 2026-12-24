@@ -5,7 +5,7 @@ import ActionSelectButton from '@/components/common/ActionSelectButton.vue'
 import type { ScheduleItem } from '@/types/productionScheduling'
 import type { WorkshopPlanAction, WorkshopPlanTask } from './workshopPlanTasks'
 
-const props = defineProps<{ task: WorkshopPlanTask; actions: WorkshopPlanAction[]; ready: boolean }>()
+const props = defineProps<{ task: WorkshopPlanTask; actions: WorkshopPlanAction[] }>()
 const dropdown = ref<DropdownInstance>()
 const menuVisible = ref(false)
 const selectedLabel = ref('')
@@ -34,7 +34,7 @@ function choose(action: WorkshopPlanAction, member?: ScheduleItem) {
 </script>
 
 <template>
-  <div class="plan-row-actions" :data-task-number="task.taskNumber" :data-ready="ready">
+  <div class="plan-row-actions" :data-task-number="task.taskNumber">
     <ElDropdown ref="dropdown" trigger="click" placement="bottom" :hide-on-click="false" @visible-change="setMenuVisible">
       <ActionSelectButton :aria-label="`选择 ${task.taskNumber} 的操作`" />
       <template #dropdown>

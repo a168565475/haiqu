@@ -38,19 +38,6 @@ export const settingsRoutes: RouteRecordRaw[] = [
     }
   },
   {
-    path: '/settings/workshop-training',
-    name: 'workshop-training-data',
-    component: () => import('@/views/settings/workshop-training/index.vue'),
-    meta: {
-      requiresAuth: true,
-      layout: 'erp',
-      activeMenu: 'settings',
-      headerTitle: '系统配置 / 车间练习数据',
-      breadcrumbs: [{ label: '系统配置', to: '/settings' }, { label: '车间练习数据' }],
-      fitViewport: true
-    }
-  },
-  {
     path: '/settings/email-accounts',
     name: 'email-account-settings',
     component: () => import('@/views/settings/email-accounts/index.vue'),

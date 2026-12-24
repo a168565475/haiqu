@@ -506,7 +506,8 @@ def _run_xfindly(lookup: ContactLookup, http=None) -> ContactLookup:
         ContactLookup.objects.filter(pk=lookup.pk).update(
             status=ContactLookupStatus.DONE, finished_at=now, credits_used=1, error="", xfindly_account=account,
             people=xfindly.as_people_json(people), extra=extra)
-    lookup = ContactLookup.objects.get(pk=lookup.pk)
+    lookup = ContactLookup.objects.select_related("channel", "company").get(pk=lookup.pk)
+    apply_results(lookup)
     if lookup.auto:
         add_all_people(lookup=lookup)
     return lookup
@@ -567,8 +568,25 @@ def existing_emails(company: LeadCompany) -> set[str]:
 
 def _contact_detail(person: dict, channel_name: str) -> str:
     confidence = person.get("confidence")
-    return (f"{person.get('email_lookup') or channel_name}：" + {"VALID": "已验证能收信", "RISKY": "对方服务器全收，没法确认"}.get(
+    return (f"{person.get('email_lookup') or channel_name}：" + {
+        "VALID": "已验证能收信", "RISKY": "对方服务器全收，没法确认", "INVALID": "可能收不到信"}.get(
         person.get("email_status"), "没验证") + (f"，可信度 {confidence}" if confidence else ""))[:200]
+
+
+def _verified(person: dict) -> bool:
+    return (person.get("email_status") or EmailStatus.UNVERIFIED) != EmailStatus.UNVERIFIED
+
+
+def apply_results(lookup: ContactLookup) -> int:
+    """查到的邮箱已经是联系人：把验证结果记到联系人上（原来可能只查过域名）。"""
+    count = 0
+    for person in lookup.people:
+        email = normalize_email(person.get("email") or "")
+        if email and _verified(person):
+            count += lookup.company.contacts.filter(archived_at__isnull=True, email_normalized=email).update(
+                email_status=person["email_status"], email_verified_by=lookup.channel.code,
+                email_check_detail=_contact_detail(person, _channel_name(lookup)), email_checked_at=lookup.finished_at or timezone.now())
+    return count
 
 
 def _create_contact(lookup: ContactLookup, person: dict, channel_name: str, now) -> LeadContact:
@@ -577,6 +595,7 @@ def _create_contact(lookup: ContactLookup, person: dict, channel_name: str, now)
         company=lookup.company, full_name=person.get("full_name", ""), title=person.get("title", ""), email=email,
         email_status=person.get("email_status") or EmailStatus.UNVERIFIED, email_checked_at=now if email else None,
         email_check_detail=_contact_detail(person, channel_name) if email else "",
+        email_verified_by=lookup.channel.code if email and _verified(person) else "",
         is_generic_email=bool(email) and email.split("@")[0].split("+")[0] in GENERIC_LOCAL_PARTS,
         linkedin_url=person.get("linkedin_url", ""), is_decision_maker=bool(person.get("decision_maker")), phone=phone,
         source_system=lookup.channel.code, external_id=f"{lookup.pk.hex[:12]}:{email or phone}"[:150],
@@ -660,6 +679,33 @@ def queue_auto_lookup(company: LeadCompany) -> ContactLookup | None:
         return None
     return ContactLookup.objects.create(company=company, channel=channel, domain=company.website_domain,
                                         requested_by_employee_id=company.owner_employee_id, auto=True)
+
+
+def check_before_writing(company: LeadCompany, employee) -> None:
+    """写开发信之前：这家还没用 XFindly 查过就先查一次（一家扣 1 次，约 3 秒），查到的人全加进联系人。
+    没有官网、渠道没开、额度用完、连不上，都不挡写信。核验后排着的自动查询直接拿来查，不查两遍。"""
+    channel = xfindly.channel()
+    if not company.website_domain or channel is None or finder_state(channel)[0] != "READY":
+        return
+    lookups = company.contact_lookups.filter(channel=channel, by_name=False)
+    if lookups.filter(status__in=[ContactLookupStatus.DONE, ContactLookupStatus.RUNNING]).exists():
+        return
+    now = timezone.now()
+    lookup = lookups.filter(status=ContactLookupStatus.QUEUED).first()
+    if lookup is None:
+        lookup = ContactLookup.objects.create(company=company, channel=channel, domain=company.website_domain, started_at=now,
+                                              requested_by_employee=employee, status=ContactLookupStatus.RUNNING)
+    elif not ContactLookup.objects.filter(pk=lookup.pk, status=ContactLookupStatus.QUEUED).update(
+            status=ContactLookupStatus.RUNNING, started_at=now, retry_at=None):
+        return  # 后台刚好拿去查了
+    try:
+        done = run_lookup(ContactLookup.objects.select_related("channel", "company").get(pk=lookup.pk))
+        if done.status == ContactLookupStatus.DONE and not done.auto:
+            add_all_people(lookup=done)
+    except Exception as exc:  # noqa: BLE001 - 查不了照样写信
+        logger.exception("写信前查 XFindly 失败：%s", company.pk)
+        ContactLookup.objects.filter(pk=lookup.pk, status=ContactLookupStatus.RUNNING).update(
+            status=ContactLookupStatus.FAILED, finished_at=timezone.now(), error=f"出错了：{exc}"[:300])
 
 
 def _day_start(now):

@@ -24,6 +24,7 @@ from apps.organizations.models import Employee, EmployeeStatus
 from .. import finders, guided, search, search_options, search_terms, visibility, xfindly
 from ..countries import country_code, country_options
 from ..guided_options import DIRECTION_BY_CODE, PAINS, SIZES
+from ..normalization import normalize_domain
 from ..models import (
     ChannelKind, ContactLookup, ContactLookupStatus, LeadGrade, LocalSearchTerm, SearchCandidate, SearchChannel, SearchRun,
     SearchRunStatus, SearchSettings, SearchTermSource, XfindlyAccount, XfindlyAutoLimit,
@@ -67,13 +68,14 @@ class SearchSettingsSerializer(serializers.ModelSerializer):
     products = serializers.ListField(child=serializers.CharField(), required=False)
     buyer_types = serializers.ListField(child=serializers.CharField(), required=False)
     exclude_domains = serializers.ListField(child=serializers.CharField(), required=False)
+    active_customers = serializers.ListField(child=serializers.CharField(max_length=300), required=False, max_length=2000)
     guided_presets = GuidedPresetSerializer(many=True, required=False)
 
     class Meta:
         model = SearchSettings
         fields = ["markets", "products", "buyer_types", "exclude_domains", "companies_per_search", "max_markets_per_search",
                   "auto_enabled", "guided_presets",
-                  "auto_searches_per_day", "repeat_after_days", "research_daily_limit", "owner_id", "updated_at"]
+                  "auto_searches_per_day", "repeat_after_days", "research_daily_limit", "active_customers", "owner_id", "updated_at"]
         read_only_fields = ["updated_at"]
 
     def validate_markets(self, value):
@@ -105,6 +107,17 @@ class SearchSettingsSerializer(serializers.ModelSerializer):
         if len(rules) > 300:
             raise ValidationError("最多 300 条。")
         return rules
+
+    def validate_active_customers(self, value):
+        """在合作客户的网址或域名；存成域名。"""
+        domains = []
+        for raw in value:
+            domain = normalize_domain(raw)
+            if not domain:
+                raise ValidationError(f"「{raw}」不是网址。")
+            if domain not in domains:
+                domains.append(domain)
+        return domains
 
     def validate_guided_presets(self, value):
         if not 1 <= len(value) <= 12:

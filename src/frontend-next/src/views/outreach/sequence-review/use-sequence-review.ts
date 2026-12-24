@@ -40,9 +40,10 @@ function useReviewState() {
   const reviewing = computed(() => detail.value?.status === 'PENDING_REVIEW' && canChange.value);
   const generation = computed(() => detail.value?.generation);
   const draft = computed(() => detail.value?.drafts.find(item => item.step_number === step.value));
+  const isSuper = computed(() => detail.value?.kind === 'SUPER');
   const editedLetters = computed(() => generation.value?.edited_letters ?? []);
   const dirty = computed(() => {
-    if (!generation.value) return false;
+    if (!generation.value || isSuper.value) return false;
     const values = generation.value.values ?? {};
     return valueNames.some(name => form[name] !== (values[name] ?? '')) || variant.value !== generation.value.variant;
   });
@@ -132,6 +133,7 @@ function useReviewState() {
     reviewing,
     generation,
     draft,
+    isSuper,
     editedLetters,
     dirty,
     load,

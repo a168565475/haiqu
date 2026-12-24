@@ -61,6 +61,7 @@ const settings = {
   auto_searches_per_day: 10,
   repeat_after_days: 30,
   research_daily_limit: 10,
+  active_customers: [],
   owner_id: null,
   guided_presets: [
     {

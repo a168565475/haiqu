@@ -38,7 +38,8 @@ vi.mock('@/api/outreach', () => {
   ];
   return {
     ...Object.fromEntries(names.map(name => [name, vi.fn()])),
-    outreachErrorMessage: (error: Error) => error.message
+    outreachErrorMessage: (error: Error) => error.message,
+    assistantPosterUrl: (thread: string, id: string) => `/poster/${thread}/${id}`
   };
 });
 
@@ -71,6 +72,8 @@ const thread = (id: string, values: object = {}) =>
     messages: [message(values)]
   }) as never;
 
+const card = { get: '草稿', need: 'COMPANY' as const, hint: '', web: false };
+
 let wrapper: VueWrapper;
 const open = async (url = '/list') => {
   const page = await mountListPage(Assistant, url, ['outreach-companies']);
@@ -95,12 +98,29 @@ beforeEach(() => {
   permissions.add('outreach.view_assistantthread').add('outreach.add_assistantthread');
   vi.mocked(fetchAssistantMeta).mockResolvedValue({
     scenarios: [
-      { id: 'research', title: '深度背调', group: '客户开发', web: true, company: true },
-      { id: 'inquiry', title: '来信回复', group: '邮件', web: false, company: false }
+      { ...card, id: 'inquiry', title: '客户来信，怎么回', group: '客户来信了', give: '贴来信', need: 'PASTE' },
+      { ...card, id: 'negotiation', title: '客户嫌贵', group: '客户来信了', give: '贴他说的话', need: 'PASTE' },
+      { ...card, id: 'reactivate', title: '激活沉睡老客户', group: '客户没动静', give: '填上次成交', need: 'FORM' },
+      { ...card, id: 'research', title: '这家值不值得做', group: '开发新客户', give: '选客户', web: true },
+      {
+        ...card,
+        id: 'sample',
+        title: '样品寄不寄',
+        group: '开发新客户',
+        give: '写情况',
+        need: 'WRITE',
+        hint: '例如：要 2 把'
+      }
     ],
-    scenario_groups: ['客户开发', '邮件'],
+    scenario_groups: ['客户来信了', '客户没动静', '开发新客户'],
     method_groups: [{ code: 'A', name: '报价', count: 1 }],
-    method_total: 2
+    method_total: 2,
+    reactivation: {
+      products: [{ value: 'XY-118D', label: '夹棉椅 XY-118D', has_photo: true }],
+      reasons: [{ value: 'MOQ', label: '起订量太高' }],
+      channels: [{ value: 'EMAIL', label: '邮件' }],
+      hooks: [{ value: 'LOW_MOQ', label: '低起订量' }]
+    }
   });
   vi.mocked(fetchAssistantThreads).mockResolvedValue([thread('t1'), thread('t2')]);
   vi.mocked(fetchAssistantThread).mockImplementation(async id => thread(id));
@@ -131,7 +151,7 @@ describe('业务助手', () => {
   it('什么都没填不提交；提交后转到这段对话', async () => {
     const warning = vi.spyOn(ElMessage, 'warning');
     vi.mocked(askAssistant).mockResolvedValue(thread('t9'));
-    const { router } = await open();
+    const { router } = await open('/list?scenario=research');
     await click('提问');
     expect(warning).toHaveBeenCalledWith('请写问题、粘贴资料或选一家公司');
     expect(askAssistant).not.toHaveBeenCalled();
@@ -148,6 +168,21 @@ describe('业务助手', () => {
     expect(router.currentRoute.value.query).toEqual({ thread: 't9' });
     expect(wrapper.text()).toContain('对话t9');
     expect(fetchAssistantThread).not.toHaveBeenCalled();
+  });
+
+  it('先选情况再选哪一条；第 2 步写清楚要给什么，例子放在输入框里', async () => {
+    await open();
+    const titles = () => wrapper.findAll('.card-title').map(item => item.text());
+    expect(titles()).toEqual(['客户来信，怎么回', '客户嫌贵']);
+    expect(wrapper.text()).toContain('2. 贴来信');
+    expect(textarea('客户来信或资料').exists()).toBe(true);
+    await click('开发新客户');
+    expect(titles()).toEqual(['这家值不值得做', '样品寄不寄']);
+    expect(wrapper.text()).toContain('2. 选客户');
+    expect(textarea('客户来信或资料').exists()).toBe(false);
+    await wrapper.findAll('.card')[1].trigger('click');
+    expect(wrapper.text()).toContain('2. 写情况');
+    expect(textarea('问题').attributes('placeholder')).toBe('例如：要 2 把');
   });
 
   it('提问失败时原因留在页面上，写好的问题不丢', async () => {
@@ -214,7 +249,7 @@ describe('业务助手', () => {
     expect(wrapper.find('main h2').text()).toBe('对话t2');
     await click('新对话');
     expect(router.currentRoute.value.query).toEqual({});
-    expect(wrapper.text()).toContain('1. 选要做的事');
+    expect(wrapper.text()).toContain('1. 现在是什么情况');
   });
 
   it('回答中每 3 秒刷新，答完停止，不打断正在看的方法库', async () => {
@@ -288,5 +323,48 @@ describe('业务助手', () => {
     await wrapper.find('.method').trigger('click');
     await flushPromises();
     expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('步骤');
+  });
+});
+
+describe('激活沉睡客户', () => {
+  it('填完才能提交，填的内容原样交给接口，不走提问框', async () => {
+    await open();
+    await click('客户没动静');
+    expect(textarea('问题').exists()).toBe(false);
+    const submit = () => button(wrapper, '写消息');
+    expect(submit().attributes('disabled')).toBeDefined();
+    const form = wrapper.findComponent({ name: 'ReactivateForm' });
+    await wrapper.find('input[aria-label="上次买的产品"]').setValue('折叠椅');
+    await form.findComponent({ name: 'ElDatePicker' }).vm.$emit('update:modelValue', '2025-03');
+    const selects = form.findAllComponents({ name: 'ElSelect' });
+    await selects[0].vm.$emit('update:modelValue', 'MOQ');
+    await selects[1].vm.$emit('update:modelValue', 'XY-118D');
+    vi.mocked(askAssistant).mockResolvedValue(thread('t9'));
+    await submit().trigger('click');
+    await flushPromises();
+    expect(vi.mocked(askAssistant).mock.lastCall![0]).toMatchObject({
+      scenario: 'reactivate',
+      company_id: null,
+      details: { last_product: '折叠椅', last_month: '2025-03', reason: 'MOQ', product: 'XY-118D', channel: 'EMAIL' }
+    });
+  });
+
+  it('显示提醒、两条消息和海报', async () => {
+    vi.mocked(fetchAssistantThread).mockResolvedValue(
+      thread('t1', {
+        result: {
+          conclusion: '值得激活',
+          draft: 'Hi Tom',
+          second_draft: 'Following up',
+          warnings: ['这次的价格比上次成交价低'],
+          poster: { photo: 'a', product: 'XY-118D', texts: { headline: ['Minimum', 'too high?'] } }
+        }
+      })
+    );
+    await open('/list?thread=t1');
+    expect(wrapper.text()).toContain('这次的价格比上次成交价低');
+    expect(wrapper.text()).toContain('第 1 条');
+    expect(wrapper.text()).toContain('Following up');
+    expect(wrapper.find('img[alt="Minimum too high?"]').attributes('src')).toBe('/poster/t1/q1');
   });
 });

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus';
 import { CopyDocument } from '@element-plus/icons-vue';
+import { assistantPosterUrl } from '@/api/outreach';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { AssistantMessage } from '@/types/outreach';
 import { splitSource } from '../../assistantSource';
 import { host, languageName } from '../assistant-display';
 
-defineProps<{ message: AssistantMessage }>();
+defineProps<{ message: AssistantMessage; threadId: string }>();
 const emit = defineEmits<{ method: [id: string] }>();
 
 async function copy(text: string) {
@@ -21,6 +22,14 @@ async function copy(text: string) {
 
 <template>
   <div class="answer">
+    <ElAlert
+      v-for="item in message.result.warnings"
+      :key="item"
+      type="warning"
+      show-icon
+      :closable="false"
+      :title="item"
+    />
     <section>
       <h3>
         结论
@@ -31,13 +40,43 @@ async function copy(text: string) {
 
     <section v-if="message.result.draft">
       <h3>
-        草稿
+        {{ message.result.second_draft ? '第 1 条' : '草稿' }}
         <span v-if="message.result.draft_language" class="text-secondary font-400">
           {{ languageName(message.result.draft_language) }}
         </span>
         <ElButton class="ml-auto" size="small" :icon="CopyDocument" @click="copy(message.result.draft)">复制</ElButton>
       </h3>
       <pre class="draft">{{ message.result.draft }}</pre>
+    </section>
+
+    <section v-if="message.result.second_draft">
+      <h3>
+        第 2 条
+        <span class="text-secondary font-400">隔几天没回复再发</span>
+        <ElButton class="ml-auto" size="small" :icon="CopyDocument" @click="copy(message.result.second_draft)">
+          复制
+        </ElButton>
+      </h3>
+      <pre class="draft">{{ message.result.second_draft }}</pre>
+      <template v-if="message.result.poster">
+        <img
+          class="poster"
+          :src="assistantPosterUrl(threadId, message.id)"
+          :alt="message.result.poster.texts.headline.join(' ')"
+        />
+        <p class="flex gap-16px">
+          <a class="text-primary" :href="assistantPosterUrl(threadId, message.id, { download: true })" download>
+            下载横版
+          </a>
+          <a
+            class="text-primary"
+            :href="assistantPosterUrl(threadId, message.id, { tall: true, download: true })"
+            download
+          >
+            下载竖版（发 WhatsApp）
+          </a>
+        </p>
+      </template>
     </section>
 
     <section v-if="message.result.explanation">
@@ -125,6 +164,14 @@ async function copy(text: string) {
 </template>
 
 <style scoped lang="scss">
+.poster {
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  aspect-ratio: 5 / 2;
+  margin: 12px 0 8px;
+}
+
 .answer {
   display: flex;
   flex-direction: column;

@@ -58,13 +58,11 @@ function moveDown(event: KeyboardEvent, hide: () => void) {
         </ElInput>
       </template>
       <template #default="{ hide }">
-        <!-- hq-guide-leave-quantities 由操作引导发出，离开这一步时收起浮层 -->
         <EmployeeColumns
           :id="panelId"
           v-slot="{ entry, employeeName }"
           :row="row"
           @keydown.down.enter="moveDown($event, hide)"
-          @hq-guide-leave-quantities="hide()"
         >
           <ElInput
             v-model="entry.quantity"

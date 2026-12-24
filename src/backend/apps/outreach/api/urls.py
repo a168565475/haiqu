@@ -6,7 +6,7 @@ from apps.mailer.views import changyou_callback_view, open_pixel_view, unsubscri
 from .assistant_views import AssistantViewSet
 from .search_views import SearchViewSet, xfindly_callback_view
 from .workbench_views import WeeklyReportViewSet, WorkbenchViewSet
-from .views import AISettingsViewSet, ImportViewSet, InboundViewSet, LeadCompanyViewSet, OutboundMessageViewSet, SendSettingsViewSet, SequenceViewSet, SuppressionViewSet, TemplateSetViewSet
+from .views import poster_view, AISettingsViewSet, ImportViewSet, InboundViewSet, LeadCompanyViewSet, OutboundMessageViewSet, SendSettingsViewSet, SequenceViewSet, SuppressionViewSet, TemplateSetViewSet
 
 router = SimpleRouter()
 router.register("companies", LeadCompanyViewSet, basename="outreach-company")
@@ -26,6 +26,7 @@ router.register("weekly-reports", WeeklyReportViewSet, basename="outreach-weekly
 urlpatterns = [
     path("unsubscribe/<uuid:token>/", unsubscribe_view, name="outreach-unsubscribe"),
     path("o/<uuid:token>.gif", open_pixel_view, name="outreach-open-pixel"),
+    path("posters/<uuid:token>.jpg", poster_view, name="outreach-poster"),
     path("changyou/<str:token>/<str:kind>/", changyou_callback_view, name="outreach-changyou-callback"),
     path("xfindly/callback/", xfindly_callback_view, name="outreach-xfindly-callback"),
     *router.urls,

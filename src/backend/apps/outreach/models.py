@@ -2,6 +2,8 @@
 
 自成一体（DECISIONS D7）：不依赖 ERP 的 customers / inquiries / crm 模块，只依赖员工。
 """
+import uuid
+
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
@@ -66,6 +68,7 @@ class LetterStage(models.TextChoices):
     GENERATED = "GENERATED", "已生成开发信"
     SENT = "SENT", "已发送开发信"
     REPLIED = "REPLIED", "已收到回复"
+    UNDELIVERED = "UNDELIVERED", "没发成"
     NO_EMAIL = "NO_EMAIL", "没有邮箱"
 
 
@@ -157,7 +160,7 @@ class LeadCompany(ArchivableModel):
 
 
 class EmailStatus(models.TextChoices):
-    UNVERIFIED = "UNVERIFIED", "未核验"
+    UNVERIFIED = "UNVERIFIED", "没验过"
     VALID = "VALID", "有效"
     RISKY = "RISKY", "有风险"
     INVALID = "INVALID", "无效"
@@ -176,6 +179,8 @@ class LeadContact(ArchivableModel):
     # 邮箱检查（M5）：格式、域名能否收信（MX）、一次性邮箱；info@ 这类通用邮箱单独标出，不算无效。
     email_checked_at = models.DateTimeField(null=True, blank=True)
     email_check_detail = models.CharField(max_length=200, blank=True)
+    # 逐个邮箱验过的渠道代号（XFindly 等）；空 = 只查过域名。有值时重新核验官网不覆盖它的结果，除非域名收不了信。
+    email_verified_by = models.CharField(max_length=50, blank=True)
     is_generic_email = models.BooleanField(default=False)
     # 批量生成开发信（M5）：后台排队生成，失败原因记在这里。
     generate_status = models.CharField(max_length=10, choices=VerifyStatus.choices, blank=True)
@@ -186,6 +191,7 @@ class LeadContact(ArchivableModel):
     generate_error = models.CharField(max_length=300, blank=True)
     generate_first = models.BooleanField(default=False)  # 单个点「生成开发信」的：排在批量前面
     generate_step = models.CharField(max_length=10, choices=GenerateStep.choices, blank=True)
+    generate_options = models.JSONField(default=dict, blank=True)  # 超级开发信的指令（M10）；空 = 标准五封
     is_decision_maker = models.BooleanField(default=False)
     language_code = models.CharField(max_length=20, blank=True)
     timezone_name = models.CharField(max_length=64, blank=True)
@@ -344,7 +350,13 @@ OPEN_SEQUENCE_STATUSES = (
 )
 
 
+class SequenceKind(models.TextChoices):
+    STANDARD = "STANDARD", "标准开发信"
+    SUPER = "SUPER", "超级开发信"
+
+
 class Sequence(TimeStampedModel):
+    kind = models.CharField(max_length=10, choices=SequenceKind.choices, default=SequenceKind.STANDARD)
     contact = models.ForeignKey(LeadContact, on_delete=models.PROTECT, related_name="sequences")
     owner_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT, related_name="outreach_sequences",
@@ -672,6 +684,7 @@ class SearchSettings(TimeStampedModel):
     guided_presets = models.JSONField(default=default_presets)  # 指令搜索的现成指令（M8）
     # 背调卡（M9）：每个业务员每天最多查几家
     research_daily_limit = models.PositiveSmallIntegerField(default=10, validators=[MinValueValidator(1), MaxValueValidator(200)])
+    active_customers = models.JSONField(default=list, blank=True)  # 在合作客户的网站域名：不能写超级开发信（M10）
     auto_enabled = models.BooleanField(default=False)
     auto_searches_per_day = models.PositiveSmallIntegerField(default=10, validators=[MaxValueValidator(200)])
     repeat_after_days = models.PositiveSmallIntegerField(default=30, validators=[MinValueValidator(1), MaxValueValidator(365)])
@@ -782,6 +795,42 @@ class SearchCandidate(TimeStampedModel):
         ordering = ["created_at"]
 
 
+# ── 超级开发信（M10） ────────────────────────────────────────
+
+
+class PainList(TimeStampedModel):
+    """一家公司可以拿来开头的几个痛点，AI 从已有资料里挑，业务员写超级开发信时选一个。"""
+
+    company = models.OneToOneField(LeadCompany, on_delete=models.CASCADE, related_name="pain_list")
+    status = models.CharField(max_length=10, choices=VerifyStatus.choices, default=VerifyStatus.PENDING)
+    items = models.JSONField(default=list, blank=True)  # 见 super_letters.find_pains
+    requested_at = models.DateTimeField(null=True, blank=True)
+    requested_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    finished_at = models.DateTimeField(null=True, blank=True)
+    error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "outreach_pain_list"
+
+
+class LetterPoster(TimeStampedModel):
+    """超级开发信第二封里的海报：真实产品照片 + 固定版式，AI 只写字。通过审核时把图定下来，之后不再变。"""
+
+    sequence = models.OneToOneField("outreach.Sequence", on_delete=models.CASCADE, related_name="poster")
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)  # 对外图片地址用，猜不到
+    product_code = models.CharField(max_length=40)
+    photo = models.CharField(max_length=100)
+    texts = models.JSONField(default=dict)  # 英文，见 posters.TEXT_FIELDS
+    texts_zh = models.JSONField(default=dict, blank=True)
+    texts_local = models.JSONField(default=dict, blank=True)  # 对方语言；空 = 用英文
+    image = models.BinaryField(null=True, blank=True)  # 实际发出去的那张（JPEG）；空 = 还没通过审核，外面打不开
+
+    class Meta:
+        db_table = "outreach_letter_poster"
+
+
 # ── 背调卡（M9） ──────────────────────────────────────────────
 
 
@@ -859,6 +908,7 @@ class AssistantMessage(TimeStampedModel):
     thread = models.ForeignKey(AssistantThread, on_delete=models.CASCADE, related_name="messages")
     question = models.TextField()
     attachment = models.TextField(blank=True)  # 粘贴的客户来信、资料
+    details = models.JSONField(default=dict, blank=True)  # 点选式场景填的内容（激活沉睡客户），见 assistant.reactivation
     use_web = models.BooleanField(default=False)
     status = models.CharField(max_length=10, choices=AssistantStatus.choices, default=AssistantStatus.QUEUED)
     started_at = models.DateTimeField(null=True, blank=True)

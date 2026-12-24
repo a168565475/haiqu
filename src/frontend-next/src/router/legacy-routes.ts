@@ -197,7 +197,6 @@ export const legacyRoutes: LegacyRoute[] = [
   {"path":"/suppliers/new","name":"supplier-create","meta":{"layout":"erp","headerTitle":"采购管理 / 供应商 / 新建供应商","breadcrumbs":[{"label":"采购管理"},{"label":"供应商"},{"label":"新建供应商"}]}},
   {"path":"/suppliers/:supplierId/edit","name":"supplier-edit","meta":{"layout":"erp","headerTitle":"采购管理 / 供应商 / 编辑供应商","breadcrumbs":[{"label":"采购管理"},{"label":"供应商"},{"label":"编辑供应商"}]}},
   {"path":"/settings","name":"system-settings","meta":{"layout":"erp","headerTitle":"系统配置","breadcrumbs":[{"label":"系统配置"}]}},
-  {"path":"/settings/workshop-training","name":"workshop-training-data","meta":{"layout":"erp","headerTitle":"系统配置 / 车间练习数据","breadcrumbs":[{"label":"系统配置"},{"label":"车间练习数据"}]}},
   {"path":"/settings/email-accounts","name":"email-account-settings","meta":{"layout":"erp","headerTitle":"系统配置","breadcrumbs":[{"label":"系统配置"},{"label":"邮件账户"}]}},
   {"path":"/settings/reference-data","name":"reference-data-settings","meta":{"layout":"erp","headerTitle":"系统配置","breadcrumbs":[{"label":"系统配置"},{"label":"字典与业务参数"}]}},
   {"path":"/settings/theme","name":"theme-settings","meta":{"layout":"erp","headerTitle":"系统设置","breadcrumbs":[{"label":"系统设置"},{"label":"界面主题"}]}},

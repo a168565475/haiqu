@@ -14,6 +14,7 @@ from apps.ai_gateway.kb.base import KnowledgeBaseError
 from apps.ai_gateway.llm.base import LLMError, LLMFile, LLMRequest, WebSearchOptions
 from apps.ai_gateway.registry import get_kb_client, get_llm_client
 
+from .. import research_card
 from ..models import (AssistantFile, AssistantMessage, AssistantStatus, AssistantThread, CompanyResearch, Evidence,
                       InboundLink, LeadCompany, SearchChannel, Sequence)
 from . import files, library
@@ -21,7 +22,7 @@ from .scenarios import BY_ID, Scenario
 
 logger = logging.getLogger(__name__)
 TASK = "outreach.assistant"
-PROMPT_VERSION = "assistant-v2"
+PROMPT_VERSION = "assistant-v3"
 STUCK_AFTER = timedelta(minutes=10)
 KB_BUDGET = 9000
 KB_ALWAYS = ("对外事实使用规则",)
@@ -41,6 +42,7 @@ POLICY = """你是 Hitree 嗨趣（浙江嗨趣休闲用品有限公司）的外
 6. 开发信和对外草稿不要写「方便寄一款对口样品供您评估吗」；可以写「如果您需要，我们可以发我们 2026 年专利产品给您」或「我们很乐意发产品目录册和报价表给您做商业参考」。
 7. 写到配合欧美客户交付时：亚马逊客户用 "and coordinate delivery with US/EU Amazon buyers."；连锁商超用 "and coordinate delivery with US/EU chain super-market customers."；不确定用 "and coordinate delivery with US/EU Amazon buyers and chain super-market customers."。
 8. 草稿不要加落款签名，系统发信时会加。只给建议和草稿，不发送、不改订单、不承诺价格。
+9. 客户资料里标「背调（仅内部）」的内容（付款风险、股东、规模判断）只用于内部分析，绝不写进对外草稿，也不要在草稿里暗示。
 输出 JSON：conclusion（结论，中文，先给判断再给理由）、evidence（依据数组，每条 point + source，source 写来源：知识库页名 / 方法编号 / 网址 / 客户资料 / 推断）、missing（还缺什么信息）、next_actions（下一步，具体到谁做什么）、draft（对外草稿，不需要就空字符串）、draft_language（草稿语言代码，没有草稿就空）、stage（客户阶段判断，一句话；没用到八大模型就空字符串）、explanation（草稿的中文拆解说明；没用到八大模型就空字符串）。"""
 
 DEAL_OUTPUT = """【八大模型的输出要求】
@@ -135,6 +137,8 @@ def company_context(company: LeadCompany) -> str:
     research = CompanyResearch.objects.filter(company=company).order_by("-created_at").first()
     if research and research.summary:
         lines.append("以前的研究摘要：" + str(research.summary)[:1500])
+    if card := research_card.internal_text(company):
+        lines.append(card)
     for item in Evidence.objects.filter(company=company).order_by("-retrieved_at")[:5]:
         lines.append(f"[资料] {item.url or item.get_source_type_display()}：{item.excerpt[:700]}")
     for contact in company.contacts.filter(archived_at__isnull=True)[:8]:

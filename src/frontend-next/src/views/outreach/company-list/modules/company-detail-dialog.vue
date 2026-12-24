@@ -8,6 +8,7 @@ import { gradeSourceLabel, gradeTone, siteHref, socialNames } from '../lead-disp
 import { useLeadDetailContext } from '../use-lead-detail';
 import { useLeadPermissions } from '../use-lead-permissions';
 import CompanyContacts from './company-contacts.vue';
+import CompanyResearch from './company-research.vue';
 import CompanyScore from './company-score.vue';
 import CompanyVerify from './company-verify.vue';
 
@@ -16,7 +17,7 @@ defineProps<{ canFind: boolean }>();
 
 const router = useRouter();
 const { detail, detailVisible, detailLoading, verifyBusy, verifying, reverify, openGrade } = useLeadDetailContext();
-const { canChange, canAssist, canFindSimilar } = useLeadPermissions();
+const { canChange, canFindSimilar } = useLeadPermissions();
 
 const facts = computed(() => {
   const company = detail.value;
@@ -87,6 +88,7 @@ const go = (name: string, query: Record<string, string>) => router.push({ name, 
           </div>
         </dl>
 
+        <CompanyResearch :key="detail.id" :company-id="detail.id" />
         <CompanyContacts :company="detail" :can-find="canFind" />
         <CompanyVerify :company="detail" />
         <CompanyScore v-if="detail.verify_result?.score" :score="detail.verify_result.score" />
@@ -102,14 +104,6 @@ const go = (name: string, query: Record<string, string>) => router.push({ name, 
       </ElButton>
       <ElButton v-if="canChange" :disabled="verifyBusy" @click="openGrade">人工定级</ElButton>
       <ElButton v-if="canFindSimilar" @click="go('outreach-search', { similar: detail.id })">找同类</ElButton>
-      <ElButton
-        v-if="canAssist"
-        type="primary"
-        plain
-        @click="go('outreach-assistant', { scenario: 'research', company: detail.id })"
-      >
-        AI 背调
-      </ElButton>
       <ElButton @click="detailVisible = false">关闭</ElButton>
     </template>
   </AppWindowDialog>

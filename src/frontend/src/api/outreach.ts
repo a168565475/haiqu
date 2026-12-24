@@ -51,6 +51,7 @@ import type {
   SearchRunDetail,
   SearchRunInput,
   GuidedPreset,
+  ResearchCardPage,
   GuidedRequest,
   SearchTermsPage,
   SearchSettingsInput,
@@ -84,6 +85,14 @@ export async function createLeadCompany(payload: LeadCompanyInput): Promise<Lead
 
 export async function verifyLeadCompany(id: string): Promise<LeadCompanyDetail> {
   return (await apiClient.post<ApiDataResponse<LeadCompanyDetail>>(`${base}/companies/${encodeURIComponent(id)}/verify/`)).data.data
+}
+
+export async function fetchResearchCard(companyId: string): Promise<ResearchCardPage> {
+  return (await apiClient.get<ApiDataResponse<ResearchCardPage>>(`${base}/companies/${encodeURIComponent(companyId)}/research-card/`)).data.data
+}
+
+export async function startResearchCard(companyId: string, force = false): Promise<ResearchCardPage> {
+  return (await apiClient.post<ApiDataResponse<ResearchCardPage>>(`${base}/companies/${encodeURIComponent(companyId)}/research-card/start/`, { force })).data.data
 }
 
 export async function fetchContactLookup(companyId: string): Promise<ContactLookupPage> {

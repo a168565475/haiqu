@@ -28,7 +28,7 @@ from apps.organizations.models import Employee, EmployeeStatus
 from apps.mailer.models import ChangyouSettings, Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services, visibility
-from .. import finders, generation_queue, send_stats, verification
+from .. import finders, generation_queue, research_card, send_stats, verification
 from .. import imports as import_service
 from .. import replies as reply_services
 from .. import sequences as sequence_services
@@ -122,6 +122,8 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         "grade": "outreach.change_leadcompany",
         "bulk": "outreach.view_leadcompany",  # 按具体操作再查权限
         "contact_lookup": "outreach.view_leadcompany",
+        "research": "outreach.view_leadcompany",
+        "start_research": "outreach.change_leadcompany",
         "find_contacts": "outreach.change_leadcompany",
         "add_found_contacts": "outreach.change_leadcompany",
         "find_person_email": "outreach.change_leadcompany",
@@ -190,6 +192,20 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             "finders": finders.available(),
             "email_finder": getattr(finders.email_finder(), "name", ""),
         }})
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["get"], url_path="research-card")
+    def research(self, request, pk=None):
+        """背调卡：最近一张、正在查的进度、以前查到的资料。"""
+        return Response({"data": research_card.payload(self.get_object(), request.employee)})
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"], url_path="research-card/start")
+    def start_research(self, request, pk=None):
+        """开始背调（后台排队）。30 天内查过的直接给上次的，force=true 才重新查。"""
+        company = self.get_object()
+        research_card.start(company=company, employee=request.employee, force=request.data.get("force") is True)
+        return Response({"data": research_card.payload(company, request.employee)})
 
     @extend_schema(request=None)
     @action(detail=True, methods=["get"], url_path="contact-lookup")

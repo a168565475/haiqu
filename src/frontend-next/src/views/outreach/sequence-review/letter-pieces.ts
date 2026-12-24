@@ -65,3 +65,11 @@ export function missingValues({ values, variant }: Pick<SequenceGeneration, 'val
     .filter(name => variant === 'STANDARD' || !['product_category', 'buyer_need'].includes(name))
     .map(name => ({ name, effect: emptyEffect[name] }));
 }
+
+const POSTER = '[POSTER]';
+
+/** 超级开发信第 2 封：正文在海报前后各一段；没有海报时整封都在前面 */
+export function splitAtPoster(body: string) {
+  const [before, ...rest] = body.split(POSTER);
+  return { before: before.trim(), after: rest.join(POSTER).trim(), hasPoster: rest.length > 0 };
+}

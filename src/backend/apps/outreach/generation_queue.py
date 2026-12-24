@@ -10,7 +10,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.mailer import queue as send_queue
 
-from . import online_research, sequences
+from . import finders, online_research, sequences, super_letters
 from .models import EmailStatus, GenerateStep, LeadContact, LeadGrade, LetterStage, Sequence, VerifyStatus
 
 logger = logging.getLogger(__name__)
@@ -23,10 +23,10 @@ EMAIL_STATUS_ORDER = {EmailStatus.VALID: 0, EmailStatus.RISKY: 1}
 
 
 def best_contact_per_company(contacts) -> list:
-    """每家公司只挑一个人：决策人优先，邮箱验证过的优先，info@ 这类通用邮箱排后，先加进来的优先。"""
+    """每家公司只挑一个人：邮箱逐个验过的先于只查过域名的，再是决策人优先、能收信的优先，info@ 这类通用邮箱排后，先加进来的优先。"""
     def rank(contact):
-        return (not contact.is_decision_maker, EMAIL_STATUS_ORDER.get(contact.email_status, 2),
-                contact.is_generic_email, contact.created_at)
+        return (contact.email_status not in EMAIL_STATUS_ORDER, not contact.is_decision_maker,
+                EMAIL_STATUS_ORDER.get(contact.email_status, 2), contact.is_generic_email, contact.created_at)
 
     best = {}
     for contact in sorted(contacts, key=rank):
@@ -44,22 +44,41 @@ def skipped_reasons(company_ids, contacts) -> tuple[int, int]:
 
 
 def eligible_contacts(company_ids):
-    """有邮箱、邮箱没判无效、不在禁止发送名单、没有进行中或待审核开发信的联系人。"""
+    """有邮箱、邮箱没判无效、不在禁止发送名单、没有进行中或待审核开发信、上次没有发不成的联系人。"""
     open_emails = Sequence.objects.filter(status__in=sequences.OPEN_SEQUENCE_STATUSES).values("to_email")
     contacts = (LeadContact.objects.filter(company_id__in=company_ids, archived_at__isnull=True, company__archived_at__isnull=True)
                 .exclude(email_normalized="").exclude(email_status=EmailStatus.INVALID)
                 .exclude(company__grade=LeadGrade.EXCLUDE)
                 .exclude(email_normalized__in=open_emails)
+                .exclude(pk__in=sequences.undelivered_letters().values("sequence__contact_id"))
                 .exclude(generate_status__in=[VerifyStatus.PENDING, VerifyStatus.RUNNING]))
     return [contact for contact in contacts.select_related("company") if not send_queue.is_suppressed(contact.email_normalized)]
 
 
-def request_generation(*, contacts, employee, now=None, first=False) -> int:
-    """排队生成。first=True（单个点的）排在批量前面，业务员不用等别人的一大批做完。"""
+def resend_contact(company) -> LeadContact | None:
+    """没发成的公司换谁重发：没写过信的别人里挑最合适的。对方拒收我们、判垃圾时不换人（换了多半也不行）。"""
+    if company.letter_stage != LetterStage.UNDELIVERED or company.undelivered_code in sequences.REFUSED_US:
+        return None
+    written = set(Sequence.objects.filter(contact__company=company).values_list("contact_id", flat=True))
+    picked = best_contact_per_company([c for c in eligible_contacts([company.pk]) if c.pk not in written])
+    return picked[0] if picked else None
+
+
+def request_resend(*, company, employee) -> LeadContact:
+    contact = resend_contact(company)
+    if contact is None:
+        raise ValidationError({"detail": ["这家没有别的能用的联系人，换不了。"]})
+    sequences.check_can_generate(contact, employee)
+    request_generation(contacts=[contact], employee=employee, first=True)
+    return contact
+
+
+def request_generation(*, contacts, employee, now=None, first=False, options=None) -> int:
+    """排队生成。first=True（单个点的）排在批量前面，业务员不用等别人的一大批做完。options：超级开发信的指令，空 = 标准五封。"""
     now = now or timezone.now()
     return LeadContact.objects.filter(pk__in=[contact.pk for contact in contacts]).update(
         generate_status=VerifyStatus.PENDING, generate_requested_at=now, generate_requested_by=employee, generate_error="",
-        generate_first=first, generate_step="")
+        generate_first=first, generate_step="", generate_options=options or {})
 
 
 def claim_next(now) -> LeadContact | None:
@@ -82,17 +101,41 @@ def _step(contact: LeadContact, step: str) -> None:
         generate_step=step, generate_requested_at=timezone.now())
 
 
+def _confirm_address(contact: LeadContact) -> LeadContact:
+    """花钱写信之前先用 XFindly 查这家。批量排的按查到的结果重新挑人；业务员点名的人不换。"""
+    finders.check_before_writing(contact.company, contact.generate_requested_by)
+    contact.refresh_from_db()
+    if contact.generate_first:
+        return contact
+    usable = eligible_contacts([contact.company_id])
+    if contact.email_status != EmailStatus.INVALID:
+        usable.append(contact)
+    best = next(iter(best_contact_per_company(usable)), contact)
+    if best.pk == contact.pk:
+        return contact
+    LeadContact.objects.filter(pk=best.pk).update(
+        generate_status=VerifyStatus.RUNNING, generate_requested_at=timezone.now(), generate_first=False, generate_error="",
+        generate_step="", generate_requested_by=contact.generate_requested_by, generate_options={})
+    LeadContact.objects.filter(pk=contact.pk).update(generate_status="", generate_step="", generate_error="")
+    return LeadContact.objects.select_related("company", "generate_requested_by").get(pk=best.pk)
+
+
 def process_next(owner_id, now=None, llm=None) -> bool:
     now = now or timezone.now()
     contact = claim_next(now)
     if contact is None:
         return False
     try:
+        contact = _confirm_address(contact)
         if online_research.should_run(contact.company, now):  # 先网上背调（亚马逊、差评、领英），出错不挡写信
             _step(contact, GenerateStep.RESEARCH)
             online_research.ensure(contact.company, llm=llm)
         _step(contact, GenerateStep.WRITE)
-        sequence = sequences.generate_sequence(contact=contact, actor_employee=contact.generate_requested_by, llm=llm)
+        if contact.generate_options:
+            super_letters.generate(contact=contact, options=contact.generate_options, actor_employee=contact.generate_requested_by, llm=llm)
+            sequence = None
+        else:
+            sequence = sequences.generate_sequence(contact=contact, actor_employee=contact.generate_requested_by, llm=llm)
     except ValidationError as exc:
         detail = exc.detail
         message = detail[0] if isinstance(detail, list) else (next(iter(detail.values()))[0] if isinstance(detail, dict) else detail)
@@ -105,8 +148,9 @@ def process_next(owner_id, now=None, llm=None) -> bool:
                                                          generate_error=str(exc)[:300])
         return True
     LeadContact.objects.filter(pk=contact.pk).update(generate_status=VerifyStatus.DONE, generate_step="", generate_error="")
-    from .letter_check import auto_check
+    if sequence is not None:  # 超级开发信写的时候已经查过
+        from .letter_check import auto_check
 
-    auto_check(sequence, llm=llm)
+        auto_check(sequence, llm=llm)
     return True
 

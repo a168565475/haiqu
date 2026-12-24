@@ -1,10 +1,12 @@
 from datetime import timedelta
+from uuid import UUID
 
 from django.conf import settings
 from django.contrib.auth.models import Permission
 from django.db.models import Exists, OuterRef, Q, Sum
 from django.http import HttpResponse
 from django.utils import timezone
+from django.views.decorators.http import require_http_methods
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -28,13 +30,13 @@ from apps.organizations.models import Employee, EmployeeStatus
 from apps.mailer.models import ChangyouSettings, Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services, visibility
-from .. import finders, generation_queue, research_card, send_stats, verification
+from .. import finders, generation_queue, research_card, send_stats, super_letters, verification
 from .. import imports as import_service
 from .. import replies as reply_services
 from .. import sequences as sequence_services
 from .. import templates as template_rules
 from ..generation import localize
-from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, SearchMethod, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterStage, LetterVariant, Sequence, TemplateSet
+from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, SearchMethod, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterPoster, LetterStage, LetterVariant, Sequence, TemplateSet
 from .serializers import (
     ChangyouUpdateSerializer,
     ImportBatchDetailSerializer,
@@ -58,6 +60,9 @@ from .serializers import (
     SequenceGenerateSerializer,
     SequenceListSerializer,
     SequenceNoteSerializer,
+    PosterEditSerializer,
+    SuperOptionsSerializer,
+    SuperSentenceSerializer,
     SequenceRegenerateSerializer,
     SequenceResponseSerializer,
     LetterEditSerializer, SendLanguageSerializer, SequenceValuesSerializer,
@@ -107,6 +112,26 @@ INBOUND_ERRORS = {
 }
 
 
+def _uuid(value):
+    """地址栏里的编号；不是编号就当没有。"""
+    try:
+        return UUID(str(value))
+    except ValueError:
+        return None
+
+
+@require_http_methods(["GET"])
+def poster_view(request, token):
+    """邮件里的海报图：对外公开，地址里的随机编号猜不到；没通过审核的打不开。"""
+    image = LetterPoster.objects.filter(token=token).values_list("image", flat=True).first()
+    if not image:
+        return HttpResponse(status=404)
+    response = HttpResponse(bytes(image), content_type="image/jpeg")
+    response["Cache-Control"] = "public, max-age=31536000, immutable"
+    response["X-Robots-Tag"] = "noindex"
+    return response
+
+
 def choices(enum):
     return [{"value": value, "label": label} for value, label in enum.choices]
 
@@ -121,6 +146,11 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         "verify": "outreach.change_leadcompany",
         "grade": "outreach.change_leadcompany",
         "bulk": "outreach.view_leadcompany",  # 按具体操作再查权限
+        "resend": "outreach.add_sequence",
+        "super_letter": "outreach.add_sequence",
+        "super_pains": "outreach.add_sequence",
+        "super_sentence": "outreach.add_sequence",
+        "super_start": "outreach.add_sequence",
         "contact_lookup": "outreach.view_leadcompany",
         "research": "outreach.view_leadcompany",
         "start_research": "outreach.change_leadcompany",
@@ -254,6 +284,59 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         lookup = finders.find_email(lookup=lookup, index=index)
         return self._lookup_payload(company, lookup)
 
+    @extend_schema(request=None, responses=SequenceQueueResultSerializer)
+    @action(detail=True, methods=["post"])
+    def resend(self, request, pk=None):
+        """没发成：换这家别的联系人重新写一组，照样要审核。"""
+        contact = generation_queue.request_resend(company=self.get_object(), employee=request.employee)
+        return Response({"message": f"已排队，改写给 {contact.full_name or contact.email}，生成后在「开发信审核」里审核。"},
+                        status=status.HTTP_202_ACCEPTED)
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["get"], url_path="super-letter")
+    def super_letter(self, request, pk=None):
+        """超级开发信的指令窗口：能选的产品、卖法、吸引点、语气，和这家的痛点。?contact=联系人"""
+        company = self.get_object()
+        contact = company.contacts.filter(pk=_uuid(request.query_params.get("contact")), archived_at__isnull=True).first()
+        if contact is None:
+            raise NotFound()
+        return Response({"data": super_letters.page(company, contact, request.employee)})
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"], url_path="super-letter/pains")
+    def super_pains(self, request, pk=None):
+        """后台找这家的痛点；已经找过的直接返回，force=true 才重新找。"""
+        company = self.get_object()
+        if reason := super_letters.blocked_reason(company):
+            raise ValidationError({"detail": [reason]})
+        row = super_letters.request_pains(company, request.employee, force=request.data.get("force") is True)
+        return Response({"data": super_letters.pains_payload(row)})
+
+    @extend_schema(request=SuperSentenceSerializer)
+    @action(detail=True, methods=["post"], url_path="super-letter/sentence")
+    def super_sentence(self, request, pk=None):
+        """「自己写一句」：认成表单上的选项。"""
+        serializer = SuperSentenceSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response({"data": super_letters.parse_sentence(serializer.validated_data["text"], self.get_object())})
+
+    @extend_schema(request=SuperOptionsSerializer, responses=SequenceQueueResultSerializer)
+    @action(detail=True, methods=["post"], url_path="super-letter/start")
+    def super_start(self, request, pk=None):
+        """按指令写两封信（后台排队），生成后在「开发信审核」里审核。"""
+        company = self.get_object()
+        serializer = SuperOptionsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        contact = company.contacts.select_related("company").filter(pk=serializer.validated_data["contact_id"], archived_at__isnull=True).first()
+        if contact is None:
+            raise NotFound()
+        if contact.generate_status in (VerifyStatus.PENDING, VerifyStatus.RUNNING):
+            raise ValidationError({"detail": ["这个联系人已经在排队或正在生成。"]})
+        super_letters.check_can_write(contact, request.employee)
+        options = super_letters.clean_options(serializer.validated_data, company)
+        generation_queue.request_generation(contacts=[contact], employee=request.employee, first=True, options=options)
+        return Response({"message": "已排队，写好后在「开发信审核」里审核。"}, status=status.HTTP_202_ACCEPTED)
+
     @extend_schema(request=LeadBulkSerializer, responses=LeadBulkResultSerializer)
     @action(detail=False, methods=["post"])
     def bulk(self, request):
@@ -282,7 +365,8 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         if not user.has_perm("outreach.add_sequence"):
             raise PermissionDenied("没有生成开发信的权限。")
         sequence_services.active_template()  # 没有启用的模板就当场说，不排队
-        fresh = [c.pk for c in companies if c.letter_stage not in generation_queue.DONE_STAGES]
+        fresh = [c.pk for c in companies if c.letter_stage not in generation_queue.DONE_STAGES
+                 and not (c.letter_stage == LetterStage.UNDELIVERED and c.undelivered_code in sequence_services.REFUSED_US)]
         contacts = generation_queue.best_contact_per_company(generation_queue.eligible_contacts(fresh))
         count = generation_queue.request_generation(contacts=contacts, employee=request.employee)
         done = len(companies) - len(fresh)
@@ -971,6 +1055,9 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         "discard": "outreach.change_sequence",
         "stop": "outreach.change_sequence",
         "ai_check": "outreach.change_sequence",
+        "results": "outreach.view_sequence",
+        "poster": "outreach.view_sequence",
+        "edit_poster": "outreach.change_sequence",
     }
     lookup_value_regex = UUID_URL_REGEX
     queryset = Sequence.objects.none()
@@ -978,13 +1065,16 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
 
     def get_queryset(self):
         queryset = (Sequence.objects.select_related("contact__company", "owner_employee", "mailbox", "template_set",
-                                                    "reviewed_by_employee")
+                                                    "reviewed_by_employee", "poster").defer("poster__image")
                     .prefetch_related("drafts__outbound_message", "drafts__research").order_by("-created_at"))
         if not self.request.user.has_perm("outreach.review_all_sequences"):
             queryset = queryset.filter(owner_employee=self.request.employee)
         status_filter = self.request.query_params.get("status", "")
         if self.action == "list" and status_filter:
             queryset = queryset.filter(status__in=status_filter.split(","))
+        kind = self.request.query_params.get("kind", "")
+        if self.action == "list" and kind:
+            queryset = queryset.filter(kind=kind)
         keyword = self.request.query_params.get("q", "").strip()
         if self.action == "list" and keyword:
             queryset = queryset.filter(Q(to_email__icontains=keyword) | Q(contact__company__name__icontains=keyword)
@@ -1062,6 +1152,37 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         serializer = SendLanguageSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         sequence_services.set_send_english(sequence=sequence, english=serializer.validated_data["english"])
+        return self._detail(sequence.pk)
+
+    @extend_schema(request=None)
+    @action(detail=False, methods=["get"])
+    def results(self, request):
+        """标准开发信和超级开发信各发成几家、几家真人回信、几家有兴趣。"""
+        return Response({"data": super_letters.results(self.get_queryset().order_by())})
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["get"])
+    def poster(self, request, pk=None):
+        """海报图片。?local=1 对方语言；?shape=tall 竖版（发 WhatsApp）；?download=1 下载。"""
+        poster = LetterPoster.objects.filter(sequence=self.get_object()).first()
+        if poster is None:
+            raise NotFound()
+        tall = request.query_params.get("shape") == "tall"
+        image = super_letters.poster_image(poster, local=request.query_params.get("local") == "1", tall=tall)
+        response = HttpResponse(image, content_type="image/jpeg")
+        response["Cache-Control"] = "private, max-age=300"
+        if request.query_params.get("download") == "1":
+            response["Content-Disposition"] = f'attachment; filename="hitree-poster{"-tall" if tall else ""}.jpg"'
+        return response
+
+    @extend_schema(request=PosterEditSerializer, responses=SequenceResponseSerializer)
+    @poster.mapping.patch
+    def edit_poster(self, request, pk=None):
+        """换照片、改海报上的字。"""
+        sequence = self._target(request)
+        serializer = PosterEditSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        super_letters.update_poster(sequence=sequence, data=serializer.validated_data)
         return self._detail(sequence.pk)
 
     @extend_schema(request=None, responses=SequenceResponseSerializer)

@@ -14,6 +14,7 @@ const {
   dirty,
   editing,
   reviewing,
+  isSuper,
   editedLetters,
   startEdit,
   saveLetter,
@@ -29,7 +30,9 @@ const sentLabel = computed(() => {
   const item = draft.value;
   if (!item) return '';
   if (item.sent_at) return `${formatDateTime(item.sent_at)} 已发出`;
-  return item.message_status ? item.message_status_label : `第 ${item.day_offset} 天发`;
+  if (item.message_status) return item.message_status_label;
+  if (!isSuper.value) return `第 ${item.day_offset} 天发`;
+  return item.step_number === 1 ? '通过后马上发' : `隔 ${generation.value?.super?.wait_days} 个工作日，没回复才发`;
 });
 </script>
 

@@ -6,8 +6,9 @@ from django.db.models.functions import Coalesce
 
 from apps.mailer.models import InboundCategory, OutboundMessage, OutboundStatus, Suppression
 
-from .models import (CandidateResult, Draft, EmailStatus, GenerateStep, InboundLink, LeadCompany, LeadContact, LetterStage,
-                     SearchCandidate, SearchKind, SearchMethod, SearchTrigger, Sequence, VerifyStatus)
+from .models import (OPEN_SEQUENCE_STATUSES, CandidateResult, Draft, EmailStatus, GenerateStep, InboundLink, LeadCompany,
+                     LeadContact, LetterStage, SearchCandidate, SearchKind, SearchMethod, SearchTrigger, Sequence,
+                     SequenceStatus, VerifyStatus)
 
 
 def has_letter(company_ref="pk"):
@@ -15,19 +16,39 @@ def has_letter(company_ref="pk"):
     return Exists(Sequence.objects.filter(contact__company=OuterRef(company_ref)))
 
 
+def _undelivered():
+    """最近一组因为有一封没发成停掉了，而且这家没有别的还在发或待审核的。"""
+    from .sequences import undelivered_letters
+
+    letters = Sequence.objects.filter(contact__company=OuterRef("pk")).order_by("-created_at")
+    failed = undelivered_letters().filter(sequence=OuterRef("latest_sequence"), sequence__status=SequenceStatus.STOPPED) \
+        .order_by("step_number")
+    still_open = Exists(letters.filter(status__in=OPEN_SEQUENCE_STATUSES))
+    return letters, failed, Q(Exists(failed)) & ~Q(still_open)
+
+
 def with_letter_stage(queryset):
     contacts = LeadContact.objects.filter(company=OuterRef("pk"), archived_at__isnull=True)
     failed = contacts.filter(generate_status=VerifyStatus.FAILED)
-    return queryset.annotate(
+    letters, unsent, undelivered = _undelivered()
+    running = contacts.filter(generate_status=VerifyStatus.RUNNING)
+    return queryset.annotate(latest_sequence=Subquery(letters.values("pk")[:1])).annotate(
+        undelivered_step=Subquery(unsent.values("step_number")[:1]),
+        undelivered_code=Subquery(unsent.values("outbound_message__error_code")[:1]),
+        undelivered_detail=Subquery(unsent.values("outbound_message__error_detail")[:1]),
         letter_stage=Case(
             When(Exists(InboundLink.objects.filter(company=OuterRef("pk"), inbound__category=InboundCategory.REPLY)),
                  then=Value(LetterStage.REPLIED)),
+            # 没发成、正在给别人重写：显示重写的进度
+            When(undelivered & Q(Exists(running.filter(generate_step=GenerateStep.RESEARCH))), then=Value(LetterStage.RESEARCHING)),
+            When(undelivered & Q(Exists(running)), then=Value(LetterStage.GENERATING)),
+            When(undelivered & Q(Exists(contacts.filter(generate_status=VerifyStatus.PENDING))), then=Value(LetterStage.QUEUED)),
+            When(undelivered, then=Value(LetterStage.UNDELIVERED)),
             When(Exists(Draft.objects.filter(sequence__contact__company=OuterRef("pk"), outbound_message__status=OutboundStatus.SENT)),
                  then=Value(LetterStage.SENT)),
             When(has_letter(), then=Value(LetterStage.GENERATED)),
-            When(Exists(contacts.filter(generate_status=VerifyStatus.RUNNING, generate_step=GenerateStep.RESEARCH)),
-                 then=Value(LetterStage.RESEARCHING)),
-            When(Exists(contacts.filter(generate_status=VerifyStatus.RUNNING)), then=Value(LetterStage.GENERATING)),
+            When(Exists(running.filter(generate_step=GenerateStep.RESEARCH)), then=Value(LetterStage.RESEARCHING)),
+            When(Exists(running), then=Value(LetterStage.GENERATING)),
             When(Exists(contacts.filter(generate_status=VerifyStatus.PENDING)), then=Value(LetterStage.QUEUED)),
             When(Exists(failed), then=Value(LetterStage.FAILED)),
             When(~Exists(contacts.exclude(email_normalized="").exclude(email_status=EmailStatus.INVALID)),

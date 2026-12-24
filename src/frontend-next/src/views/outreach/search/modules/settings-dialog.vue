@@ -42,6 +42,18 @@ const termsOpen = ref(false);
           placeholder="输入域名后按回车"
         />
       </ElFormItem>
+      <ElFormItem label="在合作客户（不发超级开发信）" class="is-tall">
+        <ElSelect
+          v-model="form.active_customers"
+          multiple
+          filterable
+          allow-create
+          default-first-option
+          collapse-tags
+          :max-collapse-tags="30"
+          placeholder="输入网址后按回车"
+        />
+      </ElFormItem>
 
       <h3 class="mb-8px mt-4px font-600">每次搜多少</h3>
       <div class="flex flex-wrap gap-x-24px">

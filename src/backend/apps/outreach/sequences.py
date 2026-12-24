@@ -2,6 +2,7 @@
 
 一个收件邮箱同时只能有一条未结束的序列（数据库约束）。审核只能改填空和定制段落，不能改原文。
 """
+import re
 from dataclasses import replace
 from datetime import timedelta
 
@@ -13,6 +14,7 @@ from rest_framework.exceptions import ValidationError
 from apps.ai_gateway.llm.base import LLMClient
 from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import queue as send_queue
+from apps.mailer.changyou import SUBSTATS
 from apps.mailer.models import Mailbox, OutboundMessage, OutboundStatus
 
 from .generation.checks import LIMITS, PARAGRAPHS, banned_reasons
@@ -21,10 +23,18 @@ from .generation import localize
 from .generation.render import RenderError, render_sequence
 from .generation.service import GenerationError, prepare_letter_values
 from .models import (
-    OPEN_SEQUENCE_STATUSES, Draft, EmailStatus, LeadContact, LeadGrade, ReviewStatus, Sequence, SequenceStatus, TemplateSet,
+    OPEN_SEQUENCE_STATUSES, Draft, EmailStatus, LeadContact, LeadGrade, ReviewStatus, Sequence, SequenceKind, SequenceStatus,
+    TemplateSet,
 )
 
 EDITABLE_VALUES = ("brand", "product_category", "buyer_need", "custom_paragraph", "review_paragraph")
+
+
+def super_letters():
+    """超级开发信（M10）用到这里的函数，反过来这里也要按类型转过去，所以用的时候再取。"""
+    from . import super_letters as module
+
+    return module
 
 
 def _fail(message: str):
@@ -98,11 +108,15 @@ def translate(sequence: Sequence, llm: LLMClient | None, steps: list[int] | None
             warnings.append(f"{TRANSLATE_WARNING}{localize.language_name(language)}没成功（{exc}），{which}会发英文；可以点「重新翻译」。")
     for draft in drafts:
         draft.subject_local, draft.body_local = translated.get(draft.step_number, ("", ""))
+        if draft.body_local and sequence.kind == SequenceKind.SUPER:
+            draft.body_local = super_letters().with_marker(draft.body, draft.body_local)
         draft.save(update_fields=["subject_local", "body_local", "updated_at"])
     if not steps:
         sequence.local_language = language if translated else ""
     sequence.generation = {**sequence.generation, "warnings": warnings}
     sequence.save(update_fields=["local_language", "generation", "updated_at"])
+    if sequence.kind == SequenceKind.SUPER and not steps:
+        super_letters().translate_poster(sequence, sequence.local_language, llm)
     return sequence
 
 
@@ -219,11 +233,14 @@ def edit_letter(*, sequence: Sequence, step_number: int, subject: str, body: str
         if "{{" in text or "}}" in text:
             errors[name] = ["还有没填的 {{ }} 空。"]
             continue
-        reasons = banned_reasons(text)
+        checked = super_letters()._without_name(text, sequence.contact.company) if sequence.kind == SequenceKind.SUPER else text
+        reasons = banned_reasons(checked)
         if reasons:
             errors[name] = [f"不能写：{'、'.join(reasons)}。"]
     if errors:
         raise ValidationError(errors)
+    if sequence.kind == SequenceKind.SUPER:
+        body = super_letters().with_marker(draft.body, body)
     if (subject, body) == (draft.subject, draft.body):
         return sequence
     draft.subject, draft.body, draft.subject_zh, draft.body_zh = subject, body, "", ""
@@ -303,6 +320,8 @@ def _locked(sequence: Sequence, *statuses) -> Sequence:
 def update_values(*, sequence: Sequence, data: dict, actor_employee, llm: LLMClient | None = None) -> Sequence:
     """审核时改填空或定制段落、切换标准版 / 询问版，然后重新渲染。改过的值同样要过禁用说法检查。"""
     sequence = _locked(sequence, SequenceStatus.PENDING_REVIEW)
+    if sequence.kind == SequenceKind.SUPER:
+        _fail("超级开发信没有填空，请直接改信。")
     generation = dict(sequence.generation)
     values, values_zh = dict(generation["values"]), dict(generation.get("values_zh", {}))
     refs = {key: list(value) for key, value in generation.get("evidence_refs", {}).items()}
@@ -349,6 +368,8 @@ def _llm_or_none():
 
 def regenerate(*, sequence: Sequence, actor_employee, force_research: bool = False, llm: LLMClient | None = None) -> Sequence:
     """退回重写：重新调 AI（可选重新研究），覆盖草稿，仍是「待审核」。"""
+    if sequence.kind == SequenceKind.SUPER:
+        return super_letters().rewrite(sequence=sequence, llm=llm)
     with transaction.atomic():
         _locked(sequence, SequenceStatus.PENDING_REVIEW)
     llm = llm or get_llm_client()
@@ -381,13 +402,22 @@ def approve(*, sequence: Sequence, actor_employee, now=None) -> Sequence:
         _fail("这组信用的发件地址已停用，请先在「发信设置」里启用。")
     now = now or timezone.now()
     owner_email = getattr(sequence.owner_employee, "email", "") or ""
-    days = sequence.template_set.day_offsets
+    is_super = sequence.kind == SequenceKind.SUPER
+    if is_super:
+        if super_letters().is_active_customer(sequence.contact.company, sequence.to_email):
+            _fail(super_letters().ACTIVE_CUSTOMER)
+        super_letters().freeze_poster(sequence)
+    days = [] if is_super else sequence.template_set.day_offsets
     for draft in sequence.drafts.order_by("step_number"):
-        day = days[draft.step_number - 1]
-        scheduled = None if day == 0 else now + timedelta(days=day)
+        if is_super:
+            scheduled = None if draft.step_number == 1 else super_letters().follow_up_at(sequence, now)
+        else:
+            day = days[draft.step_number - 1]
+            scheduled = None if day == 0 else now + timedelta(days=day)
         subject, body, language = letter_for_sending(sequence, draft)
+        body, html = super_letters().bodies(sequence, body) if is_super else (body, "")
         message = send_queue.enqueue_message(
-            mailbox=sequence.mailbox, to_address=sequence.to_email, subject=subject, text_body=body, language_code=language,
+            mailbox=sequence.mailbox, to_address=sequence.to_email, subject=subject, text_body=body, html_body=html, language_code=language,
             idempotency_key=f"outreach-draft:{draft.pk}", reply_to=owner_email,
             recipient_country=sequence.contact.company.country_code, scheduled_at=scheduled,
             source_system="outreach_draft", external_id=str(draft.pk),
@@ -431,21 +461,43 @@ def stop(*, sequence: Sequence, reason: str) -> Sequence:
 
 # ── 发信结果回来时 ──
 
-STOP_ON_ERRORS = {"SUPPRESSED": "收件人在禁止发送名单里（退订或退信）", "RECIPIENT_REJECTED": "收件人邮箱被对方服务器拒收"}
+FAILURE_TEXT = {"SUPPRESSED": "收件人在禁止发送名单里（退订或退信）", "RECIPIENT_REJECTED": "收件人邮箱被对方服务器拒收"}
+# 对方拒收我们的域名、判成垃圾邮件：换这家别的人多半也一样，不提示换人重发
+REFUSED_US = {"CHANGYOU_405", "CHANGYOU_407", "CHANGYOU_505", "CHANGYOU_507"}
+ATTEMPTS_PREFIX = re.compile(r"^共尝试 \d+ 次：")
+
+
+def undelivered_letters():
+    """确定没发成的信。发送中断、不知道对方收没收到的不算。"""
+    return Draft.objects.filter(outbound_message__status__in=[OutboundStatus.FAILED, OutboundStatus.BLOCKED]) \
+        .exclude(outbound_message__error_code="RESULT_UNKNOWN")
+
+
+def undelivered_text(step_number: int, code: str, detail: str) -> str:
+    """「第 1 封没发成：邮箱地址不存在」"""
+    known = SUBSTATS.get(code.removeprefix("CHANGYOU_"))
+    reason = known[0].split("：", 1)[-1] if known else FAILURE_TEXT.get(code) or ATTEMPTS_PREFIX.sub("", detail).strip().rstrip("。")
+    return f"第 {step_number} 封没发成" + (f"：{reason}" if reason else "")
+
+
+def stop_undelivered(sequence: Sequence, draft: Draft) -> None:
+    _cancel_queued(sequence)
+    message = draft.outbound_message
+    sequence.status = SequenceStatus.STOPPED
+    sequence.stop_reason = undelivered_text(draft.step_number, message.error_code, message.error_detail)[:250]
+    sequence.save(update_fields=["status", "stop_reason", "updated_at"])
 
 
 def on_message_finished(*, message_id, status, error_code="", **_):
-    draft = Draft.objects.filter(outbound_message_id=message_id).select_related("sequence").first()
+    draft = Draft.objects.filter(outbound_message_id=message_id).select_related("sequence", "outbound_message").first()
     if draft is None or draft.sequence.status != SequenceStatus.ACTIVE:
         return
     with transaction.atomic():
         sequence = Sequence.objects.select_for_update().get(pk=draft.sequence_id)
         if sequence.status != SequenceStatus.ACTIVE:
             return
-        if status in (OutboundStatus.BLOCKED, OutboundStatus.FAILED) and error_code in STOP_ON_ERRORS:
-            _cancel_queued(sequence)
-            sequence.status, sequence.stop_reason = SequenceStatus.STOPPED, STOP_ON_ERRORS[error_code]
-            sequence.save(update_fields=["status", "stop_reason", "updated_at"])
+        if status in (OutboundStatus.BLOCKED, OutboundStatus.FAILED):  # 有一封没发成，后面的都不发
+            stop_undelivered(sequence, draft)
             return
         pending = OutboundMessage.objects.filter(
             pk__in=sequence.drafts.values("outbound_message_id"), status__in=[OutboundStatus.QUEUED, OutboundStatus.SENDING])

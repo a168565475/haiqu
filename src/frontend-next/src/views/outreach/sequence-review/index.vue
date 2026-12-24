@@ -11,6 +11,7 @@ import { sequenceTone } from '../sequence-list/sequence-status';
 import EvidencePanel from './modules/evidence-panel.vue';
 import LetterPanel from './modules/letter-panel.vue';
 import ReviewNotes from './modules/review-notes.vue';
+import SuperPanel from './modules/super-panel.vue';
 import ValuesPanel from './modules/values-panel.vue';
 import { provideSequenceReview, useSequenceReview } from './use-sequence-review';
 
@@ -25,10 +26,12 @@ const {
   errorMessage,
   saveError,
   detail,
+  isSuper,
   reviewing,
   sendingLabel,
   load,
   approve,
+  rewrite,
   regenerate,
   withNote
 } = review;
@@ -39,10 +42,16 @@ const facts = computed(() => {
   const current = detail.value;
   if (!current) return [];
   return [
-    { label: '收件人', value: current.to_email },
+    {
+      label: '收件人',
+      value:
+        current.email_status === 'VALID' ? current.to_email : `${current.to_email}（${current.email_status_label}）`
+    },
     { label: '发件', value: current.mailbox || '—' },
     ...(current.reply_to ? [{ label: '回复到', value: current.reply_to }] : []),
-    { label: '模板', value: `${current.template_version ?? '—'}（${current.language_code}）` },
+    isSuper.value
+      ? { label: '类型', value: current.kind_label }
+      : { label: '模板', value: `${current.template_version ?? '—'}（${current.language_code}）` },
     { label: '发出的是', value: sendingLabel.value },
     ...(current.reviewed_at
       ? [{ label: '审核', value: `${current.reviewed_by_name} 于 ${formatDateTime(current.reviewed_at)}` }]
@@ -72,7 +81,10 @@ onMounted(() => {
           <ElButton @click="back">返回</ElButton>
           <ElButton :loading="loading" @click="load">刷新</ElButton>
           <template v-if="reviewing">
-            <ElDropdown trigger="click" :disabled="!!busy" @command="regenerate($event === 'research')">
+            <ElButton v-if="isSuper" :disabled="!!busy" :loading="busy === 'regenerate'" @click="rewrite">
+              换个写法
+            </ElButton>
+            <ElDropdown v-else trigger="click" :disabled="!!busy" @command="regenerate($event === 'research')">
               <ElButton :loading="busy === 'regenerate'" :disabled="!!busy">
                 重新生成
                 <ElIcon class="el-icon--right"><ArrowDown /></ElIcon>
@@ -120,7 +132,8 @@ onMounted(() => {
       <ReviewNotes class="shrink-0" />
       <div class="review-grid">
         <aside class="review-side">
-          <ValuesPanel />
+          <SuperPanel v-if="isSuper" />
+          <ValuesPanel v-else />
           <EvidencePanel />
           <PagePanel title="收到的邮件"><InboundHistory :contact-id="detail.contact_id" /></PagePanel>
         </aside>

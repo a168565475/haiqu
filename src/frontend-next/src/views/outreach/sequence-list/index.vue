@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { Refresh } from '@element-plus/icons-vue';
-import { fetchSequences, outreachErrorMessage } from '@/api/outreach';
+import { fetchSequenceResults, fetchSequences, outreachErrorMessage } from '@/api/outreach';
 import { useListPage } from '@/hooks/use-list-page';
 import { formatDateTime } from '@/utils/format';
 import CellLink from '@/components/list/cell-link.vue';
@@ -14,7 +14,7 @@ import RowActions from '@/components/list/row-actions.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import TitleCell from '@/components/list/title-cell.vue';
 import { useAuthStore } from '@/stores/auth';
-import type { SequenceSummary } from '@/types/outreach';
+import type { SequenceResult, SequenceSummary } from '@/types/outreach';
 import { sequenceTone } from './sequence-status';
 
 /** 地址栏不记录空值，「全部」要有自己的写法，否则刷新后会回到待审核 */
@@ -25,7 +25,7 @@ const tabs = [
   { value: 'COMPLETED,STOPPED', label: '已结束' },
   { value: ALL, label: '全部' }
 ];
-const newFilters = () => ({ status: 'PENDING_REVIEW', q: '' });
+const newFilters = () => ({ status: 'PENDING_REVIEW', kind: '', q: '' });
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -38,6 +38,7 @@ const list = useListPage<SequenceSummary, ReturnType<typeof newFilters>>({
   fetch: ({ filters, page, pageSize }) =>
     fetchSequences({
       status: filters.status === ALL ? '' : filters.status,
+      kind: filters.kind,
       q: filters.q,
       page,
       page_size: pageSize
@@ -46,6 +47,20 @@ const list = useListPage<SequenceSummary, ReturnType<typeof newFilters>>({
   refreshOnReturn: true
 });
 const { rows, total, loading, error, draft, state, load } = list;
+
+const results = ref<SequenceResult[]>([]);
+async function loadResults() {
+  try {
+    results.value = await fetchSequenceResults();
+  } catch {
+    // 统计读不到不影响审核
+  }
+}
+
+function typeLabel(row: SequenceSummary) {
+  if (row.kind === 'SUPER') return row.kind_label;
+  return row.variant === 'EXPLORATORY' ? '询问版' : '标准版';
+}
 
 const reviewRoute = (id: string) => ({ name: 'outreach-sequence-review', params: { id } });
 const openLabel = (row: SequenceSummary) => (canChange.value && row.status === 'PENDING_REVIEW' ? '审核' : '查看');
@@ -60,7 +75,9 @@ function handleRowClick(row: SequenceSummary, _column: unknown, event: Event) {
 }
 
 onMounted(() => {
-  if (canView.value) load();
+  if (!canView.value) return;
+  load();
+  loadResults();
 });
 </script>
 
@@ -68,6 +85,9 @@ onMounted(() => {
   <ElEmpty v-if="!canView" description="当前账号无权查看开发信" :image-size="72" />
   <ListPage v-else title="开发信审核">
     <template #actions>
+      <span v-for="item in results" :key="item.kind" class="self-center text-secondary" data-testid="letter-result">
+        {{ item.label }}：发成 {{ item.sent }} 家，回信 {{ item.replied }}，有兴趣 {{ item.interested }}
+      </span>
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
     </template>
     <template #filters>
@@ -75,6 +95,17 @@ onMounted(() => {
         <ElRadioGroup v-model="draft.status" aria-label="状态" @change="list.search">
           <ElRadioButton v-for="tab in tabs" :key="tab.value" :value="tab.value">{{ tab.label }}</ElRadioButton>
         </ElRadioGroup>
+        <ElSelect
+          v-model="draft.kind"
+          class="w-148px!"
+          aria-label="类型"
+          placeholder="类型：全部"
+          clearable
+          @change="list.search"
+        >
+          <ElOption label="标准开发信" value="STANDARD" />
+          <ElOption label="超级开发信" value="SUPER" />
+        </ElSelect>
         <ListSearch
           v-model="draft.q"
           label="搜索公司、联系人或邮箱"
@@ -105,9 +136,9 @@ onMounted(() => {
       <ElTableColumn label="联系人" min-width="200">
         <template #default="{ row }"><TitleCell :title="row.contact_name" :note="row.to_email" /></template>
       </ElTableColumn>
-      <ElTableColumn label="版本" width="124">
+      <ElTableColumn label="类型" width="148">
         <template #default="{ row }">
-          {{ row.variant === 'EXPLORATORY' ? '询问版' : '标准版' }}
+          {{ typeLabel(row) }}
           <StatusTag v-if="row.needs_attention" label="留意" tone="waiting" />
         </template>
       </ElTableColumn>

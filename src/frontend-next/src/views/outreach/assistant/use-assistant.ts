@@ -14,13 +14,15 @@ import {
 } from '@/api/outreach';
 import { useAuthStore } from '@/stores/auth';
 import type {
+  AssistantAsk,
   AssistantMessage,
   AssistantMeta,
   AssistantThread,
   AssistantThreadDetail,
-  LeadCompany
+  LeadCompany,
+  ReactivationInput
 } from '@/types/outreach';
-import { PASTE_FIRST, isBusy } from './assistant-display';
+import { isBusy } from './assistant-display';
 import { useQuestionDraft } from './use-question-draft';
 
 export type AssistantTab = 'ask' | 'methods' | 'websites';
@@ -28,7 +30,7 @@ export type AssistantTab = 'ask' | 'methods' | 'websites';
 type CompanyOption = Pick<LeadCompany, 'id' | 'name'> & Partial<Pick<LeadCompany, 'country_code' | 'grade'>>;
 
 const POLL_DELAY = 3000;
-const DEFAULT_SCENARIO = 'research';
+const DEFAULT_SCENARIO = 'inquiry';
 
 /** 问助手：左侧对话记录，右侧新对话或正在看的对话。看哪一段对话以网址为准 */
 export function useAssistant() {
@@ -61,14 +63,11 @@ export function useAssistant() {
   const scenarioMap = computed(() => Object.fromEntries((meta.value?.scenarios ?? []).map(item => [item.id, item])));
   const scenario = computed(() => scenarioMap.value[scenarioId.value]);
   const activeScenario = computed(() => (active.value ? scenarioMap.value[active.value.scenario] : undefined));
-  const groupedScenarios = computed(() =>
-    (meta.value?.scenario_groups ?? []).map(group => ({
-      group,
-      items: (meta.value?.scenarios ?? []).filter(item => item.group === group)
-    }))
-  );
+  /** 先选现在是什么情况，再从这种情况里选一条 */
+  const situation = computed(() => scenario.value?.group ?? '');
+  const situationItems = computed(() => (meta.value?.scenarios ?? []).filter(item => item.group === situation.value));
   const busy = computed(() => (active.value?.messages ?? []).some(message => isBusy(message.status)));
-  const pasteFirst = computed(() => PASTE_FIRST.includes(scenarioId.value));
+  const pasteFirst = computed(() => scenario.value?.need === 'PASTE');
 
   const text = (key: string) => {
     const value = route.query[key];
@@ -142,7 +141,12 @@ export function useAssistant() {
   function pickScenario(id: string) {
     scenarioId.value = id;
     ask.draft.use_web = Boolean(scenarioMap.value[id]?.web);
-    ask.draft.showPaste = PASTE_FIRST.includes(id);
+    ask.draft.showPaste = scenarioMap.value[id]?.need === 'PASTE';
+  }
+
+  function pickSituation(group: string) {
+    const first = meta.value?.scenarios.find(item => item.group === group);
+    if (first && group !== situation.value) pickScenario(first.id);
   }
 
   async function searchCompanies(query: string) {
@@ -159,6 +163,11 @@ export function useAssistant() {
     }
   }
 
+  /** 点选式的场景不写问题，填的内容由后端组成一段指令 */
+  function submitReactivation(details: ReactivationInput) {
+    return start({ scenario: 'reactivate', company_id: companyId.value || null, details });
+  }
+
   async function submit() {
     if (ask.sending.value || ask.uploading.value) return;
     const { question, attachment, files, use_web: useWeb } = ask.draft;
@@ -166,16 +175,18 @@ export function useAssistant() {
       ElMessage.warning('请写问题、粘贴资料或选一家公司');
       return;
     }
-    const thread = await ask.send(() =>
-      askAssistant({
-        scenario: scenarioId.value,
-        question,
-        attachment,
-        company_id: companyId.value || null,
-        use_web: useWeb && Boolean(scenario.value?.web),
-        file_ids: files.map(file => file.id)
-      })
-    );
+    await start({
+      scenario: scenarioId.value,
+      question,
+      attachment,
+      company_id: companyId.value || null,
+      use_web: useWeb && Boolean(scenario.value?.web),
+      file_ids: files.map(file => file.id)
+    });
+  }
+
+  async function start(payload: AssistantAsk) {
+    const thread = await ask.send(() => askAssistant(payload));
     if (!thread) return;
     current += 1;
     active.value = thread;
@@ -323,15 +334,18 @@ export function useAssistant() {
     scenarioMap,
     scenario,
     activeScenario,
-    groupedScenarios,
+    situation,
+    situationItems,
     busy,
     pasteFirst,
     load,
     selectThread,
     newThread,
     pickScenario,
+    pickSituation,
     searchCompanies,
     submit,
+    submitReactivation,
     submitFollowUp,
     retry
   };

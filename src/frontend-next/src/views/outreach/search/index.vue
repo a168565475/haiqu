@@ -4,12 +4,15 @@ import { Connection, CopyDocument, Refresh, Search, Setting } from '@element-plu
 import ListPage from '@/components/list/list-page.vue';
 import ChannelFormDialog from './modules/channel-form-dialog.vue';
 import ChannelsDialog from './modules/channels-dialog.vue';
+import PresetsDialog from './modules/presets-dialog.vue';
 import RunResultDialog from './modules/run-result-dialog.vue';
 import RunsTable from './modules/runs-table.vue';
 import SearchDialog from './modules/search-dialog.vue';
 import SettingsDialog from './modules/settings-dialog.vue';
 import SimilarDialog from './modules/similar-dialog.vue';
 import StatusStrip from './modules/status-strip.vue';
+import { useGuidedPresets } from './use-guided-presets';
+import { useGuidedSearch } from './use-guided-search';
 import { useRunResult } from './use-run-result';
 import { useSearchChannels } from './use-search-channels';
 import { useSearchEntry } from './use-search-entry';
@@ -26,6 +29,8 @@ const channels = useSearchChannels(state);
 const { channelsOpen, channelVisible } = channels;
 const manual = useManualSearch(state);
 const { openSearch } = manual;
+const guided = useGuidedSearch(state);
+const presets = useGuidedPresets(state);
 const similar = useSimilarSearch(state);
 const { openSimilar } = similar;
 const { detailVisible, detail, detailTerms, openRun, download } = useRunResult(state);
@@ -66,8 +71,14 @@ const searchReady = computed(() => searchChannel.value?.state === 'READY');
 
     <ChannelsDialog v-if="canEdit" v-model="channelsOpen" :channels="channels" />
     <ChannelFormDialog v-model="channelVisible" :channels="channels" />
-    <SettingsDialog v-model="settingsOpen" :error="settingsError" @save="saveSettings" />
-    <SearchDialog :manual="manual" />
+    <SettingsDialog
+      v-model="settingsOpen"
+      :error="settingsError"
+      @save="saveSettings"
+      @presets="presets.openPresets()"
+    />
+    <PresetsDialog v-if="canEdit" :presets="presets" />
+    <SearchDialog :manual="manual" :guided="guided" />
     <SimilarDialog :similar="similar" />
     <RunResultDialog
       v-model="detailVisible"

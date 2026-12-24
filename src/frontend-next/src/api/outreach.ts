@@ -50,6 +50,8 @@ import type {
   SearchRun,
   SearchRunDetail,
   SearchRunInput,
+  GuidedPreset,
+  GuidedRequest,
   SearchTermsPage,
   SearchSettingsInput,
   AssistantAsk,
@@ -395,7 +397,7 @@ export async function fetchSearchPage(): Promise<Versioned<SearchPage>> {
   return versioned(await apiClient.get<ApiDataResponse<SearchPage>>(`${base}/search/`))
 }
 
-export async function updateSearchSettings(payload: SearchSettingsInput, etag: string): Promise<Versioned<SearchPage>> {
+export async function updateSearchSettings(payload: SearchSettingsInput | { guided_presets: GuidedPreset[] }, etag: string): Promise<Versioned<SearchPage>> {
   return versioned(await apiClient.patch<ApiDataResponse<SearchPage>>(`${base}/search/settings/`, payload, { headers: { 'If-Match': etag } }))
 }
 
@@ -455,6 +457,11 @@ export async function testSearchChannel(id: string): Promise<{ ok: boolean; mess
 
 export async function createSearchRun(payload: SearchRunInput): Promise<SearchRun[]> {
   const { data } = await apiClient.post<ApiDataResponse<SearchRun[]>>(`${base}/search/runs/`, payload)
+  return data.data
+}
+
+export async function createGuidedRun(payload: GuidedRequest): Promise<SearchRun[]> {
+  const { data } = await apiClient.post<ApiDataResponse<SearchRun[]>>(`${base}/search/guided/`, payload)
   return data.data
 }
 

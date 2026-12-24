@@ -8,7 +8,7 @@ import { isActiveRun, withChinese } from './search-display';
 
 const POLL_DELAY = 5000;
 
-const emptySettings = (): Omit<SearchSettings, 'updated_at'> => ({
+const emptySettings = (): Omit<SearchSettings, 'updated_at' | 'guided_presets'> => ({
   markets: [],
   products: [],
   buyer_types: [],
@@ -54,7 +54,7 @@ export function useSearchPage() {
 
   function resetForm() {
     if (!page.value) return;
-    const { updated_at: _updatedAt, ...values } = page.value.settings;
+    const { updated_at: _updatedAt, guided_presets: _presets, ...values } = page.value.settings;
     Object.assign(form, JSON.parse(JSON.stringify(values)));
   }
 

@@ -3,6 +3,7 @@ import type { VueWrapper } from '@vue/test-utils';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  createGuidedRun,
   createLookalikeRun,
   createSearchRun,
   deleteSearchChannel,
@@ -24,6 +25,7 @@ vi.mock('@/stores/auth', () => ({
 vi.mock('@/api/outreach', () => {
   const names = [
     'connectXfindly',
+    'createGuidedRun',
     'createLookalikeRun',
     'createSearchChannel',
     'createSearchRun',
@@ -59,7 +61,44 @@ const settings = {
   auto_searches_per_day: 10,
   repeat_after_days: 30,
   owner_id: null,
+  guided_presets: [
+    {
+      id: 'importer',
+      name: '进口批发商',
+      products: ['camping cot'],
+      buyer_types: ['importer'],
+      size: 'ANY',
+      pains: ['SEASON_SHORT'],
+      directions: ['WAREHOUSE', 'IMPORT']
+    },
+    {
+      id: 'brand',
+      name: '户外品牌',
+      products: ['camping chair'],
+      buyer_types: ['outdoor brand'],
+      size: 'SMALL',
+      pains: [],
+      directions: ['BRAND_LIST']
+    }
+  ],
   updated_at: ''
+};
+const guided = {
+  directions: [
+    { value: 'WAREHOUSE', label: '仓库型批发商' },
+    { value: 'IMPORT', label: '进口批发商' },
+    { value: 'BRAND_LIST', label: '品牌榜单' }
+  ],
+  sizes: [
+    { value: 'ANY', label: '不限' },
+    { value: 'SMALL', label: '10～50 人' }
+  ],
+  pains: [{ value: 'SEASON_SHORT', label: '旺季交付不足', group: '进口批发商' }],
+  conditions: [{ label: '交期', text: '约 45 天' }],
+  last: null as object | null,
+  cost_rates: { per_run: 0.25, per_company: 0.03 },
+  max_per_country: 100,
+  max_total: 200
 };
 const channel = (values: object) => ({
   id: 'auto',
@@ -90,6 +129,8 @@ const channel = (values: object) => ({
 const runRow = {
   id: 'r1',
   kind: 'COMBO',
+  direction_label: '',
+  instruction: '',
   seeds: [],
   status: 'DONE',
   status_label: '完成',
@@ -113,6 +154,7 @@ const page = (values: object = {}, etag = 'e1') =>
       channels: [channel({})],
       runs: [runRow],
       next_auto: {},
+      guided,
       options: {
         owners: [],
         countries: [{ value: 'DE', en: 'Germany', zh: '德国' }],
@@ -213,6 +255,134 @@ describe('全球猎手', () => {
     await open('/list?market=DE&product=tent');
     await click('开始搜索');
     expect(dialog('搜索').querySelector('.el-alert')?.textContent).toContain('今天的次数用完了');
+  });
+
+  describe('指令搜索', () => {
+    const last = {
+      preset: 'brand',
+      markets: ['DE'],
+      products: ['tent'],
+      buyer_types: [],
+      size: 'SMALL',
+      pains: [],
+      directions: ['BRAND_LIST'],
+      note: '有展厅',
+      count: 50
+    };
+    const box = () => dialog('搜索');
+    async function openGuided(values: object = {}) {
+      allowAll();
+      vi.mocked(fetchSearchPage).mockResolvedValue(page(values));
+      vi.mocked(createGuidedRun).mockResolvedValue([]);
+      await open();
+      await click('搜索');
+      box().querySelector<HTMLElement>('#tab-guided')!.click();
+      await flushPromises();
+    }
+    async function choose(name: string) {
+      const radio = [...box().querySelectorAll('.el-radio-button')].find(item => item.textContent?.trim() === name)!;
+      radio.querySelector('input')!.click();
+      await flushPromises();
+    }
+
+    it('打开先是普通搜索；第一次用选中第一套，没选国家标红不提交', async () => {
+      allowAll();
+      await open();
+      await click('搜索');
+      expect(box().querySelector('.el-tabs__item.is-active')?.textContent).toBe('普通搜索');
+      expect(box().querySelector('.guided-form')).toBeNull();
+      wrapper.unmount();
+      await openGuided();
+      expect(box().querySelector('.el-radio-button.is-active')?.textContent?.trim()).toBe('进口批发商');
+      expect(box().textContent).toContain('约 45 天');
+      expect(box().querySelector('.is-missing')).toBeNull();
+      await click('开始搜索', box());
+      expect(box().querySelectorAll('.is-missing')).toHaveLength(1);
+      expect(createGuidedRun).not.toHaveBeenCalled();
+    });
+
+    it('带出上次的选择；换一套时国家、数量、补充保留', async () => {
+      await openGuided({ guided: { ...guided, last } });
+      // 50 家、每次最多 8 家 → 7 次：7 × 0.25 + 50 × 0.03
+      expect(box().textContent).toContain('预计 $3.25');
+      await click('开始搜索', box());
+      expect(createGuidedRun).toHaveBeenLastCalledWith(last);
+      expect(shown('搜索')).toBe(false);
+      await click('搜索');
+      box().querySelector<HTMLElement>('#tab-guided')!.click();
+      await flushPromises();
+      await choose('进口批发商');
+      await click('开始搜索', box());
+      expect(createGuidedRun).toHaveBeenLastCalledWith({
+        preset: 'importer',
+        markets: ['DE'],
+        products: ['camping cot'],
+        buyer_types: ['importer'],
+        size: 'ANY',
+        pains: ['SEASON_SHORT'],
+        directions: ['WAREHOUSE', 'IMPORT'],
+        note: '有展厅',
+        count: 50
+      });
+    });
+
+    it('上次用的那套已经删掉：内容照旧，不选中任何一套', async () => {
+      await openGuided({ guided: { ...guided, last: { ...last, preset: 'gone' } } });
+      expect(box().querySelector('.el-radio-button.is-active')).toBeNull();
+      await click('开始搜索', box());
+      expect(createGuidedRun).toHaveBeenLastCalledWith({ ...last, preset: '' });
+    });
+
+    it('提交失败的原因留在窗口里', async () => {
+      await openGuided({ guided: { ...guided, last } });
+      vi.mocked(createGuidedRun).mockRejectedValue(new Error('一次最多找 200 家'));
+      await click('开始搜索', box());
+      expect(shown('搜索')).toBe(true);
+      expect(box().querySelector('.el-alert')?.textContent).toContain('一次最多找 200 家');
+    });
+
+    it('改现成指令：缺必填不能保存；保存只提交现成指令', async () => {
+      allowAll();
+      const warning = vi.spyOn(ElMessage, 'warning');
+      vi.mocked(updateSearchSettings).mockResolvedValue(page({}, 'e2'));
+      await open();
+      await click('搜索设置');
+      await click('现成指令', dialog('搜索设置'));
+      const editor = dialog('现成指令');
+      await click('新增', editor);
+      await click('保存', editor);
+      expect(warning).toHaveBeenCalledWith('请填名称、主推品类和搜索方向');
+      expect(updateSearchSettings).not.toHaveBeenCalled();
+      await click('删除这套', editor);
+      await click('删除这套', editor);
+      await click('保存', editor);
+      expect(updateSearchSettings).toHaveBeenCalledWith({ guided_presets: [settings.guided_presets[0]] }, 'e1');
+      expect(shown('现成指令')).toBe(false);
+    });
+
+    it('结果里显示指令、方向和出处', async () => {
+      allowAll();
+      const row = {
+        ...runRow,
+        kind: 'GUIDED',
+        direction_label: '品牌榜单',
+        instruction: '帮我找 5 家德国的户外品牌。'
+      };
+      vi.mocked(fetchSearchPage).mockResolvedValue(page({ runs: [row] }));
+      const proof = { found: { text: '2026 年榜单第 3 名', url: 'https://list.test/a' } };
+      const candidate = { id: 'k1', name: '虚构品牌', products: [], result: 'CREATED', result_label: '已入库', proof };
+      vi.mocked(fetchSearchRun).mockResolvedValue({ ...row, candidates: [candidate] } as never);
+      await open();
+      expect(wrapper.text()).toContain('指令搜索');
+      expect(wrapper.text()).toContain('品牌榜单');
+      await click('查看');
+      const result = dialog('搜索结果');
+      expect(result.textContent).toContain('帮我找 5 家德国的户外品牌。');
+      expect(result.textContent).toContain('2026 年榜单第 3 名');
+      expect(result.querySelector<HTMLAnchorElement>('a[href="https://list.test/a"]')?.textContent?.trim()).toBe(
+        '网页'
+      );
+    });
   });
 
   it('页面已经打开时，再从客户详情点“找同类”也能带上参考公司', async () => {

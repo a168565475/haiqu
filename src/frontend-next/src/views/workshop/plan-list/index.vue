@@ -46,6 +46,7 @@ const {
   pageSize,
   search,
   dateRange,
+  lateOnly,
   searchConditions,
   errorMessage,
   wageStatusError,
@@ -53,6 +54,7 @@ const {
   load,
   apply,
   reset,
+  changeLateOnly,
   changePage,
   changePageSize,
   changePlan
@@ -126,8 +128,10 @@ const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boole
         :date-label="config.date.replace('日期', '时间')"
         :before-leave="changePlan"
         :search-conditions="searchConditions"
+        :late-only="lateOnly"
         @search="apply"
         @reset="reset"
+        @change-late="changeLateOnly"
       />
     </template>
 

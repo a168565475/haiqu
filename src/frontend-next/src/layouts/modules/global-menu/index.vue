@@ -11,6 +11,7 @@ import BrandLogo from './brand-logo.vue';
 import ChildPanel from './child-panel.vue';
 import MenuLinks from './menu-links.vue';
 import { moduleIcon } from './module-icons';
+import TodoDot from './todo-dot.vue';
 
 const props = defineProps<{ menu: ErpMenu }>();
 const {
@@ -101,6 +102,7 @@ onKeyStroke('Escape', handleEscape);
             >
               <ElIcon :size="18"><component :is="moduleIcon(item.key)" /></ElIcon>
               <span class="sider-item__label">{{ item.label }}</span>
+              <TodoDot v-if="!(tree && isOpen(item.key))" class="sider-item__dot" :module="item" />
               <ElIcon class="sider-item__arrow" :size="12"><ArrowDown /></ElIcon>
             </button>
             <RouterLink
@@ -165,6 +167,7 @@ onKeyStroke('Escape', handleEscape);
 }
 
 .sider-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -219,6 +222,13 @@ onKeyStroke('Escape', handleEscape);
 
   .sider-item__arrow {
     display: none;
+  }
+
+  // 图标在正中，红点挂在图标右上角
+  .sider-item__dot {
+    position: absolute;
+    top: 8px;
+    left: calc(50% + 8px);
   }
 }
 

@@ -95,6 +95,12 @@ class DirectorWorkbenchTests(APITestCase):
         assign_role(self.employee, "METAL_DIRECTOR", [SCHEDULE], self.workshop)
         self.assertEqual(self.client.get(URL).data["data"]["workshops"], ["METAL"])
 
+    def late_plan_total(self, viewer):
+        with override_settings(ACCESS_MANAGEMENT_ENABLED=True, SALES_ACCESS_ENABLED=True):
+            response = viewer.get("/api/v1/production-schedule-items/", {"category": "METAL", "page_by": "task", "late": "1"})
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data["meta"]["total"]
+
     def test_overdue_plans_that_never_started_are_late_and_listed_first(self):
         today = timezone.localdate()
         self.schedule_product.metal_return_date = today - timedelta(days=18)
@@ -106,9 +112,15 @@ class DirectorWorkbenchTests(APITestCase):
         self.assertEqual([(row["stage"], row["days_remaining"]) for row in data["urgent"]], [("planned", -18)])
         self.assertEqual(data["jobs"], [])
         self.assertEqual(viewer.get(URL + "items/", {"category": "late"}).data["meta"]["total"], 1)
+        # 菜单角标、作业计划的“只看逾期”和工作台是同一批任务
+        todos = viewer.get("/api/v1/menu-todos/").data["data"]
+        self.assertEqual((todos["counts"]["workshop-internal-plan"], todos["plans"]), (1, {"METAL": 1}))
+        self.assertEqual(self.late_plan_total(viewer), 1)
         self.schedule_product.metal_return_date = today
         self.schedule_product.save(update_fields=["metal_return_date"])
         self.assertEqual(viewer.get(URL).data["data"]["counts"]["today"], 1)
+        self.assertEqual(viewer.get("/api/v1/menu-todos/").data["data"]["plans"], {"METAL": 0})
+        self.assertEqual(self.late_plan_total(viewer), 0)
 
     def test_reports_must_belong_to_this_plan_craft_dates_units_and_period(self):
         report = self.create_report()

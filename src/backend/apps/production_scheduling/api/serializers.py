@@ -17,6 +17,7 @@ class SchedulePlanCategoriesSerializer(serializers.Serializer):
 class PlanPageQuerySerializer(serializers.Serializer):
     page_by = serializers.ChoiceField(choices=["product", "task"], required=False, default="product",
         help_text="按任务分页时，total 统计任务，data 保留本页任务在当前车间范围内可见的产品行。")
+    late = serializers.BooleanField(default=False, help_text="只看逾期没做完的任务，口径同车间主管工作台。")
 
 
 class ScheduleProductWriteSerializer(serializers.Serializer):

@@ -1,5 +1,6 @@
 import { flushPromises } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchPurchaseGroups } from '@/api/purchaseGroups';
@@ -100,6 +101,7 @@ const dialog = () => wrapper.findComponent({ name: 'CompleteDialog' });
 const apiError = (status: number, message = '') => ({ response: { status, data: { error: { message } } } });
 
 beforeEach(() => {
+  setActivePinia(createPinia());
   vi.clearAllMocks();
   auth.permissions = new Set(Object.values(all));
   vi.mocked(api.fetchPurchaseOrderFilterOptions).mockResolvedValue({

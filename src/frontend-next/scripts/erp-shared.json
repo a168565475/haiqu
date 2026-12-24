@@ -1,6 +1,7 @@
 {
   "entries": [
     "src/api/customers.ts",
+    "src/api/menuTodos.ts",
     "src/api/productionTasks.ts",
     "src/views/customers/CustomerCreateDialog.vue",
     "src/views/customers/CustomerEditDialog.vue",
@@ -356,6 +357,7 @@
     "src/api/materialReturns.ts",
     "src/api/materialStockRecords.ts",
     "src/api/materialTracking.ts",
+    "src/api/menuTodos.ts",
     "src/api/merchandiserWorkbench.ts",
     "src/api/metalProcessingP4.ts",
     "src/api/notifications.ts",
@@ -564,6 +566,7 @@
     "src/types/materialReturn.ts",
     "src/types/materialStockRecords.ts",
     "src/types/materialTracking.ts",
+    "src/types/menuTodos.ts",
     "src/types/merchandiserWorkbench.ts",
     "src/types/metalProcessingP4.ts",
     "src/types/notifications.ts",

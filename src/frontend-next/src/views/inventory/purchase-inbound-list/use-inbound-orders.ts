@@ -6,7 +6,7 @@ import { apiErrorMessage } from '@/utils/api-error';
 import { guideState } from '@/components/guide/guide-start';
 import { useAuthStore } from '@/stores/auth';
 import type { ProcurementInboundOrder } from '@/types/inventory';
-import { acceptsReceiving, filterByStatus } from './inbound-order';
+import { acceptsReceiving, filterByStatus, statusOptions } from './inbound-order';
 
 export function useInboundOrders() {
   const auth = useAuthStore();
@@ -24,7 +24,9 @@ export function useInboundOrders() {
   /** 从仓库工作台点“去收货”进来时，直接定位到那张采购单 */
   const located = () => (typeof route.query.q === 'string' ? route.query.q : '');
   const keyword = ref(located());
-  const workflowStatus = ref('');
+  /** 菜单上有角标时，带着“采购单没收齐”进来 */
+  const requestedStatus = () => statusOptions.find(item => item.value === route.query.status)?.value ?? '';
+  const workflowStatus = ref(requestedStatus());
   let latest = 0;
 
   const filteredRows = computed(() => filterByStatus(rows.value, workflowStatus.value));
@@ -103,6 +105,9 @@ export function useInboundOrders() {
     keyword.value = value;
     workflowStatus.value = '';
     loadRows();
+  });
+  watch(requestedStatus, value => {
+    if (value) workflowStatus.value = value;
   });
   onMounted(loadRows);
   onPageReturn(loadRows);

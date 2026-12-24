@@ -92,6 +92,16 @@ describe('品质检验来源', () => {
     expect(wrapper.get('button[aria-label="已检验"]').text()).toMatch(/24$/);
     expect(wrapper.get('footer').text()).toContain('共 1 条');
   });
+  it('采购没有待检、外发有时，打开就停在外发；自己切回采购后不再跳走', async () => {
+    vi.mocked(fetchPurchaseReceiptRecords).mockResolvedValue({ data: [], total: 0 });
+    const wrapper = await open(['inventory.receive_material', 'outsourcing.view_outsourcingqualityreceipt']);
+    const purchase = wrapper.get('button[aria-label="采购入库"]');
+    expect(wrapper.get('button[aria-label="外发回货"]').attributes('aria-pressed')).toBe('true');
+    expect(wrapper.get('footer').text()).toContain('共 1 条');
+    await purchase.trigger('click');
+    await flushPromises();
+    expect(purchase.attributes('aria-pressed')).toBe('true');
+  });
   it('只有采购权限时不显示外发数量，也不请求外发接口', async () => {
     const wrapper = await open(['inventory.quality_confirm_material']);
     expect(wrapper.get('button[aria-label="采购入库"]').get('.receipt-count').text()).toBe('7');

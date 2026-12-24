@@ -1,6 +1,8 @@
 import { type VueWrapper, flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import ElementPlus, { ElDatePicker, ElDropdownItem } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import { button } from '@/test/list-page';
 import EmployeeAssignmentsDialog from '@/components/workshop/EmployeeAssignmentsDialog.vue';
 import type { ScheduleItem } from '@/types/productionScheduling';
@@ -65,6 +67,7 @@ const item: ScheduleItem = {
 let wrapper: VueWrapper | undefined;
 
 beforeEach(() => {
+  setActivePinia(createPinia());
   vi.clearAllMocks();
   state.route.name = 'workshop-metalworking-plan';
   state.fetchScheduleItems.mockResolvedValue({
@@ -376,5 +379,23 @@ describe('作业计划列表', () => {
         plan_category: 'SEWING'
       }
     });
+  });
+});
+
+describe('只看逾期', () => {
+  it('页签标出每张计划的逾期数，勾选后只读逾期的，换车间时带着走', async () => {
+    const todos = useMenuTodoStore();
+    todos.plans = { METAL: 18, ASSEMBLY: 12 };
+    const view = await setup();
+    expect(view.findAll('.plan-tabs__late').map(tag => tag.text())).toEqual(['18', '12']);
+    expect(state.fetchScheduleItems.mock.lastCall![0].late).toBeUndefined();
+    await view.get('.el-checkbox input').setValue(true);
+    await flushPromises();
+    expect(state.fetchScheduleItems.mock.lastCall![0]).toMatchObject({ late: true, page: 1 });
+    expect(state.replace).toHaveBeenCalledWith({ query: { schedule_id: 'schedule-1', late: '1' } });
+  });
+
+  it('看不到报工的岗位没有这个筛选', async () => {
+    expect((await setup()).find('.el-checkbox').exists()).toBe(false);
   });
 });

@@ -142,6 +142,12 @@ def _assistant(employee):
     return [{"id": str(item.pk), "title": item.title, "scenario": item.scenario, "updated_at": item.updated_at} for item in threads]
 
 
+def review_total(*, employee, see_all: bool) -> int:
+    """菜单角标：等人审核的开发信，范围和「开发信审核」列表一致。"""
+    sequences = Sequence.objects.filter(status=SequenceStatus.PENDING_REVIEW)
+    return (sequences if see_all else sequences.filter(owner_employee=employee)).count()
+
+
 def summary(*, employee, see_all: bool, now=None) -> dict:
     now = now or timezone.now()
     companies = LeadCompany.objects.filter(archived_at__isnull=True)

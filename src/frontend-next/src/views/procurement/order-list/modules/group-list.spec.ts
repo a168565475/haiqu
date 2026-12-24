@@ -1,8 +1,10 @@
 import { flushPromises } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import { ElMessageBox } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as groupsApi from '@/api/purchaseGroups';
+import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import RowActions from '@/components/list/row-actions.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import { button, mountListPage, rowActionKeys } from '@/test/list-page';
@@ -78,6 +80,7 @@ const cells = () => {
 const apiError = (status: number, message: string) => ({ response: { status, data: { error: { message } } } });
 
 beforeEach(() => {
+  setActivePinia(createPinia());
   vi.clearAllMocks();
   auth.permissions = new Set([permissions.view, permissions.add, permissions.delete, permissions.packaging]);
   mockGroups(groupFixture());
@@ -375,4 +378,13 @@ describe('采购需求和包材采购的入口', () => {
     expect(wrapper.text()).toContain('无权查看采购订单');
     expect(groupsApi.fetchPurchaseGroups).not.toHaveBeenCalled();
   });
+});
+
+it('还没下单的任务不在列表里，顶上提示几张，点开单独列出；包材采购不提示', async () => {
+  useMenuTodoStore().counts = { 'purchase-orders': 22 };
+  await open('/packaging-purchases');
+  expect(wrapper.find('.todo-notice').exists()).toBe(false);
+  wrapper.unmount();
+  await open();
+  expect(wrapper.get('.todo-notice').text()).toContain('22 张任务的 BOM 已确认，还没下单');
 });

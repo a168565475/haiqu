@@ -28,6 +28,15 @@ class WarehouseExternalTests(plans.PartFlowPlanFixture, APITestCase):
         return SimpleNamespace(user=self.scope_user if scoped else self.user,
                                employee=self.scope_employee if scoped else self.employee, query_params={})
 
+    def waiting_rows(self):
+        """委外管理“只看要办的”列出的单，要和菜单角标一样多。"""
+        rows = self.client.get('/api/v1/unified-outsourcing-orders/', {'warehouse_stage': 'all', 'waiting': '1'}).data['data']
+        self.assertEqual(self.client.get('/api/v1/menu-todos/').data['data']['counts']['warehouse-outsourcing'], len(rows))
+        return [str(row['id']) for row in rows]
+
+    def test_waiting_filter_is_only_for_the_warehouse_list(self):
+        self.assertEqual(self.client.get('/api/v1/unified-outsourcing-orders/', {'waiting': '1'}).status_code, 400)
+
     def test_one_document_two_partial_queues_and_actual_receipts(self):
         req = self.request()
         today = timezone.localdate()
@@ -63,7 +72,9 @@ class WarehouseExternalTests(plans.PartFlowPlanFixture, APITestCase):
         request=self.request()
         order=self.create_part_plan('CUTTING')
         self.assertEqual(board.overview(request,'dispatch',today)['count'],0)
+        self.assertEqual(self.waiting_rows(), [])
         self.dispatch_part(order,4)
+        self.assertEqual(self.waiting_rows(), [order['id']])
         self.assertEqual(board.activity(request,'dispatch',today,today,10,0),(0,[]))
         self.assertEqual(board.overview(request,'returns',today)['count'],1)
 

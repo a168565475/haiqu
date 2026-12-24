@@ -8,7 +8,7 @@ from ..runner import RunResult
 from ..tools import TOOLS
 from .bank import Case
 
-_ASKS = re.compile(r"[?？]|请(?:问|确认|告诉|选)|哪(?:张|一|个|种|款)|是指|还是指")
+_ASKS = re.compile(r"[?？]|请(?:问|确认|告诉|选|发|提供)|哪(?:张|一|个|种|款)|是指|还是指")
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,8 @@ class Verdict:
 
 
 def _plain(text: str) -> str:
-    return re.sub(r"\s+", "", normalize(text)).replace("**", "").replace("×", "*").lower()
+    # 两个数字之间的空格留着，否则“12-27 18:00”会粘成一串，日期和时间都认不出来
+    return re.sub(r"(?<!\d) | (?!\d)", "", re.sub(r"\s+", " ", normalize(text))).replace("**", "").replace("×", "*").lower()
 
 
 def mentions(answer: str, expected: str) -> bool:

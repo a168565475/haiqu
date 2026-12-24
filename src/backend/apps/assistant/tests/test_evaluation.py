@@ -53,6 +53,13 @@ class ScoringTests(SimpleTestCase):
                          ("缺少：320", "缺少：根 或 支", "不该出现：99", "没有用 find_stock 查", "不该反问"))
         self.assertEqual(judge(case(asks_back=True), answer("有 3 张。")).reasons, ("应该反问",))
         self.assertTrue(judge(case(asks_back=True), answer("你说的是哪张单？")).passed)
+        self.assertTrue(judge(case(asks_back=True), answer("请发一下完整的单号。")).passed)
+
+    def test_a_date_followed_by_a_time_is_still_found(self):
+        for text, expected, found in (("截止 2026-12-27 18:00", "2026-12-27", True), ("截止 2026-12-27  17:00", "17:00", True),
+                                      ("截止 2026-12-27 18:00", "2026-12-2", False), ("还有 320 根", "320根", True)):
+            with self.subTest(text=text, expected=expected):
+                self.assertEqual(mentions(text, expected), found)
         self.assertEqual(judge(case(no_tools=True), answer("好", "find_tasks")).reasons, ("不该去查：find_tasks",))
 
     def test_hidden_facts_are_searched_in_query_results_too(self):

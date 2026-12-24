@@ -1,0 +1,67 @@
+"""后台里代表某个员工查数据：每次都从数据库重读账号和权限；查询一律只读、限时。"""
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any
+
+from django.db import connection, transaction
+
+from apps.access_control.superuser_services import sync_role_superuser
+from apps.core.auth import active_employee_for
+from apps.organizations.models import Employee
+from apps.wecom.selectors import waiting_for_role
+
+
+class ActorDenied(Exception):
+    """这个员工现在不能用 ERP（停用、归档、还没分配岗位等）。"""
+
+
+class ToolTimeout(Exception):
+    """一次工具调用的查询时间用完了。"""
+
+
+@dataclass
+class ActorContext:
+    """现有查询函数需要的那部分 request。权限会缓存在它和 user 上，所以每次调用工具都要新建。"""
+
+    user: Any
+    employee: Any
+    method: str = "GET"
+    auth: Any = None
+    tester_id: Any = None  # 管理员切换成这个员工来测试时，是哪位管理员
+    parser_context: dict = field(default_factory=dict)
+    query_params: dict = field(default_factory=dict)
+    data: dict = field(default_factory=dict)
+    headers: dict = field(default_factory=dict)
+    META: dict = field(default_factory=dict)
+
+
+def actor_for(employee_id, tester_id=None) -> ActorContext:
+    """网页请求里由中间件做的检查，后台要自己做一遍。"""
+    employee = Employee.objects.select_related("user").filter(pk=employee_id).first()
+    if employee is None or employee.user_id is None:
+        raise ActorDenied("没有可用的员工账号。")
+    user = sync_role_superuser(employee.user)  # 可能写库，所以不能放进只读事务
+    current = active_employee_for(user)
+    if current is None:
+        raise ActorDenied("这个员工账号已停用。")
+    if waiting_for_role(user):
+        raise ActorDenied("这个员工还没有分配岗位。")
+    return ActorContext(user=user, employee=current, tester_id=tester_id)
+
+
+@contextmanager
+def read_only(*, statement_ms: int = 10_000, total_seconds: float = 20.0):
+    """里面的查询由 PostgreSQL 拒绝写入；单条语句和总时长都有上限。"""
+    deadline = time.monotonic() + total_seconds
+
+    def guard(execute, sql, params, many, context):
+        if time.monotonic() > deadline:
+            raise ToolTimeout("查询太久，已停止。")
+        return execute(sql, params, many, context)
+
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("SET TRANSACTION READ ONLY")
+        cursor.execute("SELECT set_config('statement_timeout', %s, true)", [str(int(statement_ms))])
+        with connection.execute_wrapper(guard):
+            yield

@@ -148,6 +148,25 @@ services:
     networks: [erp, outreach-egress]
     logging: *logging
 
+  assistant-worker:
+    image: haiqu-erp-server-backend:${RELEASE_TAG:?RELEASE_TAG is required}
+    restart: unless-stopped
+    init: true
+    command: ["python", "manage.py", "run_assistant_worker"]
+    stop_grace_period: 30s
+    env_file:
+      - ${ERP_ENV_FILE:-/etc/haiqu-erp/server.env}
+    environment: *backend-environment
+    volumes:
+      - *backend-media
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 600m
+    cpus: 1.0
+    networks: [erp, outreach-egress]
+    logging: *logging
+
   web:
     image: haiqu-erp-server-web:${RELEASE_TAG:?RELEASE_TAG is required}
     build:

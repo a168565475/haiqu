@@ -89,6 +89,26 @@ class ReleaseTests(unittest.TestCase):
                 release.rotate(self.state["versions"], existing)
         self.command.assert_not_called()
 
+    def test_assistant_worker_can_be_added_once_and_then_follows_the_backend(self):
+        del self.current["services"]["assistant-worker"]
+        template = self.current["services"]["outreach-worker"]
+        template.update(command=["old"], mem_limit="1", environment={"HTTPS_PROXY": "http://proxy"},
+                        volumes=[{"target": "/app/media"}, {"target": "/kb"}])
+        # 没加入之前，原来的发布方式不变
+        release.candidate(self.current, self.args.rid, ["backend", "notification-worker"])
+        together = ["backend", "notification-worker", "assistant-worker"]
+        with self.assertRaisesRegex(RuntimeError, "必须同版"):
+            release.candidate(self.current, self.args.rid, ["assistant-worker"])
+        added = release.candidate(self.current, self.args.rid, together)["services"]["assistant-worker"]
+        self.assertEqual(added["image"], f"haiqu-erp-server-backend:{self.args.rid}")
+        self.assertEqual(added["command"], ["python", "manage.py", "run_assistant_worker"])
+        self.assertEqual((added["mem_limit"], added["environment"], added["volumes"]),
+                         ("629145600", {"HTTPS_PROXY": "http://proxy"}, [{"target": "/app/media"}]))
+        self.assertNotIn("assistant-worker", self.current["services"])
+        self.assertEqual(template["command"], ["old"])
+        with self.assertRaisesRegex(RuntimeError, "必须同版"):
+            release.candidate(model(self.args.base), self.args.rid, ["backend", "notification-worker"])
+
     def test_stale_base_or_pending_cleanup_blocks_plan(self):
         self.args.base = "20261215-v2"
         with self.assertRaises(RuntimeError):
@@ -152,7 +172,7 @@ class ReleaseTests(unittest.TestCase):
         self.write.assert_not_called()
 
     def test_switch_starts_only_selected_services_then_waits_without_compose_wait(self):
-        services = ["backend", "notification-worker", "web"]
+        services = ["assistant-worker", "backend", "notification-worker", "web"]
         candidate = release.candidate(self.current, self.args.rid, services)
         self.command.side_effect = None
         wait = self.replace(release, "wait_ready")

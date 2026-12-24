@@ -90,6 +90,7 @@ INSTALLED_APPS = [
     "apps.ai_gateway",
     "apps.mailer",
     "apps.outreach",
+    "apps.assistant",
 ]
 
 # 只连接专属运行服务，不向 ERP 环境导入 Codex 认证文件或代理配置。

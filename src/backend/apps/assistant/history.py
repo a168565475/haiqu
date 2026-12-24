@@ -1,0 +1,55 @@
+"""接着聊：把以前的问答组装给模型。旧数据不当新数据用，太长就丢掉较早的。"""
+import json
+from datetime import timedelta
+
+from django.utils import timezone
+
+from apps.ai_gateway.llm.chat import AssistantMessage, ChatMessage, ToolCall, ToolMessage, UserMessage
+
+from .models import Conversation, Turn, TurnStatus
+from .redactor import Redactor
+
+FRESH = timedelta(minutes=30)  # 工具结果超过这么久就不再给模型看原文，要用得重查
+MAX_CHARS = 60_000  # 历史一共最多带这么多字，约 4 万 token
+MAX_TURNS = 30
+EXPIRED = "这是以前查的，已经过期，内容不再列出。要用请重新查。"
+CUT_NOTE = "（更早的对话没有列在这里。用户提到以前问过的内容时，用 search_history 翻查。）"
+
+
+def _turn_messages(turn: Turn, redactor: Redactor, now) -> list[ChatMessage]:
+    fresh = turn.finished_at is not None and now - turn.finished_at < FRESH
+    messages: list[ChatMessage] = [UserMessage(redactor.mask(turn.question))]
+    steps = list(turn.steps.all())
+    for number in dict.fromkeys(step.round for step in steps):
+        group = [step for step in steps if step.round == number]
+        messages.append(AssistantMessage(tool_calls=tuple(ToolCall(s.call_id, s.tool, redactor.mask(s.arguments)) for s in group)))
+        for step in group:
+            result = step.result if fresh and step.result is not None else {"error": EXPIRED}
+            messages.append(ToolMessage(step.call_id, json.dumps(redactor.mask(result), ensure_ascii=False, separators=(",", ":"))))
+    messages.append(AssistantMessage(redactor.mask(turn.answer or "（没有答完）")))
+    return messages
+
+
+def _size(messages) -> int:
+    return sum(len(getattr(item, "text", "")) + len(getattr(item, "output", ""))
+               + sum(len(call.arguments) for call in getattr(item, "tool_calls", ())) for item in messages)
+
+
+def build_history(conversation: Conversation, before: Turn, redactor: Redactor) -> tuple[ChatMessage, ...]:
+    now = timezone.now()
+    turns = conversation.turns.filter(number__lt=before.number).exclude(
+        status__in=[TurnStatus.QUEUED, TurnStatus.RUNNING]).order_by("-number").prefetch_related("steps")
+    kept: list[list[ChatMessage]] = []
+    used, cut = 0, turns.count() > MAX_TURNS
+    for turn in turns[:MAX_TURNS]:
+        messages = _turn_messages(turn, redactor, now)
+        if used + _size(messages) > MAX_CHARS:
+            # 先只留问和答，还放不下就到此为止。
+            messages = [messages[0], messages[-1]]
+            if used + _size(messages) > MAX_CHARS:
+                cut = True
+                break
+        used += _size(messages)
+        kept.append(messages)
+    history = [message for messages in reversed(kept) for message in messages]
+    return tuple([UserMessage(CUT_NOTE), *history] if cut and history else history)

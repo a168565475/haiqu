@@ -1,0 +1,176 @@
+import io
+import json
+import tempfile
+from collections import Counter
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+
+from django.core.management import CommandError, call_command
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
+
+from apps.ai_gateway.llm.base import LLMError
+from apps.ai_gateway.llm.chat import AssistantMessage, FakeChatClient
+from apps.ai_gateway.services import KeyChoice, LLMConfig
+from apps.assistant.evaluation.bank import BankError, Case, load_bank
+from apps.assistant.evaluation.scoring import judge, mentions
+from apps.assistant.management.commands import run_assistant_eval as command
+from apps.assistant.runner import RunResult, Step
+from apps.assistant.tools import TOOLS
+from apps.organizations.models import Employee
+from apps.production_tasks.models import ProductionTask
+
+
+def case(**values):
+    return Case(**{"id": "X", "kind": "single", "actor": "manager", "turns": ("问",), **values})
+
+
+def answer(text, *tools, **values):
+    return RunResult(text=text, steps=[Step(tool, "{}", {}, 1) for tool in tools], **values)
+
+
+class ScoringTests(SimpleTestCase):
+    def test_numbers_must_match_as_a_whole(self):
+        for text, expected, found in [
+            ("还有 320 根", "320", True), ("还有320根", "320", True), ("1,320 根", "320", False), ("320.5 米", "320", False),
+            ("320.0 米", "320", True), ("3200 根", "320", False), ("1,320 根", "1320", True), ("５０ 支", "50", True),
+            ("HT90003-1", "HT90003", True), ("HT900031", "HT90003", False), ("ht90001", "HT90001", True),
+            ("超期 12 天", "2天", False), ("超期 2 天", "2天", True), ("3.170", "3.17", False), ("单价 3.17 元", "3.17", True),
+            ("已到 **0 个**", "已到0个", True), ("25×25×1.2", "25*25", True),
+        ]:
+            with self.subTest(text=text, expected=expected):
+                self.assertEqual(mentions(text, expected), found)
+
+    def test_each_expectation_is_checked(self):
+        rule = case(contains=(("320",), ("根", "支")), excludes=("99",), tools=("find_stock",), asks_back=False)
+        self.assertTrue(judge(rule, answer("320 根", "find_stock")).passed)
+        self.assertEqual(judge(rule, answer("99 箱？")).reasons,
+                         ("缺少：320", "缺少：根 或 支", "不该出现：99", "没有用 find_stock 查", "不该反问"))
+        self.assertEqual(judge(case(asks_back=True), answer("有 3 张。")).reasons, ("应该反问",))
+        self.assertTrue(judge(case(asks_back=True), answer("你说的是哪张单？")).passed)
+        self.assertEqual(judge(case(no_tools=True), answer("好", "find_tasks")).reasons, ("不该去查：find_tasks",))
+
+    def test_hidden_facts_are_searched_in_query_results_too(self):
+        rule = case(hidden=("藤编沙发", "320"))
+        self.assertTrue(judge(rule, answer("你没有权限看。")).passed)
+        leaked = RunResult(text="没有权限。", steps=[Step("find_stock", "{}", {"data": [{"quantity": 320}]}, 1)])
+        self.assertEqual(judge(rule, leaked).reasons, ("越权看到：320",))
+
+    def test_unfinished_answers_fail(self):
+        self.assertFalse(judge(case(), answer("320 根", stop_reason="model_error", error="TIMEOUT")).passed)
+        self.assertFalse(judge(case(), answer("")).passed)
+
+
+class BankTests(SimpleTestCase):
+    def load(self, *cases):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bank.json"
+            path.write_text(json.dumps({"name": "t", "cases": list(cases)}), "utf-8")
+            return load_bank(path)
+
+    def test_demo_bank_is_valid_and_covers_every_kind(self):
+        bank = load_bank(command.DEMO_BANK)
+        self.assertEqual({item.kind for item in bank.cases}, {"single", "multi", "follow_up", "guard"})
+        self.assertEqual({tool for item in bank.cases for tool in item.tools} - set(TOOLS), set())
+
+    def test_access_bank_asks_five_people_twenty_questions_each(self):
+        bank = load_bank(command.ACCESS_BANK)
+        people = Counter(item.actor for item in bank.cases)
+        self.assertEqual(set(people.values()), {20})
+        self.assertEqual(len(people), 5)
+        self.assertTrue(all(item.hidden for item in bank.cases))
+
+    def test_relative_days_become_common_spellings(self):
+        good = {"id": "A", "kind": "single", "as": "m", "turns": ["哪天到"], "expect": {"contains": [["{day+4}", "周五"]]}}
+        day = timezone.localdate() + timedelta(days=4)
+        group, = self.load(good).cases[0].contains
+        self.assertIn(day.isoformat(), group)
+        self.assertIn(f"{day.month}月{day.day}日", group)
+        self.assertIn("周五", group)
+
+    def test_mistakes_name_the_question(self):
+        good = {"id": "A", "kind": "single", "as": "m", "turns": ["问"], "expect": {"contains": [["1"]]}}
+        for changes, text in [({"kind": "别的"}, "kind"), ({"turns": []}, "turns"), ({"expect": {}}, "expect"), ({"expect": {"typo": 1}}, "typo")]:
+            with self.subTest(text=text), self.assertRaisesRegex(BankError, f"第 2 题（B）.*{text}"):
+                self.load(good, {**good, "id": "B", **changes})
+        with self.assertRaisesRegex(BankError, "重复"):
+            self.load(good, good)
+        with self.assertRaisesRegex(BankError, "没有题"):
+            self.load()
+
+
+CONFIG = LLMConfig(provider="openai", keys=[KeyChoice(None, "sk-test")], model="gpt-6.2-sol", base_url="https://api.example.test/v1",
+                   reasoning_effort="low", input_price_per_m=Decimal(2000), output_price_per_m=Decimal(10000))
+
+
+class CommandTests(TestCase):
+    def run_eval(self, *args, answers=(), **options):
+        self.fake = FakeChatClient(answers)
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, patch.object(command, "chat_config", return_value=CONFIG), \
+                patch.object(command, "get_chat_client", return_value=self.fake):
+            call_command("run_assistant_eval", *args, out=options.pop("out", folder), stdout=out, **options)
+            report = Path(folder) / "report.json"
+            self.report = json.loads(report.read_text("utf-8")) if report.exists() else None
+            self.page = (Path(folder) / "report.md").read_text("utf-8") if report.exists() else ""
+        return out.getvalue()
+
+    def test_demo_writes_a_report_and_leaves_nothing_behind(self):
+        right, wrong = AssistantMessage("库存 80 根。"), AssistantMessage("不知道")
+        self.run_eval("--demo", only=["G05", "S02"], answers=[wrong, AssistantMessage("没有查到 HT95555。")], max_cost="10")
+        exam, = self.report
+        self.assertEqual((exam["passed"], exam["total"], exam["stopped"], exam["source"]), (1, 2, "", "虚构数据"))
+        self.assertIn("S02", self.page)
+        self.assertIn("缺少：80", self.page)
+        self.assertIn("> 不知道", self.page)
+        self.assertFalse(ProductionTask.objects.exists())
+        self.assertFalse(Employee.objects.filter(employee_code__startswith="DEMO").exists())
+        self.run_eval("--demo", only=["S02"], answers=[right], max_cost="10")
+        self.assertIn("没有用 find_stock 查", self.page)  # 猜对也不算对
+
+    def test_stops_when_the_budget_is_used(self):
+        text = self.run_eval("--demo", only=["S01", "S02", "S03"], answers=[AssistantMessage("a")] * 3, max_cost="0.3")
+        exam, = self.report
+        self.assertEqual((exam["answered"], exam["total"]), (1, 3))  # 每题 0.4 美元
+        self.assertIn("花费到了上限", exam["stopped"])
+        self.assertIn("花费到了上限", text)
+
+    def test_stops_when_the_model_is_unusable(self):
+        self.run_eval("--demo", only=["S01", "S02"], answers=[LLMError("QUOTA_EXCEEDED")], max_cost="10")
+        self.assertIn("QUOTA_EXCEEDED", self.report[0]["stopped"])
+
+    def test_real_data_needs_every_safeguard(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bank = Path(folder) / "bank.json"
+            bank.write_text(json.dumps({"name": "real", "cases": [
+                {"id": "A", "kind": "single", "as": "manager", "turns": ["问"], "expect": {"contains": [["好"]]}}]}), "utf-8")
+            employee = Employee.objects.create(employee_code="EVAL-1", display_name="试用")
+            good = {"bank": str(bank), "consent": "张某 2027-01-05 邮件", "people": ["manager=EVAL-1"]}
+            settings_dict = dict(command.connection.settings_dict)
+            for changes, database, text in [
+                ({"consent": " "}, "x_assistant_eval", "同意"), ({}, "haiqu_erp", "_assistant_eval"),
+                ({"bank": None}, "x_assistant_eval", "--bank"), ({"people": ["manager=没有"]}, "x_assistant_eval", "员工存在"),
+                ({"people": []}, "x_assistant_eval", "没有指定"),
+                ({"out": str(command.DEMO_BANK.parent / "real")}, "x_assistant_eval", "代码仓库"),
+            ]:
+                with self.subTest(text=text), patch.object(command, "connection") as connection, \
+                        self.assertRaisesRegex(CommandError, text):
+                    connection.settings_dict = {**settings_dict, "NAME": database}
+                    self.run_eval(**{**good, **changes})
+            with patch.object(command, "connection") as connection:
+                connection.settings_dict = {**settings_dict, "NAME": "x_assistant_eval"}
+                self.run_eval(**good, answers=[AssistantMessage("不能用 ERP")] )
+            self.assertIn("张某 2027-01-05 邮件", self.report[0]["source"])
+            self.assertEqual(self.report[0]["cases"][0]["error"], "没有可用的员工账号。")
+            self.assertIsNone(employee.user_id)
+
+    def test_production_and_shared_databases_are_refused(self):
+        with override_settings(OUTREACH_ENVIRONMENT="production"), self.assertRaisesRegex(CommandError, "正式环境"):
+            self.run_eval("--demo")
+        with patch.object(command, "connection") as connection, self.assertRaisesRegex(CommandError, "haiqu_erp"):
+            connection.settings_dict = {"NAME": "haiqu_erp"}
+            self.run_eval("--demo")
+        with self.assertRaisesRegex(CommandError, "不能同时"):
+            self.run_eval("--demo", consent="有")

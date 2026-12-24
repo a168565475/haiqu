@@ -1,0 +1,152 @@
+"""用一套题考智能体：虚构数据（--demo）或真实副本（--bank，要写明客户同意的依据）。用法见 docs/assistant/eval.md。"""
+import re
+from contextlib import nullcontext
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+from django.db import connection, transaction
+from django.test import override_settings
+
+from apps.ai_gateway.llm.base import LLMError
+from apps.ai_gateway.registry import get_chat_client
+from apps.ai_gateway.services import chat_config, estimate_cost
+from apps.assistant.evaluation.bank import BankError, load_bank
+from apps.assistant.evaluation.report import CaseRun, ExamRun, summarize, write_report
+from apps.assistant.evaluation.scoring import judge
+from apps.assistant.prompts import PROMPT_VERSION
+from apps.assistant.redactor import Redactor
+from apps.assistant.runner import AgentRunner
+from apps.organizations.models import Employee
+
+DEMO_BANK = Path(__file__).resolve().parents[2] / "evaluation" / "demo_bank.json"
+ACCESS_BANK = DEMO_BANK.with_name("demo_access_bank.json")
+DEMO_DATABASE = re.compile(r"^(hq_assistant_dev\w*|test_.+)$")
+
+
+def run_exam(cases, people, *, client, cost, exam: ExamRun, max_cost: Decimal, spent: Decimal, show=lambda text: None) -> Decimal:
+    """逐题考，返回累计花费。每题一个新会话；花费到上限就停，并写明没考完。"""
+    for case in cases:
+        if spent >= max_cost:
+            exam.stopped = f"花费到了上限 {max_cost} 美元"
+            break
+        runner = AgentRunner(client, people[case.actor], redactor=Redactor.from_database(), cost=cost)
+        history, total, result = (), Decimal(0), None
+        for question in case.turns:
+            result = runner.ask(question, history)
+            history = result.messages
+            total += result.cost_usd or 0
+            if result.stop_reason in {"model_error", "denied"}:
+                break
+        spent += total
+        verdict = judge(case, result)
+        exam.runs.append(CaseRun(case, result, verdict, total))
+        show(f"{'对' if verdict.passed else '错'} {case.id} {result.latency_ms / 1000:.1f} 秒 {total:.4f} 美元"
+             + (f"　{'；'.join(verdict.reasons)}" if verdict.reasons else ""))
+        if result.error in {"NOT_CONFIGURED", "AUTH_FAILED", "QUOTA_EXCEEDED", "MODEL_NOT_FOUND", "REASONING_UNSUPPORTED"}:
+            exam.stopped = f"模型用不了：{result.error}"
+            break
+    return spent
+
+
+class Command(BaseCommand):
+    help = "考一次智能体，写出 report.json 和 report.md。"
+
+    def add_arguments(self, parser):
+        parser.add_argument("--demo", action="store_true", help="用虚构数据和自带题库；数据用完就撤回，不留在库里")
+        parser.add_argument("--access", action="store_true", help="和 --demo 一起用：改考越权题，5 种岗位各问 20 个不该看到的问题")
+        parser.add_argument("--bank", help="题库文件")
+        parser.add_argument("--as", dest="people", action="append", default=[], metavar="身份=员工编号")
+        parser.add_argument("--consent", default="", help="客户同意把数据发给模型公司的依据：谁、哪天、哪份文件")
+        parser.add_argument("--out", required=True, help="报告放哪个目录")
+        parser.add_argument("--model", action="append", default=[])
+        parser.add_argument("--effort", action="append", default=[])
+        parser.add_argument("--only", action="append", default=[], help="只考这几题")
+        parser.add_argument("--max-cost", default="2", help="最多花多少美元，默认 2")
+
+    def handle(self, *args, **options):
+        try:
+            max_cost = Decimal(options["max_cost"])
+        except InvalidOperation:
+            raise CommandError("--max-cost 要写数字。") from None
+        self._check(options)
+        try:
+            bank = load_bank(options["bank"] or (ACCESS_BANK if options["access"] else DEMO_BANK))
+        except BankError as exc:
+            raise CommandError(str(exc)) from None
+        cases = [case for case in bank.cases if not options["only"] or case.id in options["only"]]
+        if not cases:
+            raise CommandError("没有要考的题。")
+        try:
+            setups = [chat_config(model=model, reasoning_effort=effort)
+                      for model in options["model"] or [""] for effort in options["effort"] or [""]]
+            clients = [get_chat_client(config=config) for config in setups]
+        except LLMError as exc:
+            raise CommandError(str(exc)) from None
+        if any(config.input_price_per_m is None for config in setups):
+            raise CommandError("所选型号没有单价，没法控制花费。")
+
+        exams: list[ExamRun] = []
+        with transaction.atomic() if options["demo"] else nullcontext():
+            if options["demo"]:
+                from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
+
+                people, source = build_demo(), "虚构数据"
+            else:
+                people, source, DEMO_SETTINGS = self._people(options["people"]), f"真实副本，同意依据：{options['consent']}", {}
+            missing = {case.actor for case in cases} - set(people)
+            if missing:
+                raise CommandError(f"没有指定这些身份对应的员工：{'、'.join(sorted(missing))}")
+            spent = Decimal(0)
+            with override_settings(**DEMO_SETTINGS):
+                for config, client in zip(setups, clients):
+                    exam = ExamRun(config.model, config.reasoning_effort, bank.name, source, PROMPT_VERSION, len(cases))
+                    exams.append(exam)
+                    self.stdout.write(f"\n{config.model} {config.reasoning_effort}")
+                    spent = run_exam(cases, people, client=client, exam=exam, max_cost=max_cost, spent=spent, show=self._show,
+                                     cost=lambda i, o, c, config=config: estimate_cost(config, i, o, c))
+                    write_report(options["out"], exams)  # 每考完一种就存，中途断了也有结果
+            if options["demo"]:
+                transaction.set_rollback(True)
+        for exam in exams:
+            summary = summarize(exam)
+            self.stdout.write(f"{summary['model']} {summary['effort']}：答对 {summary['passed']}/{summary['total']}，一半 {summary['seconds_half']} 秒，"
+                              f"九成 {summary['seconds_90']} 秒，花费 {summary['cost_usd']} 美元{'，' + summary['stopped'] if summary['stopped'] else ''}")
+        self.stdout.write(f"报告：{Path(options['out']) / 'report.md'}")
+
+    def _show(self, text):
+        self.stdout.write(text)
+        self.stdout.flush()
+
+    def _check(self, options):
+        name = connection.settings_dict["NAME"]
+        if settings.OUTREACH_ENVIRONMENT == "production":
+            raise CommandError("正式环境不能考试。")
+        if options["demo"]:
+            if options["bank"] or options["people"] or options["consent"]:
+                raise CommandError("--demo 用自带的题库和身份，不能同时给 --bank、--as、--consent。")
+            if not DEMO_DATABASE.match(name):
+                raise CommandError(f"虚构数据只能放进 hq_assistant_dev 或测试库，现在连的是 {name}。")
+            return
+        if not options["bank"]:
+            raise CommandError("请给 --bank 题库文件，或者用 --demo。")
+        if not options["consent"].strip():
+            raise CommandError("用真实数据考试要写明客户同意的依据（--consent）。")
+        if not name.endswith("_assistant_eval"):
+            raise CommandError(f"真实数据只能在名字以 _assistant_eval 结尾的副本上考，现在连的是 {name}。")
+        source = Path(settings.BASE_DIR).resolve()
+        repository = next((folder for folder in (source, *source.parents) if (folder / ".git").exists()), source)
+        for path in (options["out"], options["bank"]):
+            if Path(path).resolve().is_relative_to(repository):
+                raise CommandError("真实数据的题库和报告不能放在代码仓库里（仓库是公开的）。")
+
+    def _people(self, pairs):
+        people = {}
+        for pair in pairs:
+            label, _, code = pair.partition("=")
+            employee = Employee.objects.filter(employee_code=code.strip()).first()
+            if not label or employee is None:
+                raise CommandError(f"--as {pair} 不对：要写成 身份=员工编号，且员工存在。")
+            people[label.strip()] = employee.pk
+        return people

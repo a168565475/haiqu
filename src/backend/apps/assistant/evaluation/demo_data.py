@@ -1,0 +1,289 @@
+"""考试和调试用的虚构工厂数据。人、客户、供应商、单号全是编的；日期都相对今天，数字固定，题库按它出题。
+
+外发单走真实接口建单、发货、回货，其余直接写表。只能在本功能的开发库或测试库里用。
+"""
+import uuid
+from datetime import timedelta
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
+from django.db import transaction
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.access_control.models import RoleActionGrant
+from apps.boms.material_flow_calculations import pipe_plan, pipe_plan_for_line
+from apps.boms.models import Bom, BomCreationMethod, BomLine, BomSection, BomSectionType, BomStatus
+from apps.customers.models import CustomerAccount
+from apps.inventory.models import MaterialStockBalance, Warehouse, WarehouseZone
+from apps.inventory.public_stock_identity import build_pipe_stock_identity
+from apps.inventory.public_stock_services import credit_public_stock
+from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
+from apps.outsourcing.models import OutsourcingFactory, OutsourcingFactoryCraft, TubeOutsourcingOrder
+from apps.procurement.models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, Supplier
+from apps.procurement.tracking_models import PurchaseTrackingPolicy
+from apps.production_scheduling.models import (
+    ProductionSchedule, ProductionScheduleProduct, ProductionScheduleProductCraft, ScheduleStatus,
+)
+from apps.production_tasks.models import DeliveryMethod, OrderSource, ProductionTask, ProductionTaskProduct
+from apps.products.models import RawMaterialInformation
+from apps.reference_data.models import Currency, ProductCategory, ProductionUnit
+from apps.workshop_config.models import Craft, CraftType, PlanCategory, Workshop
+
+DEMO_SETTINGS = {"TUBE_OUTSOURCING_ENABLED": True, "PUBLIC_STOCK_FLOW_ENABLED": True, "MODULE_ACCESS_ENABLED": True,
+                 "ACCESS_MANAGEMENT_ENABLED": True, "ACCESS_RESOURCE_SCOPES_ENABLED": True}  # 权限开关和正式站一致
+TUBE_API = "/api/v1/tube-outsourcing-orders/"
+
+
+class _Demo:
+    def __init__(self):
+        self.today = timezone.localdate()
+        self.status = {}  # 只有“已接单”才能排产，建完排产再改成最终状态
+
+    def day(self, offset):
+        return self.today + timedelta(days=offset)
+
+    # ── 人 ──
+
+    def people(self):
+        users = get_user_model().objects
+        self.boss = Employee.objects.create(user=users.create_superuser("demo-boss"), employee_code="DEMO-BOSS", display_name="陈示例")
+        follower_user = users.create_user("demo-follower")
+        self.follower = Employee.objects.create(user=follower_user, employee_code="DEMO-FOLLOWER", display_name="林示例")
+        nobody = Employee.objects.create(user=users.create_user("demo-nobody"), employee_code="DEMO-NOBODY", display_name="周示例")
+        self.role(self.follower, "跟单员", "FOLLOWED", "production_tasks.view_productiontask", "boms.view_bom", "procurement.view_purchaseorder")
+        others = {}
+        for key, title, name, code in (("keeper", "仓管", "吴示例", "inventory.view_materialinbound"),
+                                       ("outsourcer", "外协", "郑示例", "outsourcing.view_outsourcingorder"),
+                                       ("buyer", "采购", "王示例", "procurement.view_purchaseorder")):
+            employee = Employee.objects.create(user=users.create_user(f"demo-{key}"), employee_code=f"DEMO-{key.upper()}", display_name=name)
+            self.role(employee, title, "MODULE", code)
+            others[key] = employee.pk
+        return {"manager": self.boss.pk, "follower": self.follower.pk, "nobody": nobody.pk, **others}
+
+    def role(self, employee, title, scope, *codes):
+        key = employee.employee_code
+        group = Group.objects.create(name=key.lower())
+        role = RoleProfile.objects.create(auth_group=group, role_code=key.replace("-", "_"), display_name=title)
+        EmployeeRoleAssignment.objects.create(employee=employee, role_profile=role, effective_from=timezone.now() - timedelta(days=1))
+        for code in codes:
+            app, codename = code.split(".")
+            permission = Permission.objects.get(content_type__app_label=app, codename=codename)
+            group.permissions.add(permission)
+            RoleActionGrant.objects.create(role=role, permission=permission, scope=scope)
+
+    # ── 基础资料 ──
+
+    def basics(self):
+        self.currency, _ = Currency.objects.get_or_create(code="CNY", defaults={"numeric_code": "156", "chinese_name": "人民币"})
+        self.units = {name: ProductionUnit.objects.get_or_create(unit_name=name, defaults={"unit_code": f"DEMO-{index}"})[0]
+                      for index, name in enumerate(("把", "套", "张", "根", "支", "个", "米"))}
+        self.north = CustomerAccount.objects.create(account_code="DEMO-C1", account_name="宁波北岸花园用品有限公司",
+                                                    short_name="北岸花园", english_name="Northshore Garden Co., Ltd.", primary_country_code="CN")
+        self.patio = CustomerAccount.objects.create(account_code="DEMO-C2", account_name="Lakeview Patio GmbH",
+                                                    short_name="Lakeview", primary_country_code="DE")
+        metal, _ = Workshop.objects.get_or_create(name="金工车间")
+        assembly, _ = Workshop.objects.get_or_create(name="装配车间")
+        self.metal = Craft.objects.create(craft_type=CraftType.INTERNAL, workshop=metal, name="示例金工", plan_category=PlanCategory.METAL)
+        self.assembly = Craft.objects.create(craft_type=CraftType.INTERNAL, workshop=assembly, name="示例装配", plan_category=PlanCategory.ASSEMBLY)
+        self.spray = Craft.objects.filter(craft_type=CraftType.EXTERNAL, outsourcing_code="POWDER_COATING").first() or Craft.objects.create(
+            craft_type=CraftType.EXTERNAL, name="示例喷塑", outsourcing_code="POWDER_COATING")
+        warehouse = Warehouse.objects.create(warehouse_number="DEMO-RAW", warehouse_name="示例原料仓", warehouse_type="MATERIAL")
+        semi = Warehouse.objects.create(warehouse_number="DEMO-SEMI", warehouse_name="示例半成品仓", warehouse_type="SEMI_FINISHED")
+        self.zone_a, self.zone_b = (WarehouseZone.objects.create(warehouse=warehouse, zone_name=name) for name in ("A区", "B区"))
+        self.semi_zone = WarehouseZone.objects.create(warehouse=semi, zone_name="一楼")
+
+    def material(self, category, name, specification, unit, *, color="", material="铁"):
+        group, _ = ProductCategory.objects.get_or_create(category_name=category, item_type="MATERIAL")
+        return RawMaterialInformation.objects.create(
+            item_type="MATERIAL", category=group, material_name=name, specification=specification, material=material,
+            unit=self.units[unit], color_snapshot=color, warehouse_number="DEMO-RAW", warehouse_name="示例原料仓")
+
+    def stock(self):
+        self.round_black = self.material("管材", "圆管", "20*1.0*6000", "根", color="黑色")
+        self.round_plain = self.material("管材", "圆管", "25*1.2*6000", "根", color="本色")
+        self.square = self.material("管材", "方管", "25*25*1.2*6000", "根", color="黑色")
+        self.screw = self.material("五金件", "六角螺丝", "M6*20", "个", material="碳钢")
+        for raw, zone, quantity in ((self.round_black, self.zone_a, 260), (self.round_black, self.zone_b, 60),
+                                    (self.round_plain, self.zone_a, 45), (self.square, self.zone_a, 80)):
+            credit_public_stock(
+                identity=build_pipe_stock_identity(raw_material=raw, raw_bar_length_m=6, unit=self.units["根"]), zone=zone,
+                quantity=quantity, source_type="DEMO_OPENING", source_id=uuid.uuid4(), source_line_id=uuid.uuid4(),
+                actor_employee=self.boss)
+        MaterialStockBalance.objects.create(raw_material=self.screw, zone=self.zone_b, unit=self.units["个"], quality="AVAILABLE", quantity=5200)
+
+    # ── 生产任务 ──
+
+    def task(self, number, due, products, *, customer=None, status="IN_PRODUCTION", follow=False):
+        task = ProductionTask.objects.create(
+            task_number=number, contract_number=f"HTC-{number}", order_source=OrderSource.NEW, order_number=f"PO-{number}",
+            customer_account=customer, order_date=self.day(-40), delivery_date=self.day(due), salesperson=self.boss,
+            currency=self.currency, includes_tax=True, order_tolerance_percent=Decimal(0), is_repeat_order=False,
+            preproduction_sample_required=False, delivery_method=DeliveryMethod.SINGLE, status="READY", planner=self.boss,
+            created_by_employee=self.boss, planned_start_date=self.day(-30), planned_end_date=self.day(due - 1))
+        if follow:
+            task.followers.add(self.follower)
+        lines = [ProductionTaskProduct.objects.create(
+            production_task=task, line_number=index, product_number_snapshot=f"P-{number}-{index}", product_name_snapshot=name,
+            specification_snapshot=specification, color_name_snapshot=color, quantity=quantity, unit=self.units[unit],
+            currency=self.currency, unit_price=Decimal("88.66"), total_amount=Decimal("88.66") * quantity, exchange_rate=Decimal(1),
+        ) for index, (name, specification, color, quantity, unit) in enumerate(products, 1)]
+        self.status[task.pk] = status
+        return task, lines
+
+    def schedule(self, line, crafts, finish):
+        schedule = ProductionSchedule.objects.create(
+            schedule_number=f"PC-{line.production_task.task_number}", production_task=line.production_task, record_status=ScheduleStatus.ACTIVE,
+            version=1, source_snapshot={"task_number": line.production_task.task_number}, source_revision_hash="a" * 64,
+            client_request_id=uuid.uuid4(), request_payload_hash="b" * 64, created_by_employee=self.boss, updated_by_employee=self.boss)
+        product = ProductionScheduleProduct.objects.create(
+            schedule=schedule, product_line=line, line_number=1, planned_quantity=line.quantity, source_quantity_snapshot=line.quantity,
+            unit=line.unit, unit_name_snapshot=line.unit.unit_name, material_inbound_date=self.day(finish - 12),
+            metal_return_date=self.day(finish - 8), sewing_return_date=self.day(finish - 4), finished_inbound_date=self.day(finish),
+            product_snapshot={"product_name": line.product_name_snapshot, "color_name": line.color_name_snapshot},
+            source_revision_hash="c" * 64)
+        for craft in crafts:
+            ProductionScheduleProductCraft.objects.create(
+                schedule_product=product, craft=craft, craft_type_snapshot=craft.craft_type, craft_name_snapshot=craft.name,
+                plan_category=craft.plan_category)
+        return product
+
+    def bom(self, line, sections, *, status=BomStatus.VERIFIED):
+        number = line.production_task.task_number
+        bom = Bom.objects.create(
+            bom_number=f"BOM-{number}-{line.line_number}", production_task=line.production_task, product_line=line, version_number=1,
+            creation_method=BomCreationMethod.BLANK, status=status, product_number_snapshot=line.product_number_snapshot,
+            product_name_snapshot=line.product_name_snapshot, specification_snapshot=line.specification_snapshot,
+            product_color_name_snapshot=line.color_name_snapshot, order_quantity=line.quantity, created_by_employee=self.boss,
+            confirmed_at=timezone.now() if status == BomStatus.VERIFIED else None)
+        made = []
+        for index, (kind, title, lines) in enumerate(sections, 1):
+            section = BomSection.objects.create(bom=bom, line_number=index, section_type=kind, title=title)
+            made += [BomLine.objects.create(section=section, line_number=n, **values) for n, values in enumerate(lines, 1)]
+        for pipe in (row for row in made if row.cutting_length_mm):
+            plan = pipe_plan_for_line(pipe)  # 建议支数含余量，要和 BOM 页算的一致，否则外发和领料会拒绝
+            for field in ("raw_bar_length_m", "suggested_bar_count", "suggested_purchase_meters"):
+                setattr(pipe, field, plan[field])
+            pipe.save()
+        return bom, made
+
+    def pipe_line(self, raw, part, *, length, per_product, per_bar, quantity, diameter, thickness, color="黑色", shape="圆管"):
+        plan = pipe_plan(cutting_length_mm=length, pieces_per_product=per_product, pieces_per_bar=per_bar, order_quantity=quantity)
+        return dict(
+            category="型材", part_name=part, material=raw.material, specification=f"{raw.specification.rsplit('*', 1)[0]}*{length}",
+            raw_material=raw.material_name, unit="支", unit_consumption=str(per_product), total_consumption=str(per_product * quantity),
+            **{field: plan[field] for field in ("cutting_length_mm", "pieces_per_product", "pieces_per_bar", "raw_bar_length_m",
+                                                "suggested_bar_count", "suggested_purchase_meters")},
+            raw_values={"source_inventory_material_id": str(raw.pk), "tube_shape": shape, "tube_diameter": diameter,
+                        "tube_thickness": thickness, "tube_coating_color": color})
+
+    def screw_line(self, per_product, quantity):
+        return dict(category="五金件", part_name="六角螺丝", material="碳钢", specification="M6*20", raw_material="六角螺丝", unit="个",
+                    unit_consumption=str(per_product), total_consumption=str(per_product * quantity),
+                    raw_values={"source_inventory_material_id": str(self.screw.pk)})
+
+    def tasks(self):
+        profile, accessory, fabric = BomSectionType.PROFILE, BomSectionType.ACCESSORY, BomSectionType.FABRIC
+        # HT90001：超期 3 天，喷塑发 500 回 300，螺丝没到。
+        self.t1, (p1,) = self.task("HT90001", -3, [("铝合金折叠椅", "560*580*900", "黑色", 250, "把")], customer=self.north, follow=True)
+        self.s1 = self.schedule(p1, [self.metal, self.spray, self.assembly], -4)
+        _, (self.leg, _) = self.bom(p1, [
+            (profile, "管材类", [self.pipe_line(self.round_black, "前脚管", length=590, per_product=2, per_bar=10, quantity=250,
+                                             diameter="20", thickness="1.0")]),
+            (accessory, "五金件", [self.screw_line(8, 250)])])
+        # HT90002：4 天后交，没有排产，布没到。
+        self.t2, (p2,) = self.task("HT90002", 4, [("藤编沙发", "1800*800*750", "米白", 120, "套")], customer=self.patio)
+        self.bom(p2, [(fabric, "面料类", [dict(category="面料", part_name="坐垫布", material="涤纶", specification="600D*150cm",
+                                            raw_material="户外防水布", unit="米", unit_consumption="5", total_consumption="600")]),
+                      (accessory, "五金件", [self.screw_line(12, 120)])])
+        # HT90003 分两单，-2 的 BOM 还没确认。
+        self.t3, (p3,) = self.task("HT90003-1", 10, [("休闲桌", "900*900*740", "黑色", 200, "张")], customer=self.north)
+        self.schedule(p3, [self.metal, self.assembly], 8)
+        self.bom(p3, [(profile, "管材类", [self.pipe_line(self.square, "桌腿", length=700, per_product=4, per_bar=8, quantity=200,
+                                                      diameter="25*25", thickness="1.2", shape="方管")]),
+                      (accessory, "五金件", [self.screw_line(16, 200)])])
+        self.t4, (p4,) = self.task("HT90003-2", 24, [("休闲桌", "900*900*740", "白色", 150, "张")], customer=self.north, status="READY")
+        self.bom(p4, [(accessory, "五金件", [self.screw_line(16, 150)])], status=BomStatus.PENDING_CONFIRMATION)
+        self.task("HT90004", 15, [("吊篮椅", "1050*1050*1950", "灰色", 80, "套")], customer=self.patio, status="PAUSED")
+        self.task("HT90005", -20, [("铝合金折叠椅", "560*580*900", "银色", 300, "把")], customer=self.north, status="COMPLETED")
+        for pk, status in self.status.items():
+            ProductionTask.objects.filter(pk=pk).update(status=status)
+
+    # ── 采购 ──
+
+    def purchase(self, number, task, supplier, part, specification, unit, quantity, due, *, section=("ACCESSORY", "五金件"), material=""):
+        order = PurchaseOrder.objects.create(
+            order_number=number, production_task=task, production_task_number_snapshot=task.task_number,
+            sales_order_number_snapshot=task.order_number, customer_name_snapshot=task.customer_account.account_name,
+            source_revision="demo", status=PurchaseOrderStatus.SUBMITTED, created_by_employee=self.boss)
+        line = task.products.get()
+        bom_line = BomLine.objects.filter(section__bom__product_line=line, part_name=part).first()
+        PurchaseOrderLine.objects.create(
+            purchase_order=order, line_number=1, bom=bom_line and bom_line.section.bom, bom_line=bom_line,
+            source_bom_line_id_snapshot=bom_line and bom_line.pk, product_line_id_snapshot=line.pk, bom_number_snapshot=f"BOM-{task.task_number}-1",
+            product_number_snapshot=line.product_number_snapshot, product_name_snapshot=line.product_name_snapshot,
+            section_type_snapshot=section[0], section_title_snapshot=section[1], category_snapshot=section[1], material_snapshot=material,
+            part_name_snapshot=part, specification_snapshot=specification, raw_material_snapshot=part, required_quantity=quantity,
+            source_quantity_text=str(quantity), source_unit_text=unit, quantity_parse_status="READY", supplier=supplier, supplier_number_snapshot=supplier.supplier_number,
+            supplier_name_snapshot=supplier.supplier_name, supplier_type_snapshot=supplier.supplier_type, delivery_date=self.day(due),
+            actual_purchase_quantity=quantity, unit_price=Decimal("3.17"), amount=Decimal("3.17") * quantity)
+
+    def purchases(self):
+        suppliers = [Supplier.objects.create(supplier_number=f"GYS9900{index}", supplier_type="MATERIAL", supplier_name=name,
+                                             phone="13800000000", created_by_employee=self.boss)
+                     for index, name in enumerate(("示例永固五金", "示例蓝海纺织", "示例恒通管材"), 1)]
+        self.purchase("CGDD2099010101", self.t1, suppliers[0], "六角螺丝", "M6*20", "个", 2000, -5, material="碳钢")
+        self.purchase("CGDD2099010102", self.t2, suppliers[1], "坐垫布", "600D*150cm", "米", 600, 2, section=("FABRIC", "面料类"), material="涤纶")
+        self.purchase("CGDD2099010103", self.t3, suppliers[0], "六角螺丝", "M6*20", "个", 3200, 6, material="碳钢")
+
+    # ── 外发：走真实接口 ──
+
+    def outsourcing(self):
+        factory = OutsourcingFactory.objects.create(
+            factory_number="DEMO-SPRAY", name="示例明亮喷塑厂", processing_type="喷塑", contact_name="示例", contact_phone="13900000000",
+            address="示例地址", created_by_employee=self.boss, updated_by_employee=self.boss)
+        OutsourcingFactoryCraft.objects.create(factory=factory, craft=self.spray, craft_name_snapshot=self.spray.name)
+        client = APIClient()
+        client.force_authenticate(self.boss.user)
+
+        def call(method, url, payload, **headers):
+            response = getattr(client, method)(url, payload, format="json" if method == "post" else None, HTTP_HOST="localhost", **headers)
+            if response.status_code >= 300:
+                raise RuntimeError(f"示例外发单没有建成：{url} {response.status_code} {getattr(response, 'data', '')}")
+            return response.data["data"]
+
+        context = call("get", TUBE_API + "source-context/", {
+            "schedule_product_id": str(self.s1.pk), "is_plan": "true", "category": "tube"})
+        part = {"component_identity": str(self.leg.component_identity), "factory_id": str(factory.pk), "unit_price": "1.25"}
+        order = call("post", TUBE_API, {
+            "is_plan": True, "client_request_id": str(uuid.uuid4()), "source_revision": context["source_revision"],
+            "schedule_product_id": str(self.s1.pk), "source_kind": context["source_kind"], "zone_id": context["zone_id"],
+            "planned_dispatch_date": str(self.today), "expected_return_date": str(self.today), "lines": [{**part, "quantity": "500"}]})
+        order = call("post", f"{TUBE_API}{order['id']}/plan-dispatch/", {
+            "client_request_id": str(uuid.uuid4()), "source_kind": "METAL", "zone_id": None, "actual_dispatch_date": str(self.today),
+            "lines": [{**part, "quantity": "500"}]}, HTTP_IF_MATCH=order["etag"])
+        call("post", f"{TUBE_API}{order['id']}/plan-receipt/", {
+            "client_request_id": str(uuid.uuid4()), "receipt_date": str(self.today), "warehouse_id": str(self.semi_zone.warehouse_id),
+            "lines": [{"order_line_id": order["lines"][0]["id"], "received_quantity": "300", "zone_id": str(self.semi_zone.pk)}]},
+            HTTP_IF_MATCH=order["etag"])
+        # 接口不接受过去的约定日期，建好后往前改两天，变成超期 2 天。
+        due = self.day(-2)
+        TubeOutsourcingOrder.objects.filter(pk=order["id"]).update(expected_return_date=due, planned_dispatch_date=self.day(-9))
+        TubeOutsourcingOrder.objects.get(pk=order["id"]).lines.update(expected_return_date=due)
+
+
+@transaction.atomic
+def build_demo() -> dict[str, uuid.UUID]:
+    """建一套虚构数据，返回题库里的身份名对应的员工。"""
+    PurchaseTrackingPolicy.objects.get_or_create(key="default")
+    demo = _Demo()
+    with override_settings(**DEMO_SETTINGS):
+        people = demo.people()
+        demo.basics()
+        demo.stock()
+        demo.tasks()
+        demo.purchases()
+        demo.outsourcing()
+    return people

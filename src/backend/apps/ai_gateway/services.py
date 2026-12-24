@@ -2,7 +2,7 @@
 
 Key 明文只在内存里出现，不写日志、不从接口返回。
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 from django.conf import settings
@@ -93,6 +93,16 @@ def current_config(config: AISettings | None = None, only_key: AIKey | None = No
         output_price_per_m=price.output if price else config.output_price_per_m,
         cached_price_per_m=price.cached_input if price else None,
     )
+
+
+def chat_config(*, model: str = "", reasoning_effort: str = "") -> LLMConfig:
+    """智能体用的配置：Key 和地址沿用页面设置，型号、推理强度可以另选，单价跟着型号换。"""
+    config = current_config()
+    if model and model != config.model:
+        price = MODELS.get(model)
+        config = replace(config, model=model, input_price_per_m=price and price.input,
+                         output_price_per_m=price and price.output, cached_price_per_m=price and price.cached_input)
+    return replace(config, reasoning_effort=reasoning_effort) if reasoning_effort else config
 
 
 def estimate_cost(config: LLMConfig, input_tokens: int, output_tokens: int, cached_tokens: int = 0) -> Decimal | None:

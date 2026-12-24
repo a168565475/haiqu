@@ -22,7 +22,8 @@ STATE = ROOT / "release-state.json"
 LIVE = ROOT / "runtime.compose.json"
 PROJECT = "haiqu-erp-server"
 ENV_FILES = [Path("/etc/haiqu-erp/server.env")]
-APPS = {"backend", "web", "notification-worker", "outreach-worker", "factory-work-reminders"}
+APPS = {"backend", "web", "notification-worker", "outreach-worker", "factory-work-reminders", "assistant-worker"}
+ASSISTANT = "assistant-worker"
 STORAGE = {"postgres", "redis", "clamav"}
 REPOS = {"web": "haiqu-erp-server-web", "backend": "haiqu-erp-server-backend"}
 RID = re.compile(r"[0-9]{8}-[A-Za-z0-9_][A-Za-z0-9_.-]{0,108}")
@@ -261,13 +262,26 @@ def clean(state):
     atomic(STATE, encode(state))
 
 
+def assistant_service(template):
+    """第一次加入智能体后台：运行参数照获客 worker，它的网络和代理已经能访问 OpenAI；不挂知识库。"""
+    spec = copy.deepcopy(template)
+    spec["command"] = ["python", "manage.py", "run_assistant_worker"]
+    spec["mem_limit"] = "629145600"
+    spec["stop_grace_period"] = "30s"
+    spec["volumes"] = [item for item in spec.get("volumes", []) if item.get("target") != "/kb"]
+    return spec
+
+
 def candidate(model, name, services):
     rid(name)
     chosen = set(services)
-    check(chosen and chosen <= APPS and chosen <= model["services"].keys(), "切换范围只能是现有应用服务")
-    pair = {"backend", "notification-worker"}
-    check(not pair.intersection(chosen) or pair <= chosen, "主后端和通知进程必须同版")
     result = copy.deepcopy(model)
+    if ASSISTANT in chosen and ASSISTANT not in result["services"]:
+        result["services"][ASSISTANT] = assistant_service(result["services"]["outreach-worker"])
+    check(chosen and chosen <= APPS and chosen <= result["services"].keys(), "切换范围只能是现有应用服务")
+    # 智能体的提问由后端存、后台程序答，两边代码必须一致。
+    pair = {"backend", "notification-worker"} | ({ASSISTANT} & result["services"].keys())
+    check(not pair.intersection(chosen) or pair <= chosen, "主后端、通知进程和智能体后台必须同版")
     for key in chosen:
         result["services"][key]["image"] = f"{repo(key)}:{name}"
     return result
@@ -458,7 +472,8 @@ def main():
             new, manifest, target, digest = prepare(args, state, current)
             if args.action == "plan":
                 print(json.dumps({"base": args.base, "candidate": target["versions"][0],
-                                  "switch": args.services, "retire_after_success": target["retired"]["rid"],
+                                  "switch": args.services, "add": sorted(new["services"].keys() - current["services"].keys()),
+                                  "retire_after_success": target["retired"]["rid"],
                                   "confirm": digest}, indent=2))
                 return
             check(args.confirm == digest, "与已审核的计划不一致")

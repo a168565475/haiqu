@@ -1,0 +1,243 @@
+"""智能体能用的工具清单：按本人权限给出、校验参数、只读执行、统一返回格式。"""
+import json
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
+from functools import cached_property
+from uuid import UUID
+
+from django.db import DatabaseError
+from django.http import Http404
+from django.utils import timezone
+from jsonschema import Draft202012Validator
+from rest_framework.exceptions import APIException
+
+from apps.access_control.module_policy import has_permission
+from apps.ai_gateway.llm.chat import ToolSpec
+from apps.inventory.api.warehouse_board import can_read_stock
+from apps.production_tasks.dashboard import source_permissions
+from apps.production_tasks.models import ProductionTaskStatus
+
+from . import tool_queries as queries
+from .actor import ActorContext, ToolTimeout, actor_for, read_only
+from .pages import PAGE_NAMES
+
+logger = logging.getLogger(__name__)
+
+TEXT = {"type": "string", "maxLength": 100}
+DATE = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$", "description": "日期，格式 2026-12-31"}
+TASK_NUMBERS = {"type": "array", "items": {"type": "string", "maxLength": 50}, "minItems": 1, "maxItems": 10,
+                "description": "完整生产任务单号，可以一次给多个"}
+# 工具不该返回的内容。各工具已经只挑需要的字段，这里再兜一层。
+_FORBIDDEN = ("price", "amount", "cost", "currency", "salary", "wage", "freight", "phone", "mobile", "email")
+# 给页面用的编号和地址，对模型没用，只占字数。
+_NOISE = {"id", "href", "task_id", "schedule_id", "schedule_product_id", "craft_id", "requirement_id", "row_ids",
+          "due_group", "is_plan", "record_type"}
+
+
+def _object(properties, *required):
+    return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    label: str  # 页面上显示“查了什么”
+    description: str
+    parameters: dict
+    run: Callable[[ActorContext, dict], queries.Found]
+    allowed: Callable[[ActorContext, dict], bool]  # 第二个参数是 source_permissions 的结果
+    topic: str = ""  # 没有权限时，告诉模型这个人看不了哪类内容
+
+    @cached_property
+    def validator(self):
+        return Draft202012Validator(self.parameters)
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(self.name, self.description, self.parameters)
+
+
+def _tasks(actor, granted):
+    return granted["tasks"]
+
+
+def blocked_topics(tools, disabled=()) -> list[str]:
+    """本人看不了的内容。不说清楚，模型只会说“查不到”，员工会以为是 ERP 里没有。"""
+    return list(dict.fromkeys(tool.topic for name, tool in TOOLS.items() if tool.topic and name not in tools and name not in disabled))
+
+
+def closed_topics(disabled) -> list[str]:
+    """管理员还没开放的查询。"""
+    return list(dict.fromkeys(tool.topic for name, tool in TOOLS.items() if tool.topic and name in disabled))
+
+
+TOOLS = {tool.name: tool for tool in (
+    Tool("find_tasks", "找生产任务", "找生产任务（生产单）：按单号、订单号、客户、产品、颜色的任意片段找，也可以按状态和交期范围列出。"
+         "不知道完整单号时先用它。返回交期、超期天数、产品和数量，不含工序进度。",
+         _object({"keyword": {**TEXT, "description": "单号、客户、产品名等，多个词用空格隔开，要同时符合"},
+                  "status": {"type": "string", "enum": ["ALL", "OPEN", *ProductionTaskStatus.values],
+                             "description": "OPEN 是没完成也没取消的；默认 ALL"},
+                  "due_from": DATE, "due_to": DATE}), queries.find_tasks, _tasks, "生产任务和进度"),
+    Tool("production_progress", "查生产进度", "查生产进度：每个产品每道工序应做、已做、还差多少，外协工序的外发单，今天的产量。"
+         "给单号就查这几张，有每道工序的数量；不给就列出全部生产中的，每道工序只有一句话。", _object({"task_numbers": TASK_NUMBERS}),
+         queries.production_progress, _tasks, "生产任务和进度"),
+    Tool("production_overview", "查今日总览", "查今天的生产总览：在产几张、今天到期、已超期、有交期风险的张数，今天计划和完成的产量。",
+         _object({}), queries.production_overview, _tasks, "生产任务和进度"),
+    Tool("delivery_risks", "查交期风险", "查赶不上交期的单：交期前后该完成多少、已完成多少、卡在哪一步。days 是往后看几天，不填按系统设置。"
+         "只包括有风险的，不是全部到期的单；要列出全部到期的单用 find_tasks。",
+         _object({"days": {"type": "integer", "minimum": 0, "maximum": 60}}), queries.delivery_risks, _tasks, "生产任务和进度"),
+    Tool("material_shortages", "查缺料", "查缺料：生产任务还差多少料没有领到，按单和按料汇总，以及今天、明天预计到的料。"
+         "缺口按“需要减已领”算，不等于仓库没有货，要再查库存。管材的需要量含下料余量，会比 BOM 用量多一点，属正常。",
+         _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料名称"}}), queries.material_shortages,
+         lambda actor, granted: granted["tasks"] and has_permission(actor, "material_issues.view_materialissue"), "缺料"),
+    Tool("outsourcing_status", "查外发", "查在外加工的外发单：发出、回来、还差多少，约定回货日和超期天数。只含还没回齐的。",
+         _object({"task_numbers": TASK_NUMBERS, "factory": {**TEXT, "description": "加工厂名称"},
+                  "due": {"type": "string", "enum": ["ALL", "OVERDUE", "TODAY"], "description": "OVERDUE 超期没回，TODAY 今天该回"}}),
+         queries.outsourcing_status, lambda actor, granted: granted["outsourcing"], "外发加工"),
+    Tool("workforce_today", "查出勤报工", "查今天的出勤和报工：到岗、迟到、没报工的人，各车间各工序报了多少。", _object({}),
+         queries.workforce_today,
+         lambda actor, granted: granted["reports"] or has_permission(actor, "attendance.view_attendance"), "出勤和报工"),
+    Tool("find_stock", "查库存", "查现有库存：原料和半成品，按名称、规格、材质、颜色找，返回数量、单位和仓库库区。没有查到就是没有库存。",
+         _object({"keyword": {**TEXT, "minLength": 1, "description": "名称、规格、颜色等，多个词用空格隔开，要同时符合"},
+                  "kind": {"type": "string", "enum": ["ALL", "RAW", "SEMI"], "description": "RAW 原料，SEMI 半成品"}}, "keyword"),
+         queries.find_stock, lambda actor, granted: can_read_stock(actor), "库存"),
+    Tool("purchase_arrivals", "查采购到货", "查采购到货：订了多少、到了多少、还差多少、约定到货日、超期天数。"
+         "默认只看没到齐的；OVERDUE 只看超期没到的；ALL 连已到齐的一起看。",
+         _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料名称或规格"},
+                  "supplier": {**TEXT, "description": "供应商名称"},
+                  "status": {"type": "string", "enum": ["OPEN", "OVERDUE", "ALL"]}, "due_from": DATE, "due_to": DATE}),
+         queries.purchase_arrivals, lambda actor, granted: queries.can_read_purchases(actor), "采购"),
+    Tool("bom_lines", "查 BOM 用料", "查 BOM 用料：给单号查这张单用哪些料、每件用多少、总共用多少；只给材料名就查哪些单用到它。",
+         _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料、部件、规格或分区名称"}}),
+         queries.bom_lines, lambda actor, granted: queries.can_read_boms(actor), "BOM 用料"),
+    Tool("open_page", "打开页面", "打开 ERP 页面：一张单据（要完整单号），或一个列表（有的能带搜索词）。用户说“打开、去、看看那个页面”时 now 填 true；"
+         "只是顺带给他一个入口时 now 填 false，他会看到一个按钮。答案里提到的单号本来就能点，不用再为它们调用。",
+         _object({"page": {"type": "string", "enum": list(PAGE_NAMES)},
+                  "number": {"type": "string", "maxLength": 50, "description": "打开单据时的完整单号"},
+                  "search": {**TEXT, "description": "打开列表时的搜索词，例如生产单号"},
+                  "status": {"type": "string", "enum": ProductionTaskStatus.values, "description": "只用于“生产订单”"},
+                  "now": {"type": "boolean"}}, "page"), queries.open_page, lambda actor, granted: True),
+    Tool("search_history", "翻以前的对话", "翻查他本人以前和你的对话。他说“上次、昨天问过”而这次对话里没有时用。里面的数字可能过期，要用得重新查。",
+         _object({"keyword": {**TEXT, "minLength": 1}}, "keyword"), queries.search_history, lambda actor, granted: True),
+)}
+
+
+def available_tools(actor: ActorContext, disabled=()) -> dict[str, Tool]:
+    granted, _ = source_permissions(actor)
+    return {name: tool for name, tool in TOOLS.items() if name not in disabled and tool.allowed(actor, granted)}
+
+
+def _number(value: Decimal):
+    return int(value) if value == value.to_integral_value() else float(value)
+
+
+def clean(value):
+    """换成模型好读的 JSON：数字去掉多余的零，时间用本地时区，去掉空字段、内部编号和不该给的内容。"""
+    if isinstance(value, dict):
+        return {str(key): clean(item) for key, item in value.items()
+                if key not in _NOISE and item != "" and not any(word in str(key).lower() for word in _FORBIDDEN)}
+    if isinstance(value, (list, tuple, set)):
+        return [clean(item) for item in value]
+    if isinstance(value, Decimal):
+        return _number(value)
+    if isinstance(value, float):
+        return round(value, 4)
+    if isinstance(value, datetime):
+        return timezone.localtime(value).strftime("%Y-%m-%d %H:%M") if timezone.is_aware(value) else str(value)
+    if isinstance(value, (date, UUID)):
+        return str(value)
+    if isinstance(value, str):
+        # 现有查询常把数量写成 "320.0000"。
+        head, dot, tail = value.partition(".")
+        return _number(Decimal(value)) if dot and head.lstrip("-").isdigit() and tail.isdigit() else value
+    return value
+
+
+def _detail(exc: APIException) -> str:
+    detail = exc.detail
+    while isinstance(detail, (dict, list)) and detail:
+        detail = next(iter(detail.values())) if isinstance(detail, dict) else detail[0]
+    return str(detail)
+
+
+MAX_CHARS = 20_000  # 一次查询最多给模型这么多字；再多既慢又贵，也容易看漏
+
+
+def _rows(data):
+    return data if isinstance(data, list) else data.get("rows") if isinstance(data, dict) else None
+
+
+def _shrink(data) -> int | None:
+    """太长就从后面减行（排在前面的更急），返回剩几行；没减返回 None。"""
+    rows = _rows(data)
+    if not rows:
+        return None
+    before = len(rows)
+    while len(rows) > 1 and len(json.dumps(data, ensure_ascii=False)) > MAX_CHARS:
+        del rows[max(1, len(rows) * 3 // 4):]
+    return len(rows) if len(rows) < before else None
+
+
+@dataclass(frozen=True)
+class Outcome:
+    result: dict  # 给模型看的
+    links: dict[str, str] = field(default_factory=dict)  # 单号 → 页面地址
+    action: dict | None = None  # 要打开的页面
+
+
+def call_tool(employee_id, name: str, arguments: str, **options) -> dict:
+    return execute_tool(employee_id, name, arguments, **options).result
+
+
+def execute_tool(employee_id, name: str, arguments: str, *, tester_id=None, disabled=()) -> Outcome:
+    """执行一次查询。查不了的原因作为 ``error`` 返回，由模型换个查法或直说；员工不能用 ERP 时抛 ActorDenied。"""
+    found = _execute(actor_for(employee_id, tester_id), name, arguments, disabled)
+    if isinstance(found, str):
+        return Outcome({"error": found})
+    result = {"as_of": timezone.localtime().strftime("%Y-%m-%d %H:%M"), "data": clean(found.data)}
+    if found.total is not None:
+        result["total"] = found.total
+    shown = _shrink(result["data"])
+    if found.truncated or shown is not None:
+        listed = shown if shown is not None else len(_rows(result["data"]) or [])
+        result["truncated"] = f"一共 {found.total} 条，只列出前 {listed} 条，请缩小范围。"
+    if found.warnings:
+        result["warnings"] = list(found.warnings)
+    return Outcome(result, {str(key): path for key, path in found.links.items() if key}, found.action)
+
+
+def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> queries.Found | str:
+    """查到的结果，或查不了的原因。"""
+    try:
+        args = json.loads(arguments or "{}")
+    except ValueError:
+        return "参数不是合法的 JSON，请重新给。"
+    tool = TOOLS.get(name)
+    if tool is None or name in disabled:
+        return f"没有 {name} 这个工具。"
+    problem = next(tool.validator.iter_errors(args), None)
+    if problem is not None:
+        where = ".".join(map(str, problem.absolute_path)) or "参数"
+        return f"{where} 不对：{problem.message[:200]}"
+    for key in ("due_from", "due_to"):
+        try:
+            date.fromisoformat(args.get(key, "2000-01-01"))
+        except ValueError:
+            return f"{key} 不是有效的日期。"
+    try:
+        with read_only():
+            if name not in available_tools(actor):
+                return "本人在 ERP 里没有查看这类内容的权限。"
+            return tool.run(actor, args)
+    except ToolTimeout:
+        return "这次查询太久，已停止。请缩小范围再查。"
+    except Http404:
+        return "没有查到，可能单号不对，或本人看不到。"
+    except APIException as exc:
+        return _detail(exc)[:300]
+    except DatabaseError as exc:
+        logger.warning("tool=%s error=%s", name, type(exc).__name__)
+        return "这类数据暂时查不了。"

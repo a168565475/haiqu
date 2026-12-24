@@ -1,0 +1,147 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useRouter } from 'vue-router';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { CircleCheck, CircleClose, CopyDocument, Loading, Right } from '@element-plus/icons-vue';
+import { useAssistantStore } from '@/store/modules/assistant';
+import { apiErrorMessage } from '@/utils/api-error';
+import { formatDateTime } from '@/utils/format';
+import MarkdownText from '@/components/common/markdown-text.vue';
+import type { AssistantTurn } from '@/types/assistant';
+
+const props = defineProps<{ turn: AssistantTurn }>();
+const assistant = useAssistantStore();
+const router = useRouter();
+
+const waitingText = computed(() => {
+  const { turn } = props;
+  if (turn.status === 'QUEUED' && turn.queue_ahead) return `前面还有 ${turn.queue_ahead} 个问题`;
+  return '正在处理';
+});
+const stopText = computed(() => {
+  if (props.turn.status === 'STOPPED') return '已停止';
+  return props.turn.error;
+});
+const time = computed(() => formatDateTime(props.turn.finished_at ?? props.turn.created_at));
+/** 打开页面已经有按钮，不算“查了什么” */
+const steps = computed(() => props.turn.steps.filter(step => step.tool !== 'open_page'));
+const answered = computed(() => !props.turn.active && Boolean(props.turn.answer));
+
+async function copyAnswer() {
+  try {
+    await navigator.clipboard.writeText(props.turn.answer);
+    ElMessage.success('已复制');
+  } catch {
+    ElMessage.error('浏览器不允许复制，请手动选择文字。');
+  }
+}
+
+async function report() {
+  let note = '';
+  if (!props.turn.reported) {
+    try {
+      const result = await ElMessageBox.prompt('哪里不对？管理员会看到这一问和回答。', '答得不对', {
+        inputPlaceholder: '可不写',
+        inputType: 'textarea',
+        confirmButtonText: '提交',
+        cancelButtonText: '取消',
+        inputValidator: value => (value ?? '').length <= 500 || '请控制在 500 字以内'
+      });
+      note = result.value ?? '';
+    } catch {
+      return;
+    }
+  }
+  try {
+    await assistant.report(props.turn.id, !props.turn.reported, note);
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, { fallback: '没有提交成功，请再试一次。' }));
+  }
+}
+</script>
+
+<template>
+  <article class="flex-col gap-10px">
+    <p class="question">{{ turn.question }}</p>
+
+    <ul v-if="steps.length" class="steps" aria-label="查过的内容">
+      <li v-for="step in steps" :key="step.position" :title="step.detail || undefined">
+        <ElIcon :class="step.succeeded ? 'text-success' : 'text-secondary'">
+          <CircleCheck v-if="step.succeeded" />
+          <CircleClose v-else />
+        </ElIcon>
+        {{ step.label }}
+      </li>
+    </ul>
+
+    <MarkdownText v-if="turn.answer" :source="turn.answer" :links="turn.links" />
+    <p v-if="turn.active" class="waiting" role="status">
+      <ElIcon class="is-loading"><Loading /></ElIcon>
+      {{ waitingText }}
+    </p>
+    <p
+      v-if="!turn.active && stopText"
+      :class="turn.status === 'STOPPED' ? 'text-secondary' : 'text-danger'"
+      role="alert"
+    >
+      {{ stopText }}
+    </p>
+
+    <div v-if="turn.actions.length" class="flex flex-wrap gap-8px">
+      <ElButton v-for="action in turn.actions" :key="action.path" @click="router.push(action.path)">
+        {{ action.title }}
+        <ElIcon class="ml-6px"><Right /></ElIcon>
+      </ElButton>
+    </div>
+
+    <details v-if="!turn.active && turn.warnings.length" class="text-13px text-secondary">
+      <summary class="cursor-pointer">数据提示 {{ turn.warnings.length }} 条</summary>
+      <ul class="mt-4px list-disc pl-20px">
+        <li v-for="warning in turn.warnings" :key="warning">{{ warning }}</li>
+      </ul>
+    </details>
+
+    <footer v-if="answered" class="flex items-center gap-4px text-12px text-secondary">
+      <time class="mr-4px">{{ time }}</time>
+      <ElButton text :icon="CopyDocument" @click="copyAnswer">复制</ElButton>
+      <ElButton text :type="turn.reported ? 'danger' : undefined" :aria-pressed="turn.reported" @click="report">
+        {{ turn.reported ? '已标记答得不对' : '答得不对' }}
+      </ElButton>
+    </footer>
+  </article>
+</template>
+
+<style scoped lang="scss">
+.question {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--erp-color-selected);
+  color: var(--erp-color-text-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--erp-color-text-secondary);
+  font-size: 13px;
+
+  li {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+}
+
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--erp-color-text-secondary);
+  font-size: 13px;
+}
+</style>

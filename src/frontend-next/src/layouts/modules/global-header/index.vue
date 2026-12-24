@@ -6,6 +6,7 @@ import { ArrowDown, Brush, Check, Expand, Fold, Moon, Sunny, SwitchButton } from
 import { getLogoutErrorMessage } from '@/api/auth';
 import { themeOptions, useThemeStore } from '@/store/modules/theme';
 import { isWeComBrowser } from '@/utils/wecom';
+import AssistantButton from '@/components/assistant/assistant-button.vue';
 import AccountSwitchMenuItems from '@/components/auth/AccountSwitchMenuItems.vue';
 import HeaderMessages from '@/components/navigation/HeaderMessages.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -83,6 +84,7 @@ function handleCommand(command: string) {
       <HeaderBreadcrumb v-if="themeStore.breadcrumbVisible" :menu="menu" />
       <div class="flex-1"></div>
     </template>
+    <AssistantButton />
     <HeaderMessages />
     <ElDropdown trigger="click" placement="bottom-end" @command="themeStore.setThemeScheme">
       <button type="button" class="header-button" aria-label="选择界面主题" title="选择界面主题">

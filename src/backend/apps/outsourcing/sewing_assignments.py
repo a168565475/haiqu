@@ -77,6 +77,11 @@ def internal_sewing_products():
         Q(sewing_assignment__isnull=True) | Q(sewing_assignment__internal__0__isnull=False))
 
 
+def unassigned_sewing_products():
+    """排产要外发车缝，但还没开外协单，厂里也没领料或报工的产品。"""
+    return _sewing_scope_rows().filter(needs_sewing_assignment=True)
+
+
 def _scope(assignment, pending):
     if assignment is not None:
         return {row['component_identity']: row['quantity'] for row in assignment['internal']}

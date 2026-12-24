@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import CountUp from '@/components/page/count-up.vue';
 import type { BoardMetric } from '../types';
-import CountUp from './count-up.vue';
 
 defineProps<{ items: BoardMetric[] }>();
 /** 不良、逾期为 0 时是好事，不标红 */

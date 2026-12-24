@@ -23,6 +23,8 @@ export interface WarehouseCard {
 
 export interface WarehouseOverview {
   as_of: string
+  /** 今天已办笔数；null 表示无权查看 */
+  today?: { received: number | null; sent: number | null }
   queues: Record<WarehouseQueue, WarehouseCard>
   priority: (WarehouseRow & { queue: WarehouseQueue })[]
 }

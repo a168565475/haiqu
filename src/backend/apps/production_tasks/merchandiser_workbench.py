@@ -1,5 +1,6 @@
-"""只在本人当前跟单任务内查询，兼任其他岗位也使用同一任务集合。"""
+"""只在本人当前跟单任务内查询，兼任其他岗位也使用同一任务集合；没有跟单任务的管理员看全部。"""
 from calendar import monthrange
+from collections import Counter
 from datetime import timedelta
 
 from django.conf import settings
@@ -23,11 +24,21 @@ TASK_PERMISSION = 'production_tasks.view_productiontask'
 PRINT_CATEGORIES = ('owing', 'unsent')
 TASK_CATEGORIES = ('past', 'day', 'period_tasks')
 REPORT_PERMISSION = 'workshop_reporting.view_workreport'
+FIRST_LIMIT = 5
+
+
+def followed_scope(request):
+    """返回任务和范围。管理员本来就能看全部任务，自己没跟单时按全部统计，不显示一页 0。"""
+    tasks = accessible_production_tasks(request, TASK_PERMISSION).filter(
+        archived_at__isnull=True, status__in=TASK_STATUSES).order_by().distinct()
+    own = tasks.filter(followers=request.employee)
+    if request.user.is_superuser and not own.exists():
+        return tasks, 'ALL'
+    return own, 'OWN'
 
 
 def followed_tasks(request):
-    return accessible_production_tasks(request, TASK_PERMISSION).filter(
-        followers=request.employee, archived_at__isnull=True, status__in=TASK_STATUSES).order_by().distinct()
+    return followed_scope(request)[0]
 
 
 def period_bounds(today, period):
@@ -96,8 +107,19 @@ def task_rows(request, queryset, window):
     return columns, rows
 
 
+def first_tasks(queryset, today, counts=None):
+    """最先该跟的几张任务，交期早的在前；counts 为每张任务还没下单的包材项数。"""
+    if counts is not None:
+        queryset = queryset.filter(pk__in=list(counts))
+    tasks = queryset.order_by('delivery_date', 'task_number', 'pk').prefetch_related('products')[:FIRST_LIMIT]
+    return [{'task_id': task.pk, 'task_number': task.task_number, 'status': task.get_status_display(),
+             'products': '、'.join(dict.fromkeys(p.product_name_snapshot for p in task.products.all())),
+             'delivery_date': task.delivery_date, 'days_to_due': (task.delivery_date - today).days,
+             'count': counts[str(task.pk)] if counts is not None else None} for task in tasks]
+
+
 def overview(request, today):
-    tasks = followed_tasks(request)
+    tasks, scope = followed_scope(request)
     open_tasks = tasks.exclude(status='COMPLETED')
     week = [today + timedelta(days=i) for i in range(7)]
     calendar = dict(open_tasks.filter(delivery_date__range=(today, week[-1])).order_by()
@@ -106,8 +128,11 @@ def overview(request, today):
     counts = {key: len(rows) if rows is not None else None for key, rows in queues.items()}
     groups = print_groups(request, tasks)
     counts.update({key: len(groups[key]) if groups is not None else None for key in PRINT_CATEGORIES})
-    counts['past'] = open_tasks.filter(delivery_date__lt=today).count()
-    return {'as_of': today, 'counts': counts, 'upcoming': [{'date': d, 'count': calendar.get(d, 0)} for d in week]}
+    past = open_tasks.filter(delivery_date__lt=today)
+    counts['past'] = past.count()
+    needs = Counter(row['task_id'] for row in queues['need'] or [])
+    return {'as_of': today, 'scope': scope, 'counts': counts, 'past_tasks': first_tasks(past, today),
+            'need_tasks': first_tasks(tasks, today, needs) if needs else [], 'upcoming': [{'date': d, 'count': calendar.get(d, 0)} for d in week]}
 
 
 def activity(request, today, period):

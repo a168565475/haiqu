@@ -6,7 +6,7 @@ import type { DirectorOverview, DirectorSelection } from '@/types/workshopDirect
 import { deadlineLabel, shortDate, stageLabel } from '@/views/workbench/WorkshopDirectorDisplay';
 import SectionState from '../../components/section-state.vue';
 import { useRequest } from '../../components/use-request';
-import WeekBars from '../../components/week-bars.vue';
+import WeekTrend from '../../components/week-trend.vue';
 
 /** 未来七天每天要完工几项；点某一天在旁边看当天的计划 */
 const props = defineProps<{ overview: DirectorOverview }>();
@@ -38,7 +38,7 @@ const openWeek = () => emit('select', { kind: 'items', category: 'week', title: 
   <PagePanel title="未来七天完工排程" :note="`按${deadlineLabel[overview.workshop]}，共 ${total} 项`">
     <template #actions><ElButton link type="primary" @click="openWeek">查看七天排程</ElButton></template>
     <div class="calendar">
-      <WeekBars :days="overview.upcoming" :today="overview.as_of" :active="day" unit="项" @select="day = $event" />
+      <WeekTrend :days="overview.upcoming" :today="overview.as_of" :active="day" unit="项" @select="day = $event" />
       <div class="min-w-0">
         <header class="mb-4px flex items-center gap-8px">
           <strong class="font-600">{{ shortDate(day) }} 到期的产品计划</strong>

@@ -1,32 +1,40 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { canOpenPage } from '@/router/pageAccess';
+import { useAuthStore } from '@/stores/auth';
 import PagePanel from '@/components/page/page-panel.vue';
 import type { DirectorJob, DirectorOverview } from '@/types/workshopDirectorWorkbench';
 import { amount, countdown, deadlineLabel, orderAmounts, shortDate } from '@/views/workbench/WorkshopDirectorDisplay';
+import ActionLink from '../../components/action-link.vue';
+import { planMenu, planPage } from '../../components/plan-pages';
 import SectionState from '../../components/section-state.vue';
 import { dueClass } from '../due-class';
 
-/** 期限最近的几项在制计划，点一行看工序和报工记录 */
+/** 没做完的计划，期限早的在前；点一行看工序和报工记录 */
 const props = defineProps<{ overview: DirectorOverview }>();
 const emit = defineEmits<{ open: [id: string]; rule: [] }>();
+const auth = useAuthStore();
+const canPlan = computed(() => canOpenPage(planMenu, auth));
+const jobs = computed(() => props.overview.urgent ?? props.overview.jobs);
 const assembly = computed(() => props.overview.workshop === 'ASSEMBLY');
 const doneLabel = computed(() => (assembly.value ? '累计成品入库' : '该工序已报'));
 const remainingLabel = computed(() => (assembly.value ? '还差入库' : '该工序还差'));
 
 function stepLabel(job: DirectorJob) {
+  if (job.stage === 'planned') return '';
   if (!job.latest_date) return '最近工序';
   return job.latest_date === props.overview.as_of ? '今日报工' : `最近报工 ${shortDate(job.latest_date)}`;
 }
 </script>
 
 <template>
-  <PagePanel title="当前在制" flush>
+  <PagePanel title="先做这几项" note="期限早的在前" flush>
     <template #actions>
-      <ElButton link type="primary" title="查看在制和期限口径" @click="emit('rule')">按排产期限排序，查看口径</ElButton>
+      <ElButton link type="primary" title="查看在制和期限口径" @click="emit('rule')">查看口径</ElButton>
     </template>
     <ElTable
-      v-if="overview.jobs.length"
-      :data="overview.jobs"
+      v-if="jobs.length"
+      :data="jobs"
       row-key="id"
       row-class-name="job-row"
       @row-click="job => emit('open', job.id)"
@@ -47,8 +55,8 @@ function stepLabel(job: DirectorJob) {
       </ElTableColumn>
       <ElTableColumn label="最近工序" min-width="112">
         <template #default="{ row }">
-          {{ row.latest_operation || row.craft_name || '暂无记录' }}
-          <small class="block text-12px text-secondary">{{ stepLabel(row) }}</small>
+          {{ row.stage === 'planned' ? '还没开工' : row.latest_operation || row.craft_name || '暂无记录' }}
+          <small v-if="stepLabel(row)" class="block text-12px text-secondary">{{ stepLabel(row) }}</small>
         </template>
       </ElTableColumn>
       <ElTableColumn :label="deadlineLabel[overview.workshop]" width="124">
@@ -79,11 +87,21 @@ function stepLabel(job: DirectorJob) {
           </small>
         </template>
       </ElTableColumn>
+      <ElTableColumn v-if="canPlan" label="操作" width="108" fixed="right">
+        <template #default="{ row }">
+          <ActionLink
+            :to="planPage(row.category, row.task_number)"
+            label="去作业计划"
+            :subject="row.task_number"
+            text
+          />
+        </template>
+      </ElTableColumn>
     </ElTable>
     <SectionState
       v-else
       class="empty-jobs"
-      :text="overview.counts.working === null ? '当前账号无法查看本车间的在制进度。' : '当前没有在制的作业计划。'"
+      :text="overview.counts.working === null ? '当前账号无法查看本车间的在制进度。' : '当前没有要做的作业计划。'"
     />
   </PagePanel>
 </template>

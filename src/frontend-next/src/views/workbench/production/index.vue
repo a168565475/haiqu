@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue';
+import { onPageReturn } from '@/composables/usePageActive';
 import type { ProductionDashboardRole } from '@/types/productionDashboard';
 import DueDayDialog from './modules/due-day-dialog.vue';
 import ExecutiveBoard from './modules/executive-board.vue';
@@ -36,6 +37,8 @@ const {
   selectFocus,
   selectCategory
 } = dashboard;
+// 去处理完任务再回来，先显示旧数据，读到新的再换
+onPageReturn(() => load());
 const dueDay = useDueDay(dashboard);
 const { dateDialog, openDay } = dueDay;
 const { fullscreen, fullscreenError, toggleFullscreen } = useFullscreen(root);
@@ -146,7 +149,7 @@ const retry = () => (pageState.value === 'empty' ? reset() : load());
 
 <style scoped lang="scss">
 .production-dashboard {
-  container-type: inline-size;
+  container: workbench / inline-size;
 
   &.is-fullscreen {
     padding: 16px;

@@ -1,7 +1,14 @@
 import { computed, inject, onBeforeUnmount, provide, reactive, ref, watch } from 'vue';
 import type { InjectionKey } from 'vue';
-import { ElMessage } from 'element-plus';
-import { fetchLeadCompany, outreachErrorMessage, queueSequence, setLeadGrade, verifyLeadCompany } from '@/api/outreach';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import {
+  fetchLeadCompany,
+  outreachErrorMessage,
+  queueSequence,
+  resendToAnother,
+  setLeadGrade,
+  verifyLeadCompany
+} from '@/api/outreach';
 import type { LeadCompany, LeadCompanyDetail, OutreachContact } from '@/types/outreach';
 import { isRunning } from './lead-display';
 
@@ -55,6 +62,12 @@ export function useLeadDetail(reloadList: () => unknown) {
     }
   }
 
+  /** 排上超级开发信后：详情显示进度，列表跟着更新 */
+  async function reloadAll() {
+    await reloadDetail();
+    reloadList();
+  }
+
   async function generate(contact: Pick<OutreachContact, 'id'>) {
     generatingId.value = contact.id;
     try {
@@ -66,6 +79,24 @@ export function useLeadDetail(reloadList: () => unknown) {
     } finally {
       generatingId.value = '';
     }
+  }
+
+  /** 没发成：换这家别的人重新写一组，生成后照样要审核 */
+  async function resend(company: LeadCompany) {
+    const person = company.resend_contact;
+    if (!person) return;
+    const name = [person.full_name, person.title].filter(Boolean).join('，');
+    const agreed = await ElMessageBox.confirm(`${name ? `${name}，` : ''}${person.email}`, '换人重发', {
+      confirmButtonText: '写给这个人',
+      cancelButtonText: '取消'
+    }).catch(() => false);
+    if (!agreed) return;
+    try {
+      ElMessage.success(await resendToAnother(company.id));
+    } catch (error) {
+      ElMessage({ type: 'error', message: outreachErrorMessage(error), duration: 8000, showClose: true });
+    }
+    reloadList();
   }
 
   async function reverify() {
@@ -141,6 +172,8 @@ export function useLeadDetail(reloadList: () => unknown) {
     openDetail,
     reloadDetail,
     generate,
+    reloadAll,
+    resend,
     reverify,
     openGrade,
     saveGrade

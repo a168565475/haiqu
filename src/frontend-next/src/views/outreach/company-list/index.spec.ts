@@ -9,6 +9,7 @@ import {
   fetchResearchCard,
   leadBulkAction,
   queueSequence,
+  resendToAnother,
   setLeadGrade,
   startResearchCard,
   verifyLeadCompany
@@ -38,6 +39,7 @@ vi.mock('@/api/outreach', () => ({
   fetchResearchCard: vi.fn(),
   startResearchCard: vi.fn(),
   queueSequence: vi.fn(),
+  resendToAnother: vi.fn(),
   leadBulkAction: vi.fn(),
   setLeadGrade: vi.fn(),
   verifyLeadCompany: vi.fn(),
@@ -72,6 +74,7 @@ const row = {
   letter_stage: '',
   letter_stage_label: '',
   letter_error: null,
+  resend_contact: null,
   contact_form_url: '',
   source_channel_name: '',
   search_method: 'GUIDED',
@@ -208,6 +211,30 @@ describe('获客客户列表', () => {
     expect(fetchLeadCompanies).toHaveBeenLastCalledWith({ page: 1, page_size: 50, search_method: 'GUIDED' });
     expect(wrapper.find('tbody').text()).toContain('指令搜索');
     expect(wrapper.find('tbody').text()).toContain('品牌榜单');
+  });
+
+  it('没发成的可以换人重发，先确认写给谁；没有能换的人就不出按钮', async () => {
+    allow('view_leadcompany', 'add_sequence');
+    const failed = { ...row, letter_stage: 'UNDELIVERED', letter_stage_label: '没发成', letter_error: '第 1 封没发成' };
+    const person = { id: 'p2', full_name: 'Bo', title: 'Buyer', email: 'bo@sample.test' };
+    vi.mocked(fetchLeadCompanies).mockResolvedValue({ data: [failed], meta: { total: 1, total_pages: 1 } } as never);
+    await open();
+    expect(wrapper.find('tbody').text()).toContain('没发成');
+    expect(buttons('换人重发')).toHaveLength(0);
+    wrapper.unmount();
+    vi.mocked(fetchLeadCompanies).mockResolvedValue({
+      data: [{ ...failed, resend_contact: person }],
+      meta: { total: 1, total_pages: 1 }
+    } as never);
+    await open();
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel');
+    await click('换人重发');
+    expect(confirm.mock.lastCall?.[0]).toBe('Bo，Buyer，bo@sample.test');
+    expect(resendToAnother).not.toHaveBeenCalled();
+    confirm.mockResolvedValueOnce('confirm' as never);
+    vi.mocked(resendToAnother).mockResolvedValue('已排队');
+    await click('换人重发');
+    expect(resendToAnother).toHaveBeenCalledWith('c1');
   });
 
   it('读取失败显示原因，可以重新加载', async () => {

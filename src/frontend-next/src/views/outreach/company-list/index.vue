@@ -43,7 +43,7 @@ const options = ref<LeadCompanyOptions | null>(null);
 
 const lead = useLeadDetail(list.load);
 provideLeadDetail(lead);
-const { detail, detailVisible, finderVisible, openDetail, reloadDetail } = lead;
+const { detail, detailVisible, finderVisible, openDetail, reloadDetail, resend } = lead;
 const { selected, bulkBusy, assignForm, bulk, openAssign } = useLeadBulk(rows, list.load);
 const { createVisible, saving, createError, form, openCreate, submitCreate } = useLeadCreate(list.search);
 
@@ -194,10 +194,19 @@ onMounted(() => {
           <ElTooltip
             v-else
             :content="row.letter_error || ''"
-            :disabled="row.letter_stage !== 'FAILED' || !row.letter_error"
+            :disabled="!row.letter_error || !['FAILED', 'UNDELIVERED'].includes(row.letter_stage)"
           >
             <StatusTag :tone="letterTone(row.letter_stage)" :label="row.letter_stage_label" />
           </ElTooltip>
+          <ElButton
+            v-if="canGenerate && row.resend_contact"
+            class="mt-2px block h-auto! p-0! text-12px!"
+            link
+            type="primary"
+            @click="resend(row)"
+          >
+            换人重发
+          </ElButton>
           <a
             v-if="row.letter_stage === 'NO_EMAIL' && row.contact_form_url"
             class="block text-12px text-primary"

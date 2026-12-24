@@ -1,5 +1,6 @@
 """业务助手（M7-T1）：场景、方法库、外贸网址、对话。对话只能看自己的。"""
 from django.db.models import Max, Prefetch
+from django.http import HttpResponse
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
@@ -8,8 +9,8 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
 from .. import visibility
-from ..assistant import files, library, service
-from ..assistant.scenarios import GROUP_ORDER, SCENARIOS
+from ..assistant import files, library, reactivation, service
+from ..assistant.scenarios import BY_ID, CARDS, SITUATIONS
 from ..models import AssistantFile, AssistantMessage, AssistantThread, LeadCompany
 from .views import PERMISSIONS
 
@@ -53,6 +54,7 @@ class AskSerializer(serializers.Serializer):
     use_web = serializers.BooleanField(required=False, default=False)
     file_id = serializers.UUIDField(required=False, allow_null=True)
     file_ids = serializers.ListField(child=serializers.UUIDField(), required=False, max_length=service.MAX_FILES)
+    details = serializers.JSONField(required=False)  # 点选式场景填的内容（激活沉睡客户）
 
 
 class AssistantViewSet(viewsets.GenericViewSet):
@@ -69,6 +71,7 @@ class AssistantViewSet(viewsets.GenericViewSet):
         "create": "outreach.add_assistantthread",
         "upload": "outreach.add_assistantthread",
         "follow_up": "outreach.add_assistantthread",
+        "poster": "outreach.view_assistantthread",
     }
     queryset = AssistantThread.objects.none()
     serializer_class = AssistantThreadSerializer
@@ -93,11 +96,12 @@ class AssistantViewSet(viewsets.GenericViewSet):
         for row in library.all_methods():
             groups[row["group"]] = groups.get(row["group"], 0) + 1
         return Response({"data": {
-            "scenarios": [{"id": item.id, "title": item.title, "group": item.group, "web": item.web, "company": item.company}
-                          for item in SCENARIOS],
-            "scenario_groups": GROUP_ORDER,
+            "scenarios": [{"id": card.id, "title": card.label, "group": card.situation, "give": card.give, "get": card.get, "need": card.need,
+                           "hint": card.hint, "web": BY_ID[card.id].web} for card in CARDS],
+            "scenario_groups": SITUATIONS,
             "method_groups": [{"code": code, "name": name, "count": groups.get(code, 0)} for code, name in library.GROUPS.items()],
             "method_total": len(library.all_methods()),
+            "reactivation": reactivation.options(),
         }})
 
     @action(detail=False, methods=["get"])
@@ -151,8 +155,23 @@ class AssistantViewSet(viewsets.GenericViewSet):
                 raise NotFound("没有这家公司。")
         message = service.ask(employee=request.employee, scenario_id=data.get("scenario", ""), question=data.get("question", ""),
                               attachment=data.get("attachment", ""), company=company, use_web=data.get("use_web", False),
-                              file_id=data.get("file_id"), file_ids=data.get("file_ids") or ())
+                              file_id=data.get("file_id"), file_ids=data.get("file_ids") or (), details=data.get("details"))
         return self._detail(message.thread, status.HTTP_201_CREATED)
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["get"], url_path=r"messages/(?P<message_id>[0-9a-fA-F-]{36})/poster")
+    def poster(self, request, pk=None, message_id=None):
+        """激活沉睡客户的海报。?shape=tall 竖版；?download=1 下载。"""
+        message = self._thread(pk).messages.filter(pk=message_id).first()
+        tall = request.query_params.get("shape") == "tall"
+        image = reactivation.poster_image(message.result, tall=tall) if message else None
+        if image is None:
+            raise NotFound()
+        response = HttpResponse(image, content_type="image/jpeg")
+        response["Cache-Control"] = "private, max-age=300"
+        if request.query_params.get("download") == "1":
+            response["Content-Disposition"] = f'attachment; filename="hitree-poster{"-tall" if tall else ""}.jpg"'
+        return response
 
     @extend_schema(request=AskSerializer)
     @action(detail=True, methods=["post"])

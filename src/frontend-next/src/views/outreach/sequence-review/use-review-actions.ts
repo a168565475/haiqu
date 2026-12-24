@@ -1,12 +1,14 @@
 import { computed } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { editSequenceLetter, sequenceAction, updateSequenceValues } from '@/api/outreach';
+import { editSequenceLetter, editSequencePoster, sequenceAction, updateSequenceValues } from '@/api/outreach';
+import type { SequencePosterInput } from '@/types/outreach';
 import { valueNames } from './letter-pieces';
 import type { ReviewState } from './use-sequence-review';
 
 /** 审核页的各种提交；会发信、停信、覆盖改动的都先确认 */
 export function useReviewActions(state: ReviewState) {
-  const { id, etag, step, form, variant, detail, editing, letterForm, dirty, editedLetters, saveError, run } = state;
+  const { id, etag, step, form, variant, detail, editing, letterForm, dirty, isSuper, editedLetters, saveError, run } =
+    state;
 
   /** 实际发给客户的是哪种语言 */
   const sendingLabel = computed(() => {
@@ -40,6 +42,10 @@ export function useReviewActions(state: ReviewState) {
     if (saved) editing.value = false;
   }
 
+  function savePoster(changes: SequencePosterInput) {
+    return run('poster', () => editSequencePoster(id.value, changes, etag.value), { done: '海报已更新' });
+  }
+
   async function saveValues() {
     if (editedLetters.value.length) {
       try {
@@ -68,9 +74,12 @@ export function useReviewActions(state: ReviewState) {
       return;
     }
     const count = detail.value?.drafts.length ?? 0;
+    const rest = isSuper.value
+      ? `第 2 封隔 ${detail.value?.generation.super?.wait_days ?? 3} 个工作日、对方没回复才发`
+      : '后面的按间隔自动发';
     try {
       await ElMessageBox.confirm(
-        `通过后 ${count} 封信（${sendingLabel.value}）会按发送日排进队列：第 1 封马上排队，后面的按间隔自动发。之后发现问题可以「停止」，还没发的就不发了。`,
+        `通过后 ${count} 封信（${sendingLabel.value}）会按发送日排进队列：第 1 封马上排队，${rest}。之后发现问题可以「停止」，还没发的就不发了。`,
         '确认通过',
         { confirmButtonText: '通过并排队', cancelButtonText: '再看看', type: 'warning' }
       );
@@ -78,6 +87,19 @@ export function useReviewActions(state: ReviewState) {
       return;
     }
     await run('approve', () => sequenceAction(id.value, 'approve', etag.value), { done: '已通过，已排进发送队列' });
+  }
+
+  /** 超级开发信「换个写法」：同一段指令重写两封 */
+  async function rewrite() {
+    try {
+      await ElMessageBox.confirm('按同一段指令重写两封信和海报，你改过的内容会被覆盖。大约需要一分钟。', '换个写法', {
+        confirmButtonText: '重写',
+        cancelButtonText: '取消'
+      });
+    } catch {
+      return;
+    }
+    await run('regenerate', () => sequenceAction(id.value, 'regenerate', etag.value), { done: '已重写' });
   }
 
   async function regenerate(forceResearch: boolean) {
@@ -131,8 +153,10 @@ export function useReviewActions(state: ReviewState) {
     retranslate,
     aiCheck,
     saveLetter,
+    savePoster,
     saveValues,
     approve,
+    rewrite,
     regenerate,
     withNote
   };

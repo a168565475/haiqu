@@ -3,7 +3,13 @@ import type { VueWrapper } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import ElementPlus, { ElMessageBox } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { editSequenceLetter, fetchSequence, sequenceAction, updateSequenceValues } from '@/api/outreach';
+import {
+  editSequenceLetter,
+  editSequencePoster,
+  fetchSequence,
+  sequenceAction,
+  updateSequenceValues
+} from '@/api/outreach';
 import SequenceReview from './index.vue';
 import { letterPieces, missingValues } from './letter-pieces';
 
@@ -14,7 +20,8 @@ vi.mock('@/api/outreach', async importOriginal => ({
   fetchSequence: vi.fn(),
   sequenceAction: vi.fn(),
   updateSequenceValues: vi.fn(),
-  editSequenceLetter: vi.fn()
+  editSequenceLetter: vi.fn(),
+  editSequencePoster: vi.fn()
 }));
 
 const values = {
@@ -47,6 +54,8 @@ const sequence = (changes: object = {}, generation: object = {}) => ({
   contact_id: 'c1',
   contact_name: 'Anna',
   to_email: 'anna@example.com',
+  email_status: 'UNVERIFIED',
+  email_status_label: '没验过',
   language_code: 'en',
   status: 'PENDING_REVIEW',
   status_label: '待审核',
@@ -260,5 +269,79 @@ describe('原文里的标记', () => {
     const empty = { values: {}, variant: 'EXPLORATORY' as const };
     expect(missingValues(empty).map(item => item.name)).toEqual(['brand', 'custom_paragraph', 'review_paragraph']);
     expect(missingValues({ ...empty, variant: 'STANDARD' })).toHaveLength(5);
+  });
+});
+
+describe('超级开发信审核', () => {
+  const superSequence = () =>
+    sequence(
+      {
+        kind: 'SUPER',
+        kind_label: '超级开发信',
+        template_version: null,
+        drafts: [
+          letter(1),
+          { ...letter(2), body: 'Before.\n\n[POSTER]\n\nAfter.', body_zh: '前面。\n\n[POSTER]\n\n后面。' }
+        ],
+        poster: {
+          photo: 'a-main',
+          photos: [
+            { id: 'a-main', caption: '展开，正面' },
+            { id: 'a-side', caption: '侧面' }
+          ],
+          kicker: 'For the Demo range',
+          headline: ['Seat fabric', 'tearing?'],
+          sub: 'Folding armchair',
+          zh: { headline: '座布撕裂？' },
+          has_local: false,
+          version: '2026-12-24T03:00:00Z'
+        }
+      },
+      {
+        values: {},
+        variant: '',
+        issues: [],
+        needs_attention: false,
+        instruction_zh: '给 样例公司 写两封开发信。',
+        super: {
+          wait_days: 3,
+          pain: { text_zh: '座布撕裂', own: false, proof: [{ text_zh: '两名买家反映', url: 'https://shop.test' }] }
+        }
+      }
+    );
+
+  it('看得到指令和依据，海报出现在第 2 封中间，没有填空', async () => {
+    await open(superSequence());
+    expect(wrapper.text()).toContain('给 样例公司 写两封开发信。');
+    expect(wrapper.text()).toContain('依据：两名买家反映');
+    expect(wrapper.text()).not.toContain('AI 填的内容');
+    expect(wrapper.find('[data-testid="review-notes"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain('通过后马上发');
+    await wrapper.findAll('input[type="radio"]')[1].setValue(true);
+    expect(wrapper.text()).toContain('隔 3 个工作日，没回复才发');
+    const mail = wrapper.find('[data-testid="letter-original"]');
+    expect(mail.text()).not.toContain('[POSTER]');
+    expect(mail.find('img').attributes('src')).toContain('/sequences/s1/poster/?v=2026');
+    expect(mail.findAll('pre').map(item => item.text())).toEqual(['Before.', 'After.']);
+    expect(wrapper.text()).toContain('海报：座布撕裂？');
+  });
+
+  it('改海报上的字后更新，换个写法要先确认', async () => {
+    await open(superSequence());
+    vi.mocked(editSequencePoster).mockResolvedValue({ data: superSequence(), etag: '"v2"' } as never);
+    await wrapper.find('input[aria-label="海报标题第一行"]').setValue('Torn seat');
+    await press('更新海报');
+    expect(vi.mocked(editSequencePoster).mock.lastCall).toEqual([
+      's1',
+      { photo: 'a-main', kicker: 'For the Demo range', headline: ['Torn seat', 'tearing?'], sub: 'Folding armchair' },
+      '"v1"'
+    ]);
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel');
+    await press('换个写法');
+    expect(sequenceAction).not.toHaveBeenCalled();
+    confirm.mockResolvedValueOnce('confirm' as never);
+    vi.mocked(sequenceAction).mockResolvedValue({ data: superSequence(), etag: '"v3"' } as never);
+    await press('换个写法');
+    expect(sequenceAction).toHaveBeenCalledWith('s1', 'regenerate', '"v2"');
   });
 });

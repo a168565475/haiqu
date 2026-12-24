@@ -31,6 +31,7 @@ class WarehouseWorkbenchApiTests(APITestCase):
         for card in result.data['data']['queues'].values():
             self.assertFalse(card['available'])
             self.assertIsNone(card['count'])
+        self.assertEqual(result.data['data']['today'], {'received': None, 'sent': None})
         summary = self.client.get(self.url + 'activity/', {'period': 'quarter', 'summary': 1})
         self.assertEqual(summary.status_code, 200, summary.data)
         self.assertTrue(all(n is None for n in summary.data['data']['counts'].values()))

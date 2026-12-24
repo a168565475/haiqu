@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { RouterLinkStub, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createPinia } from 'pinia';
 import { ElOption, ElSelect } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -71,12 +71,14 @@ const activity: DirectorActivity = {
 };
 const meta = { total: 1, page: 1, page_size: 20, total_pages: 1 };
 const result = <T>(data: T): DirectorPage<T> => ({ data, meta });
-async function render() {
+async function render(superuser = false) {
   const pinia = createPinia();
+  if (superuser) useAuthStore(pinia).user = { is_superuser: true } as never;
   const page = mount(WorkshopDirectorWorkbench, {
     global: {
       plugins: [pinia],
       stubs: {
+        RouterLink: RouterLinkStub,
         MessagePanel: true,
         ElPagination: true,
         AppWindowDialog: { props: ['title'], template: '<div role="dialog"><header>{{ title }}</header><slot /></div>' }
@@ -100,6 +102,36 @@ beforeEach(() => {
 });
 
 describe('车间主管工作台', () => {
+  it('过了期限还没开工的也算超期，排在最前，可以直接去作业计划', async () => {
+    const planned: DirectorJob = {
+      ...job,
+      id: 'plan0',
+      stage: 'planned',
+      days_remaining: -18,
+      latest_date: null,
+      latest_operation: '',
+      progress_percent: null
+    };
+    api.overview.mockResolvedValue({
+      ...overview,
+      counts: { working: 1, late: 3, today: 0, planned: 26, completed: 1 },
+      late_stages: { planned: 2, working: 1 },
+      urgent: [planned, job]
+    });
+    const { page } = await render(true);
+    expect(page.get('.headline').text().replace(/\s+/g, '')).toBe('有27项没做完，3项已过期限');
+    expect(page.get('[data-key=late] .wait').text()).toBe('最久晚 18 天');
+    expect(page.get('[data-key=planned] .wait').text()).toBe('2 项已过期限');
+    expect(page.get('[data-key=planned]').classes()).toContain('is-late');
+    expect(page.get('[data-key=today]').classes()).toContain('is-idle');
+    const first = page.get('.job-row');
+    expect(first.text()).toContain('还没开工');
+    expect(first.get('.countdown').text()).toBe('已超 18 天');
+    expect(first.getComponent(RouterLinkStub).props('to')).toEqual({
+      name: 'workshop-metalworking-plan',
+      query: { search: 'SC-101' }
+    });
+  });
   it('没有计划时写明当前没有在制', async () => {
     api.overview.mockResolvedValue({ ...overview, jobs: [], counts: { ...overview.counts, working: 0 } });
     const { page } = await render();
@@ -126,10 +158,10 @@ describe('车间主管工作台', () => {
 
   it('选日期查看当天排程，点待办进相应清单，再点任务并返回', async () => {
     const { page } = await render();
-    await page.findAll('.week-bars button')[1].trigger('click');
+    await page.findAll('.week-trend button')[1].trigger('click');
     await flushPromises();
     expect(api.items).toHaveBeenLastCalledWith('METAL', 'day', '2026-11-27', 1, expect.any(AbortSignal), 2);
-    await page.get('.todo[data-key=planned]').trigger('click');
+    await page.get('.flow-card[data-key=planned]').trigger('click');
     await flushPromises();
     expect(api.items).toHaveBeenLastCalledWith('METAL', 'planned', undefined, 1, expect.any(AbortSignal));
     await page.get('[role=dialog] td button').trigger('click');
@@ -145,7 +177,7 @@ describe('车间主管工作台', () => {
     const { page } = await render();
     expect(page.get('.progress').text()).toBe('0.3%');
     expect(page.get('.job-row').text()).toContain('累计成品入库 60 支');
-    await page.get('.todo[data-key=completed]').trigger('click');
+    await page.get('.flow-card[data-key=completed]').trigger('click');
     await flushPromises();
     expect(api.items).toHaveBeenLastCalledWith('ASSEMBLY', 'completed', undefined, 1, expect.any(AbortSignal));
   });
@@ -229,7 +261,7 @@ describe('车间主管工作台', () => {
     const { page } = await render();
     expect(page.find('.job-row').exists()).toBe(false);
     expect(page.get('.empty-jobs').text()).toContain('无法查看');
-    expect(page.findAll('.todo').every(b => b.attributes('disabled') !== undefined)).toBe(true);
+    expect(page.findAll('.flow-card').every(b => b.attributes('disabled') !== undefined)).toBe(true);
     expect(page.text()).toContain('当天没有');
     expect(api.items).not.toHaveBeenCalled();
     await page.get('.director-activity [role=alert] button').trigger('click');

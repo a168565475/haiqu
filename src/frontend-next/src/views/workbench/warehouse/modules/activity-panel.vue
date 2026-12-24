@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { getWarehouseActivity } from '@/api/warehouseWorkbench';
+import { onPageReturn } from '@/composables/usePageActive';
 import PagePanel from '@/components/page/page-panel.vue';
 import type { WarehouseDrill, WarehousePeriod } from '@/types/warehouseWorkbench';
 import { queueLabels, warehouseQueues } from '@/views/workbench/WarehouseWorkbenchDisplay';
@@ -15,12 +16,14 @@ const period = ref<WarehousePeriod>('month');
 const {
   data: result,
   error,
-  retry
+  retry,
+  refresh
 } = useRequest(
   [period],
   async signal => (await getWarehouseActivity(period.value, 'all', 1, signal, true)).data,
   '加载仓库收发汇总'
 );
+onPageReturn(refresh);
 
 const counts = computed(() =>
   Object.values(result.value?.counts ?? {}).filter((count): count is number => count !== null)

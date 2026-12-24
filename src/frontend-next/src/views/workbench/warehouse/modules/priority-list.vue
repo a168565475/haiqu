@@ -1,64 +1,36 @@
 <script setup lang="ts">
 import PagePanel from '@/components/page/page-panel.vue';
 import type { WarehouseOverview } from '@/types/warehouseWorkbench';
-import { deadline, queueLabels } from '@/views/workbench/WarehouseWorkbenchDisplay';
+import { queueLabels, rowIdentity } from '@/views/workbench/WarehouseWorkbenchDisplay';
 import SectionState from '../../components/section-state.vue';
+import UrgentRow from '../../components/urgent-row.vue';
+import { urgency, waitText } from '../warehouse-flow';
+import HandleLink from './handle-link.vue';
 
 type PriorityRow = WarehouseOverview['priority'][number];
 
-/** 按约定日期排出来最该先办的单据 */
-const props = defineProps<{ rows: PriorityRow[]; today: string }>();
+/** 该先办的单据：点单据看明细，点右边直接去办 */
+defineProps<{ rows: PriorityRow[]; today: string }>();
 const emit = defineEmits<{ select: [row: PriorityRow] }>();
 
-function dateTone({ date }: PriorityRow) {
-  if (date && date < props.today) return 'text-danger';
-  return date === props.today ? 'text-warning' : 'text-secondary';
-}
-const summary = (row: PriorityRow) => [queueLabels[row.queue].title, row.party].filter(Boolean).join(' · ');
+const source = (row: PriorityRow) => [rowIdentity(row), row.product].filter(Boolean).join(' ');
+const document = (row: PriorityRow) =>
+  row.document_count === undefined ? row.number : `${row.document_count} 张领料单`;
 </script>
 
 <template>
-  <PagePanel title="优先跟进" note="按约定日期" flush>
-    <button
+  <PagePanel title="先办这几张" note="日期早的在前" flush>
+    <UrgentRow
       v-for="row in rows"
       :key="row.queue + row.kind + row.id"
-      type="button"
-      class="priority-row"
-      @click="emit('select', row)"
+      :tag="waitText(row.queue, row.date, today)"
+      :tone="urgency(row.queue, row.date, today)"
+      :title="source(row)"
+      :note="[queueLabels[row.queue].short, row.party, document(row)].filter(Boolean).join(' · ')"
+      @open="emit('select', row)"
     >
-      <span class="date-tag w-80px shrink-0 font-500" :class="dateTone(row)">
-        {{ deadline(row.queue, row.date, today) }}
-      </span>
-      <span class="min-w-0">
-        <strong class="font-500">{{ summary(row) }}</strong>
-        <small class="block text-12px text-secondary">{{ row.task_number }} {{ row.number }}</small>
-      </span>
-    </button>
+      <template #action><HandleLink :queue="row.queue" :row="row" /></template>
+    </UrgentRow>
     <SectionState v-if="!rows.length" text="暂无需要跟进的到期单据。" />
   </PagePanel>
 </template>
-
-<style scoped lang="scss">
-.priority-row {
-  display: flex;
-  width: 100%;
-  gap: 12px;
-  padding: 8px 16px;
-  color: inherit;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-
-  & + & {
-    border-top: 1px solid var(--erp-color-border);
-  }
-
-  &:hover {
-    background: var(--erp-color-hover);
-  }
-
-  &:focus-visible {
-    outline-offset: -2px;
-  }
-}
-</style>

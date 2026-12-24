@@ -18,6 +18,7 @@ from .. import warehouse_workbench_external as external
 from ..models import Warehouse
 
 
+RECEIVED, SENT = ('inbound', 'purchase', 'returns'), ('issue', 'dispatch')
 SOURCES = {
     'inbound': internal, 'purchase': internal, 'issue': internal,
     'dispatch': external, 'returns': external,
@@ -82,8 +83,14 @@ class WarehouseCard(serializers.Serializer):
     preview = WarehouseQueueRow(allow_null=True)
 
 
+class WarehouseToday(serializers.Serializer):
+    received = serializers.IntegerField(allow_null=True)
+    sent = serializers.IntegerField(allow_null=True)
+
+
 class WarehouseOverview(serializers.Serializer):
     as_of = serializers.DateField()
+    today = WarehouseToday()
     queues = serializers.DictField(child=WarehouseCard())
     priority = WarehousePriorityRow(many=True)
 
@@ -162,6 +169,13 @@ def page_meta(total, params):
     return {'total': total, 'page': params['page'], 'page_size': size, 'total_pages': (total + size - 1) // size}
 
 
+def handled_count(request, queues, day):
+    """当天办了几笔；一类都无权查看时返回空，不能当成 0。"""
+    counts = [SOURCES[key].activity(request, key, day, day, 0, 0)[0] for key in queues]
+    counts = [count for count in counts if count is not None]
+    return sum(counts) if counts else None
+
+
 def activity_batches(request, key, start, end, total, size):
     for offset in range(0, total, size):
         _, rows = SOURCES[key].activity(request, key, start, end, size, offset)
@@ -192,7 +206,8 @@ class WarehouseWorkbenchViewSet(viewsets.GenericViewSet):
             priority.extend({'queue': key, **row} for row in card.pop('priority') if row['date'])
             cards[key] = card
         priority.sort(key=lambda row: (str(row['date']), row['number'], row['queue'], str(row['id'])))
-        return Response({'data': {'as_of': today, 'queues': cards, 'priority': priority[:4]}})
+        handled = {'received': handled_count(request, RECEIVED, today), 'sent': handled_count(request, SENT, today)}
+        return Response({'data': {'as_of': today, 'today': handled, 'queues': cards, 'priority': priority[:4]}})
 
     @extend_schema(parameters=[WarehouseItemsQuery], responses=WarehouseItemsResponse)
     @action(detail=False, methods=['get'])

@@ -57,7 +57,34 @@ class SewingDayCount(serializers.Serializer):
     count = serializers.IntegerField()
 
 
+class SewingUrgentRow(serializers.Serializer):
+    id = serializers.UUIDField()
+    order_number = serializers.CharField()
+    task_number = serializers.CharField()
+    product_name = serializers.CharField()
+    action = serializers.ChoiceField(choices=['send', 'return'])
+    date = serializers.DateField()
+    factories = serializers.ListField(child=serializers.CharField())
+
+
+class SewingUnorderedTask(serializers.Serializer):
+    task_id = serializers.UUIDField()
+    task_number = serializers.CharField()
+    products = serializers.CharField()
+    product_count = serializers.IntegerField()
+    schedule_product_id = serializers.UUIDField()
+    sewing_return_date = serializers.DateField()
+    delivery_date = serializers.DateField(allow_null=True)
+
+
+class SewingUnordered(serializers.Serializer):
+    late = serializers.IntegerField()
+    tasks = SewingUnorderedTask(many=True)
+
+
 class SewingOverview(serializers.Serializer):
+    unordered = SewingUnordered()
+    urgent = SewingUrgentRow(many=True)
     as_of = serializers.DateField()
     counts = serializers.DictField(child=serializers.IntegerField())
     upcoming = SewingDayCount(many=True)

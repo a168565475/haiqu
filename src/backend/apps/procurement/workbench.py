@@ -35,7 +35,8 @@ def coverage_queues(task_ids):
         if all(row['group_status'] != '人工完成需求' and row['source_reliable']
                and row['required_quantity'] and Decimal(row['required_quantity']) > 0
                and Decimal(row['purchased_quantity']) == 0 for row in task_rows):
-            queues['unstarted'].append({**task_rows[0], 'material_count': len(task_rows)})
+            names = dict.fromkeys(name for row in task_rows if (name := row['product_name']))
+            queues['unstarted'].append({**task_rows[0], 'material_count': len(task_rows), 'task_products': '、'.join(names)})
     return queues, unknown_requirements
 
 
@@ -69,6 +70,17 @@ def arrival_queues(task_ids, today):
             else:
                 comparable += 1
     return queues, missing_use_dates, comparable
+
+
+def overdue_suppliers(rows, today):
+    """逾期未到齐按供应商归并，欠得多的在前，催货时先找他们。"""
+    suppliers = {}
+    for row in rows:
+        item = suppliers.setdefault(row['supplier_name'], {'supplier_name': row['supplier_name'], 'count': 0, 'days': 0})
+        item['count'] += 1
+        if row['delivery_date']:
+            item['days'] = max(item['days'], (today - date.fromisoformat(row['delivery_date'])).days)
+    return sorted(suppliers.values(), key=lambda item: (-item['count'], -item['days'], item['supplier_name']))
 
 
 def period_start(period, anchor):

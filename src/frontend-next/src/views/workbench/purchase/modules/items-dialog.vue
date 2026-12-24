@@ -8,12 +8,12 @@ import { useRequest } from '../../components/use-request';
 import { itemDestination } from '../item-destination';
 
 /** 待办清单：未下单按任务列，缺料和变更按需求列，其余按到货列 */
-const props = defineProps<{ category: PurchaseWorkbenchCategory; title: string }>();
+const props = defineProps<{ category: PurchaseWorkbenchCategory; title: string; supplier?: string }>();
 const emit = defineEmits<{ close: [] }>();
 const page = ref(1);
 const { data, error, retry } = useRequest(
   [() => props.category, page],
-  signal => getPurchaseWorkbenchItems(props.category, page.value, signal),
+  signal => getPurchaseWorkbenchItems(props.category, page.value, signal, props.supplier),
   '加载采购明细'
 );
 

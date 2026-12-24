@@ -29,7 +29,7 @@ defineSlots<{ heading?: () => unknown; default: () => unknown; rail?: () => unkn
 
 <style scoped lang="scss">
 .workbench-frame {
-  container-type: inline-size;
+  container: workbench / inline-size;
 }
 
 .frame-state {

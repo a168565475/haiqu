@@ -3,12 +3,15 @@ import { createPinia } from 'pinia';
 import { ElSelect } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProductionDashboardPayload } from '@/types/productionDashboard';
+import type { ProductionBoardOrders } from '@/types/boards';
 import ProductionDashboardView from './index.vue';
 
 type RouterLinkWrapper = VueWrapper<InstanceType<typeof RouterLinkStub>>;
 
 const { fetchDashboard } = vi.hoisted(() => ({ fetchDashboard: vi.fn() }));
+const { fetchBoard } = vi.hoisted(() => ({ fetchBoard: vi.fn() }));
 vi.mock('@/api/productionDashboard', () => ({ fetchProductionDashboard: fetchDashboard }));
+vi.mock('@/api/boards', () => ({ fetchProductionBoard: fetchBoard }));
 
 function payload(): ProductionDashboardPayload {
   return {
@@ -130,7 +133,54 @@ function render(role: 'owner' | 'executive' | 'workshop' = 'owner') {
   return wrapper;
 }
 
+/** 全部未完成的单，和上面按筛选范围取的任务分开统计 */
+const boardOrders: ProductionBoardOrders = {
+  counts: { waiting: 1, working: 1, paused: 0, completed_today: 0, due_soon: 1, overdue: 1 },
+  total: 2,
+  schedules_readable: true,
+  items: [
+    {
+      id: 'late-1',
+      task_number: 'SC-LATE',
+      product: '折叠椅',
+      product_count: 2,
+      product_number: '',
+      specification: '',
+      quantity: 10,
+      unit: '张',
+      priority: 'NORMAL',
+      priority_display: '普通',
+      status: 'IN_PRODUCTION',
+      status_display: '生产中',
+      delivery_date: '2026-10-07',
+      days_to_due: -10,
+      scheduled: true,
+      stages: [
+        { key: 'METAL', label: '金工', state: 'DONE', percent: 100, note: '', due_date: null, overdue: false },
+        {
+          key: 'CUTTING',
+          label: '裁剪',
+          state: 'WAITING',
+          percent: 0,
+          note: '0%',
+          due_date: '2026-10-01',
+          overdue: true
+        }
+      ]
+    }
+  ]
+};
+boardOrders.items.push({
+  ...boardOrders.items[0]!,
+  id: 'new-1',
+  task_number: 'SC-NEW',
+  days_to_due: 5,
+  scheduled: false,
+  stages: []
+});
+
 beforeEach(() => {
+  fetchBoard.mockReset().mockResolvedValue({ orders: { state: 'READY', reason: '', data: boardOrders } });
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-10-17T04:00:00Z'));
   fetchDashboard.mockReset().mockResolvedValue(payload());
@@ -344,14 +394,41 @@ describe('生产工作台真实数据和状态', () => {
     expect(wrapper.text()).not.toContain('裁缝汇总含裁剪');
   });
 
+  it('总览先看到几张单过期、哪道工序压得最多、最急的单卡在哪；无权看排产时不下结论', async () => {
+    const wrapper = render('executive');
+    await flushPromises();
+    expect(wrapper.get('.headline').text().replace(/\s+/g, '')).toBe('2张单在做，1张已过交期，1张七天内要交');
+    const rowText = (key: string) => wrapper.get(`[data-process=${key}]`).text().replace(/\s+/g, '');
+    expect(rowText('METAL')).toBe('金工0单');
+    expect(rowText('CUTTING')).toBe('裁剪1单1单已过期限');
+    expect(rowText('UNSCHEDULED')).toBe('还没排产1单');
+    const rows = wrapper.findAll('[data-module=stuck] .priority-row');
+    expect(rows.map(row => [row.get('.date-tag').text(), row.get('.open small').text()])).toEqual([
+      ['晚 10 天', '卡在裁剪'],
+      ['还剩 5 天', '还没排产']
+    ]);
+    expect(rows[0].text()).toContain('折叠椅 等 2 款');
+    expect(rows[0].findAll('.stage').map(item => item.classes().at(-1))).toEqual(['is-done', 'is-late']);
+
+    fetchBoard.mockResolvedValue({
+      orders: { state: 'READY', reason: '', data: { ...boardOrders, schedules_readable: false } }
+    });
+    const limited = render('executive');
+    await flushPromises();
+    expect(limited.get('[data-module=pressure]').text()).toContain('没有查看排产的权限');
+    expect(limited.get('[data-module=stuck]').text()).not.toContain('还没排产');
+  });
+
   it('总览直接列出五个区块，没有权限的写明原因，不显示成零', async () => {
     const wrapper = render('executive');
     await flushPromises();
     expect(wrapper.get('[data-module="production"]').text()).toContain('待配置工价');
     expect(wrapper.get('[data-module="outsourcing"]').text()).toContain('没有委外查看权限');
-    expect(wrapper.get('.todo[data-key="outsourcing"]').text()).toContain('—');
-    expect(wrapper.get('.todo[data-key="outsourcing"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('.flow-card[data-key="outsourcing"]').text()).toContain('—');
+    expect(wrapper.get('.flow-card[data-key="outsourcing"]').attributes('disabled')).toBeDefined();
     expect(wrapper.findAll('[data-module]').map(module => module.attributes('data-module'))).toEqual([
+      'pressure',
+      'stuck',
       'delivery',
       'production',
       'outsourcing',
@@ -425,7 +502,7 @@ describe('生产工作台真实数据和状态', () => {
     const wrapper = render('executive');
     await flushPromises();
     expect(wrapper.attributes('data-state')).toBe('empty');
-    expect(wrapper.findAll('[data-module]')).toHaveLength(4);
+    expect(wrapper.findAll('[data-module]')).toHaveLength(6);
     expect(wrapper.find('todo-panel-stub').exists()).toBe(true);
     expect(wrapper.get('[data-module="production"]').text()).toContain('当前范围没有生产任务');
     expect(wrapper.text()).not.toContain('示例');
@@ -657,7 +734,7 @@ describe('生产工作台真实数据和状态', () => {
     first.sections.tasks.data!.total = 40;
     first.sections.tasks.data!.items[0].products[0].name = '日期明细第一页';
     fetchDashboard.mockResolvedValueOnce(first);
-    await wrapper.get('.week-bars button').trigger('click');
+    await wrapper.get('.week-trend button').trigger('click');
     await flushPromises();
     expect(fetchDashboard.mock.calls.at(-1)?.[0]).toMatchObject({
       task_date: '2026-10-18',
@@ -689,7 +766,7 @@ describe('生产工作台真实数据和状态', () => {
           finishDate = resolve;
         })
     );
-    await wrapper.get('.week-bars button').trigger('click');
+    await wrapper.get('.week-trend button').trigger('click');
     const dateSignal = fetchDashboard.mock.calls.at(-1)?.[1] as AbortSignal;
     expect(wrapper.get('[data-testid="production-due-dialog"]').attributes('data-state')).toBe('loading');
     expect(wrapper.get('[data-testid="production-due-dialog"]').text()).not.toContain('共 0 单');
@@ -700,7 +777,7 @@ describe('生产工作台真实数据和状态', () => {
     finishDate(payload());
     await flushPromises();
     expect(wrapper.find('[data-testid="production-due-dialog"]').exists()).toBe(false);
-    await wrapper.get('.week-bars button').trigger('click');
+    await wrapper.get('.week-trend button').trigger('click');
     await flushPromises();
     await wrapper.setProps({ role: 'owner' });
     await flushPromises();
@@ -717,7 +794,7 @@ describe('生产工作台真实数据和状态', () => {
           finishDate = resolve;
         })
     );
-    await wrapper.get('.week-bars button').trigger('click');
+    await wrapper.get('.week-trend button').trigger('click');
     const dateSignal = fetchDashboard.mock.calls.at(-1)?.[1] as AbortSignal;
     fetchDashboard.mockRejectedValueOnce({ response: { status: 403 } });
     await wrapper.get('[data-testid="production-refresh"]').trigger('click');
@@ -736,7 +813,7 @@ describe('生产工作台真实数据和状态', () => {
     const first = payload();
     first.sections.tasks.data!.total = 40;
     fetchDashboard.mockResolvedValueOnce(first);
-    await wrapper.get('.week-bars button').trigger('click');
+    await wrapper.get('.week-trend button').trigger('click');
     await flushPromises();
     let finishRefresh!: (value: ProductionDashboardPayload) => void;
     fetchDashboard.mockImplementationOnce(
@@ -794,7 +871,7 @@ describe('生产工作台真实数据和状态', () => {
     limited.sections.tasks = { state: 'FORBIDDEN', reason: '任务权限不足', data: null };
     limited.sections.receipts.data!.pending_state = 'FORBIDDEN';
     fetchDashboard.mockResolvedValueOnce(limited);
-    await wrapper.get('.week-bars button').trigger('click');
+    await wrapper.get('.week-trend button').trigger('click');
     await flushPromises();
     expect(wrapper.get('[data-testid="production-due-dialog"]').attributes('data-state')).toBe('forbidden');
     expect(wrapper.text()).not.toContain('SC-TEST-001');
@@ -834,7 +911,7 @@ describe('生产工作台真实数据和状态', () => {
     limited.sections.tasks.data!.counts.total = 4;
     limited.sections.receipts = { state: 'FORBIDDEN', reason: '入库权限不足', data: null };
     fetchDashboard.mockResolvedValueOnce(limited);
-    await wrapper.get('.week-bars button').trigger('click');
+    await wrapper.get('.week-trend button').trigger('click');
     await flushPromises();
     expect(wrapper.get('[data-testid="production-receipt-gaps"]').text()).toContain('入库权限不足');
     expect(wrapper.text()).not.toContain('待清除的入库差额');

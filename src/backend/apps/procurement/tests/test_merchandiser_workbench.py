@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from rest_framework.test import APITestCase
 from apps.audit.models import AuditLog
 from apps.inventory.models import Warehouse, WarehouseZone
 from apps.production_tasks.models import ProductionTask
+from apps.production_tasks.merchandiser_workbench import first_tasks
 from ..merchandiser_workbench import purchase_activity, purchase_activity_rows, purchase_queues
 from ..models import PurchaseOrder, PurchaseReturn, PurchaseReturnLine
 from ..tracking_rules import BEIJING, beijing_today
@@ -61,6 +63,8 @@ class MerchandiserPurchaseTests(APITestCase):
         queues = purchase_queues(self.request, self.own, self.today)
         self.assertIsNone(queues['ordinary'])
         self.assertEqual({r['task_id'] for r in queues['need']}, {str(first.production_task_id), str(second.production_task_id)})
+        needs = Counter(r['task_id'] for r in queues['need'])
+        self.assertEqual({str(row['task_id']): row['count'] for row in first_tasks(self.own, self.today, needs)}, dict(needs))
         bought = [r for r in queues['need'] if Decimal(r['cells']['ordered']) > 0]
         self.assertEqual([Decimal(row['cells']['remaining']) for row in bought], [6, 6])
         self.assertEqual([r['task_id'] for r in queues['soon']], [str(second.production_task_id)])

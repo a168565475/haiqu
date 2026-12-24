@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import type { WarehouseQueue, WarehouseRow } from '@/types/warehouseWorkbench';
 import { kindLabel, queueLabels, rowIdentity } from '@/views/workbench/WarehouseWorkbenchDisplay';
+import HandleLink from './handle-link.vue';
 
 /** 待办单据清单；发料按生产任务列（taskList） */
 const props = defineProps<{ rows: WarehouseRow[]; queue: WarehouseQueue; taskList: boolean }>();
@@ -40,7 +41,7 @@ const labels = computed(() => queueLabels[props.queue]);
     <ElTableColumn :label="taskList ? '待审核领料单' : '单据状态'" min-width="116">
       <template #default="{ row }">{{ taskList ? `${row.document_count} 张` : row.status }}</template>
     </ElTableColumn>
-    <ElTableColumn label="操作" width="76" fixed="right">
+    <ElTableColumn label="操作" width="136" fixed="right">
       <template #default="{ row }">
         <ElButton
           class="row-link"
@@ -51,6 +52,7 @@ const labels = computed(() => queueLabels[props.queue]);
         >
           查看
         </ElButton>
+        <HandleLink class="ml-12px" text :queue="queue" :row="row" />
       </template>
     </ElTableColumn>
   </ElTable>

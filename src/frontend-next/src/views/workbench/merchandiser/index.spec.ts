@@ -21,6 +21,28 @@ enableAutoUnmount(afterEach);
 const overview: MerchandiserOverview = {
   as_of: '2026-11-26',
   counts: { need: 5, soon: 4, late: 3, owing: 2, past: 1, unsent: 3, returns: 1, ordinary: 1 },
+  past_tasks: [
+    {
+      task_id: 'task-9',
+      task_number: 'SC-9',
+      products: '折叠椅',
+      status: '生产中',
+      delivery_date: '2026-11-16',
+      days_to_due: -10,
+      count: null
+    }
+  ],
+  need_tasks: [
+    {
+      task_id: 'task-8',
+      task_number: 'SC-8',
+      products: '沙滩椅',
+      status: '生产中',
+      delivery_date: '2026-11-30',
+      days_to_due: 4,
+      count: 5
+    }
+  ],
   upcoming: ['11-26', '11-27', '11-28', '11-29', '11-30', '12-01', '12-02'].map((day, i) => ({
     date: `2026-${day}`,
     count: i - 2 > 0 ? 1 : 0
@@ -55,8 +77,9 @@ const items: MerchandiserItems = {
   },
   meta: { page: 1, page_size: 20, total: 1, total_pages: 1 }
 };
-async function render() {
+async function render(superuser = false) {
   const pinia = createPinia();
+  if (superuser) useAuthStore(pinia).user = { is_superuser: true, permissions: [] } as never;
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/', component: { template: '<div />' } }]
@@ -91,12 +114,23 @@ describe('跟单工作台', () => {
     const { page } = await render();
     expect(page.text()).toContain('本人跟进的生产任务');
     const numbers = Object.fromEntries(
-      page.findAll('.todo').map(node => [node.attributes('data-key'), node.get('strong').text()])
+      page
+        .findAll('.flow-card')
+        .map(node => [node.attributes('data-key'), node.get('.figure span').attributes('aria-label')])
     );
-    expect(numbers).toEqual({ need: '5', soon: '4', late: '3', owing: '2', past: '1' });
+    expect(numbers).toEqual({
+      past: '1',
+      ordinary: '1',
+      returns: '1',
+      need: '5',
+      soon: '4',
+      late: '3',
+      unsent: '3',
+      owing: '2'
+    });
     expect(page.find('table').exists()).toBe(false);
     expect(page.get('.msgrow').text()).toContain('包材 BOM 已确认');
-    await page.get('.todo[data-key=owing]').trigger('click');
+    await page.get('.flow-card[data-key=owing]').trigger('click');
     await flushPromises();
     expect(api.items).toHaveBeenLastCalledWith(
       expect.objectContaining({ category: 'owing' }),
@@ -105,15 +139,41 @@ describe('跟单工作台', () => {
     );
     expect(page.get('th').text()).toBe('生产任务单号');
     expect(page.get('tbody').text()).toContain('70 片');
-    expect(page.getComponent(RouterLinkStub).props('to')).toEqual({
+    expect(page.getComponent('.item-link').getComponent(RouterLinkStub).props('to')).toEqual({
       name: 'production-task-detail',
       params: { taskId: 'task-1' }
     });
   });
+  it('一眼看到先跟哪几张、先买谁的包材，可以直接去办；没有包材采购权限时不给下单入口', async () => {
+    const { page } = await render(true);
+    expect(page.get('.headline').text().replace(/\s+/g, '')).toBe('1张任务已过交期，5项包材还没买齐');
+    const past = page.get('.past-tasks .priority-row');
+    expect(past.get('.date-tag').text()).toBe('晚 10 天');
+    expect(past.text()).toContain('生产中 · 交期 11/16');
+    const need = page.get('.need-tasks .priority-row');
+    expect(need.text()).toContain('5 项包材没买齐 · 交期 11/30');
+    expect(need.getComponent(RouterLinkStub).props('to')).toEqual({
+      name: 'packaging-purchase-create',
+      query: { production_task_id: 'task-8' }
+    });
+    const limited = await render();
+    expect(limited.page.find('.need-tasks .handle-link').exists()).toBe(false);
+  });
+  it('管理员没有跟单任务时写明看的是全部；七天都没有交期就不画图', async () => {
+    api.overview.mockResolvedValue({
+      ...overview,
+      scope: 'ALL',
+      upcoming: overview.upcoming.map(day => ({ ...day, count: 0 }))
+    });
+    const { page } = await render();
+    expect(page.text()).toContain('全部生产任务');
+    expect(page.find('.week-trend').exists()).toBe(false);
+    expect(page.text()).toContain('未来七天没有到交期的任务');
+  });
   it('点交期仅查当天，切季度后按新的周期查任务、已确认采购与供应商明细', async () => {
     const { page } = await render();
-    expect(page.findAll('.week-bars button')).toHaveLength(7);
-    await page.findAll('.week-bars button')[1].trigger('click');
+    expect(page.findAll('.week-trend button')).toHaveLength(7);
+    await page.findAll('.week-trend button')[1].trigger('click');
     await flushPromises();
     expect(api.items).toHaveBeenLastCalledWith(
       expect.objectContaining({ category: 'day', date: '2026-11-27' }),
@@ -180,16 +240,16 @@ describe('跟单工作台', () => {
     expect(page.get('[role=alert]').text()).toContain('加载跟单工作台失败');
     await page.get('[role=alert] button').trigger('click');
     await flushPromises();
-    expect(page.get('.todo[data-key=late]').attributes('disabled')).toBeDefined();
-    expect(page.get('.todo[data-key=past]').get('strong').text()).toBe('0');
+    expect(page.get('.flow-card[data-key=late]').attributes('disabled')).toBeDefined();
+    expect(page.get('.flow-card[data-key=past]').classes()).toContain('is-idle');
     expect(page.get('.factory-panel .section-state').text()).toBe('无查看权限');
-    await page.get('.todo[data-key=past]').trigger('click');
+    await page.get('.flow-card[data-key=past]').trigger('click');
     await flushPromises();
     expect(page.get('[role=dialog]').text()).toContain('当前没有符合条件的记录');
     auth.identityGeneration += 1;
     await flushPromises();
     expect(page.find('[role=dialog]').exists()).toBe(false);
     expect(api.inbox).toHaveBeenCalledTimes(2);
-    expect(page.get('.todo[data-key=late]').get('strong').text()).toBe('3');
+    expect(page.get('.flow-card[data-key=late] .figure span').attributes('aria-label')).toBe('3');
   });
 });

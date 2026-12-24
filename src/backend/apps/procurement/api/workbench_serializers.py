@@ -20,8 +20,14 @@ class WorkbenchFilterSerializer(serializers.Serializer):
 
 class WorkbenchItemFilterSerializer(WorkbenchFilterSerializer):
     category = serializers.ChoiceField(choices=[*COVERAGE_CATEGORIES, *ARRIVAL_CATEGORIES])
+    supplier = serializers.CharField(max_length=200, required=False)
     page = serializers.IntegerField(min_value=1, default=1)
     page_size = serializers.IntegerField(min_value=1, max_value=100, default=20)
+
+    def validate(self, attrs):
+        if 'supplier' in attrs and attrs['category'] not in ARRIVAL_CATEGORIES:
+            raise serializers.ValidationError({'supplier': '只有到货类待办可以按供应商查看。'})
+        return attrs
 
 
 class WorkbenchSpendFilterSerializer(WorkbenchFilterSerializer):
@@ -36,13 +42,22 @@ class WorkbenchSpendFilterSerializer(WorkbenchFilterSerializer):
 
 class WorkbenchCoverageItemSerializer(CoverageTrackingRowSerializer):
     material_count = serializers.IntegerField(required=False)
+    task_products = serializers.CharField(required=False)
 
 
 class WorkbenchArrivalItemSerializer(ArrivalTrackingRowSerializer):
     material_inbound_date = serializers.DateField(allow_null=True)
 
 
+class WorkbenchOverdueSupplierSerializer(serializers.Serializer):
+    supplier_name = serializers.CharField(allow_blank=True)
+    count = serializers.IntegerField()
+    days = serializers.IntegerField()
+
+
 class WorkbenchOverviewSerializer(serializers.Serializer):
+    overdue_suppliers = WorkbenchOverdueSupplierSerializer(many=True)
+    unstarted_tasks = WorkbenchCoverageItemSerializer(many=True)
     counts = serializers.DictField(child=serializers.IntegerField(allow_null=True))
     availability_reasons = serializers.DictField(child=serializers.CharField())
     missing_use_date_count = serializers.IntegerField()

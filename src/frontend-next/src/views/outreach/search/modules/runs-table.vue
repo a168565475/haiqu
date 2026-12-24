@@ -4,7 +4,7 @@ import type { RowAction } from '@/components/list/row-action';
 import RowActions from '@/components/list/row-actions.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { SearchRun } from '@/types/outreach';
-import { money, runTones, seedNames } from '../search-display';
+import { money, runMethod, runTones, seedNames } from '../search-display';
 
 /** 后端只给最近 50 次，不分页 */
 const props = defineProps<{ runs: SearchRun[]; loading: boolean; busy: string }>();
@@ -42,8 +42,11 @@ const countCells = [
       <ElTableColumn label="时间" width="136" fixed="left">
         <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
       </ElTableColumn>
-      <ElTableColumn label="方式" width="62">
-        <template #default="{ row }">{{ row.kind === 'LOOKALIKE' ? '找同类' : row.trigger_label }}</template>
+      <ElTableColumn label="方式" width="74">
+        <template #default="{ row }">{{ runMethod(row) }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="方向" width="90">
+        <template #default="{ row }">{{ row.direction_label || '—' }}</template>
       </ElTableColumn>
       <ElTableColumn label="市场" width="50" prop="market" />
       <ElTableColumn label="品类 / 参考公司" min-width="140" show-overflow-tooltip>

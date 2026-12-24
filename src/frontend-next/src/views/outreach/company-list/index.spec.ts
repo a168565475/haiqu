@@ -29,6 +29,7 @@ vi.mock('@/api/outreach', () => ({
     letter_stages: [],
     owners: [{ value: '7', label: '业务员甲' }],
     source_channels: [],
+    search_methods: [{ value: 'GUIDED', label: '指令搜索' }],
     contact_finders: [{ code: 'x', name: '渠道甲' }]
   })),
   createLeadCompany: vi.fn(),
@@ -68,7 +69,10 @@ const row = {
   letter_stage_label: '',
   letter_error: null,
   contact_form_url: '',
-  source_channel_name: ''
+  source_channel_name: '',
+  search_method: 'GUIDED',
+  search_method_label: '指令搜索',
+  search_direction_label: '品牌榜单'
 };
 const contact = {
   id: 'p1',
@@ -149,6 +153,14 @@ describe('获客客户列表', () => {
     await wrapper.find('.el-tag__close').trigger('click');
     await flushPromises();
     expect(vi.mocked(fetchLeadCompanies).mock.lastCall?.[0]).not.toHaveProperty('developed');
+  });
+
+  it('显示搜索方式和方向，可以按搜索方式筛选', async () => {
+    allow('view_leadcompany');
+    await open('/list?search_method=GUIDED');
+    expect(fetchLeadCompanies).toHaveBeenLastCalledWith({ page: 1, page_size: 50, search_method: 'GUIDED' });
+    expect(wrapper.find('tbody').text()).toContain('指令搜索');
+    expect(wrapper.find('tbody').text()).toContain('品牌榜单');
   });
 
   it('读取失败显示原因，可以重新加载', async () => {

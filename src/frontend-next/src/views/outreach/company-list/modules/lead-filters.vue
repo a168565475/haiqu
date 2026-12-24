@@ -79,6 +79,11 @@ function removeTag(key: 'developed' | 'import_batch') {
           />
         </ElSelect>
       </FilterField>
+      <FilterField label="搜索方式">
+        <ElSelect v-model="filters.search_method" placeholder="全部" clearable>
+          <ElOption v-for="item in options?.search_methods" :key="item.value" :label="item.label" :value="item.value" />
+        </ElSelect>
+      </FilterField>
       <FilterField label="国家代码">
         <ElInput v-model="filters.country_code" maxlength="2" placeholder="两位字母，如 DE" clearable />
       </FilterField>

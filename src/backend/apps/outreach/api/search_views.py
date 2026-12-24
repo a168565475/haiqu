@@ -21,8 +21,9 @@ from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.auth import active_employee_for
 from apps.organizations.models import Employee, EmployeeStatus
 
-from .. import finders, search, search_options, search_terms, visibility, xfindly
+from .. import finders, guided, search, search_options, search_terms, visibility, xfindly
 from ..countries import country_code, country_options
+from ..guided_options import DIRECTION_BY_CODE, PAINS, SIZES
 from ..models import (
     ChannelKind, ContactLookup, ContactLookupStatus, LeadGrade, LocalSearchTerm, SearchCandidate, SearchChannel, SearchRun,
     SearchRunStatus, SearchSettings, SearchTermSource, XfindlyAccount, XfindlyAutoLimit,
@@ -48,17 +49,30 @@ def _clean_words(values, field, *, max_length=100):
     return cleaned
 
 
+class GuidedPresetSerializer(serializers.Serializer):
+    """一套现成指令。"""
+    id = serializers.RegexField(r"^[a-z0-9-]{1,40}$")
+    name = serializers.CharField(max_length=20)
+    products = serializers.ListField(child=serializers.CharField(max_length=100), min_length=1, max_length=20)
+    buyer_types = serializers.ListField(child=serializers.CharField(max_length=100), max_length=20)
+    size = serializers.ChoiceField(choices=list(SIZES))
+    pains = serializers.ListField(child=serializers.ChoiceField(choices=list(PAINS)), max_length=len(PAINS))
+    directions = serializers.ListField(child=serializers.ChoiceField(choices=list(DIRECTION_BY_CODE)), min_length=1,
+                                       max_length=len(DIRECTION_BY_CODE))
+
+
 class SearchSettingsSerializer(serializers.ModelSerializer):
     owner_id = serializers.UUIDField(source="owner_employee_id", allow_null=True, required=False)
     markets = serializers.ListField(child=serializers.CharField(), required=False)
     products = serializers.ListField(child=serializers.CharField(), required=False)
     buyer_types = serializers.ListField(child=serializers.CharField(), required=False)
     exclude_domains = serializers.ListField(child=serializers.CharField(), required=False)
+    guided_presets = GuidedPresetSerializer(many=True, required=False)
 
     class Meta:
         model = SearchSettings
         fields = ["markets", "products", "buyer_types", "exclude_domains", "companies_per_search", "max_markets_per_search",
-                  "auto_enabled",
+                  "auto_enabled", "guided_presets",
                   "auto_searches_per_day", "repeat_after_days", "owner_id", "updated_at"]
         read_only_fields = ["updated_at"]
 
@@ -91,6 +105,20 @@ class SearchSettingsSerializer(serializers.ModelSerializer):
         if len(rules) > 300:
             raise ValidationError("最多 300 条。")
         return rules
+
+    def validate_guided_presets(self, value):
+        if not 1 <= len(value) <= 12:
+            raise ValidationError("现成指令要留 1～12 套。")
+        for field, label in (("id", "编号"), ("name", "名称")):
+            if len({item[field] for item in value}) != len(value):
+                raise ValidationError(f"现成指令的{label}重复了。")
+        return [dict(item) for item in value]
+
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():  # 含嵌套列表（现成指令），直接整份存
+            setattr(instance, field, value)
+        instance.save()
+        return instance
 
     def validate_owner_id(self, value):
         if value and not Employee.objects.filter(pk=value, status=EmployeeStatus.ACTIVE).exists():
@@ -225,16 +253,24 @@ class SearchRunSerializer(serializers.ModelSerializer):
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     trigger_label = serializers.CharField(source="get_trigger_display", read_only=True)
     requested_by_name = serializers.SerializerMethodField()
+    direction_label = serializers.SerializerMethodField()
+    instruction = serializers.SerializerMethodField()
 
     class Meta:
         model = SearchRun
-        fields = ["id", "kind", "seeds", "dimensions", "status", "status_label", "trigger", "trigger_label", "market",
+        fields = ["id", "kind", "direction_label", "instruction", "seeds", "dimensions", "status", "status_label", "trigger", "trigger_label", "market",
                   "product", "buyer_type", "target_count", "search_terms",
                   "requested_by_name", "created_at", "started_at", "finished_at", "search_calls", "cost_usd", "counts",
                   "error", "notes"]
 
     def get_requested_by_name(self, obj) -> str:
         return getattr(obj.requested_by_employee, "display_name", "") or ""
+
+    def get_direction_label(self, obj) -> str:
+        return search.direction_label(obj)
+
+    def get_instruction(self, obj) -> str:
+        return (obj.brief or {}).get("text", "")
 
 
 class SearchCandidateSerializer(serializers.ModelSerializer):
@@ -243,7 +279,7 @@ class SearchCandidateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = SearchCandidate
-        fields = ["id", "name", "website", "domain", "country_code", "company_type", "products", "public_email", "reason",
+        fields = ["id", "name", "website", "domain", "country_code", "company_type", "products", "public_email", "reason", "proof",
                   "result", "result_label", "company_id", "company_grade"]
 
     def to_representation(self, instance):
@@ -270,6 +306,18 @@ class SearchRunCreateSerializer(serializers.Serializer):
     products = serializers.ListField(child=serializers.CharField(max_length=100), min_length=1, max_length=MAX_WORDS)
     buyer_types = serializers.ListField(child=serializers.CharField(max_length=100), required=False, max_length=MAX_WORDS)
     count = serializers.IntegerField(required=False, min_value=1, max_value=30)
+
+
+class GuidedSearchSerializer(serializers.Serializer):
+    preset = serializers.CharField(max_length=40, required=False, allow_blank=True, default="")
+    markets = serializers.ListField(child=serializers.CharField(max_length=60), min_length=1, max_length=20)
+    products = serializers.ListField(child=serializers.CharField(max_length=100), min_length=1, max_length=MAX_WORDS)
+    buyer_types = serializers.ListField(child=serializers.CharField(max_length=100), required=False, max_length=MAX_WORDS, default=list)
+    size = serializers.ChoiceField(choices=list(SIZES), default="ANY")
+    pains = serializers.ListField(child=serializers.ChoiceField(choices=list(PAINS)), required=False, default=list)
+    directions = serializers.ListField(child=serializers.ChoiceField(choices=list(DIRECTION_BY_CODE)), min_length=1)
+    note = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+    count = serializers.IntegerField(min_value=1, max_value=guided.MAX_PER_COUNTRY)
 
 
 class TermsQuerySerializer(serializers.Serializer):
@@ -303,6 +351,7 @@ class SearchViewSet(viewsets.GenericViewSet):
         "delete_channel": "outreach.change_searchsettings",
         "test_channel": "outreach.change_searchsettings",
         "create_run": "outreach.add_searchrun",
+        "create_guided": "outreach.add_searchrun",
         "terms": "outreach.view_searchsettings",
         "update_term": "outreach.change_searchsettings",
         "fill_terms": "outreach.change_searchsettings",
@@ -338,6 +387,7 @@ class SearchViewSet(viewsets.GenericViewSet):
                         "countries": country_options(),
                         "products": search_options.options(search_options.PRODUCTS),
                         "buyer_types": search_options.options(search_options.BUYER_TYPES)},
+            "guided": guided.page_options(self.request.employee),
         }
         response = Response({"data": data})
         response["ETag"] = etag_for_instance(config)
@@ -561,10 +611,28 @@ class SearchViewSet(viewsets.GenericViewSet):
                                      count=data.get("count"), employee=request.employee)
         return Response({"data": SearchRunSerializer(runs, many=True).data}, status=status.HTTP_201_CREATED)
 
+    @extend_schema(request=GuidedSearchSerializer)
+    @action(detail=False, methods=["post"], url_path="guided")
+    def create_guided(self, request):
+        """指令搜索：一条指令按「国家 × 方向」排成几次；返回排上的几次。"""
+        serializer = GuidedSearchSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            waiting = self._waiting(request)
+            runs = guided.queue_guided(**serializer.validated_data, employee=request.employee)
+            if waiting + len(runs) > self.GUIDED_QUEUE_LIMIT:
+                raise ValidationError({"detail": [f"这条指令要搜 {len(runs)} 次，加上排队的 {waiting} 次超过 "
+                                                  f"{self.GUIDED_QUEUE_LIMIT} 次。少选几个国家或方向，或等搜完再加。"]})
+        return Response({"data": SearchRunSerializer(runs, many=True).data}, status=status.HTTP_201_CREATED)
+
     QUEUE_LIMIT = 20
+    GUIDED_QUEUE_LIMIT = 40
+
+    def _waiting(self, request) -> int:
+        return SearchRun.objects.filter(status__in=search.OPEN_STATUSES, requested_by_employee=request.employee).count()
 
     def _check_queue(self, request, adding=1):
-        waiting = SearchRun.objects.filter(status__in=search.OPEN_STATUSES, requested_by_employee=request.employee).count()
+        waiting = self._waiting(request)
         if waiting + adding > self.QUEUE_LIMIT:
             raise ValidationError({"detail": [f"你已经有 {waiting} 次搜索在排队，最多 {self.QUEUE_LIMIT} 次，等搜完再加。"]})
 

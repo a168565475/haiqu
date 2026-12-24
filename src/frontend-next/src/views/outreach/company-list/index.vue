@@ -214,6 +214,14 @@ onMounted(() => {
       <ElTableColumn label="来源" min-width="84" show-overflow-tooltip>
         <template #default="{ row }">{{ row.source_channel_name || '—' }}</template>
       </ElTableColumn>
+      <ElTableColumn label="搜索方式" width="92">
+        <template #default="{ row }">
+          {{ row.search_method_label || '—' }}
+          <span v-if="row.search_direction_label" class="block text-12px text-secondary">
+            {{ row.search_direction_label }}
+          </span>
+        </template>
+      </ElTableColumn>
       <ElTableColumn label="负责人" width="72" show-overflow-tooltip>
         <template #default="{ row }">{{ row.owner?.display_name || '—' }}</template>
       </ElTableColumn>

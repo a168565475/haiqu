@@ -50,6 +50,10 @@ export interface LeadCompany {
   import_batch_id: string | null
   import_file_name: string
   source_channel_name: string
+  /** 哪种搜索找来的；导入、手工新建的为空 */
+  search_method: '' | 'NORMAL' | 'GUIDED' | 'LOOKALIKE' | 'AUTO'
+  search_method_label: string
+  search_direction_label: string
   letter_stage: '' | 'QUEUED' | 'RESEARCHING' | 'GENERATING' | 'FAILED' | 'GENERATED' | 'SENT' | 'REPLIED' | 'NO_EMAIL'
   letter_stage_label: string
   letter_error: string | null
@@ -120,6 +124,7 @@ export interface LeadCompanyOptions {
   letter_stages: OutreachChoice[]
   owners: OutreachChoice[]
   source_channels: OutreachChoice[]
+  search_methods: OutreachChoice[]
   contact_finders: { code: string; name: string }[]
 }
 
@@ -803,10 +808,44 @@ export interface SearchSettings {
   auto_searches_per_day: number
   repeat_after_days: number
   owner_id: string | null
+  guided_presets: GuidedPreset[]
   updated_at: string
 }
 
-export type SearchSettingsInput = Partial<Omit<SearchSettings, 'updated_at'>>
+export type SearchSettingsInput = Partial<Omit<SearchSettings, 'updated_at' | 'guided_presets'>>
+
+/** 指令搜索（M8）：点选的内容；现成指令 = 预先填好的一套 */
+interface GuidedChoice {
+  products: string[]
+  buyer_types: string[]
+  size: string
+  pains: string[]
+  directions: string[]
+}
+
+export interface GuidedPreset extends GuidedChoice {
+  id: string
+  name: string
+}
+
+export interface GuidedRequest extends GuidedChoice {
+  preset: string
+  markets: string[]
+  note: string
+  count: number
+}
+
+export interface GuidedOptions {
+  directions: OutreachChoice[]
+  sizes: OutreachChoice[]
+  pains: (OutreachChoice & { group: string })[]
+  conditions: { label: string; text: string }[]
+  last: GuidedRequest | null
+  /** 估算搜索费（美元）：每次搜索 + 每找一家 */
+  cost_rates: { per_run: number; per_company: number }
+  max_per_country: number
+  max_total: number
+}
 
 export interface SearchRunSeed {
   id: string
@@ -817,7 +856,10 @@ export interface SearchRunSeed {
 
 export interface SearchRun {
   id: string
-  kind: 'COMBO' | 'LOOKALIKE'
+  kind: 'COMBO' | 'LOOKALIKE' | 'GUIDED'
+  /** 指令搜索：这次用的搜索方向、整段中文指令；其他搜索为空 */
+  direction_label: string
+  instruction: string
   seeds: SearchRunSeed[]
   dimensions: string[]
   status: 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED' | 'SKIPPED'
@@ -850,6 +892,8 @@ export interface SearchCandidate {
   products: string[]
   public_email: string
   reason: string
+  /** 指令搜索：从哪找到、规模、线索，都带网页 */
+  proof: Partial<Record<'found' | 'size' | 'pain', { text: string; url: string }>>
   result: 'CREATED' | 'DUPLICATE' | 'EXCLUDED' | 'UNSOURCED' | 'INVALID'
   result_label: string
   company_id: string | null
@@ -865,6 +909,7 @@ export interface SearchPage {
   channels: SearchChannel[]
   runs: SearchRun[]
   next_auto: { market?: string; product?: string; buyer_type?: string }
+  guided: GuidedOptions
   options: {
     kinds: OutreachChoice[]
     owners: OutreachChoice[]

@@ -12,12 +12,13 @@ export const newFilters = () => ({
   company_type: '',
   import_batch: '',
   source_channel: '',
+  search_method: '',
   developed: '',
   letter_stage: ''
 });
 export type LeadFilters = ReturnType<typeof newFilters>;
 
-const moreKeys = ['verify_status', 'company_type', 'source_channel', 'country_code'] as const;
+const moreKeys = ['verify_status', 'company_type', 'source_channel', 'search_method', 'country_code'] as const;
 
 export const moreFilterCount = (filters: LeadFilters) => moreKeys.filter(key => filters[key]).length;
 

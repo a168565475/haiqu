@@ -8,6 +8,7 @@ from django.db.models import Q
 
 from apps.core.models import ArchivableModel, TimeStampedModel, country_code_validator
 
+from .guided_options import default_presets
 from .normalization import normalize_company_name, normalize_domain, normalize_email
 
 # ── 线索 ──────────────────────────────────────────────
@@ -668,6 +669,7 @@ class SearchSettings(TimeStampedModel):
     companies_per_search = models.PositiveSmallIntegerField(default=10, validators=[MinValueValidator(1), MaxValueValidator(30)])
     # 业务员一次最多选几个国家（每个国家单独搜一次，按次收费）
     max_markets_per_search = models.PositiveSmallIntegerField(default=5, validators=[MinValueValidator(1), MaxValueValidator(20)])
+    guided_presets = models.JSONField(default=default_presets)  # 指令搜索的现成指令（M8）
     auto_enabled = models.BooleanField(default=False)
     auto_searches_per_day = models.PositiveSmallIntegerField(default=10, validators=[MaxValueValidator(200)])
     repeat_after_days = models.PositiveSmallIntegerField(default=30, validators=[MinValueValidator(1), MaxValueValidator(365)])
@@ -704,6 +706,15 @@ class SearchTrigger(models.TextChoices):
 class SearchKind(models.TextChoices):
     COMBO = "COMBO", "按品类"
     LOOKALIKE = "LOOKALIKE", "找同类"
+    GUIDED = "GUIDED", "指令搜索"
+
+
+class SearchMethod(models.TextChoices):
+    """客户是怎么搜来的（按把它加进来的那次搜索算出来，不存库）。"""
+    NORMAL = "NORMAL", "普通搜索"
+    GUIDED = "GUIDED", "指令搜索"
+    LOOKALIKE = "LOOKALIKE", "找同类"
+    AUTO = "AUTO", "自动搜索"
 
 
 class SearchRun(TimeStampedModel):
@@ -718,6 +729,11 @@ class SearchRun(TimeStampedModel):
     product = models.CharField(max_length=500, blank=True)  # 多选时用「, 」连起来
     buyer_type = models.CharField(max_length=500, blank=True)
     target_count = models.PositiveSmallIntegerField(null=True, blank=True)  # 业务员填的「找几家」；空 = 按搜索设置
+    # 指令搜索（M8）：一条指令按「国家 × 方向」排成几次，batch 相同；同一国家按 step 一次一次搜
+    direction = models.CharField(max_length=20, blank=True)
+    batch = models.UUIDField(null=True, blank=True, db_index=True)
+    step = models.PositiveSmallIntegerField(default=1)
+    brief = models.JSONField(default=dict, blank=True)  # {request: 点选的内容, text: 中文指令}
     search_terms = models.JSONField(default=dict, blank=True)  # 这次一起搜的当地词 {语言: {英文词: [当地说法]}}
     requested_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
@@ -754,6 +770,8 @@ class SearchCandidate(TimeStampedModel):
     products = models.JSONField(default=list, blank=True)
     public_email = models.CharField(max_length=254, blank=True)
     reason = models.TextField(blank=True)
+    # 指令搜索：{found|size|pain: {text, url}}，网页都是搜索时真的打开过的
+    proof = models.JSONField(default=dict, blank=True)
     result = models.CharField(max_length=10, choices=CandidateResult.choices)
     company = models.ForeignKey(LeadCompany, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 

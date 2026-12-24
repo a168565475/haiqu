@@ -34,7 +34,7 @@ from .. import replies as reply_services
 from .. import sequences as sequence_services
 from .. import templates as template_rules
 from ..generation import localize
-from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterStage, LetterVariant, Sequence, TemplateSet
+from ..models import ChannelKind, CompanyType, ImportBatch, SearchChannel, SearchMethod, InboundLink, LeadCompany, VerifyStatus, LeadContact, LeadGrade, LeadStatus, LetterStage, LetterVariant, Sequence, TemplateSet
 from .serializers import (
     ChangyouUpdateSerializer,
     ImportBatchDetailSerializer,
@@ -141,6 +141,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             verify_status=query.get("verify_status", ""), import_batch=query.get("import_batch", ""),
             owner=owner, company_type=query.get("company_type", ""), source_channel=query.get("source_channel", ""),
             developed=query.get("developed", ""), ordering=query.get("ordering", ""), letter_stage=query.get("letter_stage", ""),
+            search_method=query.get("search_method", ""),
         ), self.request)
 
     def _company_detail(self, company):
@@ -301,6 +302,7 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             "statuses": choices(LeadStatus),
             "letter_stages": [{"value": "NONE", "label": "未生成"}, *choices(LetterStage)],
             "verify_statuses": choices(VerifyStatus),
+            "search_methods": choices(SearchMethod),
             "owners": outreach_owner_options(),
             "contact_finders": finders.available(),
             "source_channels": [{"value": str(pk), "label": name} for pk, name in

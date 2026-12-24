@@ -1,6 +1,6 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { usePageActive } from '@/composables/usePageActive';
-import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { useAutoSavedDraft, useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import type { PurchaseLineDraft } from './types';
 import { useBatchDraft } from './use-batch-draft';
 import { useBulkTerms } from './use-bulk-terms';
@@ -36,6 +36,7 @@ export function useOrderForm() {
   const validation = useLineValidation(state, quantity, summary);
   const payload = useLinePayload(state, quantity);
   // 分批采购会自动存在本机，关掉再进也能接着填；打样单没有这份草稿，需要提醒
+  useAutoSavedDraft(draft.hasDraft);
   const { markSaved } = useUnsavedChanges(
     () => (isBatchMode.value || !isDetailStep.value ? null : state.allLines.value),
     () => !isDetailStep.value || state.allLines.value.length > 0

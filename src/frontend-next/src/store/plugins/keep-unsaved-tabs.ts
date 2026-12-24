@@ -1,5 +1,5 @@
 import { ElMessageBox } from 'element-plus';
-import { hasUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { hasUnsavedChanges, isHalfFilled } from '@/hooks/use-unsaved-changes';
 import { MAX_PAGE_TABS, createPageTab, startsNewEntry } from '@/utils/pageTabs';
 import type { PageTab, PageTabRoute } from '@/utils/pageTabs';
 import type { usePageTabsStore } from '@/stores/pageTabs';
@@ -7,10 +7,10 @@ import type { usePageTabsStore } from '@/stores/pageTabs';
 type TabsStore = ReturnType<typeof usePageTabsStore>;
 
 /** 超过上限时从最早的开始移除，跳过固定页签、当前页签和填到一半的页签 */
-export function trimTabs(tabs: readonly PageTab[], currentId: string, unsaved: (id: string) => boolean): PageTab[] {
+export function trimTabs(tabs: readonly PageTab[], currentId: string, halfFilled: (id: string) => boolean): PageTab[] {
   const kept = [...tabs];
   while (kept.length > MAX_PAGE_TABS) {
-    const index = kept.findIndex(tab => !tab.pinned && tab.id !== currentId && !unsaved(tab.id));
+    const index = kept.findIndex(tab => !tab.pinned && tab.id !== currentId && !halfFilled(tab.id));
     if (index < 0) break;
     kept.splice(index, 1);
   }
@@ -55,11 +55,11 @@ export function keepUnsavedTabs(store: TabsStore) {
     }
 
     const evicted = before.filter(tab => !store.tabs.some(item => item.id === tab.id));
-    if (!evicted.some(tab => hasUnsavedChanges(tab.id))) return;
+    if (!evicted.some(tab => isHalfFilled(tab.id))) return;
     const latest = new Map(store.tabs.map(tab => [tab.id, tab]));
     const all = before.map(tab => latest.get(tab.id) ?? tab);
     if (!existing) all.push(...store.tabs.filter(tab => tab.id === current.id));
-    store.tabs = trimTabs(all, current.id, hasUnsavedChanges);
+    store.tabs = trimTabs(all, current.id, isHalfFilled);
     store.persist();
   };
 }

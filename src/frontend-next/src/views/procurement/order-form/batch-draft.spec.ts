@@ -3,6 +3,8 @@ import type { VueWrapper } from '@vue/test-utils';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as groupsApi from '@/api/purchaseGroups';
 import * as ordersApi from '@/api/purchaseOrders';
+import { hasAnyUnsavedChanges, isHalfFilled } from '@/hooks/use-unsaved-changes';
+import { createPageTab } from '@/utils/pageTabs';
 import { groupFixture, mountForm, nextButton, options, purchase } from './spec-support';
 
 const state = vi.hoisted(() => ({
@@ -317,6 +319,18 @@ describe('普通采购批次离页续填', () => {
       expect(localStorage.getItem(draftKey)).toBeNull();
     });
   });
+  it('填了一半时页签不能被挤掉，但已自动存在本机，关闭不用提醒；保存后恢复正常', async () => {
+    Object.assign(state.route, { path: state.route.fullPath, meta: { layout: 'erp' } });
+    const { id } = createPageTab(state.route as never)!;
+    const vm = await openForm();
+    expect(isHalfFilled(id)).toBe(false);
+    Object.assign(vm.lines[0], inputs);
+    expect(isHalfFilled(id)).toBe(true);
+    expect(hasAnyUnsavedChanges()).toBe(false);
+    await vm.createOrder('list');
+    expect(isHalfFilled(id)).toBe(false);
+  });
+
   it('离开后继续同批，恢复逐行填写和补料类型，成功保存后不再恢复旧输入', async () => {
     const vm = await openForm();
     Object.assign(vm.lines[0], inputs);

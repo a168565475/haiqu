@@ -1,6 +1,7 @@
 import { computed, inject, provide, ref } from 'vue';
 import type { InjectionKey } from 'vue';
 import { onPageReturn } from '@/composables/usePageActive';
+import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { legacyPipeCuttingValues } from '@/utils/bomCuttingQuantities';
 import { blankLine } from '../bomEditorHelpers';
 import { componentStructureMessage } from './component-structure';
@@ -45,6 +46,10 @@ export function useBomEditor() {
     catalogRefreshKey.value += 1;
   });
   const errors = useLineErrors(document, validation, tubes);
+  useUnsavedChanges(
+    () => document.hasUnsavedLines(),
+    () => document.bom.value !== null
+  );
 
   return {
     ...document,

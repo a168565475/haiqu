@@ -96,7 +96,7 @@ export const usePageTabsStore = defineStore('page-tabs', {
           permissionSignature: this.permissionSignature,
           paths: this.tabs.map(tab => tab.fullPath),
         }))
-      } catch { /* 内存中的五个入口仍可使用。 */ }
+      } catch { /* 内存中的入口仍可使用。 */ }
     },
     clear() {
       removeStoredTabs(this.accountId)

@@ -37,15 +37,21 @@ async function navigate(action: () => Promise<unknown>) {
   }
 }
 
+/** 页签多到一行放不下时，用鼠标滚轮左右翻 */
+function scrollTabs(event: WheelEvent) {
+  if (list.value && !event.deltaX) list.value.scrollLeft += event.deltaY;
+}
+
 function openTab(tab: PageTab) {
   if (activeId.value !== tab.id) navigate(() => router.push(tab.fullPath));
 }
 
-/** 关闭后优先留在新前端里已打开的页面，都没有才回工作台 */
+/** 关闭后优先留在新前端里已打开的页面，都没有才回工作台；工作台可能会转去别的页面，多占一个页签 */
 function nextTab(tab: PageTab) {
   const index = store.tabs.findIndex(item => item.id === tab.id);
   const others = [...store.tabs.slice(0, index).reverse(), ...store.tabs.slice(index + 1)];
-  return others.find(item => !router.resolve(item.fullPath).meta.legacy) ?? others[0];
+  const usable = others.filter(item => !router.resolve(item.fullPath).meta.legacy);
+  return usable.find(item => !item.pinned) ?? usable[0] ?? others[0];
 }
 
 async function confirmDiscard(tab: PageTab) {
@@ -81,7 +87,7 @@ async function closeTab(tab: PageTab) {
 
 <template>
   <nav class="page-tabs" :class="`is-${themeStore.tabMode}`" aria-label="已打开的页面">
-    <div ref="list" class="page-tabs__list" role="tablist" aria-label="页面选项卡">
+    <div ref="list" class="page-tabs__list" role="tablist" aria-label="页面选项卡" @wheel.passive="scrollTabs">
       <div
         v-for="tab in store.tabs"
         :key="tab.id"

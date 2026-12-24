@@ -55,6 +55,7 @@ def _answer(case, people, client, cost):
     attached = [files.save_upload(demo_upload(key), employee=employee) for key in case.files]
     for number, file in enumerate(attached, 1):
         file.number = number
+        file.save(update_fields=["number"])  # 解析后会重新取库，编号要存着
 
     def new_chat():
         return AgentRunner(client, employee.pk, redactor=Redactor.from_database(), cost=cost, attachments=attached)

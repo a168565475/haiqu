@@ -163,9 +163,10 @@ class CommandTests(TestCase):
         self.assertIn("没有重新查", self.page)
 
     def test_questions_can_come_with_files(self):
-        self.run_eval("--demo", only=["W01"], answers=[use("read_file", file=1, sum="C"), AssistantMessage("一共 1,770。")], max_cost="10")
+        self.run_eval("--demo", only=["W01"], answers=[
+            use("read_file", "a", file=1), use("read_file", "b", file=1, sum="C"), AssistantMessage("一共 1,770。")], max_cost="10")
         self.assertIn("附件 1：<资料>示例订单.xlsx</资料>", self.fake.calls[0].messages[0].text)
-        self.assertIn('"total":1770', self.fake.calls[1].messages[-1].output)
+        self.assertIn('"total":1770', self.fake.calls[2].messages[-1].output)  # 第一次读完，第二次还认得这个附件
         self.assertEqual(self.report[0]["passed"], 1, self.page)
 
     def test_exported_content_counts_as_seen(self):

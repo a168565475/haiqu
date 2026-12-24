@@ -25,7 +25,7 @@
 |---|---|---|---|
 | 1 查得全 | 库存、采购、BOM 补齐；没下单的料；题库 50 + 20 题；真实岗位的越权题 | 无 | 做完，见本文件下半部分 |
 | 2 记忆和叫法 | `remember`、撤销、“记住了什么”；公司叫法和审核；自由文本标记 | 无 | [做完](2026-12-24-erp-assistant-step1b-2-memory.md) |
-| 3 文件和导出 | 上传、`read_file`、导出 Excel | PDF 和图片：用户定先关着 | [写完，还没考试](2026-12-24-erp-assistant-step1b-3-files.md) |
+| 3 文件和导出 | 上传、`read_file`、导出 Excel | PDF 和图片：用户定先关着 | [做完](2026-12-24-erp-assistant-step1b-3-files.md) |
 | 4 填表 | `assistant_draft` 和两个页面 | 先做哪两个页面 | 待写 |
 | 5 手机端 | Vant 聊天页 | 无 | 待写 |
 

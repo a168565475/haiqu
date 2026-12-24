@@ -709,6 +709,14 @@ class SearchKind(models.TextChoices):
     GUIDED = "GUIDED", "指令搜索"
 
 
+class SearchMethod(models.TextChoices):
+    """客户是怎么搜来的（按把它加进来的那次搜索算出来，不存库）。"""
+    NORMAL = "NORMAL", "普通搜索"
+    GUIDED = "GUIDED", "指令搜索"
+    LOOKALIKE = "LOOKALIKE", "找同类"
+    AUTO = "AUTO", "自动搜索"
+
+
 class SearchRun(TimeStampedModel):
     channel = models.ForeignKey(SearchChannel, on_delete=models.PROTECT, related_name="runs")
     kind = models.CharField(max_length=10, choices=SearchKind.choices, default=SearchKind.COMBO)

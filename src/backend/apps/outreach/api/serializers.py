@@ -8,7 +8,8 @@ from apps.mailer.changyou import provider_text
 from apps.mailer.models import InboundCategory, Mailbox, OutboundMessage, SecurityMode, SendChannel, SendSettings, Suppression
 
 from .. import templates as template_rules
-from ..models import CompanyType, Draft, ImportBatch, InboundLink, LeadCompany, LeadGrade, LeadContact, LetterStage, LetterVariant, Sequence, TemplateLetter, TemplateSet
+from ..guided_options import DIRECTION_BY_CODE
+from ..models import CompanyType, Draft, ImportBatch, InboundLink, LeadCompany, LeadGrade, LeadContact, LetterStage, LetterVariant, SearchMethod, Sequence, TemplateLetter, TemplateSet
 
 
 class OutreachOwnerSerializer(serializers.Serializer):
@@ -64,10 +65,23 @@ class LeadCompanyListSerializer(serializers.ModelSerializer):
             "grade", "grade_label", "status", "status_label", "owner", "contact_count", "created_at",
             "letter_stage", "letter_stage_label", "letter_error", "contact_form_url",
             "grade_source", "verify_status", "verify_status_label", "verify_error", "verified_at", "import_batch_id", "score", "score_max",
-            "import_file_name", "source_channel_name",
+            "import_file_name", "source_channel_name", "search_method", "search_method_label", "search_direction_label",
         ]
 
     source_channel_name = serializers.SerializerMethodField()
+    search_method = serializers.CharField(read_only=True, default="")
+    search_method_label = serializers.SerializerMethodField()
+    search_direction_label = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.CharField())
+    def get_search_method_label(self, obj):
+        method = getattr(obj, "search_method", "")
+        return SearchMethod(method).label if method in SearchMethod.values else ""
+
+    @extend_schema_field(serializers.CharField())
+    def get_search_direction_label(self, obj):
+        direction = DIRECTION_BY_CODE.get(getattr(obj, "search_direction", ""))
+        return direction.label if direction else ""
 
     @extend_schema_field(serializers.CharField())
     def get_contact_form_url(self, obj):

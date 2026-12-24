@@ -723,3 +723,15 @@ describe('半成品待入库删除', () => {
     expect(listRows()[0]!.text()).toContain('已入库');
   });
 });
+
+it('“只看待入库”只用于入库，从菜单角标进来时已经勾上；出库记录没有', async () => {
+  auth.permissions = new Set(['inventory.view_internalsemifinishedreceipt']);
+  vi.mocked(api.fetchSemiReceiptRecords).mockResolvedValue({ items: [], total: 0 });
+  await open('semi-receipt-records', { pending: '1' });
+  expect(wrapper.get<HTMLInputElement>('.el-checkbox input').element.checked).toBe(true);
+  expect(vi.mocked(api.fetchSemiReceiptRecords).mock.lastCall![0]).toMatchObject({ direction: 'IN', pending: true });
+  wrapper.unmount();
+  await open('semi-outbound-records');
+  expect(wrapper.find('.el-checkbox').exists()).toBe(false);
+  expect(vi.mocked(api.fetchSemiReceiptRecords).mock.lastCall![0].pending).toBeUndefined();
+});

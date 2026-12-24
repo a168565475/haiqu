@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import ElementPlus, { ElNotification } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkshopPlanList from './index.vue';
@@ -79,6 +80,7 @@ async function type(index: number, value: string) {
 }
 
 beforeEach(() => {
+  setActivePinia(createPinia());
   vi.clearAllMocks();
   sessionStorage.clear();
   document.body.innerHTML = '';

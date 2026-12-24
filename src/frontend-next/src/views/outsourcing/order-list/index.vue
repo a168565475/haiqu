@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onDeactivated, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { isAxiosError } from 'axios';
@@ -9,6 +9,7 @@ import {
   fetchUnifiedOutsourcingOrders,
   unifiedOutsourcingDetailPath
 } from '@/api/unifiedOutsourcing';
+import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import { useListPage } from '@/hooks/use-list-page';
 import { apiErrorMessage } from '@/utils/api-error';
 import { formatOutsourcingMoney } from '@/utils/outsourcingPrices';
@@ -23,6 +24,7 @@ import type { RowAction } from '@/components/list/row-action';
 import RowActions from '@/components/list/row-actions.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import TitleCell from '@/components/list/title-cell.vue';
+import TodoNotice from '@/components/list/todo-notice.vue';
 import OutsourcingPrintDialog from '@/components/outsourcing/OutsourcingPrintDialog.vue';
 import WarehouseOutsourcingActionDialog from '@/components/outsourcing/WarehouseOutsourcingActionDialog.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -36,8 +38,9 @@ import { outsourcingGuides } from './outsourcing-docs';
 
 /** 点了引导才加载 */
 const OutsourcingGuide = defineAsyncComponent(() => import('./outsourcing-guide.vue'));
+const UnorderedDialog = defineAsyncComponent(() => import('./modules/unordered-dialog.vue'));
 
-const newFilters = () => ({ search: '', source_group: '', status: '', craft_id: '', factory_id: '' });
+const newFilters = () => ({ search: '', source_group: '', status: '', craft_id: '', factory_id: '', waiting: false });
 
 const progressColumns = [
   {
@@ -59,6 +62,14 @@ const allowed = (permission: string) => Boolean(auth.user?.is_superuser || auth.
 /** 仓库的「委外管理」与车间的「委外加工」是同一份单据：仓库只办理发料和入库，不建单、不打印、不看金额 */
 const warehouse = useRoute().meta.outsourcingWorkspace === 'warehouse';
 const pageTitle = warehouse ? '委外管理' : '委外加工';
+
+/** 该开还没开的车缝外协单：还没有单，列表里看不到 */
+const todos = useMenuTodoStore();
+const unordered = computed(() => (warehouse ? 0 : (todos.counts['workshop-outsourcing'] ?? 0)));
+const unorderedOpen = ref(false);
+onDeactivated(() => {
+  unorderedOpen.value = false;
+});
 
 const canCreatePrint = computed(() => !warehouse && allowed('outsourcing.manage_cutpieceprinting'));
 const canViewOrders = computed(() =>
@@ -85,7 +96,8 @@ const list = useListPage<UnifiedOutsourcingOrder, ReturnType<typeof newFilters>>
       craft_id: filters.craft_id || undefined,
       factory_id: filters.factory_id || undefined,
       source_group: filters.source_group || undefined,
-      warehouse_stage: warehouse ? 'all' : undefined
+      warehouse_stage: warehouse ? 'all' : undefined,
+      waiting: (warehouse && filters.waiting) || undefined
     });
     const { total } = result.meta;
     return { data: result.data, meta: { total, total_pages: Math.max(1, Math.ceil(total / pageSize)) } };
@@ -211,6 +223,10 @@ watch(
       </ElButton>
     </template>
 
+    <template v-if="unordered" #notice>
+      <TodoNotice :text="`${unordered} 张任务该开车缝外协单，还没开`" @open="unorderedOpen = true" />
+    </template>
+
     <template #filters>
       <ListFilters label="筛选外发单" @search="list.search" @reset="list.reset">
         <ListSearch
@@ -231,6 +247,7 @@ watch(
         <ElSelect v-model="draft.factory_id" aria-label="加工厂" placeholder="加工厂：全部" clearable filterable>
           <ElOption v-for="item in options?.factories" :key="item.id" :label="item.name" :value="item.id" />
         </ElSelect>
+        <ElCheckbox v-if="warehouse" v-model="draft.waiting" @change="list.search">只看要发料或入库的</ElCheckbox>
       </ListFilters>
       <p v-if="state.filters.factory_id" class="px-20px pb-14px text-12px text-secondary">
         历史单数量仅含所选加工厂；委外总单显示全单累计，状态仍为整单。
@@ -332,5 +349,6 @@ watch(
       @pick="startGuide($event, warehouseRequest.action)"
       @close="guiding = false"
     />
+    <UnorderedDialog v-if="unorderedOpen" @close="unorderedOpen = false" />
   </ListPage>
 </template>

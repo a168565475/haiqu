@@ -123,6 +123,7 @@ onPageReturn(() => {
           :end-placeholder="`${action}结束日期`"
           @change="search"
         />
+        <ElCheckbox v-if="!outgoing" v-model="draft.pending" @change="search">只看待入库</ElCheckbox>
       </ListFilters>
     </template>
 

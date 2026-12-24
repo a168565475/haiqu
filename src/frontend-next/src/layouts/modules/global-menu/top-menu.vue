@@ -5,6 +5,7 @@ import { ArrowDown } from '@element-plus/icons-vue';
 import { groupSections } from '../../use-erp-menu';
 import type { ErpMenu } from '../../use-erp-menu';
 import MenuLinks from './menu-links.vue';
+import TodoDot from './todo-dot.vue';
 
 /** 顶部的一级菜单。顶部布局点开是下拉菜单；混合布局点了换左侧的子菜单 */
 const props = defineProps<{ menu: ErpMenu }>();
@@ -66,6 +67,7 @@ function setOpen(key: string, visible: boolean) {
               :aria-expanded="openKey === item.key"
             >
               {{ item.label }}
+              <TodoDot :module="item" />
               <ElIcon :size="12"><ArrowDown /></ElIcon>
             </button>
           </span>
@@ -83,6 +85,7 @@ function setOpen(key: string, visible: boolean) {
         @click="menu.selectModule(item.key)"
       >
         {{ item.label }}
+        <TodoDot :module="item" />
       </button>
     </template>
     <RouterLink

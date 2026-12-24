@@ -6,6 +6,7 @@ from django.conf import settings
 from django.db.models import Exists, Min, OuterRef, Q, Subquery
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
@@ -565,6 +566,10 @@ class ProductionScheduleItemViewSet(mixins.ListModelMixin, viewsets.GenericViewS
         query = PlanPageQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         category, field, visible_members, queryset = self._plan_items(request)
+        if query.validated_data["late"]:
+            from apps.production_tasks.director_workbench import late_plan_tasks
+            late = late_plan_tasks(request, timezone.localdate()).get(category, ())
+            queryset = queryset.filter(schedule__production_task_id__in=late)
         if query.validated_data["page_by"] == "task":
             task_id = "schedule__production_task_id"
             tasks = self._plan_tasks(queryset, field)

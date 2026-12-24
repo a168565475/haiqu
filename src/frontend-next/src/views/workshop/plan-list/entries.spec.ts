@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import ElementPlus, { ElDropdownItem } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AssemblyFinishedReceiptDialog from '@/views/inventory/AssemblyFinishedReceiptDialog.vue';
@@ -37,6 +38,7 @@ vi.mock('@/stores/auth', () => ({
 
 const wrappers: ReturnType<typeof mount>[] = [];
 beforeEach(() => {
+  setActivePinia(createPinia());
   vi.clearAllMocks();
   sessionStorage.clear();
   state.route.name = 'workshop-metalworking-plan';

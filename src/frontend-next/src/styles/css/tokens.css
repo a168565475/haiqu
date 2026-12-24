@@ -39,6 +39,8 @@
   --erp-color-focus: #3898ec;
 
   --erp-color-danger: #b3372f;
+  /* 角标和红点：深色菜单、浅色页面和深色主题上都看得清，配白字 */
+  --erp-color-badge: #d63b31;
   --erp-color-danger-soft: #fdecea;
   --erp-color-danger-border: #f3cfcb;
   --erp-color-warning: #7a4f00;

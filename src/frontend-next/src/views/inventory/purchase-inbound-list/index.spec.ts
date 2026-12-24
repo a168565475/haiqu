@@ -451,3 +451,14 @@ describe('直接入库选任务', () => {
     expect(wrapper.text()).not.toContain('生产任务单加载失败');
   });
 });
+
+it('从菜单角标进来只列采购单没收齐的，和角标一样多', async () => {
+  route.query = { status: 'WAITING_RECEIPT' };
+  const wrapper = await open([
+    { ...order, id: 'waiting', production_task_number: 'HT-等收货', waiting_receipt: true },
+    { ...order, id: 'other', production_task_number: 'HT-没下采购单', waiting_receipt: false }
+  ] as unknown as ProcurementInboundOrder[]);
+  expect(wrapper.findAll('.el-table__row')).toHaveLength(1);
+  expect(wrapper.get('.el-table__row').text()).toContain('HT-等收货');
+  route.query = {};
+});

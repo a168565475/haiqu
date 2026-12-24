@@ -3,9 +3,13 @@ import { computed, ref } from 'vue';
 import { getPurchaseWorkbenchItems } from '@/api/purchaseWorkbench';
 import { arrivalQuantity, coverageQuantity } from '@/utils/purchaseTrackingQuantities';
 import type { PurchaseWorkbenchCategory, PurchaseWorkbenchRow } from '@/types/purchaseWorkbench';
+import { canOpenPage } from '@/router/pageAccess';
+import { useAuthStore } from '@/stores/auth';
+import ActionLink from '../../components/action-link.vue';
 import DialogShell from '../../components/items-dialog.vue';
 import { useRequest } from '../../components/use-request';
 import { itemDestination } from '../item-destination';
+import { orderPage } from '../purchase-flow';
 
 /** 待办清单：未下单按任务列，缺料和变更按需求列，其余按到货列 */
 const props = defineProps<{ category: PurchaseWorkbenchCategory; title: string; supplier?: string }>();
@@ -17,6 +21,8 @@ const { data, error, retry } = useRequest(
   '加载采购明细'
 );
 
+const auth = useAuthStore();
+const canOrder = computed(() => props.category === 'unstarted' && canOpenPage('purchase-order-create', auth));
 const rows = computed(() => data.value?.data ?? []);
 const coverage = computed(() => props.category === 'shortage' || props.category === 'bom_changed');
 
@@ -97,6 +103,11 @@ function coverageNote(row: PurchaseWorkbenchRow) {
           </ElTableColumn>
         </template>
       </template>
+      <ElTableColumn v-if="canOrder" label="操作" width="112" align="center">
+        <template #default="{ row }">
+          <ActionLink :to="orderPage(row)" label="去下单" :subject="row.task_number" />
+        </template>
+      </ElTableColumn>
     </ElTable>
   </DialogShell>
 </template>

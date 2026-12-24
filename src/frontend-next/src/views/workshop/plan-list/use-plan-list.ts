@@ -32,6 +32,7 @@ export function usePlanList(owned: PendingReceipt['owned']) {
   const pageSize = ref(50);
   const search = ref(queryText(route.query.search));
   const dateRange = ref<string[]>([]);
+  const lateOnly = ref(route.query.late === '1');
   const errorMessage = ref('');
   const wageStatusError = ref('');
   const assignmentsOpen = ref(false);
@@ -99,7 +100,8 @@ export function usePlanList(owned: PendingReceipt['owned']) {
       page_by: 'task',
       page: page.value,
       page_size: pageSize.value,
-      search: appliedSearch || undefined
+      search: appliedSearch || undefined,
+      late: lateOnly.value || undefined
     });
     owned.assertCurrent();
     if (request !== latest) return;
@@ -147,7 +149,14 @@ export function usePlanList(owned: PendingReceipt['owned']) {
   function reset() {
     search.value = '';
     dateRange.value = [];
-    return apply();
+    changeLateOnly(false);
+  }
+
+  function changeLateOnly(value: boolean) {
+    lateOnly.value = value;
+    const { late: _late, ...query } = route.query;
+    router.replace({ query: value ? { ...query, late: '1' } : query });
+    apply();
   }
 
   function changePage(value: number) {
@@ -180,6 +189,14 @@ export function usePlanList(owned: PendingReceipt['owned']) {
       apply();
     }
   );
+  watch(
+    () => route.query.late === '1',
+    value => {
+      if (value === lateOnly.value) return;
+      lateOnly.value = value;
+      apply();
+    }
+  );
 
   onMounted(load);
   onPageReturn(loadPlan);
@@ -197,6 +214,7 @@ export function usePlanList(owned: PendingReceipt['owned']) {
     pageSize,
     search,
     dateRange,
+    lateOnly,
     searchConditions,
     errorMessage,
     wageStatusError,
@@ -204,6 +222,7 @@ export function usePlanList(owned: PendingReceipt['owned']) {
     load,
     apply,
     reset,
+    changeLateOnly,
     changePage,
     changePageSize,
     changePlan

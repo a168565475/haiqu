@@ -1,0 +1,133 @@
+"""菜单角标：每个菜单里等着当前账号去办的有多少，口径和点进去的列表一致，办完就会变少。
+
+键名就是前端菜单的 key。没有权限的菜单不返回；某一项算不出来时只少这一项，不影响其他菜单。
+"""
+import logging
+
+from django.utils import timezone
+from rest_framework.exceptions import APIException
+
+from apps.access_control.module_policy import has_permission
+
+
+logger = logging.getLogger(__name__)
+
+
+def _purchase_inbounds(request, today):
+    from apps.inventory.warehouse_workbench_internal import available
+    from apps.inventory.warehouse_workbench_internal_purchase import waiting_inbound_ids
+
+    if available(request, 'purchase'):
+        return len(waiting_inbound_ids(request))
+
+
+def _quality_checks(request, today):
+    from apps.inventory.purchase_receipt_records import purchase_receipt_scope, receipt_record_permissions
+    from apps.outsourcing.quality_services import QUALITY_CONFIRM, quality_schema_ready, scoped_quality_receipts
+
+    counts = []
+    if has_permission(request, 'inventory.quality_confirm_material'):
+        records, _, _ = purchase_receipt_scope(request, receipt_record_permissions(request))
+        counts.append(records.filter(status='PENDING_QUALITY').count())
+    if has_permission(request, QUALITY_CONFIRM) and quality_schema_ready():
+        counts.append(scoped_quality_receipts(request, QUALITY_CONFIRM).filter(status='PENDING').count())
+    return sum(counts) if counts else None
+
+
+def _warehouse_outsourcing(request, today):
+    from apps.inventory.warehouse_workbench_external import waiting_order_ids
+
+    ids = waiting_order_ids(request)
+    return None if ids is None else len(ids)
+
+
+def _material_issues(request, today):
+    from apps.inventory.warehouse_workbench_internal import ISSUE, REVIEW, available
+    from apps.material_issues.selectors import accessible_material_issues
+
+    if available(request, 'issue'):
+        reviewable = accessible_material_issues(request, REVIEW).order_by().values('pk')
+        return accessible_material_issues(request, ISSUE).filter(
+            pk__in=reviewable, status='PENDING_REVIEW', assembly_root__isnull=True).count()
+
+
+def _semi_receipts(request, today):
+    from apps.inventory.warehouse_workbench_internal import receipt_page
+
+    return receipt_page(request, 'PENDING', 0, 0)[0].get('semi')
+
+
+def _purchase_tasks(request):
+    from apps.procurement.tracking_permissions import VIEW_PERMISSION, accessible_tracking_task_ids
+
+    return accessible_tracking_task_ids(request) if has_permission(request, VIEW_PERMISSION) else None
+
+
+def _unstarted_purchases(request, today):
+    from apps.procurement.workbench import coverage_queues
+
+    tasks = _purchase_tasks(request)
+    return None if tasks is None else len(coverage_queues(tasks)[0]['unstarted'])
+
+
+def _overdue_purchases(request, today):
+    from apps.procurement.workbench import arrival_queues
+
+    tasks = _purchase_tasks(request)
+    return None if tasks is None else len(arrival_queues(tasks, today)[0]['overdue'])
+
+
+def _late_plans(request, today):
+    from apps.production_tasks.director_workbench import late_plan_tasks
+
+    return {category: len(tasks) for category, tasks in late_plan_tasks(request, today).items()} or None
+
+
+def _unordered_sewing(request, today):
+    from apps.outsourcing.api.sewing_workbench import SewingWorkbenchPermission
+    from apps.outsourcing.sewing_workbench import unordered_tasks
+    from apps.outsourcing.tube_selectors import require_tube_feature
+
+    if SewingWorkbenchPermission().has_permission(request, None):
+        require_tube_feature()
+        return unordered_tasks(request, today)['late']
+
+
+def _letters_to_review(request, today):
+    from apps.outreach.workbench import review_total
+
+    if request.user.has_perm('outreach.view_sequence'):
+        return review_total(employee=request.employee, see_all=request.user.has_perm('outreach.review_all_sequences'))
+
+
+SOURCES = {
+    'purchase-inbounds': _purchase_inbounds,
+    'purchase-receipt-records': _quality_checks,
+    'warehouse-outsourcing': _warehouse_outsourcing,
+    'material-issues': _material_issues,
+    'semi-receipt-records': _semi_receipts,
+    'purchase-orders': _unstarted_purchases,
+    'purchase-tracking': _overdue_purchases,
+    'workshop-internal-plan': _late_plans,
+    'workshop-outsourcing': _unordered_sewing,
+    'outreach-sequences': _letters_to_review,
+}
+
+
+def menu_todos(request):
+    """counts 按菜单给数字；plans 把作业计划再按车间计划分开，页面里的页签要用。"""
+    today = timezone.localdate()
+    counts, plans = {}, {}
+    for key, source in SOURCES.items():
+        try:
+            value = source(request, today)
+        except APIException:  # 岗位不符、功能未启用等，等于这个菜单没有要办的
+            continue
+        except Exception:
+            logger.exception('菜单角标 %s 计算失败', key)
+            continue
+        if isinstance(value, dict):
+            plans, value = value, sum(value.values())
+        if value is not None:
+            counts[key] = value
+    return {'counts': counts, 'plans': plans}

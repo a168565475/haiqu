@@ -19,6 +19,12 @@ def _rows(request, key):
     return sorted(rows, key=lambda r: (r['date'] is None, r['date'], r['number'], r['kind'], r['id']))
 
 
+def waiting_order_ids(request):
+    """等仓库发出或收回的委外单；同一张单两头都等时只算一张。两样都无权办理时返回空。"""
+    keys = [key for key in ACTIONS if _available(request, key)]
+    return {row['id'] for key in keys for row in _rows(request, key)} if keys else None
+
+
 def overview(request, key, today):
     if not _available(request, key):
         return {'available': False, 'count': None, 'breakdown': {}, 'preview': None, 'priority': []}

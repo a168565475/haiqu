@@ -5,7 +5,7 @@ import { useListPage } from '@/hooks/use-list-page';
 import { apiErrorMessage } from '@/utils/api-error';
 import type { SemiReceiptRecord } from '@/types/internalReceipt';
 
-const emptyFilters = () => ({ search: '', source: '', dates: [] as string[] });
+const emptyFilters = () => ({ search: '', source: '', dates: [] as string[], pending: false });
 
 export const recordErrorMessage = (error: unknown) => apiErrorMessage(error, { fallback: '请求失败，请重试。' });
 
@@ -29,7 +29,8 @@ export function useSemiRecords() {
         search: filters.search,
         date_from: filters.dates[0],
         date_to: filters.dates[1],
-        product_line_id: productLineId.value || undefined
+        product_line_id: productLineId.value || undefined,
+        pending: (!outgoing.value && filters.pending) || undefined
       });
       // 当前页已经没有记录时回到第一页
       const emptied = !outgoing.value && page > 1 && !items.length;
@@ -43,11 +44,12 @@ export function useSemiRecords() {
   watch(
     [outgoing, productLineId],
     () => {
-      const { search, source, dates } = route.query;
+      const { search, source, dates, pending } = route.query;
       Object.assign(list.draft, {
         search: typeof search === 'string' ? search : '',
         source: typeof source === 'string' ? source : '',
-        dates: typeof dates === 'string' && dates ? dates.split(',') : []
+        dates: typeof dates === 'string' && dates ? dates.split(',') : [],
+        pending: pending === '1'
       });
       list.search();
     },

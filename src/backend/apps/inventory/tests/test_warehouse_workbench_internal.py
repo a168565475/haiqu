@@ -15,6 +15,7 @@ from apps.workshop_config.models import Workshop
 from .. import warehouse_workbench_internal as board
 from ..api.warehouse_workbench import WarehouseWorkbenchViewSet, handled_count
 from ..models import MaterialInbound, MaterialInboundLine
+from ..warehouse_workbench_internal_purchase import waiting_inbound_ids
 from . import test_assembly_receipts as assembly
 from . import test_inbound_loading as purchasing
 
@@ -75,6 +76,8 @@ class WarehouseInternalTests(ScopedActorMixin, APITestCase):
         hidden = self.receive('RK-WH-2', self.unreadable, 2)
         card = board.overview(req, 'purchase', self.today)
         self.assertEqual((card['count'], card['breakdown']['partial']), (1, 1))
+        # 采购入库列表里这张任务占一行，角标也只数一行
+        self.assertEqual(waiting_inbound_ids(req), {self.order.production_task_id})
         due = card['preview']['date']
         self.assertEqual(card['breakdown']['overdue'], int(bool(due) and due < self.today.isoformat()))
         later = board.overview(req, 'purchase', self.today + timedelta(days=3650))
@@ -94,6 +97,7 @@ class WarehouseInternalTests(ScopedActorMixin, APITestCase):
             board.detail(req, 'purchase', 'purchase_receipt', hidden.pk)
         self.receive('RK-WH-3', self.line, 6)
         self.assertEqual(board.overview(req, 'purchase', self.today)['count'], 0)
+        self.assertEqual(waiting_inbound_ids(req), set())
         with self.assertRaises(NotFound):
             board.detail(req, 'purchase', 'purchase', self.order.pk)
 

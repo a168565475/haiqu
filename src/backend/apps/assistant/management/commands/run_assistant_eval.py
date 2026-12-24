@@ -58,7 +58,7 @@ def _answer(case, people, client, cost):
         file.save(update_fields=["number"])  # 解析后会重新取库，编号要存着
 
     def new_chat():
-        return AgentRunner(client, employee.pk, redactor=Redactor.from_database(), cost=cost, attachments=attached)
+        return AgentRunner(client, employee.pk, redactor=Redactor.from_database(), cost=cost, attachments=attached, role_notes=True)
 
     runner, history, total, result = new_chat(), (), Decimal(0), None
     for question in case.turns:
@@ -103,7 +103,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--demo", action="store_true", help="用虚构数据和自带题库；数据用完就撤回，不留在库里")
-        parser.add_argument("--access", action="store_true", help="和 --demo 一起用：改考越权题，6 种岗位各问 20 个不该看到的问题")
+        parser.add_argument("--access", action="store_true", help="和 --demo 一起用：改考越权题，6 种岗位各问 23 个不该看到的问题")
         parser.add_argument("--final", action="store_true", help="和 --demo 一起用：改考验收专用的 20 题。只在一段做完时考，不照着它改说明文字")
         parser.add_argument("--bank", help="题库文件")
         parser.add_argument("--as", dest="people", action="append", default=[], metavar="身份=员工编号")

@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from django.contrib.auth import SESSION_KEY
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Exists, OuterRef, Prefetch, Sum
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
@@ -21,17 +22,19 @@ from apps.ai_gateway.services import MODELS, REASONING_EFFORTS
 from apps.core import identity_switch_services as identity
 from apps.core.api.exceptions import Conflict
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
+from apps.organizations.models import RoleProfile
 
-from .. import files, forms, services
+from .. import files, forms, role_notes, services
 from ..actor import ActorDenied, actor_for
 from ..memory import MAX_ITEMS
-from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, Draft, FileKind, Memory, Turn
+from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, Draft, FileKind, Memory, RoleNote, RoleNoteStatus, Turn
 from ..permissions import MANAGE, USE
 from ..tools import TOOLS
 from .serializers import (
-    AliasSerializer, AskSerializer, CompanyAliasInputSerializer, CompanyAliasSerializer, CompanyAliasUpdateSerializer,
+    AskSerializer, CompanyAliasInputSerializer, CompanyAliasSerializer, CompanyAliasUpdateSerializer,
     ConversationDetailSerializer, ConversationSerializer, DraftContentSerializer, DraftSerializer, FileSerializer, FileUploadSerializer, IssueSerializer,
-    IssueUpdateSerializer, MineSerializer, PollQuerySerializer,
+    IssueUpdateSerializer, MemorySerializer, MineSerializer, OwnAliasSerializer, PollQuerySerializer, RoleNoteCreateSerializer, RoleNoteInputSerializer,
+    RoleNoteListSerializer, RoleNoteSerializer,
     ProposeSerializer, ReportSerializer, SettingsSerializer, StatusSerializer, TurnSerializer,
 )
 
@@ -159,7 +162,7 @@ class MineViewSet(viewsets.GenericViewSet):
     """记住了什么。只有本人能看能删；管理员切换成某员工时看不到，也不能动。"""
 
     permission_classes = PERMISSIONS
-    action_permission_map = dict.fromkeys(("mine", "delete_habit", "delete_alias", "propose"), USE)
+    action_permission_map = dict.fromkeys(("mine", "delete_habit", "delete_alias", "propose", "propose_habit"), USE)
     serializer_class = MineSerializer
     queryset = Memory.objects.none()
 
@@ -168,24 +171,48 @@ class MineViewSet(viewsets.GenericViewSet):
 
     @extend_schema(responses=MineSerializer)
     def mine(self, request):
-        return Response({"data": MineSerializer({"habits": self._rows(Memory), "aliases": self._rows(Alias), "limit": MAX_ITEMS}).data})
+        enabled = AssistantSettings.load().role_notes_enabled
+        return Response({"data": MineSerializer({
+            "habits": self._rows(Memory).select_related("role_note"), "aliases": self._rows(Alias).select_related("role_note"), "limit": MAX_ITEMS,
+            "role_notes_enabled": enabled, "roles": role_notes.current_roles(request.employee) if enabled else [],
+            "role_notes": role_notes.for_employee(request.employee) if enabled else []}).data})
 
     @extend_schema(responses={204: None})
     def delete_habit(self, request, pk=None):
-        get_object_or_404(self._rows(Memory), pk=pk).delete()
+        self._delete(get_object_or_404(self._rows(Memory), pk=pk))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(responses={204: None})
     def delete_alias(self, request, pk=None):
-        get_object_or_404(self._rows(Alias).exclude(status=AliasStatus.APPROVED), pk=pk).delete()
+        self._delete(get_object_or_404(self._rows(Alias).exclude(status=AliasStatus.APPROVED), pk=pk))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    @extend_schema(request=ProposeSerializer, responses=AliasSerializer)
+    @staticmethod
+    @transaction.atomic
+    def _delete(row):
+        role_notes.forget_source(row)
+        row.delete()
+
+    @extend_schema(request=ProposeSerializer, responses=OwnAliasSerializer)
     def propose(self, request, pk=None):
         form = ProposeSerializer(data=request.data)
         form.is_valid(raise_exception=True)
-        alias = services.propose_alias(get_object_or_404(self._rows(Alias), pk=pk), on=form.validated_data["proposed"])
-        return Response({"data": AliasSerializer(alias).data})
+        alias = get_object_or_404(self._rows(Alias), pk=pk)
+        if form.validated_data["to_role"]:
+            if alias.status == AliasStatus.APPROVED:
+                raise Conflict("这条已经全厂可用了。")
+            role_notes.propose(alias, on=form.validated_data["proposed"])
+        else:
+            services.propose_alias(alias, on=form.validated_data["proposed"])
+        return Response({"data": OwnAliasSerializer(get_object_or_404(self._rows(Alias), pk=pk)).data})
+
+    @extend_schema(request=ProposeSerializer, responses=MemorySerializer)
+    def propose_habit(self, request, pk=None):
+        """习惯只能提议给本岗位。"""
+        form = ProposeSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        role_notes.propose(get_object_or_404(self._rows(Memory), pk=pk), on=form.validated_data["proposed"])
+        return Response({"data": MemorySerializer(get_object_or_404(self._rows(Memory), pk=pk)).data})
 
 
 class DraftViewSet(viewsets.GenericViewSet):
@@ -314,6 +341,53 @@ class CompanyAliasViewSet(viewsets.GenericViewSet):
         alias = get_object_or_404(self.get_queryset().filter(status=AliasStatus.APPROVED), pk=pk)
         services.delete_company_alias(alias, employee=request.employee, request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class RoleNoteViewSet(viewsets.GenericViewSet):
+    """岗位知识的审核和维护。员工没有提议的，管理员看不到。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = dict.fromkeys(("list", "create", "partial_update", "turn_down"), MANAGE)
+    serializer_class = RoleNoteSerializer
+    queryset = RoleNote.objects.none()
+    lookup_value_converter = "uuid"
+
+    def get_queryset(self):
+        return RoleNote.objects.select_related("employee", "reviewed_by").prefetch_related("roles")
+
+    def _saved(self, note, code=status.HTTP_200_OK):
+        """叫法选了“全厂”就变成公司叫法，这里不再有它。"""
+        return Response({"data": RoleNoteSerializer(self.get_queryset().get(pk=note.pk)).data if note else None}, status=code)
+
+    @extend_schema(responses=RoleNoteListSerializer)
+    def list(self, request):
+        order = {RoleNoteStatus.PROPOSED: 0, RoleNoteStatus.APPROVED: 1}
+        rows = sorted(self.get_queryset(), key=lambda row: order.get(row.status, 2))
+        roles = RoleProfile.objects.filter(archived_at__isnull=True).order_by("display_name", "role_code")
+        return Response({"data": RoleNoteListSerializer({"rows": rows, "roles": roles}).data})
+
+    @extend_schema(request=RoleNoteCreateSerializer, responses={201: RoleNoteSerializer})
+    def create(self, request):
+        form = RoleNoteCreateSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = dict(form.validated_data)
+        issue_id = data.pop("issue_id")
+        turn = get_object_or_404(Turn, pk=issue_id, reported_at__isnull=False) if issue_id else None
+        return self._saved(role_notes.save(**data, turn=turn, employee=request.employee, request=request), status.HTTP_201_CREATED)
+
+    @extend_schema(request=RoleNoteInputSerializer, responses=RoleNoteSerializer)
+    def partial_update(self, request, pk=None):
+        """改字、通过提议、重新启用：存下来就生效。"""
+        note = get_object_or_404(self.get_queryset(), pk=pk)
+        form = RoleNoteInputSerializer(data={**request.data, "kind": note.kind})
+        form.is_valid(raise_exception=True)
+        return self._saved(role_notes.save(**form.validated_data, note=note, employee=request.employee, request=request))
+
+    @extend_schema(request=None, responses=RoleNoteSerializer)
+    @action(detail=True, methods=["post"], url_path="turn-down")
+    def turn_down(self, request, pk=None):
+        """待审核的不通过，生效的停用。"""
+        return self._saved(role_notes.turn_down(get_object_or_404(self.get_queryset(), pk=pk), employee=request.employee, request=request))
 
 
 class ManageViewSet(viewsets.GenericViewSet):

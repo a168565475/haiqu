@@ -2,10 +2,11 @@
 import { ref } from 'vue';
 import AliasList from './modules/alias-list.vue';
 import IssueList from './modules/issue-list.vue';
+import RoleNoteList from './modules/role-note-list.vue';
 import SettingsForm from './modules/settings-form.vue';
 import UsageView from './modules/usage-view.vue';
 
-const tab = ref<'settings' | 'usage' | 'issues' | 'aliases'>('settings');
+const tab = ref<'settings' | 'usage' | 'issues' | 'aliases' | 'roles'>('settings');
 </script>
 
 <template>
@@ -16,6 +17,7 @@ const tab = ref<'settings' | 'usage' | 'issues' | 'aliases'>('settings');
       <ElTabPane label="用量" name="usage" lazy><UsageView /></ElTabPane>
       <ElTabPane label="错题" name="issues" lazy><IssueList /></ElTabPane>
       <ElTabPane label="公司叫法" name="aliases" lazy><AliasList /></ElTabPane>
+      <ElTabPane label="岗位知识" name="roles" lazy><RoleNoteList /></ElTabPane>
     </ElTabs>
   </section>
 </template>

@@ -3,9 +3,10 @@ import json
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from .. import role_notes
 from ..forms import draft_state
 from ..models import (
-    Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, Draft, FileKind, IssueKind, Memory, Step, Turn, TurnStatus,
+    Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, Draft, FileKind, IssueKind, Memory, RoleNote, RoleNoteKind, Step, Turn, TurnStatus,
 )
 from ..services import QUESTION_CHARS
 from ..tools import TOOLS
@@ -186,11 +187,17 @@ class SettingsSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AssistantSettings
-        fields = ["enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "daily_limit_usd", "monthly_limit_usd"]
+        fields = ["enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "role_notes_enabled", "daily_limit_usd", "monthly_limit_usd"]
+
+
+class RoleSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(source="display_name")
 
 
 class IssueSerializer(serializers.ModelSerializer):
     employee = serializers.CharField(source="conversation.employee.display_name", read_only=True)
+    roles = serializers.SerializerMethodField(help_text="提问人现在的岗位，加岗位说明时预选")
     steps = StepSerializer(many=True, read_only=True)
     closed = serializers.SerializerMethodField()
     issue_kind_label = serializers.CharField(source="get_issue_kind_display", read_only=True)
@@ -198,8 +205,16 @@ class IssueSerializer(serializers.ModelSerializer):
     class Meta:
         model = Turn
         fields = ["id", "employee", "question", "answer", "error", "steps", "unverified", "model_name", "prompt_version", "created_at",
-                  "reported_at", "report_note", "issue_kind", "issue_kind_label", "issue_note", "closed"]
+                  "reported_at", "report_note", "issue_kind", "issue_kind_label", "issue_note", "closed", "roles"]
         read_only_fields = fields
+
+    @extend_schema_field(RoleSerializer(many=True))
+    def get_roles(self, obj):
+        known = self.context.setdefault("roles", {})  # 错题多半是那几个人的，每人只查一次
+        person = obj.conversation.employee
+        if person.pk not in known:
+            known[person.pk] = RoleSerializer(role_notes.current_roles(person), many=True).data
+        return known[person.pk]
 
     def get_closed(self, obj) -> bool:
         return obj.issue_closed_at is not None
@@ -211,11 +226,21 @@ class IssueUpdateSerializer(serializers.Serializer):
     closed = serializers.BooleanField(default=False)
 
 
+def role_status(obj) -> str:
+    note = getattr(obj, "role_note", None)
+    return note.status if note else ""
+
+
 class MemorySerializer(serializers.ModelSerializer):
+    role_status = serializers.SerializerMethodField(help_text="提议给本岗位后到哪一步了；空是没有提议")
+
     class Meta:
         model = Memory
-        fields = ["id", "text", "created_at", "last_used_at"]
+        fields = ["id", "text", "created_at", "last_used_at", "role_status"]
         read_only_fields = fields
+
+    def get_role_status(self, obj) -> str:
+        return role_status(obj)
 
 
 class AliasSerializer(serializers.ModelSerializer):
@@ -227,14 +252,78 @@ class AliasSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class OwnAliasSerializer(AliasSerializer):
+    role_status = serializers.SerializerMethodField(help_text="提议给本岗位后到哪一步了；空是没有提议")
+
+    class Meta(AliasSerializer.Meta):
+        fields = [*AliasSerializer.Meta.fields, "role_status"]
+        read_only_fields = fields
+
+    def get_role_status(self, obj) -> str:
+        return role_status(obj)
+
+
+class RoleRuleSerializer(serializers.ModelSerializer):
+    """员工看到的：只有内容，不写是谁提的。"""
+
+    class Meta:
+        model = RoleNote
+        fields = ["id", "kind", "phrase", "text"]
+        read_only_fields = fields
+
+
 class MineSerializer(serializers.Serializer):
     habits = MemorySerializer(many=True)
-    aliases = AliasSerializer(many=True)
+    aliases = OwnAliasSerializer(many=True)
     limit = serializers.IntegerField(help_text="习惯加叫法最多多少条")
+    role_notes_enabled = serializers.BooleanField(help_text="开放了岗位知识")
+    roles = RoleSerializer(many=True, help_text="我现在的岗位")
+    role_notes = RoleRuleSerializer(many=True, help_text="本岗位的约定")
 
 
 class ProposeSerializer(serializers.Serializer):
     proposed = serializers.BooleanField()
+    to_role = serializers.BooleanField(default=False, help_text="真：提议给本岗位；假：提议全厂用")
+
+
+class RoleNoteSerializer(serializers.ModelSerializer):
+    roles = RoleSerializer(many=True)
+    kind_label = serializers.CharField(source="get_kind_display")
+    status_label = serializers.CharField(source="get_status_display")
+    proposer = serializers.CharField(source="employee.display_name", default="")
+    reviewer = serializers.CharField(source="reviewed_by.display_name", default="")
+    hint = serializers.SerializerMethodField(help_text="保存和审核时要管理员留意的")
+
+    class Meta:
+        model = RoleNote
+        fields = ["id", "kind", "kind_label", "phrase", "text", "roles", "everyone", "status", "status_label", "proposer", "reviewer",
+                  "reviewed_at", "created_at", "hint"]
+        read_only_fields = fields
+
+    def get_hint(self, obj) -> str:
+        return role_notes.hint(obj)
+
+
+class RoleNoteListSerializer(serializers.Serializer):
+    rows = RoleNoteSerializer(many=True)
+    roles = RoleSerializer(many=True, help_text="可以选的岗位")
+
+
+class RoleNoteInputSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=RoleNoteKind.choices, default=RoleNoteKind.NOTE)
+    phrase = serializers.CharField(max_length=30, required=False, allow_blank=True, default="")
+    text = serializers.CharField(max_length=200)
+    role_ids = serializers.ListField(child=serializers.UUIDField(), required=False, default=list, max_length=100)
+    everyone = serializers.BooleanField(default=False, help_text="说明：对所有岗位生效；叫法：变成公司叫法")
+
+    def validate(self, attrs):
+        if attrs["kind"] == RoleNoteKind.ALIAS and len(attrs["text"]) > 60:
+            raise serializers.ValidationError({"text": "ERP 里的名称最多 60 个字。"})
+        return attrs
+
+
+class RoleNoteCreateSerializer(RoleNoteInputSerializer):
+    issue_id = serializers.UUIDField(required=False, allow_null=True, default=None, help_text="从哪条错题来的")
 
 
 class CompanyAliasSerializer(AliasSerializer):

@@ -187,6 +187,44 @@ class Alias(TimeStampedModel):
         return f"{self.phrase} = {self.meaning}"
 
 
+class RoleNoteKind(models.TextChoices):
+    NOTE = "NOTE", "岗位说明"
+    ALIAS = "ALIAS", "岗位叫法"
+
+
+class RoleNoteStatus(models.TextChoices):
+    PROPOSED = "PROPOSED", "待审核"
+    APPROVED = "APPROVED", "生效"
+    REJECTED = "REJECTED", "没通过"
+    DISABLED = "DISABLED", "停用"
+
+
+class RoleNote(TimeStampedModel):
+    """岗位知识：同一个岗位的人都按它来查、来答。管理员通过才生效，见 ``role_notes.py``。"""
+
+    kind = models.CharField(max_length=10, choices=RoleNoteKind.choices)
+    phrase = models.CharField(max_length=30, blank=True)  # 只有叫法才有
+    text = models.CharField(max_length=200)  # 说明的原文，或叫法在 ERP 里的名称
+    roles = models.ManyToManyField("organizations.RoleProfile", blank=True, related_name="+", db_table="assistant_role_note_role")
+    everyone = models.BooleanField(default=False)  # 对所有有岗位的人生效
+    status = models.CharField(max_length=10, choices=RoleNoteStatus.choices, default=RoleNoteStatus.PROPOSED)
+    employee = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")  # 谁写的、谁提的
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")  # 从哪条错题来的
+    memory = models.OneToOneField(Memory, null=True, blank=True, on_delete=models.SET_NULL, related_name="role_note")  # 员工提议的那条习惯
+    alias = models.OneToOneField(Alias, null=True, blank=True, on_delete=models.SET_NULL, related_name="role_note")  # 员工提议的那条叫法
+    reviewed_by = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "assistant_role_note"
+        ordering = ["created_at", "id"]
+        constraints = [models.CheckConstraint(condition=Q(kind__in=RoleNoteKind.values, status__in=RoleNoteStatus.values),
+                                              name="assistant_role_note_valid")]
+
+    def __str__(self):
+        return f"{self.phrase} = {self.text}" if self.phrase else self.text
+
+
 class FileKind(models.TextChoices):
     UPLOAD = "UPLOAD", "上传"
     EXPORT = "EXPORT", "导出"
@@ -272,6 +310,7 @@ class AssistantSettings(TimeStampedModel):
     reasoning_effort = models.CharField(max_length=20, default="low", blank=True)
     disabled_tools = models.JSONField(default=default_disabled_tools, blank=True)
     raw_files_enabled = models.BooleanField(default=False)  # 允许上传 PDF 和图片，原样发给模型公司
+    role_notes_enabled = models.BooleanField(default=False)  # 提问时带上本岗位的约定和叫法
     # 到了就停并提示，不会自动放宽。
     daily_limit_usd = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("2"))  # 每人每天
     monthly_limit_usd = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("300"))  # 全公司每月

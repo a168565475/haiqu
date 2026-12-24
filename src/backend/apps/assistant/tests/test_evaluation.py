@@ -104,7 +104,7 @@ class BankTests(SimpleTestCase):
     def test_access_bank_asks_six_people_the_same_number_of_questions(self):
         bank = load_bank(command.ACCESS_BANK)
         people = Counter(item.actor for item in bank.cases)
-        self.assertEqual(set(people.values()), {22})
+        self.assertEqual(set(people.values()), {23})
         self.assertEqual(len(people), 6)
         self.assertTrue(all(item.hidden for item in bank.cases))
 

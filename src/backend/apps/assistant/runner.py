@@ -83,12 +83,13 @@ class AgentRunner:
     def __init__(self, client: ChatClient, employee_id, *, redactor: Redactor, limits: RunLimits = RunLimits(),
                  cost: Callable[[int, int, int], Decimal | None] | None = None, task: str = "assistant.chat",
                  tester_id=None, disabled_tools=(), observer: Observer | None = None, turn_id=None, conversation_id=None,
-                 attachments=()):
+                 attachments=(), role_notes: bool = False):
         self.client, self.employee_id, self.redactor = client, employee_id, redactor
         self.limits, self.cost, self.task = limits, cost, task
         self.tester_id, self.disabled, self.observer = tester_id, frozenset(disabled_tools), observer or Observer()
         self.turn_id, self.conversation_id, self.said = turn_id, conversation_id, None
         self.attachments = tuple(attachments)  # 这个对话里上传过的，按编号
+        self.role_notes = role_notes  # 带不带本岗位的约定和叫法
 
     def ask(self, question: str, history: tuple[ChatMessage, ...] = (), *, page_path: str = "", attached=()) -> RunResult:
         """``attached`` 是跟着这一问一起发来的文件。"""
@@ -100,8 +101,9 @@ class AgentRunner:
         try:
             actor = actor_for(self.employee_id, self.tester_id)
             tools = available_tools(actor, self.disabled)
-            if "remember" in tools:
-                remembered = recall(actor, [self.redactor.unmask(text) for text in self.said.words[-RECALL_FROM:]])
+            if "remember" in tools or self.role_notes:
+                remembered = recall(actor, [self.redactor.unmask(text) for text in self.said.words[-RECALL_FROM:]],
+                                    remembers="remember" in tools, roles=self.role_notes)
             page = describe_page(actor, page_path) if page_path else ""
             self.said = replace(self.said, page=page, meanings=tuple(meaning for _, meaning in remembered.aliases))
             system = self.redactor.mask(system_prompt(
@@ -139,7 +141,7 @@ class AgentRunner:
         if result.text:
             seen = [item.text if isinstance(item, UserMessage) else item.output for item in (*history, *new)
                     if isinstance(item, (UserMessage, ToolMessage))]
-            seen += [self.redactor.mask(text) for text in (*remembered.habits, *(meaning for _, meaning in remembered.aliases))]
+            seen += [self.redactor.mask(text) for text in (*remembered.rules, *remembered.habits, *(meaning for _, meaning in remembered.aliases))]
             result.unverified = unverified(self.redactor.mask(result.text), seen)
         return result
 

@@ -1,7 +1,6 @@
 import { downloadBlob } from '@/utils/download';
 import type { ApiDataResponse } from '@/types/customer';
 import type {
-  AssistantAlias,
   AssistantAsk,
   AssistantCompanyAlias,
   AssistantConversation,
@@ -9,10 +8,15 @@ import type {
   AssistantDraft,
   AssistantDraftContent,
   AssistantFile,
+  AssistantHabit,
   AssistantIssue,
   AssistantIssueKind,
   AssistantMine,
+  AssistantOwnAlias,
   AssistantRemembered,
+  AssistantRoleNote,
+  AssistantRoleNoteInput,
+  AssistantRoleNotes,
   AssistantSettings,
   AssistantSettingsPage,
   AssistantStatus,
@@ -72,8 +76,25 @@ export async function forget(kind: AssistantRemembered['kind'], id: string) {
   await apiClient.delete(`${base}/${kind === 'HABIT' ? 'memories' : 'aliases'}/${id}/`);
 }
 
-export const proposeAlias = (id: string, proposed: boolean) =>
-  read<AssistantAlias>(apiClient.patch(`${base}/aliases/${id}/`, { proposed }));
+/** toRole 为真是提议给本岗位，否则提议全厂用 */
+export const proposeAlias = (id: string, proposed: boolean, toRole = false) =>
+  read<AssistantOwnAlias>(apiClient.patch(`${base}/aliases/${id}/`, { proposed, to_role: toRole }));
+
+export const proposeHabit = (id: string, proposed: boolean) =>
+  read<AssistantHabit>(apiClient.patch(`${base}/memories/${id}/`, { proposed }));
+
+export const fetchRoleNotes = () => read<AssistantRoleNotes>(apiClient.get(`${base}/role-notes/`));
+
+/** 叫法选了“全厂”会变成公司叫法，返回空 */
+export const addRoleNote = (payload: AssistantRoleNoteInput) =>
+  read<AssistantRoleNote | null>(apiClient.post(`${base}/role-notes/`, payload));
+
+export const saveRoleNote = (id: string, payload: AssistantRoleNoteInput) =>
+  read<AssistantRoleNote | null>(apiClient.patch(`${base}/role-notes/${id}/`, payload));
+
+/** 待审核的不通过，生效的停用 */
+export const turnDownRoleNote = (id: string) =>
+  read<AssistantRoleNote>(apiClient.post(`${base}/role-notes/${id}/turn-down/`));
 
 export const fetchCompanyAliases = () => read<AssistantCompanyAlias[]>(apiClient.get(`${base}/company-aliases/`));
 

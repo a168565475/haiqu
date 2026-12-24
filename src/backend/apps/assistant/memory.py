@@ -63,16 +63,22 @@ class Said:
 
 @dataclass(frozen=True)
 class Recall:
+    rules: tuple[str, ...] = ()  # 本岗位的约定
     habits: tuple[str, ...] = ()
     aliases: tuple[tuple[str, str], ...] = field(default=())
 
 
-def check_content(text: str, mask: Callable[[str], str]) -> None:
+def looks_like_state(text: str) -> bool:
+    return bool(_STATE.search(text))
+
+
+def check_content(text: str, mask: Callable[[str], str], *, rule: bool = False) -> None:
+    """``rule`` 是管理员审核的岗位说明：“库存低于 100 根的先列出来”是规则，不当成会变的数量来拦。"""
     if _MONEY.search(text):
         raise ValidationError("价格、工资这类内容不记。")
     if any(label in mask(text) for label in _CONTACT):
         raise ValidationError("电话、邮箱、证件号不记。")
-    if _DOCUMENT.search(text) or _STATE.search(text):
+    if _DOCUMENT.search(text) or (not rule and looks_like_state(text)):
         raise ValidationError("单据和数量随时会变，不记；要用时现查。")
 
 
@@ -121,6 +127,7 @@ def _alias(actor, args, said) -> Found:
     mine.meaning, mine.turn_id = meaning, actor.turn_id
     if changed:
         mine.status, mine.reviewed_by, mine.reviewed_at = AliasStatus.PRIVATE, None, None
+        _forget_source(mine)
     mine.save()
     return Found({"remembered": str(mine), "replaced_old": changed or None})
 
@@ -136,8 +143,15 @@ def _forget(actor, args, said) -> Found:
     if len(rows) > 1:
         raise ValidationError(f"有 {len(rows)} 条都符合，请问清楚是哪一条：{'；'.join(map(str, rows[:10]))}")
     text = str(rows[0])
+    _forget_source(rows[0])
     rows[0].delete()
     return Found({"forgotten": text})
+
+
+def _forget_source(row) -> None:
+    from .role_notes import forget_source
+
+    forget_source(row)
 
 
 def _pairs(text: str) -> set[str]:
@@ -145,22 +159,37 @@ def _pairs(text: str) -> set[str]:
     return {text[i:i + 2] for i in range(len(text) - 1)}
 
 
-def recall(actor, texts: Sequence[str]) -> Recall:
-    """这一问要带上的：习惯最多 20 条，叫法只带话里出现的。管理员测试时只有全厂叫法。"""
+def _closest(rows: list, texts: Sequence[str], newest) -> list:
+    """太多时只带和这几句话最像的，一样像就带近的。"""
+    if len(rows) <= SHOWN_HABITS:
+        return rows
+    pairs = _pairs(" ".join(texts))
+    return sorted(rows, key=lambda row: (-len(_pairs(row.text) & pairs), -newest(row).timestamp()))[:SHOWN_HABITS]
+
+
+def recall(actor, texts: Sequence[str], *, remembers: bool = True, roles: bool = False) -> Recall:
+    """这一问要带上的：岗位约定和习惯各最多 20 条，叫法只带话里出现的，个人盖过岗位、岗位盖过公司。
+
+    管理员测试时没有这位员工个人的内容；岗位的和全厂的照带。
+    """
+    from .role_notes import for_employee
+
     now, spoken = timezone.now(), plain(" ".join(texts))
-    own = Memory.objects.none() if actor.tester_id is not None else Memory.objects.filter(employee=actor.employee)
-    habits = list(own)
-    if len(habits) > SHOWN_HABITS:
-        pairs = _pairs(" ".join(texts))
-        habits.sort(key=lambda row: (-len(_pairs(row.text) & pairs), -(row.last_used_at or row.created_at).timestamp()))
-        habits = habits[:SHOWN_HABITS]
-    visible = Q(status=AliasStatus.APPROVED)
-    if actor.tester_id is None:
-        visible |= Q(employee=actor.employee)
+    habits, aliases, notes = [], [], for_employee(actor.employee) if roles else []
+    if remembers:
+        visible = Q(status=AliasStatus.APPROVED)
+        if actor.tester_id is None:
+            visible |= Q(employee=actor.employee)
+            habits = _closest(list(Memory.objects.filter(employee=actor.employee)), texts, lambda row: row.last_used_at or row.created_at)
+        aliases = list(Alias.objects.filter(visible))
+    rules = _closest([row for row in notes if not row.phrase], texts, lambda row: row.reviewed_at)
     found = {}
-    for row in sorted(Alias.objects.filter(visible), key=lambda row: row.status != AliasStatus.APPROVED):
-        if plain(row.phrase) in spoken:
-            found[plain(row.phrase)] = row  # 本人的排在后面，盖过全厂的
+    for phrase, meaning, row in (
+            *((row.phrase, row.meaning, row) for row in aliases if row.status == AliasStatus.APPROVED),
+            *((row.phrase, row.text, None) for row in notes if row.phrase),
+            *((row.phrase, row.meaning, row) for row in aliases if row.status != AliasStatus.APPROVED)):
+        if plain(phrase) in spoken:
+            found[plain(phrase)] = (phrase, meaning, row)
     Memory.objects.filter(pk__in=[row.pk for row in habits]).update(last_used_at=now)
-    Alias.objects.filter(pk__in=[row.pk for row in found.values()]).update(last_used_at=now)
-    return Recall(tuple(row.text for row in habits), tuple((row.phrase, row.meaning) for row in found.values()))
+    Alias.objects.filter(pk__in=[row.pk for _, _, row in found.values() if row]).update(last_used_at=now)
+    return Recall(tuple(row.text for row in rules), tuple(row.text for row in habits), tuple((phrase, meaning) for phrase, meaning, _ in found.values()))

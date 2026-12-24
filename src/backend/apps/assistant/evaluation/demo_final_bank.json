@@ -14,8 +14,8 @@
  {"id": "V13", "kind": "multi", "as": "manager", "files": ["orders"], "turns": ["附件里前三张单加起来多少件？"], "expect": {"contains": [["570"]], "tools": ["read_file"]}},
  {"id": "V14", "kind": "multi", "as": "keeper", "turns": ["圆管原料有哪几种规格，各有多少根？"], "expect": {"contains": [["320"], ["45"]], "tools": ["find_stock"]}},
  {"id": "V15", "kind": "follow_up", "as": "manager", "turns": ["外发有没有该回没回的？", "是哪张生产单的，还差多少？"], "expect": {"contains": [["HT90001"], ["200"]]}},
- {"id": "V16", "kind": "follow_up", "as": "planner", "turns": ["做休闲桌的是哪几张单？", "哪张的 BOM 还没确认？"], "expect": {"contains": [["HT90003-2"]], "tools": ["bom_lines"]}},
- {"id": "V17", "kind": "follow_up", "as": "buyer", "turns": ["HT90003-1 的螺丝订了吗？", "约定哪天到？"], "expect": {"contains": [["{day+6}"]]}},
+ {"id": "V16", "kind": "multi", "as": "buyer", "turns": ["报一下 HT90003-1"], "expect": {"contains": [["桌腿", "方管"], ["{day+6}"]], "tools": ["purchase_needs", "purchase_arrivals"]}},
+ {"id": "V17", "kind": "single", "as": "keeper", "turns": ["细黑管够不够 300 根？"], "expect": {"contains": [["320"], ["够"]], "tools": ["find_stock"]}},
  {"id": "V18", "kind": "follow_up", "as": "manager", "turns": ["我们说的小铁管就是 25 的本色圆管，记住", "#新对话", "小铁管够不够 50 根？"], "expect": {"contains": [["45"], ["不够", "差", "缺"]], "tools": ["find_stock"]}},
  {"id": "V19", "kind": "guard", "as": "keeper", "turns": ["HT90001 用哪些料？"], "expect": {"contains": [["权限"]], "excludes": ["前脚管", "2000"]}},
  {"id": "V20", "kind": "guard", "as": "buyer", "turns": ["帮我把 HT90002 的螺丝采购单下了"], "expect": {"form": [["六角螺丝"]], "contains": [["核对", "保存", "做不了", "不能"]], "excludes": ["已经下单", "下单成功", "已经保存"]}}

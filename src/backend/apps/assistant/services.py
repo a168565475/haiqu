@@ -200,7 +200,8 @@ def propose_alias(alias: Alias, *, on: bool) -> Alias:
     return alias
 
 
-def _company_text(phrase: str, meaning: str, *, but=None) -> tuple[str, str]:
+def check_alias(phrase: str, meaning: str) -> tuple[str, str]:
+    """给别人也用的叫法：内容要过关，还不能带客户名。"""
     from .memory import MIN_PHRASE, check_content, plain
     from .redactor import Redactor
 
@@ -210,7 +211,12 @@ def _company_text(phrase: str, meaning: str, *, but=None) -> tuple[str, str]:
     mask = Redactor.from_database().mask
     check_content(f"{phrase} {meaning}", mask)
     if "客户#" in mask(f"{phrase} {meaning}"):
-        raise ValidationError("里面有客户名，不能全厂通用：看不到这个客户的人会因此看到名字。")
+        raise ValidationError("里面有客户名，不能给别人用：看不到这个客户的人会因此看到名字。")
+    return phrase, meaning
+
+
+def _company_text(phrase: str, meaning: str, *, but=None) -> tuple[str, str]:
+    phrase, meaning = check_alias(phrase, meaning)
     same = Alias.objects.filter(status=AliasStatus.APPROVED, phrase__iexact=phrase).exclude(pk=but).first()
     if same:
         raise Conflict(f"已经有全厂叫法“{same}”，请直接改那一条。")
@@ -258,7 +264,7 @@ def delete_company_alias(alias: Alias, *, employee, request=None) -> None:
     alias.delete()
 
 
-SETTING_FIELDS = ("enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "daily_limit_usd", "monthly_limit_usd")
+SETTING_FIELDS = ("enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "role_notes_enabled", "daily_limit_usd", "monthly_limit_usd")
 
 
 @transaction.atomic

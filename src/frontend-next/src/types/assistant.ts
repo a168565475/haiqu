@@ -128,6 +128,7 @@ export interface AssistantSettings {
   reasoning_effort: string;
   disabled_tools: string[];
   raw_files_enabled: boolean;
+  role_notes_enabled: boolean;
   daily_limit_usd: string;
   monthly_limit_usd: string;
 }
@@ -166,6 +167,56 @@ export interface AssistantIssue {
   issue_kind_label: string;
   issue_note: string;
   closed: boolean;
+  /** 提问人现在的岗位 */
+  roles: AssistantRole[];
+}
+
+export interface AssistantRole {
+  id: string;
+  name: string;
+}
+
+export type AssistantRoleNoteKind = 'NOTE' | 'ALIAS';
+export type AssistantRoleNoteStatus = 'PROPOSED' | 'APPROVED' | 'REJECTED' | 'DISABLED';
+
+/** 员工看到的本岗位的约定 */
+export interface AssistantRoleRule {
+  id: string;
+  kind: AssistantRoleNoteKind;
+  /** 只有叫法才有 */
+  phrase: string;
+  text: string;
+}
+
+export interface AssistantRoleNote extends AssistantRoleRule {
+  kind_label: string;
+  roles: AssistantRole[];
+  /** 对所有岗位生效 */
+  everyone: boolean;
+  status: AssistantRoleNoteStatus;
+  status_label: string;
+  proposer: string;
+  reviewer: string;
+  reviewed_at: string | null;
+  created_at: string;
+  /** 像是现在的数时，提醒管理员确认 */
+  hint: string;
+}
+
+export interface AssistantRoleNotes {
+  rows: AssistantRoleNote[];
+  /** 可以选的岗位 */
+  roles: AssistantRole[];
+}
+
+export interface AssistantRoleNoteInput {
+  kind: AssistantRoleNoteKind;
+  phrase: string;
+  text: string;
+  role_ids: string[];
+  everyone: boolean;
+  /** 从哪条错题来的 */
+  issue_id?: string;
 }
 
 export interface AssistantHabit {
@@ -173,6 +224,8 @@ export interface AssistantHabit {
   text: string;
   created_at: string;
   last_used_at: string | null;
+  /** 提议给本岗位后到哪一步了；空是没有提议 */
+  role_status: AssistantRoleNoteStatus | '';
 }
 
 export type AssistantAliasStatus = 'PRIVATE' | 'PROPOSED' | 'APPROVED' | 'REJECTED';
@@ -187,11 +240,18 @@ export interface AssistantAlias {
   last_used_at: string | null;
 }
 
+export interface AssistantOwnAlias extends AssistantAlias {
+  role_status: AssistantRoleNoteStatus | '';
+}
+
 export interface AssistantMine {
   habits: AssistantHabit[];
-  aliases: AssistantAlias[];
+  aliases: AssistantOwnAlias[];
   /** 习惯加叫法最多多少条 */
   limit: number;
+  role_notes_enabled: boolean;
+  roles: AssistantRole[];
+  role_notes: AssistantRoleRule[];
 }
 
 export interface AssistantCompanyAlias extends AssistantAlias {

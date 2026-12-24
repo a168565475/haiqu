@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 让采购、仓库、PMC 也用得上：查得全、记得住、能读文件和导出、能帮着填表、手机上能用。
+**Goal:** 让采购、仓库、PMC 也用得上：查得全、记得住、能读文件和导出、能帮着填表。
 
 **Architecture:** 沿用 1a 的对话循环、后台程序和只读事务。每段只加工具和本模块自己的表，查询一律调用现有页面的取数和权限判断，不另写口径。
 
-**Tech Stack:** Django 5.2 / DRF、PostgreSQL、Vue 3 + Element Plus、Vant（手机端）、OpenAI Responses 接口。不加新依赖。
+**Tech Stack:** Django 5.2 / DRF、PostgreSQL、Vue 3 + Element Plus、OpenAI Responses 接口。不加新依赖。
 
 **Spec:** `docs/superpowers/specs/2026-12-23-erp-assistant-agent-design.md` 第 4、6、10.2、10.3、10.8、10.10、10.12～10.14、10.17、13 节。
 
@@ -27,7 +27,7 @@
 | 2 记忆和叫法 | `remember`、撤销、“记住了什么”；公司叫法和审核；自由文本标记 | 无 | [做完](2026-12-24-erp-assistant-step1b-2-memory.md) |
 | 3 文件和导出 | 上传、`read_file`、导出 Excel | PDF 和图片：用户定先关着 | [做完](2026-12-24-erp-assistant-step1b-3-files.md) |
 | 4 填表 | `assistant_draft` 和两个页面 | 先做哪两个页面 | 待写 |
-| 5 手机端 | Vant 聊天页 | 无 | 待写 |
+| 5 手机端 | — | 无 | **取消**：手机端要重构，等重构后再定（2026-12-24 用户定） |
 
 顺序的理由：采购、仓库、PMC 眼下最缺的是查得到，先做第 1 段他们才有理由用。第 2 段的自由文本标记和来源核对，第 3 段读文件要靠它，所以排在前面。
 

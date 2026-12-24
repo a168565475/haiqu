@@ -50,6 +50,14 @@ class CatalogIssueApiTests(PublicStockFixture, APITestCase):
         self.assertFalse(blockers, blockers)
         self.spec = specs[0]
 
+    def test_sharing_unit_lookups_does_not_change_the_result(self):
+        units = {}
+        shared = [catalog_requirement_specs(self.task.pk, self.product_line.pk, units=units) for _ in range(2)]
+        self.assertEqual(len(units), 1)
+        for specs, blockers in shared:
+            self.assertEqual(blockers, [])
+            self.assertEqual(specs, [self.spec])
+
     def payload(self, quantity="12"):
         return {"client_request_id": str(uuid4()), "schedule_product_id": str(self.schedule_product.pk), "plan_category": "METAL",
             "production_task_id": str(self.task.pk), "product_line_id": str(self.product_line.pk), "workshop_id": str(self.workshop.pk),

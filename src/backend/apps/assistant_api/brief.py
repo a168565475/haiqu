@@ -6,7 +6,7 @@ import logging
 from django.conf import settings
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.db import DatabaseError, transaction
-from django.db.models import F, Min, OuterRef, Subquery, Sum
+from django.db.models import F, Min, OuterRef, Q, Subquery, Sum
 from rest_framework.exceptions import APIException
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
@@ -142,22 +142,28 @@ def task_summary(request, today, permissions, sources, *, days=None, with_bottle
         planned_start_date=tomorrow).order_by('task_number').values_list('task_number', flat=True))}, sorted(notes)
 
 
-def material_shortages(request, source, notes, expected_by_line, *, limit=LIMIT):
+def material_shortages(request, source, notes, expected_by_line, *, limit=LIMIT, task_numbers=()):
+    """``task_numbers`` 只算这几张单（含分单，HT26001 也算 HT26001-2）；不给就算全部没做完的。"""
     code = 'material_issues.view_materialissue'
     if not has_permission(request, code) or resource_ids(request, code, 'WORKSHOP') is not None:
         raise PermissionDenied('整单缺料汇总需要整单领料数据范围。')
     with source_context(request, source):
         tasks = accessible_production_tasks(request, TASK).filter(archived_at=None).exclude(status__in=['CANCELLED', 'COMPLETED'])
+    if task_numbers:
+        wanted = Q()
+        for number in task_numbers:
+            wanted |= Q(task_number=number) | Q(task_number__startswith=f'{number}-')
+        tasks = tasks.filter(wanted)
     issued = dict(OrderMaterialRequirement.objects.filter(production_task__in=tasks).values_list(
         'pk', F('internal_issued_quantity') + F('outsourcing_issued_quantity')))
-    gaps = []
+    gaps, units = [], {}
     for task in tasks.order_by('delivery_date', 'task_number', 'pk').prefetch_related('products'):
         _, ordinary, blockers, _ = build_requirement_specs(task.pk)
         needs = [(r['id'], r['raw_material'].material_name, r['unit'].unit_name, r['required_quantity'],
                   [c['bom_line'].pk for c in r['contributions']]) for r in ordinary]
         for product in task.products.all():
             pipes, errors = pipe_specs(task.pk, product.pk)
-            catalog, catalog_errors = catalog_requirement_specs(task.pk, product.pk)
+            catalog, catalog_errors = catalog_requirement_specs(task.pk, product.pk, units=units)
             blockers.extend(errors + catalog_errors)
             needs.extend((r['id'], r['raw_material'].material_name, r['unit'].unit_name, r['snapshot']['allowance_pieces'], [r['line'].pk]) for r in pipes)
             needs.extend((r['id'], r['selected']['name'], r['unit'].unit_name, r['quantity'], [r['line'].pk]) for r in catalog)

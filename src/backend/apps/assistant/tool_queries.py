@@ -189,20 +189,18 @@ def production_progress(actor, args) -> Found:
 
 
 def material_shortages(actor, args) -> Found:
-    data, notes = _section(actor, "material-shortages")
     wanted, words = _numbers(args), _words(args.get("keyword", ""))
+    data, notes = _section(actor, "material-shortages", {"task_numbers": wanted})
     gaps = data["shortages"]
     if gaps is None:
         return Found(None, warnings=notes or ("缺料暂时查不了。",))
-    rows = [row for row in gaps["items"] if _number_matches(wanted, row["task_number"]) and _has_words(words, row["material"])]
+    rows = [row for row in gaps["items"] if _has_words(words, row["material"])]
     totals = defaultdict(Decimal)
     for row in rows:
         totals[row["material"], row["unit"]] += row["quantity"]
     ranked = sorted(totals.items(), key=lambda item: -item[1])
     if wanted:
-        # 每张没做完的单都带提示，只留问到的这几张。
-        notes = [note for note in notes if "：" not in note or not note[:1].isascii() or _number_matches(wanted, note.split("：", 1)[0])]
-        notes += _explain_missing(wanted, rows, visible_tasks(actor), "没有查到能核算的缺料。")
+        notes = [*notes, *_explain_missing(wanted, rows, visible_tasks(actor), "没有查到能核算的缺料。")]
     return _page(rows, warnings=notes, links={row["task_number"]: task_path(row["task_id"]) for row in rows},
                  affected_tasks=len({row["task_number"] for row in rows}),
                  by_material=[{"material": name, "unit": unit, "quantity": total} for (name, unit), total in ranked[:MAX_ROWS]],

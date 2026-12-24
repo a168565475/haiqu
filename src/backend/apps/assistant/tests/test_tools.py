@@ -11,6 +11,7 @@ from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
 from apps.assistant.redactor import Redactor
 from apps.assistant.tool_queries import Found
 from apps.assistant.tools import TOOLS, available_tools, call_tool, clean
+from apps.material_issues.requirements import build_requirement_specs
 from apps.organizations.models import Employee
 
 
@@ -102,6 +103,17 @@ class MissingNumberTests(DemoCase):
         notes = self.call("material_shortages", task_numbers=["HT90003"])["warnings"]
         self.assertTrue(any(note.startswith("HT90003-1：") for note in notes))
         self.assertFalse(any(note.startswith(("HT90001", "HT90002", "HT90004")) for note in notes))
+
+    def test_only_the_asked_tasks_are_calculated_with_the_same_result(self):
+        everything = self.rows("material_shortages")
+        self.assertEqual({row["task_number"] for row in everything}, {"HT90001", "HT90003-1"})
+        with patch("apps.assistant_api.brief.build_requirement_specs", wraps=build_requirement_specs) as calculate:
+            asked = self.rows("material_shortages", task_numbers=["ht90003"])
+        self.assertEqual(asked, [row for row in everything if row["task_number"].startswith("HT90003")])
+        self.assertEqual(calculate.call_count, 2)  # HT90003-1 和 HT90003-2，别的单不算
+        with patch("apps.assistant_api.brief.build_requirement_specs", wraps=build_requirement_specs) as calculate:
+            self.assertEqual(self.rows("material_shortages", task_numbers=["HT9000"]), [])
+        self.assertEqual(calculate.call_count, 0)  # 不能把 HT90001 当成 HT9000 的分单
 
     def test_attendance_only_people_are_not_told_nobody_came(self):
         nobody = Employee.objects.get(pk=self.people["nobody"])

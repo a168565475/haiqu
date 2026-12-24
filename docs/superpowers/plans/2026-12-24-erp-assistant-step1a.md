@@ -56,6 +56,12 @@
 - [x] **7 部署**（脚本和步骤写好，没在服务器上执行）：`compose.yml`、`release.py`、首次上线和回退步骤。正式站不动，等用户同意。
 - [x] **8 验收**：虚构题库重考；5 种岗位各问 20 个不该看到的问题；6 人同时聊的速度；浏览器走查。
 
+## 上线前补做的（2026-12-24）
+
+- [x] 合并主线 9c2999fc（菜单角标、操作引导）。只有 `base-layout/index.vue` 冲突，两边都留。
+- [x] 查缺料只算问到的单，全厂少查一半多的库。动了 `assistant` 以外两处，不传新参数时行为不变：`assistant_api/brief.py`（连同 `factory_sections.py`）加 `task_numbers`，`material_issues/catalog_requirements.py` 加 `units`。
+- [x] 重测、重考，成绩见 [考试说明](../../assistant/eval.md)。
+
 ## 独立审查后改的（2026-12-24）
 
 | 问题 | 改法 |

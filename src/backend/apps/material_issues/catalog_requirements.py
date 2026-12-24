@@ -28,7 +28,16 @@ def _json(value):
     return json.loads(json.dumps(value, cls=DjangoJSONEncoder, sort_keys=True))
 
 
-def catalog_requirement_specs(task_id, product_id, *, lock=False):
+def _unit(query, units, *key):
+    """``units`` 给只读汇总用：同一次汇总里同一个单位只查一次。不传就逐行现查，写入和页面都走这条。"""
+    if units is None:
+        return query.first()
+    if key not in units:
+        units[key] = query.first()
+    return units[key]
+
+
+def catalog_requirement_specs(task_id, product_id, *, lock=False, units=None):
     from .requirements import _bom_line_section_code, excluded_material, inventory_source_quantity
 
     boms = Bom.objects.filter(production_task_id=task_id, product_line_id=product_id, archived_at__isnull=True)
@@ -55,7 +64,7 @@ def catalog_requirement_specs(task_id, product_id, *, lock=False):
                 unit_id = selected["unit_id"]
                 if roots:
                     # 管材领料依据制造支数，不依赖采购公斤数是否齐备。
-                    unit = ProductionUnit.objects.filter(unit_name="支", status="ACTIVE", archived_at__isnull=True).first()
+                    unit = _unit(ProductionUnit.objects.filter(unit_name="支", status="ACTIVE", archived_at__isnull=True), units, "支")
                     quantity = Decimal(plan["allowance_pieces"])
                 else:
                     quantity, _, _, unit_name, status = inventory_source_quantity(line, bom)
@@ -63,7 +72,8 @@ def catalog_requirement_specs(task_id, product_id, *, lock=False):
                         raise ValidationError("缺少用量。" if status == "MISSING" else "用量无效。")
                     if unit_name != selected["unit_name"]:
                         raise ValidationError("BOM 的用量单位与所选材料的库存单位不一致。")
-                    unit = ProductionUnit.for_catalog(line.material_catalog_id).filter(pk=unit_id, status="ACTIVE", archived_at__isnull=True).first()
+                    unit = _unit(ProductionUnit.for_catalog(line.material_catalog_id).filter(
+                        pk=unit_id, status="ACTIVE", archived_at__isnull=True), units, line.material_catalog_id, unit_id)
                 if unit is None:
                     raise ValidationError("需求数量单位不存在、已停用或归档。")
                 snapshot = _json({**(plan if roots else {}), "kind": "PIPE" if roots else "CATALOG",

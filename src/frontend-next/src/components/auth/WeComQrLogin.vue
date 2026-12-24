@@ -1,15 +1,24 @@
 <script setup lang="ts">
+import { isAxiosError } from 'axios'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
-import { cancelWeComQrSession, createWeComQrSession, ExistingAuthSessionError, getAuthErrorMessage } from '@/api/auth'
+import { cancelWeComQrSession, createWeComQrSession, ExistingAuthSessionError, getAuthErrorMessage, isServerUpdating } from '@/api/auth'
 import type { AuthResponse, WeComQrSession } from '@/types/auth'
 import { buildWeComCallbackUrl, loadWeComLoginSdk, validateWeComQrSession, WeComQrError } from './wecomLoginSdk'
 import type { WeComLoginPanel } from './wecomLoginSdk'
 
-const props = defineProps<{ nextPath: string }>()
+/** 更新通常半分钟内结束；超过三分钟还没好就不再自动重试 */
+const UPDATE_RETRY_MS = 5_000
+const UPDATE_LIMIT_MS = 180_000
+
+const props = defineProps<{
+  nextPath: string
+  /** 申请二维码前确认登录状态；更新途中打开登录页时第一次确认会失败，不重新确认就发不出申请 */
+  prepare?: () => Promise<unknown>
+}>()
 const emit = defineEmits<{ authenticated: [response: AuthResponse] }>()
 const host = ref<HTMLElement>()
-const status = ref<'loading' | 'ready' | 'expired' | 'error' | 'cancelling' | 'redirecting'>('loading')
+const status = ref<'loading' | 'updating' | 'ready' | 'expired' | 'error' | 'cancelling' | 'redirecting'>('loading')
 const errorMessage = ref('')
 const panelCommunication = ref<'pending' | 'confirmed'>('pending')
 const showPanelHint = ref(false)
@@ -20,10 +29,14 @@ let session: WeComQrSession | null = null
 let panel: WeComLoginPanel | null = null
 let expiryTimer: number | undefined
 let panelInitTimer: number | undefined
+let updateTimer: number | undefined
+let updateStartedAt = 0
 let pendingCreate: Promise<WeComQrSession> | null = null
 let cancellation: Promise<boolean> | null = null
 
 function removePanel() {
+  window.clearTimeout(updateTimer)
+  updateTimer = undefined
   window.clearTimeout(expiryTimer)
   expiryTimer = undefined
   window.clearTimeout(panelInitTimer)
@@ -75,20 +88,35 @@ async function cancel(): Promise<boolean> {
   try { return await cancellation } finally { cancellation = null }
 }
 
+/** 正在更新时过几秒自动再试，返回是否已安排；更新途中偶尔连不上也算还没好 */
+function retryWhileUpdating(error: unknown): boolean {
+  const offline = isAxiosError(error) && !error.response
+  if (!isServerUpdating(error) && !(updateStartedAt && offline)) return false
+  updateStartedAt ||= Date.now()
+  if (Date.now() - updateStartedAt >= UPDATE_LIMIT_MS) return false
+  status.value = 'updating'
+  updateTimer = window.setTimeout(start, UPDATE_RETRY_MS)
+  return true
+}
+
 async function start() {
   if (disposed) return
   const run = ++generation
-  status.value = 'loading'
+  if (!updateStartedAt) status.value = 'loading'
   errorMessage.value = ''
   panelCommunication.value = 'pending'
   showPanelHint.value = false
-  const request = createWeComQrSession(props.nextPath)
+  const request = props.prepare
+    ? props.prepare().then(() => createWeComQrSession(props.nextPath))
+    : createWeComQrSession(props.nextPath)
   pendingCreate = request
   try {
     const created = await request
     if (pendingCreate === request) pendingCreate = null
     if (disposed || run !== generation) return
     session = created
+    updateStartedAt = 0
+    status.value = 'loading'
     validateWeComQrSession(created)
     const sdk = await loadWeComLoginSdk()
     if (disposed || run !== generation || !host.value) return
@@ -149,6 +177,8 @@ async function start() {
       emit('authenticated', error.response)
       return
     }
+    if (retryWhileUpdating(error)) return
+    updateStartedAt = 0
     status.value = 'error'
     errorMessage.value = error instanceof WeComQrError ? error.message : getAuthErrorMessage(error)
   } finally {
@@ -173,10 +203,13 @@ defineExpose({ cancel })
 </script>
 
 <template>
-  <div class="wecom-login" :data-panel-communication="panelCommunication" :aria-busy="status === 'loading' || status === 'cancelling'">
+  <div class="wecom-login" :data-panel-communication="panelCommunication" :aria-busy="status === 'loading' || status === 'updating' || status === 'cancelling'">
     <div v-show="status === 'ready'" ref="host" class="wecom-panel" aria-label="企业微信官方扫码登录" />
     <div v-if="status !== 'ready'" class="wecom-status" role="status" aria-live="polite">
       <template v-if="status === 'loading'">正在加载企业微信二维码…</template>
+      <template v-else-if="status === 'updating'">
+        <strong>系统正在更新，请稍等</strong><span>一般半分钟左右，好了会自动显示二维码。</span>
+      </template>
       <template v-else-if="status === 'cancelling'">正在取消旧二维码…</template>
       <template v-else-if="status === 'redirecting'">正在验证登录信息…</template>
       <template v-else-if="status === 'expired'">

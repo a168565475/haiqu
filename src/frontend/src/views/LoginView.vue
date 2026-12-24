@@ -240,6 +240,7 @@ async function submitLogin() {
         v-if="loginMode === 'qr'"
         ref="qrLoginRef"
         :next-path="nextPath"
+        :prepare="() => authStore.initialize()"
         @authenticated="continueExistingSession"
       />
     </section>

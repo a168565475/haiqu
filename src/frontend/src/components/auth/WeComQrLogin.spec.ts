@@ -1,3 +1,5 @@
+import { AxiosError } from 'axios'
+import type { AxiosResponse } from 'axios'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -99,6 +101,68 @@ describe('企业微信扫码组件的会话生命周期', () => {
     expect(wrapper.text()).not.toContain('正在验证登录信息')
     expect(wrapper.text()).not.toContain('扫码登录未完成')
     wrapper.unmount()
+  })
+
+  const failure = (status: number, data: unknown) =>
+    new AxiosError('failed', 'ERR_BAD_RESPONSE', undefined, undefined, { status, data } as AxiosResponse)
+
+  it('系统更新时说明并自动重试，好了直接显示二维码', async () => {
+    vi.mocked(createWeComQrSession)
+      .mockRejectedValueOnce(failure(502, '<html>502 Bad Gateway</html>'))
+      .mockRejectedValueOnce(new AxiosError('Network Error', 'ERR_NETWORK'))
+    const wrapper = mount(WeComQrLogin, { props: { nextPath: '/' } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('系统正在更新，请稍等')
+    expect(wrapper.find('button').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(wrapper.text()).toContain('系统正在更新，请稍等')
+    await vi.advanceTimersByTimeAsync(5_000)
+    await flushPromises()
+    expect(createWeComQrSession).toHaveBeenCalledTimes(3)
+    expect(wrapper.get('.wecom-panel').isVisible()).toBe(true)
+    expect(wrapper.text()).not.toContain('系统正在更新')
+    wrapper.unmount()
+  })
+
+  it('更新途中打开登录页时，先重新确认登录状态再申请二维码', async () => {
+    const prepare = vi.fn().mockRejectedValueOnce(failure(502, '')).mockResolvedValue(undefined)
+    const wrapper = mount(WeComQrLogin, { props: { nextPath: '/', prepare } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('系统正在更新，请稍等')
+    expect(createWeComQrSession).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await flushPromises()
+    expect(prepare).toHaveBeenCalledTimes(2)
+    expect(createWeComQrSession).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.wecom-panel').isVisible()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('三分钟还没好就停下来，让人手动重新加载', async () => {
+    vi.mocked(createWeComQrSession).mockRejectedValue(failure(502, ''))
+    const wrapper = mount(WeComQrLogin, { props: { nextPath: '/' } })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(185_000)
+    expect(wrapper.text()).toContain('暂时无法扫码登录')
+    const calls = vi.mocked(createWeComQrSession).mock.calls.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(createWeComQrSession).toHaveBeenCalledTimes(calls)
+    expect(wrapper.get('button').text()).toBe('重新加载')
+    wrapper.unmount()
+  })
+
+  it('后端说明了原因的错误照实显示，不当成更新；离开后不再重试', async () => {
+    vi.mocked(createWeComQrSession).mockRejectedValueOnce(failure(503, { detail: '企业微信网页登录配置尚未就绪' }))
+    const configured = mount(WeComQrLogin, { props: { nextPath: '/' } })
+    await flushPromises()
+    expect(configured.text()).toContain('企业微信网页登录配置尚未就绪')
+    configured.unmount()
+    vi.mocked(createWeComQrSession).mockClear().mockRejectedValue(failure(502, ''))
+    const left = mount(WeComQrLogin, { props: { nextPath: '/' } })
+    await flushPromises()
+    left.unmount()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(createWeComQrSession).toHaveBeenCalledTimes(1)
   })
 
   it('已有浏览器会话时复用会话，不加载扫码SDK', async () => {

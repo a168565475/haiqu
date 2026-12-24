@@ -23,7 +23,11 @@ const continues = computed(() => {
   const part = isPart.value ? props.line : parent.value;
   return Boolean(part && nextLine.value && isPartChild(nextLine.value, part));
 });
-const isPending = computed(() => canReviewCatalog.value && pendingCatalogIds.value.has(props.line.id || ''));
+/** 旧品名已停用的行下面另有说明，不再重复标“待核” */
+const isPending = computed(
+  () =>
+    canReviewCatalog.value && !props.line.material_catalog_archived && pendingCatalogIds.value.has(props.line.id || '')
+);
 const aiCreated = computed(() => aiCreatedByLine.value.get(props.line.id || ''));
 const error = computed(() => {
   const errors = lineErrors(props.line);
@@ -74,7 +78,7 @@ const legacyError = computed(() => {
       加裁片
     </ElButton>
   </div>
-  <CellError :class="{ 'pl-28px': parent }" :text="error" />
+  <CellError :class="{ 'pl-28px': parent }" :text="error || editor.retiredNote(line)" :warning="!error" />
 </template>
 
 <style scoped lang="scss">

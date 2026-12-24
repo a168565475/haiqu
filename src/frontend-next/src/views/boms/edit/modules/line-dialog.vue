@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useImagePaste } from '@/composables/useImagePaste';
 import BomLineEditorDialog from '@/components/BomLineEditorDialog.vue';
 import BomLineEditorForm from '../../BomLineEditorForm.vue';
 import { number } from '../../bomEditorHelpers';
@@ -10,6 +11,12 @@ const editor = injectBomEditor();
 const { lineDrawerVisible, lineDrawerTitle, editingCatalogMode, editingFabricSourceKey, drawerNextActionLabel } =
   editor;
 const { imagesBusy, saving, calculatingLine, advancingLineDrawer } = editor;
+
+// 不用先打开图片窗口，在编辑窗口里也能直接粘贴
+useImagePaste(
+  () => lineDrawerVisible.value && !editor.imageManagerVisible.value && !imagesBusy.value && editor.canEdit.value,
+  editor.uploadLineImages
+);
 
 const formProps = computed(() => ({
   catalogMode: editingCatalogMode.value,

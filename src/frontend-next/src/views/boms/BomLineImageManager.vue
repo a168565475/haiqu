@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { ElButton, ElEmpty, ElImage } from 'element-plus'
 
 import { bomLineImageUrl } from '@/api/boms'
+import { useImagePaste } from '@/composables/useImagePaste'
 import { useProtectedResourceUrls } from '@/composables/useProtectedResourceUrl'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import type { BomDraftLineImage, BomLineImage, BomLineInput } from '@/types/bom'
@@ -34,7 +35,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
-  upload: [event: Event]
+  upload: [files: File[]]
   remove: [image: CuttingDisplayImage]
   'open-file-picker': []
   close: []
@@ -57,6 +58,16 @@ function openFilePicker() {
     emit('open-file-picker')
   }
 }
+
+function chooseFiles(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  // 清空后才能再次选择同一个文件
+  input.value = ''
+  if (files.length) emit('upload', files)
+}
+
+useImagePaste(() => props.modelValue && props.canEdit && !props.busy, files => emit('upload', files))
 
 function fileSizeText(sizeBytes: number) {
   if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return '0 KB'
@@ -103,7 +114,7 @@ function fileSizeText(sizeBytes: number) {
           accept=".jpg,.jpeg,.png,.gif,.webp,image/jpeg,image/png,image/gif,image/webp"
           aria-label="上传用料图片"
           :disabled="!props.canEdit || props.busy || images.length >= 20"
-          @change="emit('upload', $event)"
+          @change="chooseFiles"
         >
       </header>
       <div v-if="images.length" class="cutting-image-grid">
@@ -113,7 +124,7 @@ function fileSizeText(sizeBytes: number) {
           <ElButton type="danger" link :loading="props.deletingImageId === image.id" :disabled="!props.canEdit || props.busy" @click="emit('remove', image)">删除</ElButton>
         </article>
       </div>
-      <ElEmpty v-else :image-size="64" description="暂无用料图片，点击右上角按钮上传" />
+      <ElEmpty v-else :image-size="64" description="暂无用料图片，点右上角上传，或按 Ctrl+V 直接粘贴" />
     </div>
     <template #footer>
       <ElButton type="primary" :disabled="props.busy" @click="emit('close')">完成</ElButton>

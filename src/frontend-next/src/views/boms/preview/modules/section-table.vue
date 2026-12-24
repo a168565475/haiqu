@@ -72,7 +72,7 @@ const cellText = (line: BomLine, key: string) =>
             <template v-else>
               {{ cellText(line, column.key) }}
               <small v-if="column.key === 'part_name' && line.material_catalog_archived" class="archived-catalog">
-                档案已归档，请重新选档
+                已停用的旧品名
               </small>
               <small v-if="column.key === 'part_name' && cuttingNote(line)">{{ cuttingNote(line) }}</small>
             </template>

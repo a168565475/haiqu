@@ -92,7 +92,7 @@ describe('BOM 预览', () => {
     const lines = [{ ...capLine, material_catalog_archived: true }];
     await open({ status: 'VERIFIED', sections: [{ ...record.sections[0], lines }] });
     expect(field('part_name')[0]).toContain('脚套');
-    expect(view.get('.archived-catalog').text()).toBe('档案已归档，请重新选档');
+    expect(view.get('.archived-catalog').text()).toBe('已停用的旧品名');
     expect(field('specification')).toEqual(['20']);
     expect(field('unit')).toEqual(['个']);
   });

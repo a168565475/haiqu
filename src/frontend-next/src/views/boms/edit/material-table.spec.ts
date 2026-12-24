@@ -42,6 +42,7 @@ function editorStub(title: string, lines: BomLineInput[], overrides: Record<stri
     copyToNextLine: vi.fn(),
     settleTube: vi.fn().mockResolvedValue(true),
     lineErrors: () => ({}),
+    retiredNote: (line: BomLineInput) => (line.material_catalog_archived ? '已停用，改用：防松螺母' : ''),
     choosingNameIndex: ref(-1),
     addPiece: vi.fn(),
     touchLine: vi.fn(),
@@ -222,11 +223,12 @@ describe('五金按品名喷塑开关显示颜色下拉', () => {
     expect(selects(page, '喷塑颜色')).toHaveLength(3);
   });
 
-  it('已归档档案提示重选，不读取喷塑配置', async () => {
+  it('已停用的旧品名在品名下面写明改用什么，不读取喷塑配置', async () => {
     const line = { ...blankLine('个'), material_catalog_id: 'archived', material_catalog_archived: true };
     const { page } = await open('五金件', [line]);
     expect(api.detail).not.toHaveBeenCalled();
-    expect(page.text()).toContain('档案已归档，请重新选档');
+    expect(cell(page, 0, '品名').get('.cell-error.is-warning').text()).toBe('已停用，改用：防松螺母');
+    expect(cell(page, 0, '喷塑颜色').text()).toBe('—');
     expect(page.text()).not.toContain('配置读取失败');
   });
 

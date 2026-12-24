@@ -11,6 +11,7 @@ import type { FabricSources } from './use-fabric-sources';
 import type { LineValidation } from './use-line-validation';
 import type { PendingCatalog } from './use-pending-catalog';
 import type { ProductConfirm } from './use-product-confirm';
+import type { RetiredNames } from './use-retired-names';
 import type { LineErrorState } from './use-line-errors';
 import type { TubeRows } from './use-tube-rows';
 
@@ -35,6 +36,7 @@ export function useBomSave(parts: {
   sources: FabricSources;
   validation: LineValidation;
   catalog: PendingCatalog;
+  retired: RetiredNames;
   product: ProductConfirm;
   tubes: TubeRows;
   errors: LineErrorState;
@@ -46,7 +48,8 @@ export function useBomSave(parts: {
   const { openProductConfirmDialog } = parts.product;
   const { settleTubes } = parts.tubes;
   const { showLineErrors } = parts.errors;
-  const { bom, etag, sections, pendingDeletedLineIds, quantityReason, canEdit, canVerify } = document;
+  const { bom, etag, sections, pendingDeletedLineIds, quantityReason, canEdit, canVerify, selectedLineIndex } =
+    document;
   const { saving, verifying, checkingHardwareWeights, applyVersioned, showSection } = document;
   const quantityMismatch = computed(() => bom.value?.quantity_requires_confirmation ?? false);
 
@@ -220,6 +223,25 @@ export function useBomSave(parts: {
     return startMaterialSave('draft', showMessage);
   }
 
+  /** 确认前要换掉已停用的旧品名，切到第一处并说明换成什么 */
+  function reportRetiredName() {
+    const sectionIndex = sections.value.findIndex(section =>
+      section.lines.some(line => line.material_catalog_archived)
+    );
+    const section = sections.value[sectionIndex];
+    if (!section) return false;
+    const lineIndex = section.lines.findIndex(line => line.material_catalog_archived);
+    const line = section.lines[lineIndex]!;
+    const name = parts.retired.replacementOf(line);
+    showSection(sectionIndex);
+    selectedLineIndex.value = lineIndex;
+    ElMessage.warning(
+      `“${section.title}”第 ${lineIndex + 1} 行的“${line.part_name}”已停用，请${name ? `改用“${name}”` : '重选品名'}后再确认。`
+    );
+    if (canReviewCatalog.value) pendingCatalogOpen.value = true;
+    return true;
+  }
+
   async function submitVerification() {
     if (bom.value && !bom.value.product_information_confirmed) {
       ElMessage.warning('请先核对本条产品信息，再确认 BOM。');
@@ -227,11 +249,7 @@ export function useBomSave(parts: {
       return;
     }
     if (!bom.value || !canVerify.value || saving.value || verifying.value) return;
-    if (sections.value.some(section => section.lines.some(line => line.material_catalog_archived))) {
-      ElMessage.warning('档案已归档，请重新选档');
-      if (canReviewCatalog.value) pendingCatalogOpen.value = true;
-      return;
-    }
+    if (reportRetiredName()) return;
     if (!sections.value.some(section => section.lines.length)) {
       ElMessage.warning('至少添加一条用料明细后才能提交。');
       return;

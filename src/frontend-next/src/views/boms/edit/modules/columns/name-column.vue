@@ -12,9 +12,11 @@ withDefaults(defineProps<{ label?: string }>(), { label: '品名' });
 /** legacy：没有关联档案的旧明细可以换成别的输入方式 */
 defineSlots<{ legacy?: (props: { row: BomLineInput }) => unknown }>();
 
-const { activeSection, canEdit, aiCreatedByLine, pendingCatalogIds, canReviewCatalog, lineErrors } = injectBomEditor();
+const { activeSection, canEdit, aiCreatedByLine, pendingCatalogIds, canReviewCatalog, lineErrors, retiredNote } =
+  injectBomEditor();
+/** 旧品名已停用的行下面另有说明，不再重复标“待核” */
 const isPending = (line: BomLineInput) =>
-  canReviewCatalog.value && Boolean(line.id && pendingCatalogIds.value.has(line.id));
+  canReviewCatalog.value && !line.material_catalog_archived && Boolean(line.id && pendingCatalogIds.value.has(line.id));
 const aiCreated = (line: BomLineInput) => aiCreatedByLine.value.get(line.id || '');
 /** 没有关联档案的旧明细要到编辑窗口或“待核选档”里处理 */
 const canPick = (line: BomLineInput) => canEdit.value && Boolean(!line.id || line.material_catalog_id);
@@ -38,7 +40,7 @@ const width = computed(() =>
       <span v-else class="block truncate font-500">
         <BomMaterialName :name="row.part_name || '—'" :pending="isPending(row)" :ai-created="aiCreated(row)" />
       </span>
-      <CellError :text="lineErrors(row).part_name" />
+      <CellError :text="lineErrors(row).part_name || retiredNote(row)" :warning="!lineErrors(row).part_name" />
     </template>
   </LineColumn>
 </template>

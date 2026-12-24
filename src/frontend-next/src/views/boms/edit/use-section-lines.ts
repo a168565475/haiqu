@@ -31,7 +31,7 @@ export function useSectionLines(parts: {
   references: ReferenceOptions;
 }) {
   const { document, editing, images, references } = parts;
-  const { bom, sections, activeSection, activeSectionIndex, selectedLineIndex, pendingDeletedLineIds } = document;
+  const { sections, activeSection, activeSectionIndex, selectedLineIndex, pendingDeletedLineIds } = document;
   const { canEdit, showSection } = document;
   const { editingLineDraft, editingSection, lineDrawerVisible } = editing;
   const { imagesBusy, cleanupDraftImages } = images;
@@ -58,15 +58,6 @@ export function useSectionLines(parts: {
       groupComponents(section);
       if (selected) selectedLineIndex.value = section.lines.indexOf(selected);
     }
-  });
-
-  const materialReferenceHint = computed(() => {
-    if (activeSection.value?.lines.some(line => line.material_catalog_archived)) {
-      return bom.value?.status === 'VERIFIED'
-        ? '复制后如有档案已归档，请重新选档'
-        : '档案已归档，请重新选档。请在「待核选档」核对原规格和单位';
-    }
-    return '';
   });
 
   function selectSection(index: number) {
@@ -189,7 +180,6 @@ export function useSectionLines(parts: {
   return {
     sectionTabs,
     isCuttingSection,
-    materialReferenceHint,
     selectSection,
     choosingNameIndex,
     addCatalogLine,

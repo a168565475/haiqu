@@ -504,6 +504,7 @@
     "src/composables/purchaseSheetPageStatus.ts",
     "src/composables/useAccountSwitchFlow.ts",
     "src/composables/useIdentityOwnedStorage.ts",
+    "src/composables/useImagePaste.ts",
     "src/composables/useOptions.ts",
     "src/composables/usePageActive.ts",
     "src/composables/usePageTabsIdentitySync.ts",

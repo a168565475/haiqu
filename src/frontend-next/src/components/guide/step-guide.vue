@@ -51,8 +51,9 @@ function findTarget() {
   recheckAt = performance.now() + RECHECK_TIME;
 }
 
-function follow(now: number) {
+function follow() {
   frame = requestAnimationFrame(follow);
+  const now = performance.now();
   if (!ring.value || !bubble.value) return;
   // 弹窗刚打开或表格刚重画时目标可能还没出来，下一帧再找
   if (!target?.isConnected || now >= nextLookup) {

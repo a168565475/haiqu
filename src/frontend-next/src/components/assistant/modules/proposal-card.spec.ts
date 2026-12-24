@@ -34,7 +34,8 @@ const card = (values: Partial<AssistantProposal> = {}): AssistantProposal => ({
       ],
       status: 'WAITING',
       error: '',
-      record: { type: 'PRODUCTION_TASK', id: 'a1', path: '/production-tasks/a1' }
+      record: { type: 'PRODUCTION_TASK', id: 'a1', path: '/production-tasks/a1' },
+      prices: null
     }
   ],
   ...values
@@ -123,6 +124,67 @@ describe('确认卡', () => {
     mocked.pressProposal.mockResolvedValue({ ...plan, state: 'DONE', items: [made] });
     await press('确认');
     expect(refresh).toHaveBeenCalledWith([expect.objectContaining({ type: 'PRODUCTION_TASK', id: 'a1' })]);
+  });
+
+  describe('单价本人填', () => {
+    const line = { id: 'l1', name: '前脚管', quantity: 200, by_area: true, price_unit: 'PIECE' as const };
+    const tube = (state: 'PRICING' | 'WAITING', price: string | null, amount: string | null) => {
+      const made = card({ label: '建喷塑外发单', state });
+      made.items = [
+        {
+          ...made.items[0],
+          title: 'HT90008',
+          record: { type: 'OUTSOURCING', id: '', path: '' },
+          prices: { lines: [{ ...line, unit_price: price, amount }], total: amount }
+        }
+      ];
+      return made;
+    };
+
+    it('没填之前没有“确认”；填完由服务器算金额，再确认，确认不带单价', async () => {
+      const { wrapper, press, buttons } = open(tube('PRICING', null, null));
+      expect(wrapper.text()).toContain('等你填单价');
+      expect(buttons()).toEqual(['取消']);
+      await wrapper.get('input[aria-label="前脚管单价"]').setValue('1.234');
+      await wrapper.get('form').trigger('submit');
+      expect(wrapper.get('[role="alert"]').text()).toContain('2位小数');
+      expect(mocked.priceProposal).not.toHaveBeenCalled();
+      mocked.priceProposal.mockResolvedValue(tube('WAITING', '7.77', '1554.00'));
+      await wrapper.get('input[aria-label="前脚管单价"]').setValue(' 7.77 ');
+      await wrapper.get('form').trigger('submit');
+      await flushPromises();
+      expect(mocked.priceProposal).toHaveBeenCalledExactlyOnceWith('p1', [
+        { id: 'l1', unit_price: '7.77', price_unit: 'PIECE' }
+      ]);
+      expect(wrapper.text()).toContain('前脚管 200 支 × 7.77 元/支');
+      expect(wrapper.text()).toContain('合计 ¥1554.00');
+      expect(buttons()).toEqual(['确认', '取消']);
+      mocked.pressProposal.mockResolvedValue(tube('WAITING', '7.77', '1554.00'));
+      await press('确认');
+      expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm');
+    });
+
+    it('改单价时不能确认，重新算完才行；出错不清掉正在填的', async () => {
+      const saved = tube('WAITING', '7.77', '1554.00');
+      const { wrapper, press, buttons } = open(saved);
+      await press('改单价');
+      expect(buttons()).toEqual(['取消']);
+      vi.spyOn(ElMessage, 'error').mockImplementation(() => ({ close: vi.fn() }));
+      mocked.priceProposal.mockRejectedValueOnce(new Error('x'));
+      mocked.pollTurn.mockResolvedValue({
+        id: 't1',
+        conversation_id: 'c1',
+        proposals: [structuredClone(saved)]
+      } as never);
+      const input = wrapper.get<HTMLInputElement>('input[aria-label="前脚管单价"]');
+      await input.setValue('8.88');
+      await wrapper.get('form').trigger('submit');
+      await flushPromises();
+      expect(wrapper.get<HTMLInputElement>('input[aria-label="前脚管单价"]').element.value).toBe('8.88');
+      await press('不改了');
+      expect(buttons()).toEqual(['确认', '取消']);
+      expect(wrapper.text()).toContain('7.77 元/支');
+    });
   });
 
   it('放过了 15 分钟自动变成已过期，不能再点确认', async () => {

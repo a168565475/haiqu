@@ -22,7 +22,7 @@ from apps.inventory.api.warehouse_board import can_read_stock
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
-from . import action_tools, exports, forms, memory, schedule_tools, work_tools
+from . import action_tools, exports, forms, memory, schedule_tools, tube_tools, work_tools
 from . import tool_queries as queries
 from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
@@ -185,6 +185,15 @@ TOOLS = {tool.name: tool for tool in (
                   "crafts": {"type": "array", "items": TEXT, "maxItems": 20, "description": "他说的工艺，一项一个，例如 金工、喷塑、装配"},
                   "quantity": {"type": "integer", "minimum": 1, "description": "他说了只排多少才填"}}, "task_number"),
          schedule_tools.create_schedule, lambda actor, granted: schedule_tools.can_schedule(actor), "建排产", actions=("schedule-create",),
+         makes_card=True, isolation="own"),
+    Tool("create_tube_order", "备好确认卡", "他要把一张生产任务的管材部位发出去喷塑时用：放一张建外发单的确认卡。部位、加工厂、发出和回货日期都要他说，缺的一次问全。"
+         "单价你不经手，由他在卡片上填；他说了单价也不要写进来，请他填在卡片上。只建单，不是发货。一张卡一家厂；分几家厂的，用 open_page 带他去“委外加工”。",
+         _object({"task_number": {"type": "string", "maxLength": 50, "description": "完整生产任务单号"},
+                  "parts": {"type": "array", "maxItems": 30, "description": "他说的部位；他说全部都发就不填",
+                            "items": _object({"name": TEXT, "quantity": {"type": "integer", "minimum": 1, "description": "他说了多少支才填"}}, "name")},
+                  "factory": {**TEXT, "description": "加工厂名称"}, "dispatch_date": {**DATE, "description": "计划哪天发出"},
+                  "return_date": {**DATE, "description": "预计哪天回来"}}, "task_number"),
+         tube_tools.create_tube_order, lambda actor, granted: tube_tools.can_create_tube(actor), "建喷塑外发单", actions=("tube-create",),
          makes_card=True, isolation="own"),
     Tool("factory_work", "查安排的工作", "查他作为厂长安排给员工的工作：编号、内容、负责人、截止时间、接单没有、交上来的结果和遇到的阻碍。"
          "改安排、催办、验收之前先用它查出编号。不含生产任务的工序和排产。",

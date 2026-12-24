@@ -30,7 +30,7 @@ CHANGES = {
     "UPDATE": Intent("work-update", "改安排", re.compile("改|延|推迟|推后|提前|宽限|换|转给|交给|加急|优先|不急|调整"), re.compile("(不要|不用|先不|别|不能)(改|延|推|换|转)")),
     "REMIND": Intent("work-remind", "催办", re.compile("催|提醒"), re.compile("(不要|不用|先不|别)(再)?(催|提醒)")),
     "APPROVE": Intent("work-verify", "验收通过", re.compile("验收|通过|没问题|没有问题|合格|算完成|确认完成"),
-                      re.compile(f"{_FAILS.pattern}|(等|待|要|让|叫)(我|你|他|厂长)?验收|(没|未|没有)验收")),
+                      re.compile(f"{_FAILS.pattern}|(等|待)(我|你|他|厂长)?验收|(要|让|叫)(我|你|他|厂长)验收|(没|未|没有)验收")),
     "RETURN": Intent("work-verify", "退回工作", _FAILS),
 }
 

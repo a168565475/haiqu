@@ -97,5 +97,6 @@ def card(proposal) -> Found:
     action, wording, items = ACTIONS[proposal.action], proposals.wording(proposal), list(proposal.items.all())
     changes = [{"number": item.title, "changes": [row for row in action.rows(item.before, item.after, item.parameters) if row["name"] != RESULT]}
                for item in items]
-    return Found({"card": proposals.heading(proposal), "state": "还没有执行。确认卡已经放在回答下面，他 15 分钟内点“确认”才会执行",
+    pricing = "单价由他在卡片上填，填完" if action.priced else ""
+    return Found({"card": proposals.heading(proposal), "state": f"还没有执行。确认卡已经放在回答下面，{pricing}他 15 分钟内点“确认”才会执行",
                   "changes": changes, "impact": wording.impact, "change_back": wording.change_back})

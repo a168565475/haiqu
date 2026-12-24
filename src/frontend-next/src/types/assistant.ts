@@ -83,8 +83,8 @@ export interface AssistantRecord {
   title: string;
 }
 
-/** EXPIRED 是过了 15 分钟没确认 */
-export type AssistantProposalState = 'WAITING' | 'EXPIRED' | 'DONE' | 'FAILED' | 'CANCELLED';
+/** PRICING 是等本人填单价；EXPIRED 是过了 15 分钟没确认 */
+export type AssistantProposalState = 'PRICING' | 'WAITING' | 'EXPIRED' | 'DONE' | 'FAILED' | 'CANCELLED';
 
 export interface AssistantProposalItem {
   number: number;
@@ -95,6 +95,31 @@ export interface AssistantProposalItem {
   error: string;
   /** 新建的单据执行前还没有编号，id 和 path 是空的 */
   record: Omit<AssistantRecord, 'title'>;
+  /** 要本人填单价的卡才有 */
+  prices: AssistantPrices | null;
+}
+
+export type AssistantPriceUnit = 'PIECE' | 'SQUARE_METER';
+
+/** 单价和金额只在页面上，不进对话 */
+export interface AssistantPrices {
+  lines: Array<{
+    id: string;
+    name: string;
+    quantity: number;
+    /** 有喷塑面积，能按平方米计价 */
+    by_area: boolean;
+    price_unit: AssistantPriceUnit;
+    unit_price: string | null;
+    amount: string | null;
+  }>;
+  total: string | null;
+}
+
+export interface AssistantPriceInput {
+  id: string;
+  unit_price: string;
+  price_unit: AssistantPriceUnit;
 }
 
 /** 确认卡：AI 只拟，本人点了才执行 */

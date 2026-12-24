@@ -15,11 +15,14 @@ from apps.core.api.exceptions import Conflict
 from .actions import ACTIONS, Wording, open_actions
 from .actor import quick_locks
 from .models import AssistantSettings, Proposal, ProposalItem, ProposalStatus
+from .tube_orders import check_prices
 
 KEEP = timedelta(minutes=15)  # 和现有接口签名的有效期一样
 TESTING = "现在是管理员在用这位员工的身份测试，不能替他办事。"
 GONE = "没有找到这张单，或本人已经没有权限。"
 BUSY = "这张单正被别人改着，请稍后重新准备。"
+LATE = "这张卡过了 15 分钟，请重新准备。"
+OPEN = (ProposalStatus.PRICING, ProposalStatus.WAITING)
 
 
 class ProposalCredential:
@@ -60,14 +63,16 @@ def reason_of(exc: Exception) -> str:
 
 
 def _perform(actor, proposal: Proposal, item: ProposalItem, **form) -> dict:
-    return ACTIONS[proposal.action].run(actor, proposal.action, item.target_id, {"parameters": item.parameters, **form},
+    # 单价只在这里交给执行代码，算完就回到 prices 里，不进别的字段
+    parameters = {**item.parameters, "prices": item.prices} if ACTIONS[proposal.action].priced else item.parameters
+    return ACTIONS[proposal.action].run(actor, proposal.action, item.target_id, {"parameters": parameters, **form},
                                        f"assistant:{proposal.pk}:{item.number}", ProposalCredential(proposal))
 
 
 def _preview(actor, proposal: Proposal, item: ProposalItem) -> None:
     result = _perform(actor, proposal, item, phase="preview")
     item.before, item.after, item.confirmation = result["before"], result["after"], result["confirmation"]
-    item.status, item.error, item.receipt = ProposalStatus.WAITING, "", {}
+    item.status, item.error, item.receipt = ProposalStatus.WAITING if item.confirmation else ProposalStatus.PRICING, "", {}
     item.save()
 
 
@@ -80,7 +85,25 @@ def propose(actor, name: str, targets, *, turn_id=None, reverses: Proposal | Non
         proposal = Proposal.objects.create(employee=actor.employee, turn_id=turn_id, action=name, prepared_at=now, expires_at=now + KEEP, reverses=reverses)
         for number, (target_id, title, parameters) in enumerate(targets, 1):
             _preview(actor, proposal, ProposalItem(proposal=proposal, number=number, target_id=target_id, title=title, parameters=parameters))
+        _settle(proposal)
     return proposal
+
+
+def _settle(proposal: Proposal) -> None:
+    """有一条还没填单价，整张卡就是“等他填单价”。"""
+    pricing = proposal.items.filter(status=ProposalStatus.PRICING).exists()
+    proposal.status = ProposalStatus.PRICING if pricing else ProposalStatus.WAITING
+    proposal.save(update_fields=["status", "updated_at"])
+
+
+def _again(actor, proposal: Proposal) -> None:
+    """从现在起重新算 15 分钟，按存下的参数和单价再预览一遍。"""
+    proposal.prepared_at = timezone.now()
+    proposal.expires_at, proposal.finished_at = proposal.prepared_at + KEEP, None
+    proposal.save()
+    for item in proposal.items.all():
+        _preview(actor, proposal, item)
+    _settle(proposal)
 
 
 # ── 本人在卡片上点 ──
@@ -91,7 +114,7 @@ def _locked(actor, pk) -> Proposal:
 
 
 def expired(proposal: Proposal) -> bool:
-    return proposal.status == ProposalStatus.WAITING and proposal.expires_at <= timezone.now()
+    return proposal.status in OPEN and proposal.expires_at <= timezone.now()
 
 
 def _execute(actor, proposal: Proposal, item: ProposalItem) -> None:
@@ -116,16 +139,33 @@ def confirm(actor, pk) -> Proposal:
         proposal = _locked(actor, pk)
         if proposal.status == ProposalStatus.DONE:
             return proposal
-        if proposal.status != ProposalStatus.WAITING:
+        if proposal.status not in OPEN:
             raise Conflict("这张卡已经取消或没有执行成，请重新准备。")
         if expired(proposal):
-            raise Conflict("这张卡过了 15 分钟，请重新准备。")
+            raise Conflict(LATE)
+        if proposal.status == ProposalStatus.PRICING:
+            raise Conflict("还没有填单价。")
         items = list(proposal.items.all())
         for item in items:
             _execute(actor, proposal, item)
         done = any(item.status == ProposalStatus.DONE for item in items)
         proposal.status, proposal.finished_at = ProposalStatus.DONE if done else ProposalStatus.FAILED, timezone.now()
         proposal.save(update_fields=["status", "finished_at", "updated_at"])
+    return proposal
+
+
+def price(actor, pk, prices: list[dict]) -> Proposal:
+    """本人填单价，或改单价：存下来，重新预览、重新签名。确认时不再收单价。"""
+    with quick_locks():
+        proposal = _locked(actor, pk)
+        if proposal.status not in OPEN or not ACTIONS[proposal.action].priced:
+            raise Conflict("这张卡现在不能填单价。")
+        if expired(proposal):
+            raise Conflict(LATE)
+        item = proposal.items.get()
+        item.prices = check_prices(item.parameters, prices)
+        item.save(update_fields=["prices", "updated_at"])
+        _again(actor, proposal)
     return proposal
 
 
@@ -145,12 +185,8 @@ def refresh(actor, pk) -> Proposal:
         proposal = _locked(actor, pk)
         if proposal.status != ProposalStatus.FAILED and not expired(proposal):
             raise Conflict({ProposalStatus.DONE: "已经执行了，不用重新准备。", ProposalStatus.CANCELLED: "这张卡已经取消，要办请重新说一遍。",
-                            ProposalStatus.WAITING: "这张卡还有效，直接点“确认”。"}[proposal.status])
-        proposal.prepared_at = timezone.now()
-        proposal.expires_at, proposal.status, proposal.finished_at = proposal.prepared_at + KEEP, ProposalStatus.WAITING, None
-        proposal.save()
-        for item in proposal.items.all():
-            _preview(actor, proposal, item)
+                            ProposalStatus.WAITING: "这张卡还有效，直接点“确认”。", ProposalStatus.PRICING: "这张卡还有效，直接填单价。"}[proposal.status])
+        _again(actor, proposal)
     return proposal
 
 
@@ -192,5 +228,6 @@ def told_later(proposal: Proposal) -> str:
         return f"{label}：过了 15 分钟，他没有确认，没有执行"
     errors = "；".join(item.error for item in proposal.items.all() if item.error)
     return f"{label}：" + {
+        ProposalStatus.PRICING: "他还没有在卡片上填单价，没有执行",
         ProposalStatus.WAITING: "他还没有确认，没有执行", ProposalStatus.DONE: "他已经确认，执行了",
         ProposalStatus.FAILED: f"他点了确认，但没有执行成：{errors}", ProposalStatus.CANCELLED: "他取消了，没有执行"}[proposal.status]

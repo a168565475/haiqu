@@ -7,8 +7,9 @@ import { apiErrorMessage } from '@/utils/api-error';
 import { formatDateTime } from '@/utils/format';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { StatusTone } from '@/components/list/status-tone';
-import type { AssistantProposal, AssistantProposalState } from '@/types/assistant';
+import type { AssistantPriceInput, AssistantProposal, AssistantProposalState } from '@/types/assistant';
 import { useRecordRefresh } from '../use-record-refresh';
+import ProposalPrices from './proposal-prices.vue';
 
 /** 确认卡：写清会改什么，本人点了才执行 */
 const props = defineProps<{ proposal: AssistantProposal; turnId: string }>();
@@ -17,12 +18,14 @@ const router = useRouter();
 const refreshRecords = useRecordRefresh();
 
 const states: Record<AssistantProposalState, { label: string; tone: StatusTone }> = {
+  PRICING: { label: '等你填单价', tone: 'waiting' },
   WAITING: { label: '等你确认', tone: 'waiting' },
   EXPIRED: { label: '已过期', tone: 'neutral' },
   DONE: { label: '已执行', tone: 'done' },
   FAILED: { label: '没有执行', tone: 'danger' },
   CANCELLED: { label: '已取消', tone: 'neutral' }
 };
+const isOpen = (value: AssistantProposalState) => value === 'WAITING' || value === 'PRICING';
 const now = ref(Date.now());
 const timer = setInterval(() => (now.value = Date.now()), 5000);
 onBeforeUnmount(() => clearInterval(timer));
@@ -30,28 +33,42 @@ onBeforeUnmount(() => clearInterval(timer));
 /** 开着页面放久了，到点就按过期显示；真正的判断在服务器 */
 const state = computed<AssistantProposalState>(() => {
   const { state: saved, expires_at: end } = props.proposal;
-  return saved === 'WAITING' && Date.parse(end) <= now.value ? 'EXPIRED' : saved;
+  return isOpen(saved) && Date.parse(end) <= now.value ? 'EXPIRED' : saved;
 });
 const working = ref('');
+/** 正在改填过的单价；没重新算完之前不能确认 */
+const repricing = ref(false);
+const pricing = computed(() => state.value === 'PRICING' || (state.value === 'WAITING' && repricing.value));
 
-async function press(action: 'confirm' | 'cancel' | 'refresh' | 'undo') {
+/** 出错时以服务器为准：可能在别的窗口办过了，或已经过期 */
+async function run(action: string, work: () => Promise<void>) {
   if (working.value) return;
   working.value = action;
   try {
+    await work();
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, { fallback: '没有成功，请再试一次。' }));
+    await assistant.reloadTurn(props.turnId);
+  } finally {
+    working.value = '';
+  }
+}
+
+const savePrices = (prices: AssistantPriceInput[]) =>
+  run('price', async () => {
+    await assistant.priceProposal(props.turnId, props.proposal.id, prices);
+    repricing.value = false;
+  });
+
+const press = (action: 'confirm' | 'cancel' | 'refresh' | 'undo') =>
+  run(action, async () => {
     const saved = await assistant.pressProposal(props.turnId, props.proposal.id, action);
     if (action === 'confirm') {
       const done = saved.items.filter(item => item.status === 'DONE');
       refreshRecords(done.map(item => ({ ...item.record, title: item.title })));
     }
     if (action === 'undo') ElMessage.info('撤回的确认卡在下面，点“确认”才会执行。');
-  } catch (error) {
-    ElMessage.error(apiErrorMessage(error, { fallback: '没有成功，请再试一次。' }));
-    // 可能在别的窗口办过了，或已经过期：以服务器为准
-    await assistant.reloadTurn(props.turnId);
-  } finally {
-    working.value = '';
-  }
-}
+  });
 </script>
 
 <template>
@@ -75,14 +92,24 @@ async function press(action: 'confirm' | 'cancel' | 'refresh' | 'undo') {
         </template>
       </dl>
       <p v-if="item.error" class="text-danger" role="alert">{{ item.error }}</p>
+      <ProposalPrices
+        v-if="item.prices"
+        :prices="item.prices"
+        :editing="pricing"
+        :open="state === 'WAITING'"
+        :saving="working === 'price'"
+        @save="savePrices"
+        @edit="repricing = $event"
+      />
     </div>
-    <template v-if="state === 'WAITING'">
+    <template v-if="isOpen(state)">
       <p class="text-13px">{{ proposal.impact }}</p>
       <p class="text-13px" :class="proposal.final ? 'text-danger font-600' : 'text-secondary'">
         {{ proposal.change_back }}
       </p>
       <footer class="flex flex-wrap items-center gap-8px">
         <ElButton
+          v-if="!pricing"
           type="primary"
           :loading="working === 'confirm'"
           :disabled="Boolean(working)"

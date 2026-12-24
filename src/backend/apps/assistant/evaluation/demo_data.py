@@ -333,7 +333,13 @@ class _Demo:
     # ── 只有考办事时才加的单，免得改了普通题的答案 ──
 
     def to_schedule(self):
-        """HT90006 能排产；HT90007 的定金还没登记到账。"""
+        """HT90006 能排产；HT90007 的定金还没登记到账；HT90008 排好产了，两种脚管还没发喷塑，前脚管有喷塑面积。"""
+        _, (chair,) = self.task("HT90008", 9, [("铝合金躺椅", "1900*600*350", "黑色", 120, "把")], customer=self.north)
+        self.schedule(chair, [self.metal, self.spray, self.assembly], 8)
+        pipes = [self.pipe_line(self.round_black, part, length=590, per_product=2, per_bar=10, quantity=120, diameter="20", thickness="1.0")
+                 for part in ("前脚管", "后脚管")]
+        pipes[0]["raw_values"]["coating_unit_area_sqm"] = "0.0371"
+        self.bom(chair, [(BomSectionType.PROFILE, "管材类", pipes)])
         for number, name, color, deposit in (("HT90006", "户外长凳", "灰色", False), ("HT90007", "躺椅", "白色", True)):
             task, (line,) = self.task(number, 12, [(name, "1200*400*450", color, 90, "张")], customer=self.north, status="READY")
             self.bom(line, [(BomSectionType.ACCESSORY, "五金件", [self.screw_line(8, 90)])])

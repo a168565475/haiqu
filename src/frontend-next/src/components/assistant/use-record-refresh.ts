@@ -27,6 +27,10 @@ const pages: Record<string, RecordPages> = {
       'workshop-assembly-plan'
     ]
   },
+  OUTSOURCING: {
+    details: { 'workshop-outsourcing-tube-detail': 'id', 'warehouse-outsourcing-tube-detail': 'id' },
+    lists: ['workshop-outsourcing', 'warehouse-outsourcing', 'workshop-scheduling', 'production-overview']
+  },
   FACTORY_WORK: { details: { 'factory-work-detail': 'id' }, lists: ['factory-work'] }
 };
 

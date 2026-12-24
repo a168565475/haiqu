@@ -17,9 +17,10 @@ from apps.production_tasks.models import ProductionTaskProduct, ProductionTaskSt
 from apps.workflow.factory_access import is_manager
 from apps.workshop_config.models import Craft
 
-from .pages import as_page, schedule_path, task_path, work_path
+from .pages import as_page, outsourcing_path, schedule_path, task_path, work_path
+from .tube_orders import may_create_tube, run_tube, tube_rows
 
-PRODUCTION_TASK, FACTORY_WORK = "PRODUCTION_TASK", "FACTORY_WORK"
+PRODUCTION_TASK, FACTORY_WORK, OUTSOURCING = "PRODUCTION_TASK", "FACTORY_WORK", "OUTSOURCING"
 WORK_STATUS = {"PENDING": "待接单", "IN_PROGRESS": "进行中", "BLOCKED": "遇到阻碍", "SUBMITTED": "待厂长验收", "COMPLETED": "已完成"}
 PRIORITY = {"NORMAL": "普通", "HIGH": "高", "URGENT": "紧急"}
 RESULT = "他提交的结果"  # 这一行是别人写的话，不再给模型看一遍
@@ -45,6 +46,7 @@ class Action:
     rows: Callable[[dict, dict, dict], list[dict]]  # 卡片上“现在 → 之后”的几行
     path: Callable[[object, dict], str]  # 单据页面的地址：（单据编号，执行结果）
     undo: str = ""  # 反向操作；有的才给“撤回”
+    priced: bool = False  # 单价要本人在卡片上填，填了才能确认
     vary: Callable[[dict], Wording | None] = lambda parameters: None  # 同一个操作，参数不同说法也不同
     supported: Callable[[], bool] = lambda: True  # 正式站可能没有打开这个模块
 
@@ -194,9 +196,12 @@ ACTIONS = {action.name: action for action in (
     Action("task-resume", "恢复生产任务", "任务回到暂停前的状态，领料、下采购、外发和入库都恢复。", "可以撤回，或到生产任务页面点“暂停任务”。",
            PRODUCTION_TASK, _may("task-resume"), _on_task_page("resume"), _task_rows, _task_path, undo="task-pause"),
     Action("schedule-create", "建排产", "生成一张排产单，任务变成“生产中”，车间的作业计划里会出现；按通知设置提醒车间主任。不代表已经开工或入库。",
-           "不能在这里撤回。要改回，到这张排产单的页面点“整单作废”，任务回到原来的状态。",
+           "不能在这里撤回。要改回，到这张排产单的页面点“整单作废”，任务回到原来的状态。作废要有作废排产的权限，自己没有就找有权限的人。",
            PRODUCTION_TASK, _may("schedule-create"), _run_schedule, _schedule_rows,
            lambda pk, result: schedule_path(result["schedule_id"]) if result else task_path(pk)),
+    Action("tube-create", "建喷塑外发单", "建一张喷塑外发总单，不动库存，也不代表已经发货；发货另外办理。",
+           "不能在这里撤回。发货前可以到这张外发单的页面“取消委外总单”。取消要有取消外发单的权限，自己没有就找有权限的人。",
+           OUTSOURCING, may_create_tube, run_tube, tube_rows, lambda pk, result: outsourcing_path(pk), priced=True),
     _work("work-create", "派工作", "他会收到通知，要先接单，做完提交结果由你验收；到期没提交会提醒你们两个。不改生产任务和排产。",
           "派出去以后不能撤掉，只能改时间、换人，或等他提交后验收。", _create_rows),
     _work("work-update", "改安排", "他会收到通知，到期提醒按新的来。", "不能撤回。要改回来就再改一次，他会再收到一次通知。", _update_rows, vary=_update_wording),

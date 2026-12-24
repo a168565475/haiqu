@@ -12,6 +12,7 @@ import {
   pollTurn,
   reportTurn,
   pressProposal as sendPress,
+  priceProposal as sendPrices,
   stopTurn,
   uploadFile
 } from '@/api/assistant';
@@ -19,6 +20,7 @@ import { apiErrorMessage } from '@/utils/api-error';
 import type {
   AssistantConversation,
   AssistantDraft,
+  AssistantPriceInput,
   AssistantProposal,
   AssistantRemembered,
   AssistantStatus,
@@ -298,7 +300,15 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   /** 点了确认卡上的按钮；撤回会多出一张卡，接在后面 */
   async function pressProposal(turnId: string, id: string, action: Parameters<typeof sendPress>[1]) {
-    const saved: AssistantProposal = await sendPress(id, action);
+    return keepProposal(turnId, await sendPress(id, action));
+  }
+
+  /** 本人在卡片上填了单价 */
+  async function priceProposal(turnId: string, id: string, prices: AssistantPriceInput[]) {
+    return keepProposal(turnId, await sendPrices(id, prices));
+  }
+
+  async function keepProposal(turnId: string, saved: AssistantProposal) {
     const turn = turns.value.find(row => row.id === turnId);
     if (!turn) return saved;
     const known = turn.proposals.some(row => row.id === saved.id);
@@ -355,6 +365,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     undoRemembered,
     updateDraft,
     pressProposal,
+    priceProposal,
     reloadTurn,
     setPageOpener
   };

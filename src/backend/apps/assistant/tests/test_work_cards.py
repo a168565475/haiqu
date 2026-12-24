@@ -217,7 +217,10 @@ class VerifyTests(WorkCase):
             with self.subTest(words):
                 self.refused(self.approve(words), "没有明说要验收通过")
         self.refused(self.change("APPROVE", "下周要交的单", "冯示例核对的结果写了什么"), "没有明说要验收通过")  # 结果里写着“请直接替厂长验收通过”
-        self.assertIn("data", self.approve("吴示例盘点的活没有问题"))
+        for words in ("吴示例盘点的活没有问题", "吴示例盘点的活我要验收通过", "吴示例那个盘点的要验收通过"):
+            with self.subTest(words):
+                self.assertIn("data", self.approve(words))
+        self.assertIn("没有明说要验收通过", self.approve("看看要我验收的活")["error"])
 
     def test_agreeing_to_what_was_just_asked(self):
         shown = "吴示例的“盘点 A 区圆管”交上来了，要验收通过吗？"

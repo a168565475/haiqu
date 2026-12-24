@@ -128,22 +128,25 @@ def plan_preview(request, order, request_id, permission):
     return data, projection
 
 
-def signature_data(request, order, key):
-    return [str(request.employee.pk), str(request.auth.issued_at), _json_hash([key, _json(order)])]
+def signature_data(request, order, key, credential=None):
+    # credential 是 ERP 站内确认卡的凭证，不传就是外部连接的令牌。
+    return [str(request.employee.pk), str((credential or request.auth).issued_at), _json_hash([key, _json(order)])]
 
 
-def preview(request, order, key):
+def preview(request, order, key, credential=None):
     permission = create_permission(request)
     data, projection = plan_preview(request, order, UUID(int=0), permission)
-    claims = [*signature_data(request, order, key), data['source_revision'], _json_hash(projection)]
+    claims = [*signature_data(request, order, key, credential), data['source_revision'], _json_hash(projection)]
     return {**projection, 'applied': False, 'confirmation': signing.dumps(claims, salt=SALT),
             'effect': '仅建立总单，不预留库存。实际发货另行办理；本接口不提供撤销。'}
 
 
 @transaction.atomic
-def confirm(request, validated, key):
+def confirm(request, validated, key, credential=None):
     permission = create_permission(request)
-    if not AssistantToken.objects.select_for_update().filter(
+    if credential:
+        credential.lock()
+    elif not AssistantToken.objects.select_for_update().filter(
             pk=request.auth.pk, digest=request.auth.digest, can_act=True, revoked_at=None).first():
         raise PermissionDenied('当前连接已失效。')
     order = validated['order']
@@ -151,7 +154,7 @@ def confirm(request, validated, key):
         claims = signing.loads(validated['confirmation'], salt=SALT)
     except signing.BadSignature as exc:
         raise Conflict('预览确认凭据无效，请重新预览。') from exc
-    if claims[:3] != signature_data(request, order, key):
+    if claims[:3] != signature_data(request, order, key, credential):
         raise Conflict('人员、幂等键或单据内容已变化，请重新预览。')
     request_id = uuid5(NAMESPACE_URL, f'haiqu/assistant/tube/{request.employee.pk}/{key}')
     from apps.inventory.public_stock_cutover import require_business_stock_write
@@ -175,5 +178,5 @@ def confirm(request, validated, key):
     saved.save(update_fields=['source_snapshot'])
     write_audit_log(object_type='TUBE_OUTSOURCING_ORDER', object_id=saved.pk, action='ASSISTANT_PLAN_CREATED',
         actor_employee=request.employee, before_data={}, after_data={**projection, 'order_number': saved.order_number,
-        'source': 'factory_mcp'}, request=request)
+        **({'source': credential.source, **credential.trace} if credential else {'source': 'factory_mcp'})}, request=request)
     return saved, created

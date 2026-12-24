@@ -8,13 +8,11 @@ const api = vi.hoisted(() => ({
   items: vi.fn(),
   categories: vi.fn(),
   wages: vi.fn(),
-  training: vi.fn(),
   push: vi.fn(),
   replace: vi.fn()
 }));
 const state = vi.hoisted(() => ({
   route: { name: 'workshop-metalworking-plan', query: {} },
-  superuser: false,
   permissions: new Set<string>()
 }));
 vi.mock('@/api/productionScheduling', () => ({
@@ -22,14 +20,13 @@ vi.mock('@/api/productionScheduling', () => ({
   fetchSchedulePlanCategories: api.categories
 }));
 vi.mock('@/api/workshopReporting', () => ({ fetchPlanWageStatuses: api.wages }));
-vi.mock('@/api/workshopTraining', () => ({ workshopTrainingAvailable: api.training }));
 vi.mock('vue-router', () => ({
   useRoute: () => state.route,
   useRouter: () => ({ push: api.push, replace: api.replace })
 }));
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
-    user: { id: 7, is_superuser: state.superuser },
+    user: { id: 7, is_superuser: false },
     initialized: true,
     identityReady: true,
     identityGeneration: 0,
@@ -43,8 +40,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   sessionStorage.clear();
   state.route.name = 'workshop-metalworking-plan';
-  state.superuser = false;
-  api.training.mockResolvedValue(false);
   state.permissions = new Set([
     'inventory.add_finishedgoodsreceipt',
     'inventory.add_internalsemifinishedreceipt',
@@ -273,29 +268,6 @@ describe('内部计划入库入口的订单状态', () => {
     state.route.name = 'workshop-cutting-plan';
     const wrapper = await createPlan('IN_PRODUCTION');
     expect(wrapper.findAllComponents(ElDropdownItem).some(item => item.text() === '裁片入库')).toBe(true);
-  });
-});
-
-describe('作业计划的新手引导', () => {
-  it.each([
-    ['workshop-metalworking-plan', 'METAL'],
-    ['workshop-cutting-plan', 'SEWING'],
-    ['workshop-sewing-plan', 'SEWING'],
-    ['workshop-assembly-plan', 'ASSEMBLY']
-  ])('管理员可从 %s 的标题旁直接进入本车间练习', async (route, workshop) => {
-    state.route.name = route;
-    state.superuser = true;
-    api.training.mockResolvedValue(true);
-    const view = await createPlan('IN_PRODUCTION');
-    const buttons = view.get('header').findAll('button');
-    expect(buttons.map(button => button.text())).toEqual(['刷新', '新手引导', '员工派工']);
-    expect(api.training).toHaveBeenCalledWith(expect.any(AbortSignal), workshop);
-    await buttons[1]!.trigger('click');
-    expect(api.push).toHaveBeenCalledWith({ name: 'workshop-training-data', query: { workshop, device: 'desktop' } });
-  });
-  it('当前车间未开通时隐藏入口', async () => {
-    const view = await createPlan('IN_PRODUCTION');
-    expect(view.get('header').text()).not.toContain('新手引导');
   });
 });
 

@@ -18,7 +18,7 @@ python3 -B /opt/haiqu-erp/release.py status
 ```
 
 4. 发布器在锁内核对计划摘要。若基线、三版历史、镜像、清单、服务或解析出的运行参数有变化，重新核查后再生成计划。切换只作用于指定服务，使用已载入镜像，禁止隐式构建或拉取。发布器核对服务健康、镜像 ID、内存、主站健康接口、非目标容器身份及重启状态。发布后还要核对本次功能和只读公网入口，按本次授权完成 Git 及打包文件清理。
-5. 成功后自动轮换三版。每个版本在 `releases/<版本号>/` 留有单独可解析的 `runtime.json` 和 `manifest.json`。上一版的网页可能沿用更早的镜像，共用镜像在最后一个引用消失后才会淘汰。部署回执和淘汰版本的清单进入 `deployment-logs/<版本号>/`。发布器清理核验过的传输清单及独占空目录，其他上传包由打包方按登记清理。练习站、代理、数据库、上传附件、备份、审计记录和其他项目不参加轮换。
+5. 成功后自动轮换三版。每个版本在 `releases/<版本号>/` 留有单独可解析的 `runtime.json` 和 `manifest.json`。上一版的网页可能沿用更早的镜像，共用镜像在最后一个引用消失后才会淘汰。部署回执和淘汰版本的清单进入 `deployment-logs/<版本号>/`。发布器清理核验过的传输清单及独占空目录，其他上传包由打包方按登记清理。代理、数据库、上传附件、备份、审计记录和其他项目不参加轮换。
 
 网页包要在干净目录构建：用 `git archive` 导出目标提交，设 `VITE_API_BASE_URL=same-origin`。直接在开发镜像的 `/app` 里构建，会把旧的 `public/previews` 等文件一起带进发布包。
 
@@ -27,10 +27,10 @@ python3 -B /opt/haiqu-erp/release.py status
 - 发布器逐项等待容器就绪。有健康探针的服务必须报告健康，禁用探针的进程必须持续运行，不能重启或发生内存溢出。切换后还会复核整站健康、进程身份及镜像。
 - 如果发布器报错后所有目标容器实际已经切换，先核实原计划、回执、镜像和服务健康。保留原上传清单，按原来的 `--base`、`--services` 和 `--confirm` 执行 `python3 -B /opt/haiqu-erp/release.py resume "$RID" --base "$BASE" --services web --confirm "$CONFIRM"`（此例仅更新网页）。续验会重新计算计划并校验非目标服务身份，只在全部一致时完成登记和三版轮换，不启动容器、不执行迁移。部分切换或无法证明原状态时不得续验。
 - 切换前会把被替换容器的日志存为 `deployment-logs/<新版本号>/<服务名>.log.gz`，存不下来只提醒，不影响发布。后端每个超过 1 秒或返回 5xx 的请求记一行 JSON（`kind` 为 `slow` 或 `error`，含接口、耗时、查询数、出错位置和被违反的数据库规则，不含业务内容）。查当前容器：`docker logs haiqu-erp-server-backend-1 2>&1 | grep '"kind"'`；查以前的：`zgrep '"kind"' /opt/haiqu-erp/deployment-logs/*/backend.log.gz`。
-- 如果切换或健康检查失败，不推进成功版本，不淘汰旧镜像。发布器恢复运行配置文件，实际容器可能已部分切换。先查 `deployment-logs/<新版本号>/release-attempt.json` 与容器实际镜像，确认能使用旧代码兼容当前数据库。按实际授权仅恢复本次已变化的服务。恢复时使用当前成功版的 `runtime.compose.json`，明确项目 `haiqu-erp-server`、项目目录 `/opt/haiqu-erp`、环境文件 `/etc/haiqu-erp/server.env` 和 `/opt/haiqu-erp/workshop-training/practice.env`，加 `up -d --no-deps --no-build --pull never --wait` 和具体服务名。不能直接启动全栈。恢复后复查 status。保留失败现场到查清原因，再按本批次资源登记处理。
+- 如果切换或健康检查失败，不推进成功版本，不淘汰旧镜像。发布器恢复运行配置文件，实际容器可能已部分切换。先查 `deployment-logs/<新版本号>/release-attempt.json` 与容器实际镜像，确认能使用旧代码兼容当前数据库。按实际授权仅恢复本次已变化的服务。恢复时使用当前成功版的 `runtime.compose.json`，明确项目 `haiqu-erp-server`、项目目录 `/opt/haiqu-erp`、环境文件 `/etc/haiqu-erp/server.env`，加 `up -d --no-deps --no-build --pull never --wait` 和具体服务名。不能直接启动全栈。恢复后复查 status。保留失败现场到查清原因，再按本批次资源登记处理。
 - 版本已推进但清理失败时，status 的 `pending_cleanup` 会显示待处理编号。核实占用、目录归属和标签后，运行 `python3 -B /opt/haiqu-erp/release.py cleanup` 重试。不能用全局 prune、强制删除或改写登记文件解决。
 - 回退已成功的版本时，先按对应的 `runtime.json` 和状态文件校验目标镜像及配置差异。纯镜像回退将目标镜像 ID 重新标为新的发布编号，按同一流程发布。涉及旧服务集合或环境差异时，需单独核对要停用或恢复的进程及数据兼容性。回退不自动逆迁移或恢复数据库。
-- 主站容器日志按每份 10 MB、最多 3 份轮转。练习站和代理也已配置相同上限，在容器下次正常重建时生效。
+- 主站容器日志按每份 10 MB、最多 3 份轮转。代理也已配置相同上限，在容器下次正常重建时生效。
 
 ## 首次安装及历史部署资料
 

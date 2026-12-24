@@ -39,7 +39,6 @@ vi.mock('@/api/outsourcingMobile', () => ({
   fetchOutsourcingCraftScope: mocks.fetchCraftScope,
   resetOutsourcingScopeCache: mocks.resetCraftScope,
 }))
-vi.mock('@/components/WorkshopTrainingLink.vue', () => ({ default: { template: '<a class="training-stub">新手引导</a>' } }))
 
 let wrapper: VueWrapper | undefined
 

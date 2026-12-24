@@ -11,6 +11,7 @@ import RowActions from '@/components/list/row-actions.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { ImportBatchDetail, LeadCompany, LeadCompanyOptions } from '@/types/outreach';
+import UnfitDialog from '../UnfitDialog.vue';
 import { gradeTone, letterTone } from './lead-display';
 import { newFilters, toQuery } from './lead-query';
 import type { LeadFilters } from './lead-query';
@@ -43,7 +44,7 @@ const options = ref<LeadCompanyOptions | null>(null);
 
 const lead = useLeadDetail(list.load);
 provideLeadDetail(lead);
-const { detail, detailVisible, finderVisible, openDetail, reloadDetail, resend } = lead;
+const { detail, detailVisible, finderVisible, unfitVisible, openDetail, reloadDetail, resend, applyUnfit } = lead;
 const { selected, bulkBusy, assignForm, bulk, openAssign } = useLeadBulk(rows, list.load);
 const { createVisible, saving, createError, form, openCreate, submitCreate } = useLeadCreate(list.search);
 
@@ -218,7 +219,14 @@ onMounted(() => {
           </a>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="状态" prop="status_label" width="72" show-overflow-tooltip />
+      <ElTableColumn label="状态" width="96">
+        <template #default="{ row }">
+          {{ row.status_label }}
+          <span v-if="row.unfit_reason_label" class="block text-12px text-secondary" :title="row.unfit_note">
+            {{ row.unfit_reason_label }}
+          </span>
+        </template>
+      </ElTableColumn>
       <ElTableColumn label="联系人" prop="contact_count" width="60" align="right" />
       <ElTableColumn label="来源" min-width="84" show-overflow-tooltip>
         <template #default="{ row }">{{ row.source_channel_name || '—' }}</template>
@@ -257,6 +265,13 @@ onMounted(() => {
 
     <CompanyDetailDialog :can-find="Boolean(options?.contact_finders?.length)" />
     <GradeDialog :grades="options?.grades ?? []" />
+    <UnfitDialog
+      v-if="detail && unfitVisible"
+      :company="detail"
+      :reasons="options?.unfit_reasons ?? []"
+      @close="unfitVisible = false"
+      @done="applyUnfit"
+    />
     <ContactFinderDialog
       v-if="detail"
       v-model="finderVisible"

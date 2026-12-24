@@ -61,6 +61,17 @@ class PeopleAiTests(TestCase):
         self.assertEqual(self.company.social_links, {"linkedin": {"url": "https://www.linkedin.com/company/reimo-gmbh",
                                                                   "source": "AI 搜索"}})
 
+    def test_local_job_titles_follow_the_country(self):
+        fake = ai()
+        people_ai.find_people(self.company, llm=fake)
+        self.assertIn("German: Einkaufsleiter, Einkäufer", fake.calls[0].user)
+        self.assertNotIn("Acheteur", fake.calls[0].user)
+        LeadCompany.objects.filter(pk=self.company.pk).update(country_code="US")
+        self.company.refresh_from_db()
+        fake = ai()
+        people_ai.find_people(self.company, llm=fake)
+        self.assertNotIn("Job titles", fake.calls[0].user)
+
     def test_lookup_then_email_by_name(self):
         self.assertEqual(finders.available(), [{"code": "ai", "name": "AI 找关键人"}])
         lookup = finders.request_lookup(company=self.company, employee=self.employee, channel_code="ai")

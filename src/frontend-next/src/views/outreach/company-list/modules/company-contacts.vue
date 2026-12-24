@@ -75,7 +75,12 @@ const openSequence = (id: string) => router.push({ name: 'outreach-sequence-revi
             <ElTooltip v-else-if="row.generate_status === 'FAILED'" :content="row.generate_error" placement="top">
               <span class="cursor-help text-danger underline underline-dashed">生成失败</span>
             </ElTooltip>
-            <span v-if="!row.sequence && !(canGenerate && row.email)" class="text-secondary">—</span>
+            <span
+              v-if="!row.sequence && !row.generate_status && !(canGenerate && canWriteLetter(props.company, row))"
+              class="text-secondary"
+            >
+              —
+            </span>
           </div>
         </template>
       </ElTableColumn>

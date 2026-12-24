@@ -37,6 +37,9 @@ export interface LeadCompany {
   grade_label: string
   status: string
   status_label: string
+  /** 标了「不合适」的原因和说明；没标的为空 */
+  unfit_reason_label: string
+  unfit_note: string
   owner: { id: string; display_name: string } | null
   contact_count: number
   created_at: string
@@ -100,6 +103,8 @@ export interface CompanyScore {
 }
 
 export interface LeadCompanyDetail extends LeadCompany {
+  unfit_by_name: string
+  unfit_at: string | null
   grade_reason: string
   notes: string
   contacts: OutreachContact[]
@@ -122,6 +127,7 @@ export interface LeadCompanyOptions {
   company_types: OutreachChoice[]
   grades: OutreachChoice[]
   statuses: OutreachChoice[]
+  unfit_reasons: OutreachChoice[]
   verify_statuses: OutreachChoice[]
   letter_stages: OutreachChoice[]
   owners: OutreachChoice[]
@@ -918,6 +924,9 @@ export interface GuidedRequest extends GuidedChoice {
   count: number
 }
 
+/** 「自己写一句」认出来的选项：国家、品类没说到就是空的，其他没说到就没有 */
+export type GuidedSentence = Partial<GuidedRequest> & Pick<GuidedRequest, 'markets' | 'products'>
+
 export interface GuidedOptions {
   directions: OutreachChoice[]
   sizes: OutreachChoice[]
@@ -981,6 +990,8 @@ export interface SearchCandidate {
   result_label: string
   company_id: string | null
   company_grade: string
+  /** 已经标了「不合适」的原因 */
+  company_unfit: string
 }
 
 export interface SearchRunDetail extends SearchRun {
@@ -999,6 +1010,7 @@ export interface SearchPage {
     run_statuses: OutreachChoice[]
     lookalike_dimensions: OutreachChoice[]
     lookalike_default: string[]
+    unfit_reasons: OutreachChoice[]
     countries: { value: string; en: string; zh: string }[]
     products: { value: string; zh: string; group: string }[]
     buyer_types: { value: string; zh: string; group: string }[]

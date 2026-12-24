@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
+import { formatDate } from '@/utils/format';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import InboundHistory from '../../InboundHistory.vue';
@@ -16,8 +17,19 @@ import CompanyVerify from './company-verify.vue';
 defineProps<{ canFind: boolean }>();
 
 const router = useRouter();
-const { detail, detailVisible, detailLoading, verifyBusy, verifying, reverify, openGrade } = useLeadDetailContext();
+const { detail, detailVisible, detailLoading, unfitVisible, verifyBusy, verifying, reverify, restore, openGrade } =
+  useLeadDetailContext();
 const { canChange, canFindSimilar } = useLeadPermissions();
+
+const unfit = computed(() => detail.value?.status === 'DISQUALIFIED');
+/** 不开发：同行工厂，有自己的工厂（业务员甲 2026-12-24） */
+const statusText = computed(() => {
+  const company = detail.value;
+  if (!company?.unfit_reason_label) return company?.status_label;
+  const why = [company.unfit_reason_label, company.unfit_note].filter(Boolean).join('，');
+  const who = [company.unfit_by_name, formatDate(company.unfit_at)].filter(Boolean).join(' ');
+  return `${company.status_label}：${why}（${who}）`;
+});
 
 const facts = computed(() => {
   const company = detail.value;
@@ -25,7 +37,7 @@ const facts = computed(() => {
   return [
     { label: '国家', value: company.country_code },
     { label: '类型', value: company.company_type_label },
-    { label: '状态', value: company.status_label },
+    { label: '状态', value: statusText.value },
     { label: '负责人', value: company.owner?.display_name },
     { label: '来源', value: company.import_file_name || '手工新建' }
   ];
@@ -103,6 +115,8 @@ const go = (name: string, query: Record<string, string>) => router.push({ name, 
         {{ verifying ? detail.verify_status_label : '重新核验' }}
       </ElButton>
       <ElButton v-if="canChange" :disabled="verifyBusy" @click="openGrade">人工定级</ElButton>
+      <ElButton v-if="canChange && unfit" :loading="verifyBusy" @click="restore">恢复</ElButton>
+      <ElButton v-else-if="canChange" :disabled="verifyBusy" @click="unfitVisible = true">不合适</ElButton>
       <ElButton v-if="canFindSimilar" @click="go('outreach-search', { similar: detail.id })">找同类</ElButton>
       <ElButton @click="detailVisible = false">关闭</ElButton>
     </template>

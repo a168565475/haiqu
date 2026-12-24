@@ -8,8 +8,8 @@ import GuidedChoices from './guided-choices.vue';
 const ALL_PRODUCTS = 'all products';
 
 const props = defineProps<{ guided: ReturnType<typeof useGuidedSearch>; maxMarkets: number }>();
-const { page, countryOptions, productCatalog, buyerCatalog, pinnedMarkets } = useSearchPageContext();
-const { guidedForm: form, presets, options, missing, choosePreset } = props.guided;
+const { page, busy, countryOptions, productCatalog, buyerCatalog, pinnedMarkets } = useSearchPageContext();
+const { guidedForm: form, presets, options, missing, writing, sentence, choosePreset, fillFromSentence } = props.guided;
 
 const products = computed({
   get: () => form.products,
@@ -24,6 +24,26 @@ const countText = computed(() => (form.markets.length > 1 ? '每个国家帮我�
 
 <template>
   <div class="guided-form">
+    <div v-if="writing" class="line">
+      <ElInput
+        v-model="sentence"
+        class="field"
+        aria-label="自己写一句"
+        maxlength="500"
+        placeholder="例如：帮我找 50 家俄罗斯排名靠前的折叠椅品牌商"
+        @keyup.enter="sentence.trim() && !busy && fillFromSentence()"
+      />
+      <ElButton
+        type="primary"
+        plain
+        :loading="busy === 'sentence'"
+        :disabled="!sentence.trim() || Boolean(busy)"
+        @click="fillFromSentence"
+      >
+        填进下面
+      </ElButton>
+    </div>
+
     <ElRadioGroup :model-value="form.preset" aria-label="现成指令" @update:model-value="choosePreset($event as string)">
       <ElRadioButton v-for="item in presets" :key="item.id" :value="item.id">{{ item.name }}</ElRadioButton>
     </ElRadioGroup>

@@ -119,7 +119,7 @@ watch(show, open => {
             <button v-for="[id, label] in colors" :key="id" type="button" :aria-pressed="colorId === id" @click="colorId = id">{{ label }}</button>
           </div>
         </div>
-        <label v-for="row in section.rows" :key="row.requirement_id" :data-in-stock="Number(row.max_issue_quantity) > 0 && !row.validation_errors.length"
+        <label v-for="row in section.rows" :key="row.requirement_id"
           :data-parts="[row.material_name, ...(row.part_names || []), row.conversion_snapshot?.part_name].filter(Boolean).join(' ')">
           <input v-model="picked" type="checkbox" :value="row.requirement_id" :aria-label="`选择${row.material_name}`">
           <span>

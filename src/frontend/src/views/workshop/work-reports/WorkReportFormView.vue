@@ -444,7 +444,7 @@ onMounted(load)
               </template>
               <template #default="{ hide }">
                 <div :id="`wr-report-quantities-${row.key}`" class="wr-report-employee-columns erp-flat-form"
-                  @keydown.down.enter="moveEmployeeQuantity($event, row, hide)" @hq-guide-leave-quantities="hide()">
+                  @keydown.down.enter="moveEmployeeQuantity($event, row, hide)">
                   <div v-for="employee in row.employees" :key="employee.id" class="wr-report-employee-column">
                     <strong :title="employeeName(employee.id)">{{ employeeName(employee.id) }}</strong>
                     <ElInput v-for="entry in employee.entries" :key="entry.key" v-model="entry.quantity"

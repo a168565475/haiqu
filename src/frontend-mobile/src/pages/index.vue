@@ -6,7 +6,6 @@ import 'vant/es/button/style'
 import 'vant/es/empty/style'
 import 'vant/es/icon/style'
 import { fetchOutsourcingCraftScope, resetOutsourcingScopeCache, type OutsourcingScopeResult } from '@/api/outsourcingMobile'
-import WorkshopTrainingLink from '@/components/WorkshopTrainingLink.vue'
 import {
   getVisibleModuleGroups,
   hasAnyOutsourcingPermission,
@@ -114,7 +113,6 @@ async function refreshAccess() {
       <div class="wb-topbar">
         <span class="wb-woven-tag">嗨趣 ERP</span>
         <div class="wb-actions">
-          <WorkshopTrainingLink class="wb-top-pill" />
           <a v-if="canReturnAdmin" class="wb-top-pill wb-return-link" href="/">返回 ERP 恢复身份</a>
         </div>
         <div class="wb-user-badge" aria-label="当前登录员工">

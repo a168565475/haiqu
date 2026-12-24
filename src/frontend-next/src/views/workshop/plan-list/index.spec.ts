@@ -33,7 +33,6 @@ vi.mock('@/api/productionScheduling', () => ({
   fetchSchedulePlanCategories: state.fetchSchedulePlanCategories
 }));
 vi.mock('@/api/workshopReporting', () => ({ fetchPlanWageStatuses: state.fetchPlanWageStatuses }));
-vi.mock('@/api/workshopTraining', () => ({ workshopTrainingAvailable: async () => false }));
 vi.mock('@/views/workshop/wage-schemes/WageSchemeDetailDialog.vue', () => ({ default: { template: '<div />' } }));
 
 const item: ScheduleItem = {

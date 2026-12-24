@@ -88,7 +88,6 @@ const menuByRoute = new Map(sidebarMenuItems.flatMap(group => group.children ?? 
 export function canOpenPage(name: unknown, auth: PageAccessReader): boolean {
   if (typeof name !== 'string') return true
   if (auth.user?.is_superuser) return true
-  if (name === 'workshop-training-data') return false
   if (name === 'direct-semi-receipt') {
     return auth.hasPermission('inventory.direct_internalsemifinishedreceipt')
       && auth.hasPermission('inventory.confirm_internalsemifinishedreceipt')

@@ -80,10 +80,7 @@ def personal_assignments(employee, work_date, *, visible_plans=None):
 
 def prepare_punch_rows(employee, work_date, rows):
     """企微写入前校验；返回可随打卡请求保存和重放的快照。"""
-    return validate_punch_rows(personal_assignments(employee, work_date), rows)
-
-
-def validate_punch_rows(available, rows):
+    available = personal_assignments(employee, work_date)
     submitted = {str(row["assignment_id"]): row["quantity"] for row in rows}
     if len(submitted) != len(rows) or submitted.keys() != {row["assignment_id"] for row in available}:
         raise Conflict("你的派工已变化，请刷新后逐项填写当前派工数量。")

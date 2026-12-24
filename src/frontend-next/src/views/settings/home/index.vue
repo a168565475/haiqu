@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useRouter } from 'vue-router';
 import { canOpenSystemSetting, systemSettings } from '@/config/systemSettings';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import PagePanel from '@/components/page/page-panel.vue';
@@ -9,7 +8,6 @@ import { settingGroups, settingIcons } from './setting-groups';
 import { useSettingWindow } from './use-setting-window';
 
 const auth = useAuthStore();
-const router = useRouter();
 const {
   activeEntry,
   visible,
@@ -34,7 +32,6 @@ const groups = computed(() =>
     }))
     .filter(group => group.entries.length)
 );
-const canManageTraining = computed(() => auth.identityReady && auth.user?.is_superuser);
 </script>
 
 <template>
@@ -61,15 +58,6 @@ const canManageTraining = computed(() => auth.identityReady && auth.user?.is_sup
           </span>
         </button>
       </div>
-    </PagePanel>
-    <PagePanel v-if="canManageTraining" title="练习环境" note="给车间人员练手用，不影响正式数据">
-      <a
-        class="text-primary"
-        href="/settings/workshop-training"
-        @click.prevent="router.push({ name: 'workshop-training-data' })"
-      >
-        车间练习数据
-      </a>
     </PagePanel>
 
     <AppWindowDialog

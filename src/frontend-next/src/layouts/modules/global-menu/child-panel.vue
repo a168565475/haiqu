@@ -13,7 +13,7 @@ const { shownModule, sections, activeItemKey } = props.menu;
     <h2 class="shrink-0 px-20px pb-8px pt-16px text-15px font-600">{{ shownModule?.label }}</h2>
     <SimpleScrollbar class="min-h-0 flex-1">
       <div class="px-8px pb-12px">
-        <MenuLinks :sections="sections" :active-item-key="activeItemKey" @select="menu.resetToActiveModule()" />
+        <MenuLinks :sections="sections" :active-item-key="activeItemKey" @select="menu.hideFlyout()" />
       </div>
     </SimpleScrollbar>
   </section>

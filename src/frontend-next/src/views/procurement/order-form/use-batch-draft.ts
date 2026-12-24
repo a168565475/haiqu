@@ -121,7 +121,9 @@ export function useBatchDraft(state: FormState, terms: BulkTerms, sections: Sect
     draftSession.value = '';
   }
 
-  return { rememberBatchDraft, markDraftSaved, clearBatchDraft, attachSession, detachSession };
+  const hasDraft = () => currentBatchDraft.value !== null;
+
+  return { hasDraft, rememberBatchDraft, markDraftSaved, clearBatchDraft, attachSession, detachSession };
 }
 
 export type BatchDraft = ReturnType<typeof useBatchDraft>;

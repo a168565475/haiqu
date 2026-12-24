@@ -12,7 +12,7 @@ const router = createRouter({
     { path: '/', name: 'home', component: page, meta: { layout: 'erp' } },
     { path: '/workbench/manager', name: 'manager-workbench', component: page, meta: { layout: 'erp' } },
     { path: '/workbench/sales', name: 'sales-workbench', component: page, meta: { layout: 'erp' } },
-    ...Array.from({ length: 10 }, (_, index) => ({ path: `/page-${index}`, name: `page-${index}`, component: page, meta: { layout: 'erp' as const } })),
+    ...Array.from({ length: 15 }, (_, index) => ({ path: `/page-${index}`, name: `page-${index}`, component: page, meta: { layout: 'erp' as const } })),
     { path: '/login', name: 'login', component: page },
     { path: '/_page-refresh', name: 'page-refresh', component: page },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: page, meta: { layout: 'erp' } },
@@ -22,25 +22,25 @@ const router = createRouter({
 describe('页面选项卡账户与刷新恢复', () => {
   beforeEach(() => { setActivePinia(createPinia()); sessionStorage.clear() })
 
-  it('同一账户刷新恢复工作台首位和其余四项原顺序', () => {
+  it('同一账户刷新恢复工作台首位和其余页签原顺序', () => {
     const store = usePageTabsStore()
     store.synchronizeAccount(1, 'view', router)
-    for (let index = 0; index < 9; index++) store.recordRoute(router.resolve(`/page-${index}`))
+    for (let index = 0; index < 14; index++) store.recordRoute(router.resolve(`/page-${index}`))
     const paths = store.tabs.map(tab => tab.fullPath)
-    expect(paths).toEqual(['/', '/page-5', '/page-6', '/page-7', '/page-8'])
+    expect(paths).toEqual(['/', ...Array.from({ length: 9 }, (_, index) => `/page-${index + 5}`)])
     setActivePinia(createPinia())
     const restored = usePageTabsStore()
     restored.synchronizeAccount(1, 'view', router)
     expect(restored.tabs.map(tab => tab.fullPath)).toEqual(paths)
   })
 
-  it('旧会话没有工作台时补回首位，并移除最早普通页以保持五项', () => {
+  it('旧会话没有工作台时补回首位，并移除最早普通页以保持上限', () => {
     sessionStorage.setItem('haiqu:page-tabs:v1:1', JSON.stringify({
-      permissionSignature: 'view', paths: ['/page-1', '/page-2', '/page-3', '/page-4', '/page-5'],
+      permissionSignature: 'view', paths: Array.from({ length: 10 }, (_, index) => `/page-${index + 1}`),
     }))
     const store = usePageTabsStore()
     store.synchronizeAccount(1, 'view', router)
-    expect(store.tabs.map(tab => tab.fullPath)).toEqual(['/', '/page-2', '/page-3', '/page-4', '/page-5'])
+    expect(store.tabs.map(tab => tab.fullPath)).toEqual(['/', ...Array.from({ length: 9 }, (_, index) => `/page-${index + 2}`)])
     expect(store.tabs[0]?.pinned).toBe(true)
   })
 
@@ -106,10 +106,10 @@ describe('页面选项卡账户与刷新恢复', () => {
     try {
       const store = usePageTabsStore()
       store.synchronizeAccount(1, 'view', router)
-      for (let index = 0; index < 10; index++) store.recordRoute(router.resolve(`/page-${index}`))
-      expect(store.tabs).toHaveLength(5)
+      for (let index = 0; index < 15; index++) store.recordRoute(router.resolve(`/page-${index}`))
+      expect(store.tabs).toHaveLength(10)
       store.removeTab(store.tabs[1]!.id)
-      expect(store.tabs).toHaveLength(4)
+      expect(store.tabs).toHaveLength(9)
       store.clear()
       expect(store.tabs).toEqual([])
     } finally { getter.mockRestore(); setter.mockRestore(); remover.mockRestore() }

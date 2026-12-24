@@ -2,7 +2,13 @@ import { defineComponent, nextTick, reactive, ref } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPageTab } from '@/utils/pageTabs';
-import { hasAnyUnsavedChanges, hasUnsavedChanges, useUnsavedChanges } from './use-unsaved-changes';
+import {
+  hasAnyUnsavedChanges,
+  hasUnsavedChanges,
+  isHalfFilled,
+  useAutoSavedDraft,
+  useUnsavedChanges
+} from './use-unsaved-changes';
 
 const route = { name: 'wage-scheme-new', path: '/a', fullPath: '/a', params: {}, query: {}, meta: { layout: 'erp' } };
 vi.mock('vue-router', () => ({ useRoute: () => route }));
@@ -57,6 +63,23 @@ describe('填写页未保存的内容', () => {
     wrapper.unmount();
     wrapper = undefined;
     await nextTick();
+    expect(hasAnyUnsavedChanges()).toBe(false);
+  });
+
+  it('会自动存草稿的页面：有草稿时页签不能挤掉，但关闭和刷新不用提醒', () => {
+    const draft = ref(false);
+    wrapper = mount(
+      defineComponent({
+        setup() {
+          useAutoSavedDraft(() => draft.value);
+          return () => null;
+        }
+      })
+    );
+    expect(isHalfFilled(tabId())).toBe(false);
+    draft.value = true;
+    expect(isHalfFilled(tabId())).toBe(true);
+    expect(hasUnsavedChanges(tabId())).toBe(false);
     expect(hasAnyUnsavedChanges()).toBe(false);
   });
 });

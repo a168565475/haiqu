@@ -91,6 +91,11 @@ export function useErpMenu() {
     shownModuleKey.value = activeModuleKey.value;
   }
 
+  /** 点了二级菜单里的页面：只收起弹出的菜单。显示哪一组等新页面打开后再跟着换，提前换会闪回原来那组 */
+  function hideFlyout() {
+    flyoutOpen.value = false;
+  }
+
   function selectModule(key: string) {
     if (layoutMode.value === 'horizontal-mix' && collapsed.value) appStore.toggleSiderCollapse();
     if (!collapsed.value) {
@@ -124,6 +129,7 @@ export function useErpMenu() {
     siderWidth,
     selectModule,
     resetToActiveModule,
+    hideFlyout,
     toggleCollapse
   };
 }

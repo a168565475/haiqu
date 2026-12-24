@@ -3,6 +3,7 @@ import ElementPlus, { ElMessage } from 'element-plus';
 import { AxiosError } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/boms';
+import { hasAnyUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import type { BomLineInput, BomSectionInput } from '@/types/bom';
 import { editorOf, editorParts } from '@/test/bom-editor';
 import BomPendingCatalogDialog from '../BomPendingCatalogDialog.vue';
@@ -194,6 +195,18 @@ function importRecord() {
     ]
   };
 }
+
+describe('BOM 填到一半的提醒', () => {
+  it('刚打开不算改过，改了明细才算，保存后又不算', async () => {
+    await open(false);
+    expect(hasAnyUnsavedChanges()).toBe(false);
+    wrapper!.unmount();
+    const { vm } = await open();
+    expect(hasAnyUnsavedChanges()).toBe(true);
+    expect(await vm.persistDraft()).toBe(true);
+    expect(hasAnyUnsavedChanges()).toBe(false);
+  });
+});
 
 describe('导入草稿集中选档', () => {
   it('历史复制保留归档品名和规格供核对，阻止确认，人工选定可撤销，保存后不再待核', async () => {

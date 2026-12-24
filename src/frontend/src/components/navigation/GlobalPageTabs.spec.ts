@@ -180,23 +180,23 @@ describe('公共页面选项卡与真实导航保护', () => {
     expect(store.navigating).toBe(false)
   })
 
-  it('未保存保护取消第六页时不删除页签，确认后才移除最早普通页', async () => {
+  it('未保存保护取消超限的新页时不删除页签，确认后才移除最早普通页', async () => {
     const { wrapper, router, store, state, openPage } = await render()
-    for (let id = 1; id <= 4; id++) await openPage(id)
-    await wrapper.find('input').setValue('第五页未保存')
-    const initialPaths = ['/', ...Array.from({ length: 4 }, (_, index) => `/page/${index + 1}`)]
+    for (let id = 1; id <= 9; id++) await openPage(id)
+    await wrapper.find('input').setValue('最后一页未保存')
+    const initialPaths = ['/', ...Array.from({ length: 9 }, (_, index) => `/page/${index + 1}`)]
     expect(store.tabs.map(tab => tab.fullPath)).toEqual(initialPaths)
-    expect(isNavigationFailure(await openPage(5))).toBe(true)
+    expect(isNavigationFailure(await openPage(10))).toBe(true)
     expect(store.tabs.map(tab => tab.fullPath)).toEqual(initialPaths)
-    expect(router.currentRoute.value.fullPath).toBe('/page/4')
-    expect(state.unmounts['/page/4'] || 0).toBe(0)
+    expect(router.currentRoute.value.fullPath).toBe('/page/9')
+    expect(state.unmounts['/page/9'] || 0).toBe(0)
 
     state.allowLeave = true
-    await openPage(5)
-    expect(store.tabs.map(tab => tab.fullPath)).toEqual(['/', '/page/2', '/page/3', '/page/4', '/page/5'])
-    expect(router.currentRoute.value.fullPath).toBe('/page/5')
+    await openPage(10)
+    expect(store.tabs.map(tab => tab.fullPath)).toEqual(['/', ...Array.from({ length: 9 }, (_, index) => `/page/${index + 2}`)])
+    expect(router.currentRoute.value.fullPath).toBe('/page/10')
     expect(state.unmounts).toEqual({ '/page/1': 1 })
-    expect(wrapper.findAll('[role="tab"]')).toHaveLength(5)
+    expect(wrapper.findAll('[role="tab"]')).toHaveLength(10)
   })
 
   it('关闭后台页释放对应实例，不触发当前页保护或卸载当前页', async () => {
@@ -245,16 +245,16 @@ describe('公共页面选项卡与真实导航保护', () => {
   it('打开多页后工作台保持首位且不能关闭，返回时不改变页签顺序', async () => {
     const { wrapper, router, store, openPage, tabElement } = await render()
     for (let id = 1; id <= 5; id++) await openPage(id)
-    const paths = ['/', '/page/2', '/page/3', '/page/4', '/page/5']
+    const paths = ['/', '/page/1', '/page/2', '/page/3', '/page/4', '/page/5']
     expect(store.tabs.map(tab => tab.fullPath)).toEqual(paths)
     expect(wrapper.findAll('[role="tab"]')[0]!.attributes('aria-label')).toBe('工作台')
     expect(tabElement('/').find('[data-tab-close]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-tab-close]')).toHaveLength(4)
+    expect(wrapper.findAll('[data-tab-close]')).toHaveLength(5)
     await tabElement('/').find('[data-tab-open]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/')
     expect(store.tabs.map(tab => tab.fullPath)).toEqual(paths)
-    expect(wrapper.findAll('[role="tab"]')).toHaveLength(5)
+    expect(wrapper.findAll('[role="tab"]')).toHaveLength(6)
     expect(wrapper.find('[aria-selected="true"]').attributes('aria-label')).toBe('工作台')
     expect(wrapper.find('[aria-selected="true"] [data-tab-close]').exists()).toBe(false)
   })

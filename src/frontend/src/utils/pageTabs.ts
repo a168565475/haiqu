@@ -1,6 +1,7 @@
 import { directReceiptTitle, internalReceiptTitle } from './internalReceipt'
 
-export const MAX_PAGE_TABS = 5
+// 含固定的工作台
+export const MAX_PAGE_TABS = 10
 
 export interface PageTab {
   id: string

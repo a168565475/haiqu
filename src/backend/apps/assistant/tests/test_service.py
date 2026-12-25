@@ -9,16 +9,19 @@ from django.db import connection
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
+from apps.access_control import sales_policy
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import AssistantMessage, FakeChatClient, ToolMessage, UserMessage
 from apps.ai_gateway.models import LLMCallLog
 from apps.assistant import services, worker
 from apps.assistant.actor import actor_for
 from apps.assistant.history import CUT_NOTE, EXPIRED, build_history
+from apps.assistant.menu_pages import LIST_PAGES, can_open
 from apps.assistant.models import AssistantSettings, Conversation, Step, Turn, TurnStatus
 from apps.assistant.pages import describe_page, resolve_page
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner, Stopped
+from apps.assistant.tools import TOOLS
 from apps.audit.models import AuditLog
 from apps.core.api.exceptions import Conflict
 from apps.organizations.models import Employee
@@ -294,6 +297,39 @@ class PageTests(LiveCase):
                 resolve_page(manager, **values)
         with self.assertRaises(PermissionDenied):
             resolve_page(actor_for(self.follower.pk), "采购应付")
+
+    def test_every_warehouse_page_can_be_reached(self):
+        """仓管说“我要采购入库”，以前清单里没有仓库的页面，只好反问，再带到名字相近的采购跟踪。"""
+        keeper, nobody, planner = (actor_for(self.people[who]) for who in ("keeper", "nobody", "planner"))
+        for name, path in (("采购入库", "/purchase-inbound"), ("品质检验", "/purchase-inbound/records"), ("登记退料", "/inventory/material-returns"),
+                           ("车间入库", "/inventory/semi-finished/receipts"), ("成品汇总", "/inventory/finished-goods"), ("委外管理", "/warehouse/outsourcing"),
+                           ("材料收发", "/inventory/material-transfers"), ("耗材管理", "/inventory/consumables")):
+            with self.subTest(name):
+                self.assertEqual(resolve_page(keeper, name), (name, path))
+                with self.assertRaisesMessage(PermissionDenied, "权限"):
+                    resolve_page(nobody, name)
+        self.assertEqual(resolve_page(keeper, "采购入库", search="HT90001")[1], "/purchase-inbound?q=HT90001")
+        for name in ("采购跟踪", "采购需求", "仓库工作台"):  # 采购的页面仓管打不开；仓库工作台只给仓管
+            self.assertEqual(can_open(keeper, LIST_PAGES[name]), name == "仓库工作台")
+            self.assertEqual(can_open(planner, LIST_PAGES[name]), name != "仓库工作台")
+
+    def test_people_who_only_follow_their_own_orders_get_no_list(self):
+        """跟单员因为自己那几张单才有的查看权，菜单里不给整张列表，智能体也不给；另外单独授权的照给。"""
+        follower, code = actor_for(self.follower.pk), "inventory.view_materialinbound"
+        access = sales_policy.access_for(follower)
+        access["actions"][code] = {"scopes": ["FOLLOWED"], "sources": []}
+        self.assertFalse(can_open(follower, LIST_PAGES["原料库存"]))
+        access["legacy_sources"].append({"type": "DIRECT", "permission": code})
+        self.assertTrue(can_open(follower, LIST_PAGES["原料库存"]))
+        access["actions"]["organizations.manage_organization"] = {"scopes": ["ALL"], "sources": [{"type": "ROLE", "scope": "ALL"}]}
+        self.assertFalse(can_open(follower, LIST_PAGES["员工管理"]))
+
+    def test_common_sayings_point_to_one_page(self):
+        says = [word for page in LIST_PAGES.values() for word in page.says]
+        self.assertEqual(len(says), len(set(says)))
+        for word, name in (("收货", "采购入库"), ("到货入库", "采购入库"), ("退料入库", "登记退料"), ("成品入库", "成品汇总"), ("委外收回", "委外管理")):
+            self.assertIn(word, LIST_PAGES[name].says)
+            self.assertIn(word, TOOLS["open_page"].parameters["properties"]["page"]["description"])
 
     def test_current_page_is_resolved_by_the_server(self):
         task = ProductionTask.objects.get(task_number="HT90003-1")

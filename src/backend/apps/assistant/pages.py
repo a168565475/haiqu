@@ -1,7 +1,6 @@
 """带路：智能体能打开的页面都在这里登记。模型只能按名字选，给不了任意地址；没权限的不下发。"""
 import re
 from contextlib import contextmanager
-from dataclasses import dataclass
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -17,46 +16,11 @@ from apps.production_tasks.models import ProductionTaskStatus
 from apps.production_tasks.selectors import accessible_production_tasks
 from apps.workflow.factory_access import is_manager, manager_work
 
+from .menu_pages import LIST_PAGES, can_open
+
 TASK_VIEW = "production_tasks.view_productiontask"
 
 
-@dataclass(frozen=True)
-class ListPage:
-    path: str
-    permissions: tuple[str, ...]  # 有其中一项就能打开，和菜单一致
-    search: str = ""  # 页面地址里搜索框对应的参数名；空表示不支持
-    extra: tuple[tuple[str, str], ...] = ()
-
-
-# 名字和菜单一致。只登记地址参数确实能带进筛选的列表。
-LIST_PAGES = {
-    "生产订单": ListPage("/production-tasks", (TASK_VIEW,), "search"),
-    "生产总览": ListPage("/workbench/production-overview", (TASK_VIEW,)),
-    "BOM 管理": ListPage("/boms", ("boms.view_bom",), "task_number"),
-    "计划排产": ListPage("/workshop/scheduling", ("production_scheduling.view_productionschedule",), "search"),
-    "金工作业计划": ListPage("/workshop/plans/metalworking", ("production_scheduling.view_productionschedule",), "search"),
-    "裁剪作业计划": ListPage("/workshop/plans/cutting", ("production_scheduling.view_productionschedule",), "search"),
-    "车缝作业计划": ListPage("/workshop/plans/sewing", ("production_scheduling.view_productionschedule",), "search"),
-    "装配作业计划": ListPage("/workshop/plans/assembly", ("production_scheduling.view_productionschedule",), "search"),
-    "材料跟踪": ListPage("/workshop/material-tracking", ("production_scheduling.view_productionschedule",), "task_number"),
-    "委外加工": ListPage("/workshop/outsourcing", ("outsourcing.view_outsourcingorder",), "search"),
-    "车间领料": ListPage("/workshop/material-issues", ("material_issues.view_materialissue",), "search"),
-    "报工记录": ListPage("/workshop/work-reports", ("workshop_reporting.view_workreport",)),
-    "工价方案": ListPage("/workshop/wage-schemes", ("workshop_reporting.view_wagescheme",)),
-    "采购需求": ListPage("/purchase-orders", ("procurement.view_purchaseorder",)),
-    "采购批次": ListPage("/purchase-orders", ("procurement.view_purchaseorder",), "q", (("view", "orders"),)),
-    "采购跟踪": ListPage("/purchase-tracking", ("procurement.view_purchaseorder",)),
-    "供应商": ListPage("/suppliers", ("procurement.view_supplier",)),
-    "原料库存": ListPage("/inventory/materials", ("inventory.view_materialinbound",), "q", (("stock_kind", "RAW"),)),
-    "半成品库存": ListPage("/inventory/materials", ("inventory.view_materialinbound",), "q", (("stock_kind", "SEMI"),)),
-    "成品汇总": ListPage("/inventory/finished-goods", ("inventory.view_finishedgoodsreceipt",)),
-    "考勤月表": ListPage("/attendance/workbench", ("attendance.view_attendance",)),
-    "工资管理": ListPage("/payroll", ("attendance.view_payroll",)),
-    "应收对账单": ListPage("/finance/statements", ("finance.view_receivablestatement",)),
-    "采购应付": ListPage("/finance/purchase-payables", ("finance.view_purchasepayable",)),
-    "外发应付": ListPage("/finance/outsource-payables", ("finance.view_outsourcepayable",)),
-    "供应商付款": ListPage("/finance/supplier-payments", ("finance.view_supplierpayment",)),
-}
 RECORD_PAGES = ("生产任务单", "外发单", "采购单")
 PAGE_NAMES = (*RECORD_PAGES, *LIST_PAGES)
 
@@ -149,7 +113,7 @@ def resolve_page(actor, name: str, *, number: str = "", search: str = "", status
             raise ValidationError({"number": f"没有查到{name} {number}，可能单号不对，或本人看不到。"})
         return f"{name} {number}", path(pk)
     page = LIST_PAGES[name]
-    if not any(has_permission(actor, code) for code in page.permissions):
+    if not can_open(actor, page):
         raise PermissionDenied(f"本人没有打开“{name}”的权限。")
     query = dict(page.extra)
     if search.strip():

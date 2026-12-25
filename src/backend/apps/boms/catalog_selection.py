@@ -34,7 +34,7 @@ def uses_catalog(data, old=None):
 
 def validate_catalog_input(data, old=None):
     if any(data.get(key) for key in (*LEGACY_SOURCE_FIELDS, "pending_raw_material")):
-        raise ValidationError("新原料选择不能同时提交旧原料或生产维护来源。")
+        raise ValidationError("新原料选择不能同时提交旧原料或旧的公共来源。")
     if "material_catalog_id" in data and not data["material_catalog_id"]:
         raise ValidationError("新原料关联不能清空，请重新选择品名。")
     if data.get("material_selection") and not data.get("material_catalog_id"):

@@ -80,7 +80,7 @@ def create_sample_inventory_receipt(*, items, finished_goods_destination, actor_
             Q(unit_code__iexact=unit_text) | Q(unit_name__iexact=unit_text)
         ).order_by("sort_order", "id").first()
         if unit is None:
-            raise ValidationError({"items": f"样品单位“{unit_text}”未在生产维护单位中启用，不能同步到成品库存。"})
+            raise ValidationError({"items": f"样品单位“{unit_text}”没有启用，不能同步到成品库存。"})
         units[sample_item.pk] = unit
 
     inventory_lines = list(

@@ -65,7 +65,7 @@ async function readCatalog(id: string, refresh = false) {
     let craft = previous?.completed_craft
     if (!craft) {
       const matches = craftOptions?.crafts.filter(item => item.craft_type === 'INTERNAL' && item.code === 'CUTTING') || []
-      if (matches.length !== 1) throw new Error('请在生产维护配置唯一有效的内部裁剪工艺后重试。')
+      if (matches.length !== 1) throw new Error('请到“生产配置”里保留唯一一个启用的内部裁剪工艺后重试。')
       craft = { id: matches[0]!.id, craft_type: 'INTERNAL', code: matches[0]!.code }
     }
     const specification = line.specification
@@ -117,7 +117,7 @@ onBeforeUnmount(() => { disposed = true; ++listRequest; ++selectionRequest })
   <div v-else>
     <ElSelect :model-value="modelValue || ''" filterable remote :remote-method="loadNames"
       :loading="loading || selecting" :disabled="disabled || selecting || !!error" :placeholder="line.component_kind && !modelValue && selectedName ? selectedName : '选择已有品名'"
-      :aria-label="line.component_kind ? '品名' : '裁片品名'" no-data-text="暂无品名，请到维护配置新增" @change="choose" @visible-change="visibleChange">
+      :aria-label="line.component_kind ? '品名' : '裁片品名'" no-data-text="暂无品名，请到“原料管理”新增" @change="choose" @visible-change="visibleChange">
       <ElOption v-if="modelValue && !names.some(item => item.id === modelValue)" :value="modelValue" :label="selectedName" :disabled="!lazy || namesLoaded" />
       <ElOption v-for="item in names" :key="item.id" :value="item.id" :label="item.name" />
     </ElSelect>

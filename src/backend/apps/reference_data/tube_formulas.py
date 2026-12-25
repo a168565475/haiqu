@@ -187,7 +187,7 @@ def calculate_tube_metrics(*, shape, specification, thickness, length_mm, formul
         try:
             record = TubeCalculationFormula.objects.get(group_key=group_key)
         except TubeCalculationFormula.DoesNotExist:
-            raise ValidationError({"tube_shape": "管材计算公式缺失，请先完成生产维护配置。"}) from None
+            raise ValidationError({"tube_shape": "管材计算公式缺失，请联系管理员处理。"}) from None
         formula = {"group_key": record.group_key, "area_expression": record.area_expression,
                    "weight_expression": record.weight_expression, "updated_at": record.updated_at.isoformat()}
     if not isinstance(formula, dict) or formula.get("group_key") != group_key:

@@ -3,9 +3,7 @@ import { apiClient } from './request'
 import type {
   MaterialAttributeInput, MaterialCatalog, MaterialCatalogDraft, MaterialCatalogInput, MaterialCatalogList,
   MaterialCatalogOptions, MaterialCatalogQuery, MaterialCatalogPatch, MaterialUnitSelection, MaterialUnitInput, VersionedMaterialCatalog,
-  PublicMaterialFields, PublicMaterialOptions, PublicMaterialOptionsQuery, PublicTubeOptions,
-  PublicMaterialResource, PublicMaterialRecord, PublicMaterialRecords, PublicMaterialRecordsQuery,
-  PublicMaterialRecordInput, PublicMaterialRecordPatch, VersionedPublicMaterialRecord,
+  PublicMaterialOptions, PublicMaterialOptionsQuery, PublicTubeOptions,
 } from '@/types/materialCatalog'
 
 const basePath = '/api/v1/material-catalog/'
@@ -20,33 +18,11 @@ export async function fetchMaterialCatalogOptions(includeUnits = false): Promise
   const query = includeUnits ? '?include_units=true' : ''
   return (await apiClient.get<DataResponse<MaterialCatalogOptions>>(`${basePath}options/${query}`)).data.data
 }
-export async function fetchPublicMaterialFields(): Promise<PublicMaterialFields> {
-  return (await apiClient.get<DataResponse<PublicMaterialFields>>(`${basePath}public-fields/`)).data.data
-}
 export async function fetchPublicMaterialOptions(query: PublicMaterialOptionsQuery): Promise<PublicMaterialOptions> {
   return (await apiClient.get<DataResponse<PublicMaterialOptions>>(`${basePath}public-options/`, { params: query })).data.data
 }
 export async function fetchPublicTubeOptions(): Promise<PublicTubeOptions> {
   return (await apiClient.get<DataResponse<PublicTubeOptions>>(`${basePath}public-tube-options/`)).data.data
-}
-const publicPath = (resource: PublicMaterialResource, id?: string) => `/api/v1/reference-data/${resource}/${id ? `${encodeURIComponent(id)}/` : ''}`
-function publicVersioned<T extends PublicMaterialRecord>(response: AxiosResponse<DataResponse<T>>): VersionedPublicMaterialRecord<T> {
-  return { data: response.data.data, etag: typeof response.headers.etag === 'string' ? response.headers.etag : '' }
-}
-export async function fetchPublicMaterialRecords<T extends PublicMaterialRecord = PublicMaterialRecord>(resource: PublicMaterialResource, query: PublicMaterialRecordsQuery = {}): Promise<PublicMaterialRecords<T>> {
-  return (await apiClient.get<PublicMaterialRecords<T>>(publicPath(resource), { params: query })).data
-}
-export async function fetchPublicMaterialRecord<T extends PublicMaterialRecord = PublicMaterialRecord>(resource: PublicMaterialResource, id: string): Promise<VersionedPublicMaterialRecord<T>> {
-  return publicVersioned(await apiClient.get<DataResponse<T>>(publicPath(resource, id)))
-}
-export async function createPublicMaterialRecord<T extends PublicMaterialRecord = PublicMaterialRecord>(resource: PublicMaterialResource, payload: PublicMaterialRecordInput): Promise<VersionedPublicMaterialRecord<T>> {
-  return publicVersioned(await apiClient.post<DataResponse<T>>(publicPath(resource), payload))
-}
-export async function updatePublicMaterialRecord<T extends PublicMaterialRecord = PublicMaterialRecord>(resource: PublicMaterialResource, id: string, payload: PublicMaterialRecordPatch, etag: string): Promise<VersionedPublicMaterialRecord<T>> {
-  return publicVersioned(await apiClient.patch<DataResponse<T>>(publicPath(resource, id), payload, headers(etag)))
-}
-export async function changePublicMaterialRecordStatus<T extends PublicMaterialRecord = PublicMaterialRecord>(resource: PublicMaterialResource, id: string, action: 'activate' | 'deactivate', etag: string, reason: string): Promise<VersionedPublicMaterialRecord<T>> {
-  return publicVersioned(await apiClient.post<DataResponse<T>>(`${publicPath(resource, id)}${action}/`, { reason, confirm_references: false }, headers(etag)))
 }
 export async function fetchMaterialCatalogs(query: MaterialCatalogQuery): Promise<MaterialCatalogList> {
   return (await apiClient.get<MaterialCatalogList>(basePath, { params: query })).data

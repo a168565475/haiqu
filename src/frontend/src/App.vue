@@ -38,7 +38,7 @@ onBeforeUnmount(() => {
 const quotationRoutes = ['quotations', 'quotation-edit', 'quotation-preview', 'quotation-versions', 'quotation-packaging', 'quotation-price-history']
 const quotationRoute = computed(() => quotationRoutes.includes(String(route.name || '')))
 const wageSchemeRoute = computed(() => ['wage-schemes', 'wage-scheme-new', 'wage-scheme-change', 'wage-scheme-detail'].includes(String(route.name || '')))
-const settingsRoutes = ['system-settings', 'wecom-settings', 'notification-rules', 'access-management', 'email-account-settings', 'reference-data-settings', 'theme-settings', 'master-data-center', 'production-data', 'inquiry-handling-settings', 'number-rules']
+const settingsRoutes = ['system-settings', 'wecom-settings', 'notification-rules', 'access-management', 'reference-data-settings', 'theme-settings', 'master-data-center', 'inquiry-handling-settings', 'number-rules']
 const settingsRoute = computed(() => settingsRoutes.includes(String(route.name || '')))
 const fastReadLoadingRoute = computed(() => [
   'contacts', 'customer-duplicates',
@@ -80,7 +80,7 @@ const viewportTableRoute = computed(() => (!glassDetailRoute.value || ['workshop
   'material-inventory', 'material-transfers', 'material-inbound-records', 'workshop-scheduling',
   'workshop-metalworking-plan', 'workshop-cutting-plan', 'workshop-sewing-plan', 'workshop-assembly-plan',
   'sample-outbound', 'sample-loans',
-  'reference-data-settings', 'master-data-center', 'production-data', 'number-rules',
+  'reference-data-settings', 'master-data-center', 'number-rules',
 ].includes(String(route.name || ''))))
 const contentScrollRoutes = [
   'customer-transfer',

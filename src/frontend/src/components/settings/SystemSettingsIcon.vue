@@ -4,9 +4,7 @@ import ConfirmedSidebarIcon from '@/components/navigation/ConfirmedSidebarIcon.v
 
 const props = defineProps<{ name: string }>()
 const menuIcons: Record<string, string> = {
-  '生产维护': 'production-management',
   '业务参数': 'settings',
-  'Codex 连接设置': 'settings',
   '权限管理': 'access-management',
   '界面主题': 'theme-settings',
 }
@@ -16,12 +14,7 @@ const reusedIcon = computed(() => menuIcons[props.name] || '')
 <template>
   <ConfirmedSidebarIcon v-if="reusedIcon" :name="reusedIcon" class="settings-card-svg" />
   <svg v-else class="settings-card-svg" viewBox="0 0 48 48" fill="none" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-    <g v-if="name === '邮件账户'">
-      <rect class="fill-light" x="4" y="10" width="40" height="30" rx="3" />
-      <path class="fill-accent" d="m5 12 19 15 19-15" />
-      <path d="m5 38 13-13m25 13L30 25" />
-    </g>
-    <g v-else-if="name === '询盘处理时限'">
+    <g v-if="name === '询盘处理时限'">
       <path class="accent" d="M19 3h10m-5 1v5m11 3 4-4" />
       <circle class="fill-light" cx="24" cy="27" r="17" />
       <path class="fill-muted no-stroke" d="M24 13a14 14 0 0 1 14 14H24Z" />

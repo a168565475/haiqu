@@ -101,7 +101,7 @@ export function useLineDrawer(parts: {
   const followingLineDraft = (section: BomSectionInput, current: BomLineInput) =>
     createFollowingLine(section, current, componentSourceOptions.value);
 
-  /** 没有关联档案的旧辅料和面料要读取生产维护选项 */
+  /** 没有关联档案的旧辅料和面料要读取旧的公共选项 */
   function loadLegacyOptions(section: BomSectionInput) {
     if (!editingCatalogMode.value && ['辅料类', '面料类'].includes(section.title)) ensureEditorReferenceOptions();
   }

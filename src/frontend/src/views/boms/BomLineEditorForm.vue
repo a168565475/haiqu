@@ -122,7 +122,7 @@ const coatingPlaceholder = computed(() => {
     if (!currentCatalog.value.spray_enabled) return '该品名未启用半成品'
     if (!catalogSprayOptions.value) return '喷塑颜色未加载，请重新选择品名'
   }
-  return coatingOptions.value.length ? '选择喷塑颜色' : '暂无喷塑颜色，请到维护配置新增'
+  return coatingOptions.value.length ? '选择喷塑颜色' : '这个品名还没有喷塑颜色，请到“原料管理”编辑品名添加'
 })
 const selectedAttributes = computed(() => props.editingLineDraft?.material_selection?.attributes ?? props.editingLineDraft?.material_selection_snapshot?.attributes)
 const selectedColor = computed(() => props.editingLineDraft?.material_selection ?? props.editingLineDraft?.material_selection_snapshot)
@@ -176,7 +176,7 @@ const {
             show-icon
             :closable="false"
           >
-            <template #default><ElButton size="small" @click="ensureEditorReferenceOptions">重新加载生产维护数据</ElButton></template>
+            <template #default><ElButton size="small" @click="ensureEditorReferenceOptions">重新加载选项</ElButton></template>
           </ElAlert>
           <template v-if="editingSection?.section_type === 'PROFILE'">
             <label class="drawer-field"><span>材质</span><strong class="drawer-readonly-value">{{ selectedAttribute('material', editingLineDraft.material) }}</strong></label>
@@ -213,8 +213,8 @@ const {
               <ElInput v-model="editingLineDraft.source_raw_bar_length_m" inputmode="decimal" clearable aria-label="原材料长度（m）"
                 :placeholder="compactDecimal(editingLineCalculations?.tube_cut_length_m, '自动计算')" title="留空自动计算，可手填至小数点后三位" />
             </label>
-            <label class="drawer-field"><span>喷塑单支面积（㎡）</span><ElInput v-model="editingLineDraft.coating_unit_area_sqm" inputmode="decimal" :readonly="tubeCalculationReadonly" :placeholder="tubeCalculationReadonly ? (tubeCalculationLoading ? '计算中…' : '按生产维护公式计算') : '填写'" aria-label="喷塑单支面积" /></label>
-            <label class="drawer-field drawer-purchase-weight-field"><span>单支重量（kg）</span><ElInput v-model="editingLineDraft.purchase_unit_weight_kg" inputmode="decimal" :readonly="tubeCalculationReadonly" :placeholder="tubeCalculationReadonly ? (tubeCalculationLoading ? '计算中…' : '按生产维护公式计算') : '填写'" aria-label="单支重量" /></label>
+            <label class="drawer-field"><span>喷塑单支面积（㎡）</span><ElInput v-model="editingLineDraft.coating_unit_area_sqm" inputmode="decimal" :readonly="tubeCalculationReadonly" :placeholder="tubeCalculationReadonly ? (tubeCalculationLoading ? '计算中…' : '按公式自动计算') : '填写'" aria-label="喷塑单支面积" /></label>
+            <label class="drawer-field drawer-purchase-weight-field"><span>单支重量（kg）</span><ElInput v-model="editingLineDraft.purchase_unit_weight_kg" inputmode="decimal" :readonly="tubeCalculationReadonly" :placeholder="tubeCalculationReadonly ? (tubeCalculationLoading ? '计算中…' : '按公式自动计算') : '填写'" aria-label="单支重量" /></label>
             <label v-if="!tubeCalculationReadonly" class="drawer-field"><span>长料单重（kg/根）</span><ElInput v-model="editingLineDraft.long_material_unit_weight_kg" inputmode="decimal" placeholder="填写每根长料重量" aria-label="长料单重" /></label>
             <div class="drawer-field drawer-image-field">
               <span>图片</span>
@@ -255,13 +255,13 @@ const {
             <label class="drawer-field"><span>单个材料重量（kg）{{ isEstimatedHardwareWeight ? ' · 估算' : '' }}</span><ElInput v-model="editingLineDraft.unit_material_weight_kg" inputmode="decimal" :placeholder="hardwareWeightLoading ? '计算中…' : '填写'" aria-label="单个材料重量" @input="setManualHardwareWeight(editingLineDraft)" /></label>
             <template v-if="editingLineDraft.hardware_weight_mode === 'AUTO' && editingLineDraft.hardware_weight_input">
               <template v-if="hardwareWeightMethod === 'RIVET_GB873_STEEL'">
-                <label class="drawer-field"><span>杆身直径（mm）</span><ElInput v-model="editingLineDraft.hardware_weight_input.diameter_mm" inputmode="decimal" placeholder="可从杆径×杆长规格识别" aria-label="铆钉杆身直径" /></label>
-                <label class="drawer-field"><span>杆长（mm，不含头部）</span><ElInput v-model="editingLineDraft.hardware_weight_input.length_mm" inputmode="decimal" placeholder="可从杆径×杆长规格识别" aria-label="铆钉杆长" /></label>
+                <label class="drawer-field"><span>杆身直径（mm）</span><ElInput v-model="editingLineDraft.hardware_weight_input.diameter_mm" inputmode="decimal" placeholder="按规格自动识别" aria-label="铆钉杆身直径" /></label>
+                <label class="drawer-field"><span>杆长（mm，不含头部）</span><ElInput v-model="editingLineDraft.hardware_weight_input.length_mm" inputmode="decimal" placeholder="按规格自动识别" aria-label="铆钉杆长" /></label>
               </template>
               <template v-else>
-                <label class="drawer-field"><span>外径（mm）</span><ElInput v-model="editingLineDraft.hardware_weight_input.outer_diameter_mm" inputmode="decimal" placeholder="填写实际外径" aria-label="垫片外径" /></label>
-                <label class="drawer-field"><span>内径（mm）</span><ElInput v-model="editingLineDraft.hardware_weight_input.inner_diameter_mm" inputmode="decimal" placeholder="填写实际内径" aria-label="垫片内径" /></label>
-                <label class="drawer-field"><span>厚度（mm）</span><ElInput v-model="editingLineDraft.hardware_weight_input.thickness_mm" inputmode="decimal" placeholder="填写实际厚度" aria-label="垫片厚度" /></label>
+                <label class="drawer-field"><span>外径（mm）</span><ElInput v-model="editingLineDraft.hardware_weight_input.outer_diameter_mm" inputmode="decimal" placeholder="按规格自动识别" aria-label="垫片外径" /></label>
+                <label class="drawer-field"><span>内径（mm）</span><ElInput v-model="editingLineDraft.hardware_weight_input.inner_diameter_mm" inputmode="decimal" placeholder="按规格自动识别" aria-label="垫片内径" /></label>
+                <label class="drawer-field"><span>厚度（mm）</span><ElInput v-model="editingLineDraft.hardware_weight_input.thickness_mm" inputmode="decimal" placeholder="按规格自动识别" aria-label="垫片厚度" /></label>
                 <label class="drawer-field"><span>材料密度（g/cm³，可选）</span><ElInput v-model="editingLineDraft.hardware_weight_input.density_g_cm3" inputmode="decimal" placeholder="材质无法识别时填写" aria-label="垫片材料密度" /></label>
               </template>
               <p v-if="hardwareWeightLoading" class="hardware-weight-hint drawer-field--wide">正在核算…</p>
@@ -270,7 +270,7 @@ const {
             <p v-else-if="hardwareWeightNotice" class="hardware-weight-hint drawer-field--wide" role="status">{{ hardwareWeightNotice }}</p>
             <label v-if="!catalogMode || catalogCoatingEnabled" class="drawer-field">
               <span>喷塑颜色</span>
-              <ElSelect v-model="editingLineDraft.powder_coating_color" :disabled="catalogMode && !catalogCoatingEnabled" clearable :value-on-clear="''" :loading="tubeOptionsLoading" :placeholder="coatingPlaceholder" no-data-text="暂无喷塑颜色，请到分区的维护配置新增" aria-label="喷塑颜色">
+              <ElSelect v-model="editingLineDraft.powder_coating_color" :disabled="catalogMode && !catalogCoatingEnabled" clearable :value-on-clear="''" :loading="tubeOptionsLoading" :placeholder="coatingPlaceholder" no-data-text="这个品名还没有喷塑颜色，请到“原料管理”编辑品名添加" aria-label="喷塑颜色">
                 <ElOption v-for="item in coatingOptions" :key="item.id" :label="item.color_name" :value="item.color_name" />
               </ElSelect>
             </label>

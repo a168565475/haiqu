@@ -19,7 +19,7 @@ const { sprayState, sprayColors, sprayError, loadSpray } = useHardwareSpray(
   catalogRefreshKey
 );
 
-/** 没有关联档案的旧明细用生产维护里的颜色 */
+/** 没有关联档案的旧明细用公共颜色 */
 const colorOptions = (line: BomLineInput) =>
   line.material_catalog_id ? sprayColors(line) : tubeCoatingColors.value.map(item => item.color_name);
 const weightPlaceholder = (line: BomLineInput) => (hardwareLoading(line) ? '计算中…' : '填写');

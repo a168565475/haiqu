@@ -32,7 +32,7 @@ vi.mock('@/api/workshopReporting', () => ({
 }));
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
-    user: { username: 'admin', display_name: '超级管理员' },
+    user: { username: 'wecom_0a1b2c', display_name: 'wecom_0a1b2c', employee: { display_name: '车间主任' } },
     hasPermission: (code: string) => allowed.has(code)
   })
 }));
@@ -295,6 +295,21 @@ describe('报工直接编辑', () => {
     await flushPromises();
     expect(mocks.update).toHaveBeenCalledTimes(1);
     expect(mocks.push).toHaveBeenCalledWith({ name: 'work-report-days', query: expectedQuery });
+  });
+
+  it('报工负责人写姓名不写登录账号；改原单时仍是当初报工的人', async () => {
+    const reporter = async () => {
+      const wrapper = mount(WorkReportForm, { global: { plugins: [ElementPlus] } });
+      wrappers.push(wrapper);
+      await flushPromises();
+      return wrapper
+        .findAll('.el-form-item')
+        .find(item => item.text().includes('报工负责人'))!
+        .text();
+    };
+    expect(await reporter()).toBe('报工负责人负责人');
+    route.params = {};
+    expect(await reporter()).toBe('报工负责人车间主任');
   });
 
   it('回填原单并携带 ETag 保存修改', async () => {

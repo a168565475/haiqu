@@ -29,7 +29,7 @@ function formatHardwareColor(value: string) {
   return value;
 }
 
-/** 没有关联材料档案的旧明细：辅料和面料按生产维护选项填写 */
+/** 没有关联材料档案的旧明细：辅料和面料按旧的公共选项填写 */
 export function useLegacyLineOptions(editorReferenceOptions: Ref<BomEditorReferenceOptions | null>) {
   function auxiliaryProductForLine(line: BomLineInput) {
     return editorReferenceOptions.value?.auxiliary_products.find(

@@ -33,7 +33,7 @@ const calculationRows = computed(() => {
       show-icon
       :closable="false"
     >
-      <ElButton size="small" @click="editor.ensureEditorReferenceOptions">重新加载生产维护数据</ElButton>
+      <ElButton size="small" @click="editor.ensureEditorReferenceOptions">重新加载选项</ElButton>
     </ElAlert>
     <div class="min-h-0 flex-1">
       <MaterialTable />

@@ -48,6 +48,12 @@ class AuthenticationApiTests(APITestCase):
         self.assertEqual(response.data, {"authenticated": False, "user": None})
         self.assertIn("csrftoken", self.client.cookies)
 
+    def test_me_shows_the_employee_name_instead_of_a_generated_login_account(self):
+        user = get_user_model().objects.create_user(username="wecom_0a1b2c3d")
+        Employee.objects.create(user=user, employee_code="WECOM-NAME", display_name="车间主任")
+        self.client.force_login(user)
+        self.assertEqual(self.client.get("/api/auth/me/").data["user"]["display_name"], "车间主任")
+
     def test_login_requires_csrf_token(self):
         response = self.client.post(
             "/api/auth/login/",
@@ -134,7 +140,7 @@ class AuthenticationApiTests(APITestCase):
         self.assertEqual(login_response.status_code, 200)
         self.assertTrue(login_response.data["authenticated"])
         self.assertEqual(login_response.data["user"]["username"], "test_admin")
-        self.assertEqual(login_response.data["user"]["display_name"], "测试 管理员")
+        self.assertEqual(login_response.data["user"]["display_name"], "测试管理员")
         self.assertFalse(login_response.data["user"]["is_superuser"])
         self.assertEqual(login_response.data["user"]["employee"]["status"], EmployeeStatus.ACTIVE)
         log = AuditLog.objects.get(object_type="AUTH_ACCOUNT", object_id=login_account_id(self.user.pk))

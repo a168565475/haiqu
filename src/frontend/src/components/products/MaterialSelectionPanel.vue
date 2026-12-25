@@ -598,11 +598,11 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
           </label>
           <small class="attribute-hint" role="status">{{ newNameTemplate ? '无匹配品名，按回车新增并选中。' : '无匹配品名，请先选择模板，再按回车新增。' }}</small>
         </div>
-        <p v-else-if="!names.length && !loading">{{ isBomDropdown && keyword.trim() ? '无匹配品名，请调整搜索内容。' : '暂无品名，请到分区维护配置中补充。' }}</p>
+        <p v-else-if="!names.length && !loading">{{ isBomDropdown && keyword.trim() ? '无匹配品名，请调整搜索内容。' : '暂无品名，请到“原料管理”里补充。' }}</p>
         <button v-for="item in names" :key="item.id" type="button" class="name-option" :class="{ selected: line.material_catalog_id === item.id }" :disabled="loading || !!savingField || (isBomDropdown && (namesLoading || !!namesError))" @click="pickName(item.id)">{{ item.name }}</button>
       </div>
       <nav v-if="pages > 1" class="catalog-pages" aria-label="品名分页"><button type="button" aria-label="上一页" :disabled="page <= 1 || (isBomDropdown && namesLoading)" @click="page--; loadNames()"><ArrowLeft aria-hidden="true" /></button><span>{{ page }}/{{ pages }}</span><button type="button" aria-label="下一页" :disabled="page >= pages || (isBomDropdown && namesLoading)" @click="page++; loadNames()"><ArrowRight aria-hidden="true" /></button></nav>
-      <button v-if="!isDropdown && source === 'catalog'" type="button" class="maintain-link" @click="openMaintenance">生产维护</button>
+      <button v-if="!isDropdown && source === 'catalog'" type="button" class="maintain-link" @click="openMaintenance">原料管理</button>
     </aside>
     <div v-if="catalog" class="attribute-groups" :class="{ 'attribute-groups--four-columns': attributeGroupCount > 6, 'attribute-groups--seven': attributeGroupCount === 7, 'attribute-groups--fabric-colors': usesProductColors && source !== 'sample' }" :style="{ '--material-attribute-rows': attributeRows }">
       <fieldset v-for="field in displayFields" :key="field.key" class="attribute-group" :data-field="field.key" :class="{ 'attribute-group--color': field.key === 'color' && usesProductColors, 'spray-color-group': field.key === 'spray_color' }" :disabled="disabled || loading || (field.key === 'section_size' && !(usesOwnOptions ? selectedShape : drafts.shape))">
@@ -620,7 +620,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
               <span>{{ [row.color_card, row.color_code, row.color_name || row.value].filter(value => value && !['/', '-', '—'].includes(value.trim())).join('-') }}</span>
             </label>
             <template v-if="!isBomDropdown || !attributeKeywords.color?.trim()">
-              <p v-if="!colorRows.length">{{ usesOwnOptions ? '该品名尚未维护颜色。' : '暂无已有选项，请到分区维护配置中补充。' }}</p>
+              <p v-if="!colorRows.length">{{ usesOwnOptions ? '该品名尚未维护颜色。' : '暂无已有选项，请到“原料管理”里补充。' }}</p>
               <p v-else-if="!filteredColorRows.length">无匹配选项，请调整搜索内容。</p>
             </template>
           </template>
@@ -631,7 +631,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
                 <td><input type="radio" :name="`${selectionId}-color`" :aria-label="[row.color_card, row.color_code, row.color_name || row.value].filter(Boolean).join(' / ')" :checked="selectedColorRow?.id === row.id" @change="chooseColor(row)" @click.stop /></td>
                 <td>{{ row.color_card || '—' }}</td><td>{{ row.color_code || '—' }}</td><td>{{ row.color_name || row.value }}</td>
               </tr>
-              <tr v-if="!colorRows.length"><td colspan="4" class="color-table-empty">暂无已有选项，请到分区维护配置中补充。</td></tr>
+              <tr v-if="!colorRows.length"><td colspan="4" class="color-table-empty">暂无已有选项，请到“原料管理”里补充。</td></tr>
             </tbody>
           </table>
           <p v-if="drafts.color && !selectedColorRow" class="historical-value">{{ [line.material_selection?.color_card, line.material_selection?.color_code, drafts.color].filter(Boolean).join(' / ') }}（历史值，待重选）</p>
@@ -641,7 +641,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
           <span v-if="chosenValue(field.key) && !options(field.key).includes(chosenValue(field.key)!)" class="historical-value">{{ chosenValue(field.key) }}（{{ componentReference ? '已保存值' : '历史值，待重选' }}）</span>
           <p v-if="field.key === 'section_size' && !(usesOwnOptions ? selectedShape : drafts.shape)">请先选择截面形状</p>
           <template v-else-if="!isBomDropdown || !attributeKeywords[field.key]?.trim()">
-            <p v-if="!options(field.key).length">{{ usesOwnOptions ? '该品名尚未维护此属性。' : '暂无已有选项，请到分区维护配置中补充。' }}</p>
+            <p v-if="!options(field.key).length">{{ usesOwnOptions ? '该品名尚未维护此属性。' : '暂无已有选项，请到“原料管理”里补充。' }}</p>
             <p v-else-if="!filteredOptions(field.key).length">无匹配选项，请调整搜索内容。</p>
           </template>
         </div>
@@ -652,7 +652,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
           <label v-for="value in sprayColors" :key="value" class="attribute-value" :class="{ selected: selectedSprayColor === value }"><input type="radio" :name="`${selectionId}-spray-color`" :checked="selectedSprayColor === value" @change="chooseSprayColor(value)" /><span>{{ value }}</span></label>
           <span v-if="selectedSprayColor && !sprayColors.includes(selectedSprayColor)" class="historical-value">{{ selectedSprayColor }}（历史值，待重选）</span>
           <p v-if="!catalog.spray_enabled">该品名未启用半成品</p>
-          <p v-else-if="!sprayColors.length">{{ usesOwnOptions ? '该品名尚未维护喷塑颜色。' : '暂无喷塑颜色，请到分区维护配置中补充。' }}</p>
+          <p v-else-if="!sprayColors.length">{{ usesOwnOptions ? '该品名尚未维护喷塑颜色。' : '暂无喷塑颜色，请到“原料管理”里补充。' }}</p>
         </div>
       </fieldset>
       <label v-if="category === 'FABRIC_SEMI' && !componentReference" class="craft-field"><span>已完成工艺</span><ElSelect v-model="craftId" :teleported="!isDropdown" aria-label="裁片已完成工艺" placeholder="选择既有工艺" @change="syncLine()"><ElOption v-for="craft in crafts" :key="craft.id" :value="craft.id" :label="craft.name" /></ElSelect></label>

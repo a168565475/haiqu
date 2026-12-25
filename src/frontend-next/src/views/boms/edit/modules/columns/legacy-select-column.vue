@@ -12,7 +12,7 @@ type LegacySource =
   | 'source_product_color_id'
   | 'source_fabric_width_id';
 
-/** 没有关联材料档案的旧明细在这里选生产维护选项；已选档的只显示文字 */
+/** 没有关联材料档案的旧明细在这里选旧的公共选项；已选档的只显示文字 */
 defineProps<{
   label: string;
   field: LegacySource;

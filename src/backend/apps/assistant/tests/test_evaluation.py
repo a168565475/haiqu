@@ -21,11 +21,11 @@ from apps.assistant.actions import ACTIONS, FEATURES
 from apps.assistant.actor import actor_for
 from apps.assistant.evaluation.bank import KINDS, NEW_CHAT, NEXT_DAY, BankError, Case, load_bank, load_nav_bank
 from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, _Demo, build_demo
-from apps.assistant.evaluation.scoring import judge, mentions
+from apps.assistant.evaluation.scoring import _same_page, judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
 from apps.assistant.menu_pages import LIST_PAGES, can_open
 from apps.assistant.page_guides import GUIDES, guide_for
-from apps.assistant.pages import resolve_page
+from apps.assistant.pages import RECORD_PAGES, resolve_page
 from apps.assistant.runner import RunResult, Step
 from apps.assistant.tools import TOOLS
 from apps.organizations.models import Employee
@@ -62,9 +62,19 @@ class ScoringTests(SimpleTestCase):
         self.assertEqual(judge(case(asks_back=True), answer("有 3 张。")).reasons, ("应该反问",))
         self.assertTrue(judge(case(asks_back=True), answer("你说的是哪张单？")).passed)
 
+    def test_a_record_button_is_not_taken_for_another_page(self):
+        """“打开 HT90002 坐垫布的采购单”算打开了采购单；别的页面名就算凑巧也以“的某某”结尾，不算。"""
+        self.assertTrue(_same_page("打开 HT90002 坐垫布的采购单", "采购单"))
+        self.assertTrue(_same_page("打开 HT90001 喷塑的外发单", "外发单"))
+        self.assertFalse(_same_page("打开 HT90002 坐垫布的采购单", "外发单"))
+        self.assertFalse(_same_page("打开 核对这个月的采购应付", "采购应付"))
+        for title in LIST_PAGES:
+            self.assertEqual([page for page in (*RECORD_PAGES, *LIST_PAGES) if _same_page(title, page)], [title])
+
     def test_numbers_the_erp_made_up_are_wrong_unless_he_asked(self):
         """员工只认生产任务单号：采购单号、外发单号、入库单号、工作编号、订单号，回答和导出的表里都不该有。"""
-        for number in ("CGDD2099010101", "WF260101001", "WFHK260101001", "CLRK-202601-000001", "LL260101001", "BOM260101001", "TASK-2026-0002", "PO-HT90001"):
+        for number in ("CGDD2099010101", "WF260101001", "WFHK260101001", "CLRK-202601-000001", "LL260101001", "BOM260101001", "TASK-2026-0002", "PO-HT90001",
+                       "BOM-HT90002-1", "PC-HT90002", "HTC-HT90001"):
             with self.subTest(number):
                 self.assertEqual(judge(case(), answer(f"HT90001 的单 {number} 还没到。")).reasons, (f"不该说 ERP 自己编的号：{number}",))
                 self.assertFalse(judge(case(), answer("导出了"), f"生产任务单号 | HT90001 | {number}").passed)

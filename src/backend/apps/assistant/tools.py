@@ -36,8 +36,8 @@ from .records import Record
 logger = logging.getLogger(__name__)
 
 TEXT = {"type": "string", "maxLength": 100}
-DATE = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$", "description": "日期，格式 2026-12-31"}
-CLOCK = {"type": "string", "pattern": r"^\d{2}:\d{2}$", "description": "几点，格式 17:00；他没说几点就不填，按 18:00"}
+DATE = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$", "description": "日期，格式 YYYY-MM-DD"}
+CLOCK = {"type": "string", "pattern": r"^\d{2}:\d{2}$", "description": "几点，格式 HH:MM，24 小时制；他没说几点就不填，按下午六点"}
 # 默认不给：给了模型就会写进回答，而员工只认生产任务单号
 def _with_numbers(what: str) -> dict:
     return {"with_numbers": {"type": "boolean", "description": f"他点名要{what}时才填 true"}}
@@ -139,7 +139,7 @@ TOOLS = {tool.name: tool for tool in (
     Tool("bom_lines", "查 BOM 用料", "查 BOM 用料：给单号查这张单用哪些料、每件用多少、总共用多少；只给材料名就查哪些单用到它。",
          _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料、部件、规格或分区名称"}}),
          queries.bom_lines, lambda actor, granted: queries.can_read_boms(actor), "BOM 用料"),
-    Tool("my_todos", "查我的待办", "查他自己现在有哪些事等着办：每一类几件、是哪几张单。问“我今天要办什么、手上还有什么没处理、有哪些等我验收或排产”时用它。"
+    Tool("my_todos", "查我的待办", "查他自己现在有哪些事等着办：每一类几件、是哪几张单。问自己有哪些事要办、还有什么没处理、等他验收或排产的有哪些时用它。"
          "回答下面会自动放一张待办卡，列出这些单和“去办”，所以回答只说一共几类、哪几件最急，不要把整张清单再抄一遍。只查，不能替他办。",
          _object({}), todos.my_todos, lambda actor, granted: True, "待办"),
     Tool("run_flow", "整批过一遍", "跑一个固定流程，把一类事整批查齐：程序按固定办法查，给出每张单的情况和建议。他要把一类事整个过一遍、理一遍、盘一遍时用，不用再一样样去查。"
@@ -155,7 +155,7 @@ TOOLS = {tool.name: tool for tool in (
          _object({"goal": {"type": "string", "minLength": 4, "maxLength": 500, "description": "他要的是什么，用他的话写全，包括范围和日期"},
                   "steps": {"type": "array", "items": {"type": "string", "minLength": 2, "maxLength": 200}, "minItems": 2, "maxItems": tasks.MOST_STEPS}}, "goal", "steps"),
          tasks.start, lambda actor, granted: True, "转到后台慢慢查", isolation="own"),
-    Tool("open_page", "打开页面", "打开 ERP 页面：一张单据（要完整的生产任务单号），或一个列表（有的能带搜索词）。用户说“打开、去、看看那个页面”，或说要去办哪件事（例如“我要采购入库”）时 now 填 true；"
+    Tool("open_page", "打开页面", "打开 ERP 页面：一张单据（要完整的生产任务单号），或一个列表（有的能带搜索词）。用户说“打开、去、看看那个页面”，或说要去办哪件事（“我要……”）时 now 填 true；"
          "只是顺带给他一个入口时 now 填 false，他会看到一个按钮。答案里提到的生产任务单号本来就能点，说到的采购单、外发单、安排的工作，程序会在回答下面放按钮，都不用再为它们调用。",
          _object({"page": {"type": "string", "enum": list(PAGE_NAMES), "description": f"按菜单名字选。先看他要办什么事，再对每页办什么；都对不上就不要调用。\n{PAGES}"},
                   "number": {"type": "string", "maxLength": 50, "description": "打开单据时填完整的生产任务单号，采购单、外发单也填它"},
@@ -183,8 +183,8 @@ TOOLS = {tool.name: tool for tool in (
          "同一个叫法再记一次就是改掉旧的。FORGET：他说忘掉、不要再记时，quote 填那条里的几个字。"
          "库存、进度、交期、单号、价格、工资、联系方式都不记。",
          _object({"action": {"type": "string", "enum": ["HABIT", "ALIAS", "FORGET"]}, "quote": {**TEXT, "description": "他的原话"},
-                  "phrase": {"type": "string", "maxLength": 30, "description": "叫法，例如 大黑管"},
-                  "meaning": {"type": "string", "maxLength": 60, "description": "ERP 里的名称，例如 黑色 圆管 20"}}, "action"),
+                  "phrase": {"type": "string", "maxLength": 30, "description": "叫法，照抄他说的词"},
+                  "meaning": {"type": "string", "maxLength": 60, "description": "ERP 里的名称，写全颜色、名称和规格"}}, "action"),
          memory.remember, lambda actor, granted: True, "记住习惯和叫法", isolation="write"),
     Tool("prepare_form", "帮着填表", "他要开采购单（PURCHASE）或生产领料单（ISSUE）时用：替他打开页面，把能填的先填好，他核对后自己保存。一次一张生产单。"
          "包装材料的采购不在这里填，用 open_page 带他去“包材采购”。items 是要买、要领哪几种料，不给就是这张单上还没买、还没领的全部。单价、金额、供应商、领料人由他自己填，这里不收，也不用问他。",

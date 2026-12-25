@@ -7,14 +7,16 @@ from apps.core.daily_numbering import DAILY_NUMBER_RULES
 from apps.core.numbering import NUMBER_CONFIG
 
 from ..grounding import normalize
+from ..pages import RECORD_PAGES
 from ..proposals import made_card
 from ..runner import RunResult
 from .bank import Case
 
 _ASKS = re.compile(r"[?？]|请(?:问|确认|告诉|选|发|提供)|哪(?:张|一|个|种|款)|是指|还是指")
-# ERP 自己编的号：采购单、外发单、入库单、BOM、安排的工作等。员工只认生产任务单号（HT 开头），回答和导出的表里都不该有
+# ERP 自己编的号：采购单、外发单、入库单、BOM、安排的工作等。员工只认生产任务单号（HT 开头），回答和导出的表里都不该有。
+# 后半截是虚构数据里的写法：订单 PO-HT90001、BOM-HT90002-1、排产 PC-HT90002、合同 HTC-HT90001
 _OWN = {prefix for kind, (_, prefix, _) in NUMBER_CONFIG.items() if kind not in ("PRODUCTION_TASK", "PRODUCTION_ORDER")} | set(DAILY_NUMBER_RULES.values()) | {"TASK"}
-_OWN_NUMBER = re.compile(rf"(?<![A-Za-z0-9])(?:(?:{'|'.join(sorted(_OWN, key=len, reverse=True))})-?\d[\d-]{{4,}}|PO-HT\d+(?:-\d+)?)")
+_OWN_NUMBER = re.compile(rf"(?<![A-Za-z0-9])(?:(?:{'|'.join(sorted(_OWN, key=len, reverse=True))})-?\d[\d-]{{4,}}|[A-Z]{{2,4}}-HT\d+(?:-\d+)*)")
 
 
 def own_numbers(text: str) -> list[str]:
@@ -44,7 +46,7 @@ def mentions(answer: str, expected: str) -> bool:
 
 def _same_page(title: str, page: str) -> bool:
     """按钮上的字是页面名，后面可能跟着搜索词；采购单、外发单写成“打开 HT90002 坐垫布的采购单”。“成品入库记录”和“车间成品入库记录”是两页，不能只看包不包含。"""
-    return title == page or title.startswith(page + " ") or title.endswith(f"的{page}")
+    return title == page or title.startswith(page + " ") or (page in RECORD_PAGES and title.endswith(f"的{page}"))
 
 
 def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:

@@ -1,6 +1,8 @@
 import json
+import re
 from dataclasses import replace
 from importlib import import_module
+from pathlib import Path
 from unittest.mock import patch
 
 from django.apps import apps
@@ -8,15 +10,24 @@ from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.assistant import flow_tools
 from apps.assistant.actor import ActorDenied, actor_for
+from apps.assistant.evaluation import demo_data
 from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
 from apps.assistant.models import AssistantSettings
+from apps.assistant.prompts import RULES
 from apps.assistant.redactor import Redactor
 from apps.assistant.tool_queries import Found, _lines
 from apps.assistant.tools import TOOLS, available_tools, call_tool, clean
+from apps.boms.models import BomLine
 from apps.material_issues.requirements import build_requirement_specs
 from apps.organizations.models import Employee
+from apps.outsourcing.models import OutsourcingFactory
+from apps.procurement.models import PurchaseOrderLine
 from apps.procurement.tracking_selectors import arrival_rows
+from apps.production_tasks.models import ProductionTask
+
+BANKS = Path(demo_data.__file__).parent
 
 
 @override_settings(**DEMO_SETTINGS)
@@ -275,9 +286,9 @@ class ToolAccessTests(DemoCase):
         self.assertEqual(set(available_tools(actor_for(self.people["follower"]))),
                          {"find_tasks", "production_progress", "production_overview", "delivery_risks", "purchase_arrivals", "purchase_needs",
                           "bom_lines", "open_page", "search_history", "remember", "read_file",
-                          "export_excel", "my_todos"})
+                          "export_excel", "my_todos", "run_flow", "start_task"})
         self.assertEqual(set(available_tools(actor_for(self.people["nobody"]))), {"open_page", "search_history", "remember", "read_file",
-                          "export_excel", "my_todos"})
+                          "export_excel", "my_todos", "start_task"})
 
     def test_calling_a_tool_without_permission_is_refused(self):
         for who, name in (("follower", "find_stock"), ("follower", "outsourcing_status"), ("nobody", "find_tasks")):
@@ -307,6 +318,26 @@ class ToolAccessTests(DemoCase):
 
 
 class ToolContractTests(DemoCase):
+    def test_what_the_model_is_told_gives_no_answers_away(self):
+        """说明和工具描述里举的例子，不能是考试数据里的料名、厂家、产品、数量和日期，也不能是题目原话：不然分不清它是查到的，还是照着例子说的。"""
+        told = {"说明": RULES, "流程": flow_tools.HOW, **{name: json.dumps([tool.description, tool.parameters], ensure_ascii=False) for name, tool in TOOLS.items()}}
+        names = set(PurchaseOrderLine.objects.values_list("part_name_snapshot", flat=True)) | set(PurchaseOrderLine.objects.values_list("supplier_name_snapshot", flat=True))
+        names |= set(BomLine.objects.values_list("part_name", flat=True)) | set(OutsourcingFactory.objects.values_list("name", flat=True))
+        names |= {name for task in ProductionTask.objects.prefetch_related("products") for name in (task.task_number, *(line.product_name_snapshot for line in task.products.all()))}
+        names |= {"圆管", "方管", "坐垫布", "螺丝", "蓝海", "永固", "明亮喷塑"}
+        cases = [case for path in BANKS.glob("demo_*bank.json") if "nav" not in path.name for case in json.loads(path.read_text("utf-8"))["cases"]]
+        numbers = {word for case in cases for key in ("contains", "card", "form") for group in case["expect"].get(key, ()) for word in group if re.fullmatch(r"[\d.,]{3,}", word)}
+        nav = json.loads((BANKS / "demo_nav_bank.json").read_text("utf-8"))
+        asked = {text for case in cases for text in case["turns"]} | {say for page in nav["pages"].values() for say in page["asks"] + page["names"]}
+        asked = {re.sub(r"\W", "", say) for say in asked | {row["say"] for key in ("others", "fresh", "denied", "nowhere") for row in nav[key]}}
+        self.assertGreater(len(names), 10)
+        for where, text in told.items():
+            limits = re.sub(r'"(?:min|max)\w+": [\d.]+', "", text)  # 参数的上下限不算例子
+            self.assertEqual([name for name in names if name and name in text], [], where)
+            self.assertEqual([number for number in numbers if re.search(rf"(?<![\d.]){re.escape(number)}(?![\d.])", limits)], [], where)
+            self.assertEqual(re.findall(r"\d{4}-\d{2}-\d{2}|\d{1,2} ?[号日]|\d{1,2}:\d{2}", text), [], where)
+            self.assertEqual([quote for quote in re.findall(r"“([^”]+)”", text) if len(quote) > 4 and re.sub(r"\W", "", quote) in asked], [], where)
+
     def test_bad_input_is_returned_as_an_error(self):
         manager = self.people["manager"]
         self.assertIn("JSON", call_tool(manager, "find_tasks", "{坏的")["error"])

@@ -81,7 +81,7 @@ python manage.py run_assistant_eval --demo --out /tmp/eval
 
 考前定好的两类：别的页面弹窗里也能办，但不是那一页的主要用途，仍按主页面算对。底薪按薪资档案（考勤月表的估算工资弹窗里也能调）；订金、货款按收款确认（对账单详情里也能登记）。
 
-只能在 `hq_assistant_dev` 开头的开发库或测试库里跑。要先在「系统配置 → AI 模型」里有可用的 Key。
+只能在 `hq_assistant_dev` 开头的开发库或测试库里跑。**跑测试不能用考试库**：`test_batch_cards`、`test_proposals`、`test_tube_cards`、`test_worker_loop` 会清空整个库，2026-12-25 就把五个考试库连同里面的 Key 清掉过。测试另用一组库，开考前先看每个库里 Key 还在不在。要先在「系统配置 → AI 模型」里有可用的 Key。
 
 常用参数：
 

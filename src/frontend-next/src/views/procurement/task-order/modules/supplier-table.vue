@@ -23,7 +23,7 @@ function amount(row: TaskOrderSupplier) {
 
 function arrival(row: TaskOrderSupplier) {
   if (row.sheet_status === 'DRAFT') return { tone: 'waiting', label: '采购表还没发布' } as const;
-  if (row.waiting_line_count) return { tone: 'active', label: `还有 ${row.waiting_line_count} 行没到` } as const;
+  if (row.waiting_line_count) return { tone: 'active', label: `还有 ${row.waiting_line_count} 项没到` } as const;
   return { tone: 'done', label: '已到齐' } as const;
 }
 
@@ -56,7 +56,7 @@ async function download(row: TaskOrderSupplier) {
         <strong class="font-600">{{ row.supplier_name || '—' }}</strong>
       </template>
     </ElTableColumn>
-    <ElTableColumn prop="line_count" label="行数" width="80" align="right" />
+    <ElTableColumn prop="line_count" label="物料" width="80" align="right" />
     <ElTableColumn label="金额" width="136" align="right">
       <template #default="{ row }">
         <span class="tabular-nums">{{ amount(asRow(row)) }}</span>

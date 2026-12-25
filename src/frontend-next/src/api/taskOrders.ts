@@ -2,11 +2,11 @@ import type { AxiosResponse } from 'axios';
 import type { DataResponse } from '@/types/referenceData';
 import type {
   PurchaseSkipReason,
+  TaskOrderFilter,
   TaskOrderLineInput,
   TaskOrderList,
   TaskOrderPage,
   TaskOrderPlaceInput,
-  TaskOrderTab,
   VersionedTaskOrder
 } from '@/types/taskOrder';
 import { apiClient } from './request';
@@ -27,8 +27,7 @@ const post = async (path: string, data?: unknown, etag?: string) =>
   );
 
 export async function fetchTaskOrders(params: {
-  tab: TaskOrderTab;
-  older?: boolean;
+  status?: TaskOrderFilter;
   search?: string;
   page: number;
   page_size: number;

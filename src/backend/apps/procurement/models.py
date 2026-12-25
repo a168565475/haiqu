@@ -210,7 +210,7 @@ class PurchaseGroup(ArchivableModel):
         related_name="manually_completed_purchase_groups",
     )
     manual_completion_remark = models.TextField(blank=True, default="")
-    # 整张任务不在系统里下单。同时写手动完成时间，沿用已有的“人工完成”口径；只有这一种可以撤销。
+    # 整张标为已采购（在系统外买的）。同时写手动完成时间，沿用已有的“人工完成”口径；只有这一种可以撤销。
     ordered_offline = models.BooleanField(default=False, db_default=False)
     created_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT,
@@ -242,14 +242,6 @@ class PurchaseSkipReason(models.TextChoices):
     SUPPLIED = "SUPPLIED", "客供或外供"
     BOUGHT_OFFLINE = "BOUGHT_OFFLINE", "线下已买"
     OTHER = "OTHER", "其他"
-
-
-class PurchaseTodoStart(models.Model):
-    """从哪天起确认的 BOM 自动出现在“待下单”。迁移时写入上线当天，更早的收在开关后面。"""
-    started_on = models.DateField()
-
-    class Meta:
-        db_table = "procurement_purchase_todo_start"
 
 
 class PurchaseGroupLine(TimeStampedModel):

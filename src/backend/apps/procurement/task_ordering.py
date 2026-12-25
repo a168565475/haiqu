@@ -35,7 +35,7 @@ from .tracking_hooks import defer_supplier_tracking, wake_supplier_tracking_work
 
 
 ORDERED_STATUSES = (PurchaseOrderStatus.SUBMITTED, PurchaseOrderStatus.PURCHASING, PurchaseOrderStatus.COMPLETED)
-OFFLINE_REMARK = "不在系统里下单"
+OFFLINE_REMARK = "标为已采购"
 QUANTITY_TERMS = ("actual_purchase_quantity", "actual_bar_count", "extra")
 
 
@@ -453,7 +453,7 @@ def _locked_order(task_id, allowed_task_ids, request):
 def _open_for_change(task_id, allowed_task_ids, request):
     task, group = _locked_order(task_id, allowed_task_ids, request)
     if group.manual_completed_at:
-        raise Conflict("这张任务单已经标成不在系统里下单，要改请先撤销。" if group.ordered_offline else "这张采购单已经完成，不能再改。")
+        raise Conflict("这张任务单已经标为已采购，要改请先撤销。" if group.ordered_offline else "这张采购单已经完成，不能再改。")
     return task, group
 
 
@@ -588,7 +588,7 @@ def skip_task_order_line(*, task_id, line_id, reason, allowed_task_ids, actor_em
 
 @transaction.atomic
 def set_task_ordered_offline(*, task_id, offline, allowed_task_ids, actor_employee, request):
-    """整张不在系统里下单。沿用手动完成的记录，另记一个标记以便撤销。列表上直接点，不要求先打开。"""
+    """整张标为已采购，用于在系统外已经买过的。沿用手动完成的记录，另记一个标记以便撤销。列表上直接点，不要求先打开。"""
     if offline:
         open_task_order(task_id=task_id, allowed_task_ids=allowed_task_ids, actor_employee=actor_employee, request=request)
     task = _lock_task(task_id, allowed_task_ids)

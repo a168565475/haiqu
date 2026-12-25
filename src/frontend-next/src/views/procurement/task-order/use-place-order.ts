@@ -13,7 +13,7 @@ export interface PlaceReview {
   suppliers: Array<{ id: string; name: string; count: number; amount: string }>;
   lineCount: number;
   total: string;
-  /** 没填全、留在待下单的行 */
+  /** 没填全、留着下次再下的 */
   rest: string[];
   input: TaskOrderPlaceInput;
   error: string;
@@ -31,7 +31,7 @@ export function usePlaceOrder(order: TaskOrder, onPlaced: () => void) {
     if (order.actionError.value) return;
     const lines = order.ready.value;
     if (!lines.length) {
-      order.actionError.value = '还没有填全的行。每一行要有供应商、数量、单价、交期，四样都有才能下单。';
+      order.actionError.value = '供应商、交期、数量、单价都填了才能下单。';
       return;
     }
     const suppliers = new Map<string, { count: number; total: bigint }>();
@@ -83,7 +83,7 @@ export function usePlaceOrder(order: TaskOrder, onPlaced: () => void) {
       if (published) {
         const left = order.taskLines.value.length;
         ElMessage.success(
-          `已下单给 ${placed.length} 家供应商。${left ? `还有 ${left} 行留在待下单。` : '这张任务单都下完了。'}`
+          `已下单给 ${placed.length} 家供应商。${left ? `还有 ${left} 项没下，留着下次再下。` : '这张任务单都下完了。'}`
         );
         onPlaced();
       } else if (placed.length === 1 && placed[0].sheet_id) {

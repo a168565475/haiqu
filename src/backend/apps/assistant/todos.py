@@ -101,13 +101,14 @@ def _tracked(actor):
 
 
 def _purchases_to_order(actor, today):
-    from apps.procurement.task_order_selectors import present_task_rows, task_order_rows, task_order_tabs
+    from apps.procurement.task_order_selectors import task_line_counts, task_order_rows, task_order_states
     from apps.production_tasks.selectors import accessible_production_tasks
 
-    tabs = task_order_tabs(accessible_production_tasks(actor).filter(archived_at__isnull=True).order_by().values_list("pk", flat=True))
-    rows = present_task_rows(tabs, "todo", task_order_rows(tabs, "todo")[:SOME])
-    return [_row(row["task_number"], "、".join(dict.fromkeys(item["product_name"] for item in row["products"])),
-                 f"{row['pending_line_count'] + row['problem_line_count']} 行还没下单", f"/purchase-orders/tasks/{row['production_task_id']}") for row in rows]
+    states = task_order_states(accessible_production_tasks(actor).filter(archived_at__isnull=True).order_by().values_list("pk", flat=True))
+    tasks = task_order_rows(states, "OPEN")[:SOME]
+    counts = task_line_counts(states, [task.pk for task in tasks])
+    return [_row(task.task_number, "、".join(dict.fromkeys(item.product_name_snapshot for item in task.products.all())),
+                 f"{sum(counts[task.pk])} 种料还没下单", f"/purchase-orders/tasks/{task.pk}") for task in tasks]
 
 
 def _overdue_purchases(actor, today):

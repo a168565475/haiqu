@@ -10,8 +10,8 @@ import { useAuthStore } from '@/stores/auth';
 import type { PurchaseSkipReason } from '@/types/taskOrder';
 import PurchaseSetPricingDialog from '../PurchaseSetPricingDialog.vue';
 import { purchaseMaterialName } from '../purchaseMaterialDisplay';
-import { disablePastDeliveryDate } from '../order-form/use-bulk-terms';
-import BulkSupplier from './modules/bulk-supplier.vue';
+import ProductCell from '../order-list/modules/product-cell.vue';
+import BulkFill from './modules/bulk-fill.vue';
 import BuyMoreDialog from './modules/buy-more-dialog.vue';
 import PendingTable from './modules/pending-table.vue';
 import PlaceDialog from './modules/place-dialog.vue';
@@ -24,7 +24,7 @@ import { useDraftFill } from './use-draft-fill';
 import { usePlaceOrder } from './use-place-order';
 import { useTaskOrder } from './use-task-order';
 
-/** 采购单：上面是待下单的行，下面是已经下给各家的 */
+/** 采购单：上面是还没下单的物料，下面是已经下给各家的 */
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
@@ -47,8 +47,8 @@ const {
   orderedLines,
   ready,
   readyTotal,
-  productText,
-  productDetail,
+  products,
+  totalQuantity,
   waitingProducts,
   options,
   setSource,
@@ -70,7 +70,6 @@ const stopWaiting = watch(page, value => {
   fillDraft();
 });
 
-const topDate = ref('');
 const skipping = ref<TaskLineDraft | null>(null);
 const buyingMore = ref(false);
 const supplierCreateVisible = ref(false);
@@ -97,13 +96,9 @@ const problems = computed(() => [
 ]);
 const leftCount = computed(() => taskLines.value.length - ready.value.length);
 const closedText = computed(() => {
-  if (page.value?.closed === 'OFFLINE') return '这张任务单不在系统里下单。';
+  if (page.value?.closed === 'OFFLINE') return '这张单标为已采购，不用在系统里下单。';
   return page.value?.closed ? '这张采购单已经完成。' : '';
 });
-
-function applyDate() {
-  order.applyBulkDeliveryDate(topDate.value);
-}
 
 async function confirmSkip(reason: PurchaseSkipReason) {
   const line = skipping.value;
@@ -128,33 +123,37 @@ function confirmBuyMore(ids: string[]) {
     </div>
 
     <template v-else>
-      <header class="task-card shrink-0 px-20px py-14px">
-        <div class="min-h-32px flex flex-wrap items-center gap-12px">
-          <h1 class="text-18px font-600 leading-26px">采购单 · {{ page?.task_number ?? '' }}</h1>
-          <StatusTag
-            v-if="page?.closed"
-            tone="neutral"
-            :label="page.closed === 'OFFLINE' ? '不在系统里下单' : '已完成'"
-          />
+      <header class="task-card shrink-0 px-16px py-10px">
+        <div class="min-h-32px flex flex-wrap items-center gap-x-20px gap-y-4px">
+          <h1 class="text-18px font-600 leading-26px">{{ page?.task_number ?? '采购单' }}</h1>
+          <StatusTag v-if="page?.closed" tone="done" label="已采购" />
+          <template v-if="page">
+            <ProductCell :products="products" show-quantity />
+            <span>{{ products[0]?.specification }}</span>
+            <span>{{ products[0]?.color }}</span>
+            <span>
+              <span class="text-secondary">订单量</span>
+              {{ totalQuantity }}
+            </span>
+            <span v-if="page.delivery_date">
+              <span class="text-secondary">订单交期</span>
+              {{ formatDate(page.delivery_date) }}
+            </span>
+          </template>
           <div class="ml-auto flex gap-8px">
-            <ElButton v-if="canPlace" link type="primary" :disabled="busy" @click="order.setOffline(true)">
-              这张不在系统里下单
+            <ElButton v-if="canPlace && taskLines.length" :disabled="busy" @click="order.setOffline(true)">
+              标为已采购
             </ElButton>
             <ElButton
               v-if="page?.closed === 'OFFLINE' && order.canAdd.value"
               :loading="busy"
               @click="order.setOffline(false)"
             >
-              撤销，改回在系统里下单
+              撤销已采购
             </ElButton>
-            <ElButton @click="router.push({ name: 'purchase-orders' })">返回</ElButton>
+            <ElButton class="ml-0!" @click="router.push({ name: 'purchase-orders' })">返回</ElButton>
           </div>
         </div>
-        <p v-if="page" class="mt-4px text-secondary">
-          <span :title="productDetail">{{ productText }}</span>
-          <template v-if="page.delivery_date">· 订单交期 {{ formatDate(page.delivery_date) }}</template>
-          <template v-if="page.bom_confirmed_at">· BOM {{ formatDate(page.bom_confirmed_at) }} 确认</template>
-        </p>
         <p v-if="waitingProducts.length && !page?.closed" class="mt-4px text-warning" data-testid="waiting-products">
           <template v-for="(item, index) in waitingProducts" :key="item.product_line_id">
             {{ index ? '；' : '' }}{{ [item.product_name, item.color_name].filter(Boolean).join(' ') }}：{{
@@ -167,47 +166,29 @@ function confirmBuyMore(ids: string[]) {
 
       <DraftNotice :draft="assistantDraft" />
 
-      <section class="task-card flex-none" aria-label="待下单">
+      <section class="task-card flex-none" aria-label="采购明细">
         <header class="card-head">
-          <h2>待下单</h2>
-          <span class="text-secondary">{{ taskLines.length }} 行</span>
-          <div v-if="canEdit" class="ml-auto flex flex-wrap items-center gap-8px">
-            <BulkSupplier @create="supplierCreateVisible = true" />
-            <span class="ml-8px text-secondary">交期</span>
-            <ElDatePicker
-              v-model="topDate"
-              class="top-date"
-              type="date"
-              value-format="YYYY-MM-DD"
-              aria-label="统一交期"
-              placeholder="选择交期"
-              :disabled-date="disablePastDeliveryDate"
-              :disabled="!canWriteLines"
-            />
-            <ElButton class="ml-0!" :disabled="!canWriteLines || !topDate || !taskLines.length" @click="applyDate">
-              套用到全部
-            </ElButton>
-          </div>
+          <h2>采购明细</h2>
+          <span class="text-secondary">{{ taskLines.length }} 项</span>
+          <BulkFill v-if="canEdit" class="ml-auto" @create="supplierCreateVisible = true" />
         </header>
-        <PendingTable :cell-class-name="draftCellClass" @skip="skipping = $event" />
+        <PendingTable :cell-class="draftCellClass" @skip="skipping = $event" />
         <p v-if="closedText" class="px-16px py-10px text-secondary">{{ closedText }}</p>
         <footer v-if="canEdit" class="card-foot">
           <p v-if="actionError" class="basis-full text-danger" role="alert">{{ actionError }}</p>
           <span v-if="ready.length" class="mr-auto" data-testid="order-summary">
             可以下单
             <strong>{{ ready.length }}</strong>
-            行，合计
+            项，合计
             <strong>¥{{ readyTotal }}</strong>
             <template v-if="leftCount">
               ；还有
               <strong>{{ leftCount }}</strong>
-              行没填全，会留在待下单
+              项没填全，留着下次再下
             </template>
           </span>
-          <span v-else-if="taskLines.length" class="mr-auto">
-            还没有填全的行。供应商、数量、单价、交期都有了才能下单。
-          </span>
-          <span v-else class="mr-auto text-secondary">这张任务单没有待下单的行了。</span>
+          <span v-else-if="taskLines.length" class="mr-auto">供应商、交期、数量、单价都填了才能下单。</span>
+          <span v-else class="mr-auto text-secondary">没有要下单的物料了。</span>
           <ElButton :disabled="!taskLines.length || !canWriteLines" @click="order.save">保存</ElButton>
           <ElButton
             v-if="canPlace"
@@ -221,10 +202,10 @@ function confirmBuyMore(ids: string[]) {
         </footer>
       </section>
 
-      <section v-if="problems.length" class="task-card flex-none" aria-label="有问题的行">
+      <section v-if="problems.length" class="task-card flex-none" aria-label="先不能下单的物料">
         <header class="card-head">
-          <h2>有问题的行</h2>
-          <span class="text-secondary">{{ problems.length }} 行，不影响其他行下单</span>
+          <h2>先不能下单的物料</h2>
+          <span class="text-secondary">{{ problems.length }} 项，不影响其他物料下单</span>
         </header>
         <ElTable :data="problems" row-key="key" :show-header="false" data-testid="problem-lines">
           <ElTableColumn min-width="260">
@@ -257,10 +238,10 @@ function confirmBuyMore(ids: string[]) {
         </ElTable>
       </section>
 
-      <section v-if="skippedLines.length" class="task-card flex-none" aria-label="不买的行">
+      <section v-if="skippedLines.length" class="task-card flex-none" aria-label="不买的物料">
         <header class="card-head">
-          <h2>不买的行</h2>
-          <span class="text-secondary">{{ skippedLines.length }} 行</span>
+          <h2>不买的物料</h2>
+          <span class="text-secondary">{{ skippedLines.length }} 项</span>
         </header>
         <ElTable :data="skippedLines" row-key="id" :show-header="false" data-testid="skipped-lines">
           <ElTableColumn min-width="260">
@@ -352,10 +333,6 @@ function confirmBuyMore(ids: string[]) {
     font-weight: 600;
     line-height: 24px;
   }
-}
-
-.card-head :deep(.top-date.el-date-editor) {
-  width: 148px;
 }
 
 .task-card :deep(.el-table) {

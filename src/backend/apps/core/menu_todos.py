@@ -64,12 +64,12 @@ def _purchase_tasks(request):
 
 
 def _purchases_to_order(request, today):
-    from apps.procurement.task_order_selectors import todo_task_ids
+    from apps.procurement.task_order_selectors import task_order_states, todo_task_ids
     from apps.production_tasks.selectors import accessible_production_tasks
 
     if has_permission(request, 'procurement.view_purchaseorder'):
-        return len(todo_task_ids(accessible_production_tasks(request).filter(
-            archived_at__isnull=True).order_by().values_list('pk', flat=True)))
+        return len(todo_task_ids(task_order_states(accessible_production_tasks(request).filter(
+            archived_at__isnull=True).order_by().values_list('pk', flat=True))))
 
 
 def _overdue_purchases(request, today):

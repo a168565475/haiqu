@@ -12,13 +12,13 @@ const reason = ref<PurchaseSkipReason>('IN_STOCK');
 <template>
   <AppWindowDialog
     :model-value="true"
-    :title="`这行不买：${name}`"
+    :title="`不买：${name}`"
     :width="440"
     :min-width="280"
     :minimizable="false"
     @update:model-value="value => value || emit('close')"
   >
-    <p>选一个原因，这一行就不再算在待下单里。之后可以撤销。</p>
+    <p>选一个原因，这个物料就不用再下单。之后可以撤销。</p>
     <ElRadioGroup v-model="reason" class="mt-8px flex-col items-start!" aria-label="不买的原因">
       <ElRadio v-for="(label, value) in skipReasons" :key="value" :value="value">{{ label }}</ElRadio>
     </ElRadioGroup>

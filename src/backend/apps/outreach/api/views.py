@@ -3,7 +3,7 @@ from uuid import UUID
 
 from django.conf import settings
 from django.contrib.auth.models import Permission
-from django.db.models import Exists, OuterRef, Q, Sum
+from django.db.models import Exists, OuterRef, Q
 from django.http import HttpResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
@@ -18,7 +18,14 @@ from rest_framework.response import Response
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.ai_gateway import services as ai_services
-from apps.ai_gateway.models import AIKey, AISettings, LLMCallLog
+from apps.ai_gateway.api.common import find_key, key_rows, model_options
+from apps.ai_gateway.api.serializers import (
+    AIConnectionTestRequestSerializer,
+    AIConnectionTestResponseSerializer,
+    AIKeyCreateSerializer,
+    AIKeyUpdateSerializer,
+)
+from apps.ai_gateway.models import AIModule, AISettings
 from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import changyou
 from apps.mailer import queue as send_queue
@@ -75,10 +82,6 @@ from .serializers import (
     TemplateSetResponseSerializer,
     TemplateSetUpdateSerializer,
     TemplateSetWriteSerializer,
-    AIConnectionTestRequestSerializer,
-    AIConnectionTestResponseSerializer,
-    AIKeyCreateSerializer,
-    AIKeyUpdateSerializer,
     AISettingsPageResponseSerializer,
     AISettingsPageSerializer,
     AISettingsUpdateSerializer,
@@ -800,27 +803,11 @@ class AISettingsViewSet(viewsets.GenericViewSet):
     serializer_class = AISettingsPageSerializer
     queryset = AISettings.objects.none()
 
-    @staticmethod
-    def _usage(since):
-        rows = LLMCallLog.objects.filter(created_at__gte=since)
-        totals = rows.aggregate(i=Sum("input_tokens"), o=Sum("output_tokens"), c=Sum("cost_usd"))
-        return {"calls": rows.count(), "failed": rows.filter(succeeded=False).count(),
-                "input_tokens": totals["i"] or 0, "output_tokens": totals["o"] or 0, "cost_usd": totals["c"]}
-
     def _payload(self, config):
         resolved = ai_services.current_config(config)
         employee = config.updated_by_employee
         now = timezone.now()
         today = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
-        keys = []
-        for key in AIKey.objects.all():
-            keys.append({
-                "id": key.pk, "name": key.name, "hint": key.api_key_hint, "is_active": key.is_active,
-                "priority": key.priority, "last_used_at": key.last_used_at, "last_error_code": key.last_error_code,
-                "last_error_at": key.last_error_at, "balance_usd": key.balance_usd,
-                "balance_recorded_at": key.balance_recorded_at, "version": etag_for_instance(key),
-                **ai_services.key_usage(key),
-            })
         return {
             "settings": {
                 "provider": resolved.provider,
@@ -838,24 +825,16 @@ class AISettingsViewSet(viewsets.GenericViewSet):
                 "updated_at": config.updated_at if config.updated_by_employee_id else None,
                 "updated_by_name": getattr(employee, "display_name", "") or "",
             },
-            "keys": keys,
+            "keys": key_rows(AIModule.OUTREACH),
             "reasoning_choices": ai_services.REASONING_EFFORTS,
-            "models": [{"id": key, "name": row.name, "input_price_per_m": row.input, "cached_price_per_m": row.cached_input,
-                        "output_price_per_m": row.output} for key, row in ai_services.MODELS.items()],
-            "usage_today": self._usage(today),
-            "usage_30d": self._usage(now - timedelta(days=30)),
+            "models": model_options(),
+            "usage_today": ai_services.module_usage(AIModule.OUTREACH, today),
+            "usage_30d": ai_services.module_usage(AIModule.OUTREACH, now - timedelta(days=30)),
         }
 
     def _respond(self, response_status=status.HTTP_200_OK):
         config = AISettings.load()
         return _versioned(self._payload(config), config, response_status)
-
-    def _key(self, request, key_id):
-        key = AIKey.objects.filter(pk=key_id).first()
-        if key is None:
-            raise NotFound()
-        require_matching_etag(request, key)
-        return key
 
     @extend_schema(responses=AISettingsPageResponseSerializer)
     def list(self, request):
@@ -884,7 +863,7 @@ class AISettingsViewSet(viewsets.GenericViewSet):
     @extend_schema(request=AIKeyUpdateSerializer, responses=AISettingsPageResponseSerializer)
     @action(detail=False, methods=["patch"], url_path=r"keys/(?P<key_id>[0-9a-fA-F-]{36})")
     def update_key(self, request, key_id=None):
-        key = self._key(request, key_id)
+        key = find_key(AIModule.OUTREACH, key_id, request)
         serializer = AIKeyUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         if not serializer.validated_data:
@@ -895,7 +874,7 @@ class AISettingsViewSet(viewsets.GenericViewSet):
     @extend_schema(request=None, responses=AISettingsPageResponseSerializer)
     @update_key.mapping.delete
     def delete_key(self, request, key_id=None):
-        ai_services.delete_key(key=self._key(request, key_id))
+        ai_services.delete_key(key=find_key(AIModule.OUTREACH, key_id, request))
         return self._respond()
 
     @extend_schema(request=AIConnectionTestRequestSerializer, responses=AIConnectionTestResponseSerializer)
@@ -903,11 +882,8 @@ class AISettingsViewSet(viewsets.GenericViewSet):
     def test_connection(self, request):
         serializer = AIConnectionTestRequestSerializer(data=request.data or {})
         serializer.is_valid(raise_exception=True)
-        key = None
-        if serializer.validated_data.get("key_id"):
-            key = AIKey.objects.filter(pk=serializer.validated_data["key_id"]).first()
-            if key is None:
-                raise NotFound()
+        key_id = serializer.validated_data.get("key_id")
+        key = find_key(AIModule.OUTREACH, key_id) if key_id else None
         return Response({"data": ai_services.test_connection(only_key=key)})
 
 

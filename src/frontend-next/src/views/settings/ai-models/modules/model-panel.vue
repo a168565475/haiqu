@@ -2,20 +2,15 @@
 import { computed } from 'vue';
 import { formatDateTime } from '@/utils/format';
 import PagePanel from '@/components/page/page-panel.vue';
-import { DEFAULT_BASE_URL, reasoningLabel } from '../ai-display';
-import type { AiSettingsState } from '../use-ai-settings';
+import { DEFAULT_BASE_URL, reasoningLabel } from '../model-display';
+import type { ModelSettingsState } from '../use-model-settings';
 
-const props = defineProps<{ state: AiSettingsState }>();
+const props = defineProps<{ state: ModelSettingsState }>();
 const { page, form, settings, canEdit, saving, testing, testResult, save, runTest } = props.state;
 
-const reasoningOptions = computed(() => ['', ...(page.value?.reasoning_choices ?? [])]);
-const rulesChanged = computed(
-  () => Boolean(settings.value) && form.grading_rules.trim() !== settings.value?.default_grading_rules.trim()
-);
-
-function restoreRules() {
-  form.grading_rules = settings.value?.default_grading_rules ?? '';
-}
+/** 只有企业智能体能选沿用获客的还是单独设置 */
+const canFollow = computed(() => form.own_connection !== undefined);
+const reasoningOptions = computed(() => [...(canFollow.value ? [] : ['']), ...(page.value?.reasoning_choices ?? [])]);
 </script>
 
 <template>
@@ -49,7 +44,13 @@ function restoreRules() {
         </p>
       </ElAlert>
       <ElForm label-position="top" class="model-form" :disabled="!canEdit" @submit.prevent>
-        <ElFormItem label="模型供应商">
+        <ElFormItem v-if="canFollow" label="连接">
+          <ElRadioGroup v-model="form.own_connection" aria-label="连接">
+            <ElRadio :value="false">沿用获客的</ElRadio>
+            <ElRadio :value="true">单独设置</ElRadio>
+          </ElRadioGroup>
+        </ElFormItem>
+        <ElFormItem v-else label="模型供应商">
           <ElRadioGroup v-model="form.provider" aria-label="模型供应商">
             <ElRadio value="openai">OpenAI</ElRadio>
             <ElRadio value="fake">假模型（只用于测试，不花钱）</ElRadio>
@@ -86,23 +87,11 @@ function restoreRules() {
                 </ElRadioButton>
               </ElRadioGroup>
             </ElFormItem>
-            <ElFormItem label="接口地址（走代理或 Azure 时才改）" class="w-280px">
+            <ElFormItem v-if="form.own_connection !== false" label="接口地址（走代理或 Azure 时才改）" class="w-280px">
               <ElInput v-model="form.openai_base_url" :placeholder="`默认 ${DEFAULT_BASE_URL}`" />
             </ElFormItem>
           </div>
         </template>
-        <ElFormItem label="AI 读客户回信">
-          <ElSwitch v-model="form.classify_replies" aria-label="AI 读客户回信" />
-        </ElFormItem>
-        <ElFormItem>
-          <template #label>
-            <span class="inline-flex items-center gap-12px">
-              分级标准
-              <ElButton v-if="canEdit && rulesChanged" link type="primary" @click="restoreRules">恢复默认</ElButton>
-            </span>
-          </template>
-          <ElInput v-model="form.grading_rules" type="textarea" :rows="8" maxlength="4000" aria-label="分级标准" />
-        </ElFormItem>
       </ElForm>
       <p v-if="settings?.updated_by_name" class="text-12px text-secondary">
         最后修改：{{ settings.updated_by_name }}，{{ formatDateTime(settings.updated_at) }}

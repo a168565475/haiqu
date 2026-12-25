@@ -4,13 +4,16 @@ import type { RowAction } from '@/components/list/row-action';
 import RowActions from '@/components/list/row-actions.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { AiKey } from '@/types/outreach';
-import { LOW_BALANCE, keyErrorLabel, money } from '../ai-display';
-import type { AiKeysState } from '../use-ai-keys';
-import type { AiSettingsState } from '../use-ai-settings';
+import { LOW_BALANCE, keyErrorLabel, money } from '../model-display';
+import type { ModelKeysState } from '../use-model-keys';
+import type { ModelSettingsState } from '../use-model-settings';
 
-const props = defineProps<{ state: AiSettingsState; keysState: AiKeysState }>();
+const props = defineProps<{ state: ModelSettingsState; keysState: ModelKeysState }>();
 const { canEdit, settings, testing, runTest } = props.state;
 const { keyBusy, keys, firstActiveId, changeKey, rename, removeKey, openKeyDialog } = props.keysState;
+
+/** 企业智能体还在沿用获客的时，自己的 Key 加了也没在用 */
+const inUse = (row: AiKey) => row.id === firstActiveId.value && settings.value?.own_connection !== false;
 
 type ActionKey = 'test' | 'primary' | 'balance' | 'replace' | 'rename' | 'delete';
 
@@ -57,7 +60,7 @@ function balanceNote(row: AiKey) {
     <ElTableColumn label="名称" min-width="180">
       <template #default="{ row }">
         <strong class="mr-8px font-500">{{ row.name }}</strong>
-        <StatusTag v-if="row.id === firstActiveId" label="正在用" tone="done" />
+        <StatusTag v-if="inUse(row)" label="正在用" tone="done" />
       </template>
     </ElTableColumn>
     <ElTableColumn label="Key" width="130" show-overflow-tooltip>

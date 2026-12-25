@@ -357,6 +357,8 @@ class AssistantSettings(TimeStampedModel):
     enabled = models.BooleanField(default=False)
     model_name = models.CharField(max_length=100, default="gpt-6.2-sol")
     reasoning_effort = models.CharField(max_length=20, default="low", blank=True)
+    own_connection = models.BooleanField(default=False)  # 关着时 Key 和地址沿用获客的；开了只用自己的
+    llm_base_url = models.CharField(max_length=250, blank=True)  # 单独设置时用，空表示 OpenAI 默认地址
     disabled_tools = models.JSONField(default=default_disabled_tools, blank=True)
     raw_files_enabled = models.BooleanField(default=False)  # 允许上传 PDF 和图片，原样发给模型公司
     enabled_actions = models.JSONField(default=list, blank=True)  # 能在对话里办的事，默认一个都不开

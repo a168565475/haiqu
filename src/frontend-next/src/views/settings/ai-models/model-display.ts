@@ -1,4 +1,5 @@
-import type { AiSettings, LlmProvider } from '@/types/outreach';
+import type { ModelInput, ModelPage } from '@/api/ai-models';
+import type { LlmProvider } from '@/types/outreach';
 
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 
@@ -33,41 +34,33 @@ export function tokens(value: number) {
   return value >= 10_000 ? `${(value / 1000).toFixed(1)}k` : String(value);
 }
 
-/** 表单里的写法：接口地址是默认值时留空，没改过分级标准时显示默认标准 */
-export function settingsForm(settings: AiSettings) {
+type ModelSettings = ModelPage['settings'];
+
+/** 表单里的写法：接口地址是默认值时留空 */
+export function settingsForm(settings: ModelSettings) {
   return {
     provider: (settings.provider === 'fake' ? 'fake' : 'openai') as LlmProvider,
     openai_model: settings.openai_model,
     openai_base_url: settings.openai_base_url === DEFAULT_BASE_URL ? '' : settings.openai_base_url,
     reasoning_effort: settings.reasoning_effort,
-    classify_replies: settings.classify_replies,
-    grading_rules: settings.grading_rules || settings.default_grading_rules
+    own_connection: settings.own_connection
   };
 }
 
-export type AiSettingsForm = ReturnType<typeof settingsForm>;
+export type ModelSettingsForm = ReturnType<typeof settingsForm>;
 
-/** 提交的写法：和默认标准一样时存空，以后默认标准更新了能跟着变 */
-export function settingsPayload(form: AiSettingsForm, defaultRules: string) {
-  const rules = form.grading_rules.trim();
-  return {
-    provider: form.provider,
+/** 有 own_connection 的是企业智能体：供应商不能选，不提交 */
+export function settingsPayload(form: ModelSettingsForm): ModelInput {
+  const shared = {
     openai_model: form.openai_model.trim(),
     openai_base_url: form.openai_base_url.trim(),
-    reasoning_effort: form.reasoning_effort,
-    classify_replies: form.classify_replies,
-    grading_rules: rules === defaultRules.trim() ? '' : rules
+    reasoning_effort: form.reasoning_effort
   };
+  return form.own_connection === undefined
+    ? { provider: form.provider, ...shared }
+    : { own_connection: form.own_connection, ...shared };
 }
 
-export function settingsChanged(form: AiSettingsForm, settings: AiSettings) {
-  const payload = settingsPayload(form, settings.default_grading_rules);
-  return (
-    payload.provider !== (settings.provider === 'fake' ? 'fake' : 'openai') ||
-    payload.openai_model !== settings.openai_model ||
-    (payload.openai_base_url || DEFAULT_BASE_URL) !== (settings.openai_base_url || DEFAULT_BASE_URL) ||
-    payload.reasoning_effort !== settings.reasoning_effort ||
-    payload.classify_replies !== settings.classify_replies ||
-    payload.grading_rules !== settings.grading_rules
-  );
+export function settingsChanged(form: ModelSettingsForm, settings: ModelSettings) {
+  return JSON.stringify(settingsPayload(form)) !== JSON.stringify(settingsPayload(settingsForm(settings)));
 }

@@ -123,13 +123,15 @@ LIST_PAGES = {
     "收到的邮件": _list("outreach-inbound", "/outreach/inbound", "outreach.view_inboundlink"),
     "禁止发送名单": _list("outreach-suppressions", "/outreach/suppressions", "mailer.view_suppression"),
     "发信设置": _list("outreach-send-settings", "/outreach/send-settings", "mailer.view_sendsettings"),
-    "AI 模型设置": _list("outreach-ai-settings", "/outreach/ai-settings", "ai_gateway.view_aisettings"),
+    "回信和分级": _list("outreach-ai-settings", "/outreach/ai-settings", "ai_gateway.view_aisettings"),
     # 看板、配置
     "产线大屏": _list("production-line-board", "/boards/production-line"),
     "仓库大屏": _list("warehouse-board", "/boards/warehouse"),
     "生产进度看板": _list("production-progress-board", "/boards/production-progress"),
     "生产大屏": _list("production-board", "/boards/production"),
     "系统配置": _list("settings", "/settings"),
+    "AI 模型": _list("settings", "/settings/ai-models", "ai_gateway.view_aisettings", "assistant.manage_assistant", says=("AI 模型设置", "API Key")),
+    "企业智能体设置": _list("settings", "/settings/assistant", "assistant.manage_assistant"),
 }
 WAREHOUSE = frozenset(("finished-goods-inventory", "finished-goods-inbound-records", "finished-goods-outbounds", "material-inventory", "material-receipt-records",
                        "material-outbound-records", "material-transfers", "consumable-management", "purchase-inbounds", "purchase-receipt-records",

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import type { ModelPage } from '@/api/ai-models';
 import PagePanel from '@/components/page/page-panel.vue';
-import type { AiSettingsPage, AiUsage } from '@/types/outreach';
-import { money, tokens } from '../ai-display';
+import type { AiUsage } from '@/types/outreach';
+import { money, tokens } from '../model-display';
 
-const props = defineProps<{ page: AiSettingsPage }>();
+const props = defineProps<{ page: ModelPage }>();
 
 const row = (label: string, read: (usage: AiUsage) => string | number) => ({
   label,

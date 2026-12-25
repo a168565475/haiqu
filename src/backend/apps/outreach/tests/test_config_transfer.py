@@ -6,7 +6,7 @@ from io import StringIO
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
-from apps.ai_gateway.models import AIKey, AISettings
+from apps.ai_gateway.models import AIKey, AIModule, AISettings
 from apps.mailer.credentials import decrypt_password, encrypt_password
 from apps.mailer.models import Mailbox, SendSettings
 from apps.organizations.models import Employee
@@ -93,6 +93,18 @@ class ConfigTransferTests(TestCase):
         lines = config_transfer.import_config(self.file, self.key, apply=True)
         self.assertEqual(AIKey.objects.count(), 1)
         self.assertIn("jack@163.com：服务器上已有，不动", "\n".join(lines))
+
+    @override_settings(OUTREACH_MAILBOX_FERNET_KEYS=[DEV_KEY])
+    def test_the_assistants_own_keys_stay_put(self):
+        """企业智能体自己的 Key 不搬走；同名的也不会被覆盖。"""
+        own = AIKey.objects.create(module=AIModule.ASSISTANT, name="主 Key", api_key_encrypted=encrypt_password("assistant-own"), api_key_hint="-own")
+        file, key = self.file + "2", self.key + "2"
+        self.assertEqual(config_transfer.export(file, key)["ai_keys"], ["主 Key（…cret）"])
+        AIKey.objects.filter(module=AIModule.OUTREACH).delete()
+        config_transfer.import_config(file, key, apply=True)
+        self.assertEqual(AIKey.objects.get(module=AIModule.OUTREACH).api_key_hint, "cret")
+        own.refresh_from_db()
+        self.assertEqual((own.api_key_hint, decrypt_password(own.api_key_encrypted)), ("-own", "assistant-own"))
 
     @override_settings(OUTREACH_MAILBOX_FERNET_KEYS=[PROD_KEY])
     def test_owner_map_and_wrong_key(self):

@@ -16,7 +16,7 @@ python manage.py run_assistant_eval --demo --out /tmp/eval
 
 加 `--final` 改考验收专用的 20 题（`demo_final_bank.json`）。只在一段做完时考，不照着它改说明文字；真的因为某题改了东西，就把那题移进普通题库，另出一题补上。
 
-只能在 `hq_assistant_dev` 开头的开发库或测试库里跑。要先在「获客 → AI 模型设置」里有可用的 Key。
+只能在 `hq_assistant_dev` 开头的开发库或测试库里跑。要先在「系统配置 → AI 模型」里有可用的 Key。
 
 常用参数：
 

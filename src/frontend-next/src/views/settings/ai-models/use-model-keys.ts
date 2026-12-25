@@ -1,13 +1,17 @@
 import { computed, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { createAiKey, deleteAiKey, outreachErrorMessage, updateAiKey } from '@/api/outreach';
+import type { ModelClient } from '@/api/ai-models';
+import { outreachErrorMessage } from '@/api/outreach';
 import type { AiKey, AiKeyInput } from '@/types/outreach';
-import type { AiSettingsState } from './use-ai-settings';
+import type { ModelSettingsState } from './use-model-settings';
 
 export type KeyDialogMode = 'add' | 'replace' | 'balance';
 
 /** API Key 只写不读：填过的 Key 提交后马上从页面里清掉 */
-export function useAiKeys({ page, apply, load }: Pick<AiSettingsState, 'page' | 'apply' | 'load'>) {
+export function useModelKeys(
+  client: ModelClient,
+  { page, apply, load }: Pick<ModelSettingsState, 'page' | 'apply' | 'load'>
+) {
   const keyBusy = ref('');
   const keys = computed(() => page.value?.keys ?? []);
   const firstActiveId = computed(() => keys.value.find(key => key.is_active)?.id);
@@ -26,11 +30,11 @@ export function useAiKeys({ page, apply, load }: Pick<AiSettingsState, 'page' | 
   async function saveKey(key: AiKey, payload: AiKeyInput, success: string) {
     keyBusy.value = key.id;
     try {
-      apply(await updateAiKey(key.id, payload, key.version));
+      apply(await client.updateKey(key.id, payload, key.version), true);
       ElMessage.success(success);
       return '';
     } catch (error) {
-      await load();
+      await load(true);
       return outreachErrorMessage(error);
     } finally {
       keyBusy.value = '';
@@ -70,7 +74,7 @@ export function useAiKeys({ page, apply, load }: Pick<AiSettingsState, 'page' | 
     }
     keyBusy.value = key.id;
     try {
-      apply(await deleteAiKey(key.id, key.version));
+      apply(await client.deleteKey(key.id, key.version), true);
       ElMessage.success('已删除');
     } catch (error) {
       ElMessage.error(outreachErrorMessage(error));
@@ -101,7 +105,7 @@ export function useAiKeys({ page, apply, load }: Pick<AiSettingsState, 'page' | 
 
   async function addKey(apiKey: string) {
     try {
-      apply(await createAiKey({ name: keyDialog.name.trim() || defaultName(), api_key: apiKey }));
+      apply(await client.createKey({ name: keyDialog.name.trim() || defaultName(), api_key: apiKey }), true);
       ElMessage.success('已添加。可以点「测试」确认能用');
       return '';
     } catch (error) {
@@ -143,4 +147,4 @@ export function useAiKeys({ page, apply, load }: Pick<AiSettingsState, 'page' | 
   };
 }
 
-export type AiKeysState = ReturnType<typeof useAiKeys>;
+export type ModelKeysState = ReturnType<typeof useModelKeys>;

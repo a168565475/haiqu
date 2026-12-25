@@ -16,7 +16,9 @@ const loaders: Record<SystemSettingsKey, () => Promise<{ default: Component }>> 
   parameters: () => import('../reference-data/index.vue'),
   wecom: () => import('../wecom/index.vue'),
   access: () => import('../access/index.vue'),
-  dictionary: () => import('../reference-data/index.vue')
+  dictionary: () => import('../reference-data/index.vue'),
+  aiModels: () => import('../ai-models/index.vue'),
+  assistant: () => import('../assistant/index.vue')
 };
 
 interface SettingPage {

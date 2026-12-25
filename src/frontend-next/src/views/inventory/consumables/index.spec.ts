@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { routeLocationKey } from 'vue-router';
 import ElementPlus, { ElMessage } from 'element-plus';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -7,6 +8,7 @@ import {
   fetchConsumableStock,
   receiveConsumable
 } from '@/api/consumables';
+import { requestGuide } from '@/components/guide/guide-request';
 import Consumables from './index.vue';
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }));
@@ -35,13 +37,20 @@ async function openInbound() {
   vi.spyOn(ElMessage, 'success').mockReturnValue({ close: vi.fn() });
   const wrapper = mount(Consumables, {
     global: {
+      provide: { [routeLocationKey as symbol]: { path: '/inventory/consumables' } },
       plugins: [ElementPlus],
       stubs: {
         teleport: true,
         ElTable: true,
         ElPagination: true,
         ElDropdown: true,
-        AppWindowDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot/></div>' }
+        ElSelect: true,
+        AppWindowDialog: {
+          name: 'AppWindowDialog',
+          props: ['modelValue'],
+          emits: ['update:modelValue'],
+          template: '<div v-if="modelValue"><slot/></div>'
+        }
       }
     }
   });
@@ -227,6 +236,28 @@ it('左侧展示汇总并默认选中首条，点击行或查看明细在右侧�
     await outBtn!.trigger('click');
     await flushPromises();
     expect(fetchConsumableMovements).toHaveBeenLastCalledWith('c-2', 1, 'OUT');
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('智能体要求登记时，窗口已经开着就不重新打开，填了的还在；关着时打开对应的那种', async () => {
+  const { wrapper, inputs } = await openInbound();
+  const warn = vi.spyOn(ElMessage, 'warning').mockReturnValue({ close: vi.fn() });
+  const ask = async () => {
+    requestGuide({ path: '/inventory/consumables', key: 'consumable-out', keyword: '' });
+    await flushPromises();
+  };
+  try {
+    await inputs[0].setValue('手套');
+    await ask();
+    expect(warn).toHaveBeenCalledOnce();
+    expect(wrapper.find<HTMLInputElement>('form input').element.value).toBe('手套');
+    wrapper.findComponent({ name: 'AppWindowDialog' }).vm.$emit('update:modelValue', false);
+    await flushPromises();
+    expect(wrapper.find('form').exists()).toBe(false);
+    await ask();
+    expect(wrapper.get('form').text()).toContain('领用人');
   } finally {
     wrapper.unmount();
   }

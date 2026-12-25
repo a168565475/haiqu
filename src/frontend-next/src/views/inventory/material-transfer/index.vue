@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, ref } from 'vue';
 import type { SelectInstance } from 'element-plus';
 import { Guide, Plus } from '@element-plus/icons-vue';
 import { useGuidedFields } from '@/hooks/use-guided-start';
+import { onGuideRequest } from '@/components/guide/guide-request';
 import PagePanel from '@/components/page/page-panel.vue';
 import AttributeCell from './modules/attribute-cell.vue';
 import { configurationError } from './transfer-errors';
@@ -17,6 +18,12 @@ const transfer = useTransferForm();
 const guiding = ref(false);
 const { canEdit, operatorName, direction, sectionFilter, form, rows, options, categories, loading } = transfer;
 const { submitting, blocked, submitError, draftDisabled, canAddRow, catalogs, categoryLoading } = transfer;
+onGuideRequest(
+  () => (canEdit.value ? ['material-transfer'] : []),
+  () => {
+    guiding.value = true;
+  }
+);
 const { zonesFor, unitsFor, loadCategory, chooseMaterial, chooseColor, attributeChanged } = transfer;
 const { warehouseChanged, chooseSection, addRow, removeRow, copyRow, submit } = transfer;
 

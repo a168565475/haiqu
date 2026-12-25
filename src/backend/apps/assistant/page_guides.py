@@ -1,0 +1,69 @@
+"""带路时能接上的操作引导：列表页上“教我……”的那些入口。打开页面后由前端开始，引导本身不在这里。
+
+``key`` 要和前端引导的名字一致，权限和页面上“教我……”按钮显示的条件一致；``assistant-pages.spec.ts`` 会核对。
+"""
+from dataclasses import dataclass
+
+from rest_framework.exceptions import ValidationError
+
+from apps.access_control.module_policy import has_permission
+
+from .menu_pages import PLANS, QUALITY, RECEIVE
+
+CONSUMABLE = "inventory.add_consumablemovement"
+SEMI_PLANS = tuple(PLANS[category] for category in ("METAL", "CUTTING", "SEWING"))
+
+
+@dataclass(frozen=True)
+class Guide:
+    key: str
+    pages: tuple[str, ...]
+    permissions: tuple[str, ...] = ()  # 每一项都要有
+    any_of: tuple[str, ...] = ()  # 有其中一项就行
+    picks: bool = True  # 先弹出窗口选一张单；没有的直接开始填
+    also: str = ""  # 名字里看不出来、但也在这项里办的事，给模型对
+
+
+GUIDES = {
+    # 仓库
+    "收货": Guide("receiving", ("采购入库",), (RECEIVE,)),
+    "检验供应商的货": Guide("quality", ("品质检验",), (QUALITY,), also="退给供应商多少也在这里登记"),
+    "检验加工厂的货": Guide("outsourcing-quality", ("品质检验",), any_of=("outsourcing.view_outsourcingqualityreceipt", "outsourcing.confirm_outsourcingqualityreceipt")),
+    "登记退料": Guide("material-return", ("登记退料",), ("material_issues.review_materialissue",), picks=False, also="领出去没用完、拿回仓库的料"),
+    "确认半成品入库": Guide("semi-confirm", ("车间入库",), ("inventory.confirm_internalsemifinishedreceipt",)),
+    "确认成品入库": Guide("finished-confirm", ("成品汇总",), ("inventory.confirm_finishedgoodsreceipt",)),
+    "成品出库": Guide("finished-outbound", ("成品汇总",), ("inventory.add_finishedgoodsoutbound",)),
+    "发给加工厂": Guide("dispatch", ("委外管理",), ("outsourcing.confirm_dispatch_outsourcingorder",)),
+    "收加工厂的货": Guide("return", ("委外管理",), ("outsourcing.confirm_return_outsourcingorder",)),
+    "给车间发料": Guide("review", ("车间领料",), ("material_issues.review_materialissue",)),
+    "登记材料收发": Guide("material-transfer", ("材料收发",), (RECEIVE,), picks=False),
+    "耗材入库": Guide("consumable-in", ("耗材管理",), (CONSUMABLE,), picks=False),
+    "耗材出库": Guide("consumable-out", ("耗材管理",), (CONSUMABLE,), picks=False),
+    # 车间
+    "领料": Guide("issue", (*PLANS.values(), "车间领料"), ("material_issues.add_materialissue", "material_issues.view_materialissue")),
+    "报工": Guide("report", ("报工记录", *PLANS.values()), ("workshop_reporting.add_workreport", "workshop_reporting.view_workreport")),
+    "定工价": Guide("wage", ("工价方案", *PLANS.values()),
+                 ("workshop_reporting.add_wagescheme", "workshop_reporting.view_wagescheme", "workshop_reporting.submit_wagescheme")),
+    "车间交半成品": Guide("semi", (*SEMI_PLANS, "半成品入库记录"), ("inventory.add_internalsemifinishedreceipt", "inventory.view_internalsemifinishedreceipt")),
+    "车间交成品": Guide("finished", (PLANS["ASSEMBLY"], "车间成品入库记录"), ("inventory.add_finishedgoodsreceipt",)),
+}
+
+
+def _where(guide: Guide) -> str:
+    pages = "、".join(page for page in guide.pages if page not in PLANS.values())
+    if set(guide.pages) >= set(PLANS.values()):
+        return "、".join(filter(None, (pages, "各车间的作业计划")))
+    return "、".join(guide.pages)
+
+
+HOW = "；".join(f"{name}{f'（{guide.also}）' if guide.also else ''}→{_where(guide)}" for name, guide in GUIDES.items())
+
+
+def guide_for(actor, page: str, name: str) -> Guide | None:
+    """这一页能不能带着他办这件事。没有权限返回空，页面照常打开；页面和事情对不上时报错，让模型重选。"""
+    guide = GUIDES[name]
+    if page not in guide.pages:
+        raise ValidationError({"guide": f"“{page}”里没有“{name}”的引导，它在：{_where(guide)}。页面没选错就不要填 guide。"})
+    if not all(has_permission(actor, code) for code in guide.permissions):
+        return None
+    return guide if not guide.any_of or any(has_permission(actor, code) for code in guide.any_of) else None

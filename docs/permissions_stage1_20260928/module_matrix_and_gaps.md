@@ -11,7 +11,7 @@
 - 未执行 HTTP 业务写入、迁移、账号创建、权限修改、员工或团队变更；未运行主 ERP 的业务回归测试。
 - 页面原型使用静态演示数据；实际浏览器验证与正式 ERP 权限联调明确分开。
 
-完整逐接口清单见 [current_api_permission_inventory.md](current_api_permission_inventory.md)。原始来源及源码哈希见 [inventory.json](../../qa/permissions_stage1_20260928/inventory.json)，账号只读证据见 [accounts.json](../../qa/permissions_stage1_20260928/accounts.json)。自动提取的 action_permission_map 不涵盖所有自定义权限类和动态权限，相关例外见后文。
+完整逐接口清单见 [current_api_permission_inventory.md](../历史文档索引.md)。原始来源及源码哈希见 [inventory.json](../../qa/permissions_stage1_20260928/inventory.json)，账号只读证据见 [accounts.json](../../qa/permissions_stage1_20260928/accounts.json)。自动提取的 action_permission_map 不涵盖所有自定义权限类和动态权限，相关例外见后文。
 
 交付时的源码核对发现一个并行工作区变化：`apps/workshop_config/management/commands/import_metal_operations.py` 在采集后于 14:42:44 更新。本任务没有修改或执行它；已只读复核为工序导入命令，不含角色/权限逻辑，不影响本轮 API 清单。其余所核对源码哈希保持一致；该例外与确切哈希记录在核对脚本中，没有覆盖原始采集基线。完整核对结果见 [artifact_verification.json](../../qa/permissions_stage1_20260928/artifact_verification.json)。
 
@@ -174,8 +174,8 @@
 
 ## 6. 页面与验证交付
 
-- [页面与模型/API 草案](design_contract.md)
-- [可点击管理页面预览](management_preview.html)
+- [页面与模型/API 草案](../历史文档索引.md)
+- [可点击管理页面预览](../历史文档索引.md)
 - [角色权限截图](../../qa/permissions_stage1_20260928/roles_1920.png)
 - [员工账号截图](../../qa/permissions_stage1_20260928/employees_1920.png)
 - [销售团队截图](../../qa/permissions_stage1_20260928/teams_1920.png)
@@ -187,6 +187,6 @@
 
 ## 7. 阶段状态与下一步
 
-第一阶段已产出可审阅的目录、差异、页面原型、模型和 API 草案。旧账号、跟单与客户协作人的关键问题已逐条得到用户答复。用户已通过页面布局，并追加要求读取设计规范后优化；该优化已完成，见 [设计规范优化记录](design_polish_review.md)。本轮未进入阶段 2。
+第一阶段已产出可审阅的目录、差异、页面原型、模型和 API 草案。旧账号、跟单与客户协作人的关键问题已逐条得到用户答复。用户已通过页面布局，并追加要求读取设计规范后优化；该优化已完成，见 [设计规范优化记录](../历史文档索引.md)。本轮未进入阶段 2。
 
 继续遵守用户“一条一条问”和按阶段推进的要求。阶段 1 审核不构成真实账号停用、角色迁移或业务数据处理授权。

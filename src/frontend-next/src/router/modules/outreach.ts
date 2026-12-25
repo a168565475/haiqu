@@ -125,6 +125,6 @@ export const outreachRoutes: RouteRecordRaw[] = [
     path: '/outreach/ai-settings',
     name: 'outreach-ai-settings',
     component: () => import('@/views/outreach/ai-settings/index.vue'),
-    meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-ai-settings', headerTitle: 'AI 模型设置' }
+    meta: { requiresAuth: true, layout: 'erp', activeMenu: 'outreach-ai-settings', headerTitle: '回信和分级' }
   }
 ];

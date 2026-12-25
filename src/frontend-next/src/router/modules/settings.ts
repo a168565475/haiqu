@@ -39,6 +39,18 @@ export const settingsRoutes: RouteRecordRaw[] = [
   },
   { path: '/settings/email-accounts', redirect: { name: 'system-settings' } },
   {
+    path: '/settings/ai-models',
+    name: 'settings-ai-models',
+    component: () => import('@/views/settings/ai-models/index.vue'),
+    meta: {
+      requiresAuth: true,
+      layout: 'erp',
+      activeMenu: 'settings',
+      headerTitle: '系统配置 / AI 模型',
+      breadcrumbs: [{ label: '系统配置', to: '/settings' }, { label: 'AI 模型' }]
+    }
+  },
+  {
     path: '/settings/assistant',
     name: 'settings-assistant',
     component: () => import('@/views/settings/assistant/index.vue'),

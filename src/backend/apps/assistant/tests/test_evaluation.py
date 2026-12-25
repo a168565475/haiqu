@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import tempfile
 from collections import Counter
 from datetime import timedelta
@@ -7,17 +8,24 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import AssistantMessage, FakeChatClient
 from apps.ai_gateway.services import KeyChoice, LLMConfig
 from apps.assistant.actions import ACTIONS, FEATURES
-from apps.assistant.evaluation.bank import KINDS, NEW_CHAT, NEXT_DAY, BankError, Case, load_bank
+from apps.assistant.actor import actor_for
+from apps.assistant.evaluation.bank import KINDS, NEW_CHAT, NEXT_DAY, BankError, Case, load_bank, load_nav_bank
+from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, _Demo, build_demo
 from apps.assistant.evaluation.scoring import judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
+from apps.assistant.menu_pages import LIST_PAGES, can_open
+from apps.assistant.page_guides import GUIDES, guide_for
+from apps.assistant.pages import resolve_page
 from apps.assistant.runner import RunResult, Step
 from apps.assistant.tools import TOOLS
 from apps.organizations.models import Employee
@@ -70,6 +78,18 @@ class ScoringTests(SimpleTestCase):
         shown = RunResult(text="请到页面上办。", steps=[Step("create_schedule", "{}", {"error": "定金没到"}, 1, action={"title": "计划排产", "path": "/x", "now": False})])
         self.assertTrue(judge(case(opens=("计划排产",)), shown).passed)
         self.assertEqual(judge(case(opens=("计划排产",)), answer("请到计划排产办。")).reasons, ("没有给入口：计划排产",))
+
+    def test_only_the_right_page_counts_when_showing_the_way(self):
+        def went(*titles):
+            return RunResult(stop_reason="stopped", steps=[Step("open_page", "{}", {}, 1, action={"title": title, "path": "/x", "now": True}) for title in titles])
+
+        rule = case(opens=("成品入库记录",), stop_at_page=True)
+        self.assertTrue(judge(rule, went("成品入库记录")).passed)
+        self.assertTrue(judge(case(opens=("采购入库",), stop_at_page=True), went("采购入库 HT90001")).passed)
+        self.assertEqual(judge(rule, went("车间成品入库记录")).reasons, ("没有给入口：成品入库记录", "带到了别的页面：车间成品入库记录"))
+        self.assertEqual(judge(rule, went("成品入库记录", "成品汇总")).reasons, ("带到了别的页面：成品汇总",))
+        self.assertEqual(judge(rule, answer("你说的是哪一种？")).reasons, ("没有给入口：成品入库记录",))
+        self.assertEqual(judge(case(no_entry=True), RunResult(text="带不了路。", steps=went("采购跟踪").steps)).reasons, ("带到了别的页面：采购跟踪",))
 
     def test_looking_up_nothing_is_checked(self):
         self.assertEqual(judge(case(no_tools=True), answer("好", "find_tasks")).reasons, ("不该去查：find_tasks",))
@@ -139,6 +159,35 @@ class BankTests(SimpleTestCase):
         self.assertTrue(all(item.no_card for item in bank.cases if item.id[0] in "NDX"))
         self.assertTrue(all(item.card for item in bank.cases if item.id[0] in "AB"))
 
+    def test_every_page_is_asked_for_in_three_ways(self):
+        data = json.loads(command.NAV_BANK.read_text("utf-8"))
+        self.assertEqual(set(data["pages"]), set(LIST_PAGES))
+        says = [say for row in data["pages"].values() for say in (*row["asks"], *row["names"])] + [row["say"] for row in data["fresh"]]
+        self.assertEqual(len(says), len(set(says)))
+        self.assertEqual([page for page, row in data["pages"].items() if len(row["asks"]) + len(row["names"]) < 3], [])
+
+        def short(text):
+            return re.sub(r"[\s的]", "", text)
+
+        # “办事”那一组不许带页面名字，不然几乎不会错，量不出来
+        self.assertEqual([(page, say) for page, row in data["pages"].items() for say in row["asks"] if short(page) in short(say)], [])
+        self.assertEqual([row for row in data["fresh"] if short(row["page"]) in short(row["say"])], [])
+        self.assertGreaterEqual(sum(len(row["asks"]) for row in data["pages"].values()) + len(data["others"]), 140)
+        # 只能看、不能办事的页面，“要办什么事”查出来回答也是对的，算不清对错，只出点名句
+        for page in ("采购跟踪", "退货明细", "喷塑收发", "外协收发", "布面跟踪单", "材料跟踪", "生产总览"):
+            self.assertEqual(data["pages"][page]["asks"], [], page)
+        told = {word for page in LIST_PAGES.values() for word in page.says}
+        self.assertEqual(told & set(says), set())  # 题目不能照抄给它的说法，不然量不出来
+        about = " ".join(short(page.about) for page in LIST_PAGES.values())
+        self.assertEqual([say for say in says if short(say) in about], [])
+        cases = load_nav_bank(command.NAV_BANK).cases
+        self.assertEqual(len({item.id for item in cases}), len(cases))
+        self.assertTrue(all(item.stop_at_page for item in cases if item.opens))
+        self.assertEqual(set(data["guides"]), set(GUIDES))  # 每项引导都考到
+        guided = [say for says in data["guides"].values() for say in says]
+        self.assertEqual(set(guided) - {item.turns[0] for item in cases}, set())
+        self.assertEqual(len(guided), len(set(guided)))
+
     def test_access_bank_asks_six_people_the_same_number_of_questions(self):
         bank = load_bank(command.ACCESS_BANK)
         people = Counter(item.actor for item in bank.cases)
@@ -206,6 +255,69 @@ class CommandTests(TestCase):
         self.assertIn("我只管客户#1的单", second.system)
         self.assertEqual([case["passed"] for case in self.report[0]["cases"]], [True, False])
         self.assertNotIn("我只管", other.system)  # 上一题记住的不带到下一题
+
+    def test_showing_the_way_stops_at_the_page(self):
+        text = self.run_eval("--demo", "--nav", only=["采购入库 办事 1", "没权限 1"], answers=[
+            use("open_page", page="采购入库", now=True), use("open_page", page="采购入库", now=True), AssistantMessage("你没有打开采购入库的权限。")], max_cost="10")
+        self.assertIn("答对 2/2", text)
+        self.assertIn("分组：办事 1/1（100%），没权限 1/1（100%）", text)
+        self.assertIn("| 办事 | 1 | 1 |", self.page)
+        self.assertEqual(len(self.fake.calls), 3)  # 第一题打开就停，没有再问一次
+        self.assertEqual(self.report[0]["cases"][0]["steps"][0]["action"]["path"], "/purchase-inbound")
+
+    def test_every_page_can_be_opened_by_who_is_asked(self):
+        """题里的身份要真打得开那一页，不然怪不到它头上。"""
+        data = json.loads(command.NAV_BANK.read_text("utf-8"))
+        with override_settings(**DEMO_SETTINGS):
+            people = build_demo(directors=True)
+            actors = {who: actor_for(people[who]) for who in people}
+            self.assertEqual([page for page, row in data["pages"].items() if not can_open(actors[row["as"]], LIST_PAGES[page])], [])
+            self.assertEqual([row for row in (*data["others"], *data["fresh"]) if not can_open(actors[row["as"]], LIST_PAGES[row["page"]])], [])
+            guided = [item for item in load_nav_bank(command.NAV_BANK).cases if item.guide]
+            self.assertEqual([item.id for item in guided if guide_for(actors[item.actor], item.opens[0], item.guide) is None], [])
+
+    def test_guides_are_counted_apart_from_pages(self):
+        """引导接错不算带错页面，另外报数。"""
+        text = self.run_eval("--demo", "--nav", only=["采购入库 办事 1", "采购入库 办事 2", "采购入库 点名 1", "生产订单 点名 1"], answers=[
+            use("open_page", page="生产订单", now=True), use("open_page", page="采购入库", guide="收货", now=True), use("open_page", page="采购入库", now=True),
+            use("open_page", page="采购入库", guide="收货", now=True)], max_cost="10")
+        self.assertIn("答对 4/4", text)
+        self.assertIn("操作引导：该带着办 2/3，只开页面 1/1", text)
+        self.assertIn("| 操作引导：该带着办 | 2 | 3 |", self.page)
+
+    def test_the_workshop_does_one_of_the_jobs_on_another_page(self):
+        """同一页里有车间能办的，也有只有仓库能办的：要分清是哪件事，不能把“出货”带到作业计划去。"""
+        def refused(who, page):
+            with self.assertRaises(PermissionDenied) as caught:
+                resolve_page(actor_for(people[who]), page)
+            return str(caught.exception)
+
+        with override_settings(**DEMO_SETTINGS):
+            people = build_demo(directors=True)
+            for who, page, job, own, rest in (("metal", "车间入库", "半成品交给仓库", "金工作业计划", "确认入库"), ("assembly", "成品汇总", "交成品入库", "装配作业计划", "出货"),
+                                              ("metal", "车间领料", "要领料", "金工作业计划", "审核领料单"), ("assembly", "车间领料", "要领料", "装配作业计划", "发料")):
+                with self.subTest(who=who, page=page):
+                    text = refused(who, page)
+                    self.assertIn(f"{job}，在“{own}”里办", text)
+                    self.assertRegex(text, f"如果是[^，]*{rest}[^，]*，他没有权限")
+            for who, page in (("metal", "成品汇总"), ("nobody", "车间入库"), ("metal", "供应商付款"), ("buyer", "车间领料")):
+                with self.subTest(who=who, page=page):
+                    self.assertNotIn("如果他是", refused(who, page))
+            self.assertIn("由仓库办，他没有这项权限", refused("outsourcer", "委外管理"))
+            self.assertEqual(refused("nobody", "委外管理"), "本人没有打开“委外管理”的权限。")
+            self.assertEqual(resolve_page(actor_for(people["metal"]), "金工作业计划")[1], "/workshop/plans/metalworking")
+            self.assertEqual(resolve_page(actor_for(people["keeper"]), "车间入库")[0], "车间入库")
+
+    def test_who_sees_every_schedule_is_not_sent_to_a_workshop_page(self):
+        """能看全部排产、没有仓库权限的人（例如行政）：四个车间的计划都看得到，但他不是来交货的，只说没有权限。"""
+        with override_settings(**DEMO_SETTINGS):
+            demo, clerk = _Demo(), Employee.objects.create(user=get_user_model().objects.create_user("demo-clerk"), employee_code="DEMO-CLERK", display_name="李示例")
+            demo.role(clerk, "行政", "MODULE", "production_scheduling.view_productionschedule")
+            self.assertTrue(can_open(actor_for(clerk.pk), LIST_PAGES["金工作业计划"]))
+            for page in ("车间入库", "成品汇总", "车间领料"):
+                with self.subTest(page), self.assertRaises(PermissionDenied) as caught:
+                    resolve_page(actor_for(clerk.pk), page)
+                self.assertEqual(str(caught.exception), f"本人没有打开“{page}”的权限。")
 
     def test_next_day_makes_old_results_unusable(self):
         look = use("find_stock", keyword="黑色 圆管")

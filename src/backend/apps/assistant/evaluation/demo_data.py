@@ -13,7 +13,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.access_control.models import RoleActionGrant
+from apps.access_control.models import RoleActionGrant, RoleGrantResource
 from apps.access_control.production_role_templates import DIRECTORS, templates
 from apps.assistant.actor import actor_for
 from apps.assistant.models import Alias, AliasStatus, Memory, RoleNote, RoleNoteKind, RoleNoteStatus
@@ -72,6 +72,25 @@ class _Demo:
             self.role(employee, title, "MODULE", *(row["permission"] for row in real[code]), code=code)
             others[key] = employee.pk
         return {"manager": self.boss.pk, "follower": self.follower.pk, "nobody": nobody.pk, **others}
+
+    def directors(self) -> dict:
+        """只有考带路题时才建：两个车间主管（权限只到自己车间）和一个品质，权限和正式站的岗位模板一样。"""
+        people = {}
+        for key, title, name, code in (("metal", "金工主管", "钱示例", "METAL_DIRECTOR"), ("assembly", "装配主管", "孙示例", "ASSEMBLY_DIRECTOR")):
+            workshop = Workshop.objects.get(name=DIRECTORS[code])
+            employee = Employee.objects.create(user=get_user_model().objects.create_user(f"demo-{key}"), employee_code=f"DEMO-{key.upper()}", display_name=name)
+            rows = templates({title: workshop.pk if title == workshop.name else uuid.uuid4() for title in DIRECTORS.values()})[code]
+            self.role(employee, title, "WORKSHOP", *(row["permission"] for row in rows), code=code)
+            role = RoleProfile.objects.get(role_code=code)
+            for grant in RoleActionGrant.objects.filter(role=role, scope="WORKSHOP"):
+                RoleGrantResource.objects.get_or_create(grant=grant, workshop=workshop)
+            people[key] = employee.pk
+        inspector = Employee.objects.create(user=get_user_model().objects.create_user("demo-inspector"), employee_code="DEMO-INSPECTOR", display_name="何示例")
+        rows = templates({title: uuid.uuid4() for title in DIRECTORS.values()})["QUALITY"]
+        # 加工厂回货的检验不在岗位模板里，要管理员在页面上另外给
+        self.role(inspector, "品质", "MODULE", *(row["permission"] for row in rows), "outsourcing.view_outsourcingqualityreceipt",
+                  "outsourcing.confirm_outsourcingqualityreceipt", code="QUALITY")
+        return {**people, "inspector": inspector.pk}
 
     def role(self, employee, title, scope, *codes, code=""):
         """``code`` 是正式站的岗位编号，有的权限认编号；库里已经有这个岗位就用它。"""
@@ -351,7 +370,7 @@ class _Demo:
 
 
 @transaction.atomic
-def build_demo(*, actions: bool = False) -> dict[str, uuid.UUID]:
+def build_demo(*, actions: bool = False, directors: bool = False) -> dict[str, uuid.UUID]:
     """建一套虚构数据，返回题库里的身份名对应的员工。``actions`` 是考办事题时另加的几张单。"""
     PurchaseTrackingPolicy.objects.get_or_create(key="default")
     demo = _Demo()
@@ -365,6 +384,8 @@ def build_demo(*, actions: bool = False) -> dict[str, uuid.UUID]:
         demo.works(people)
         if actions:
             demo.to_schedule()
+        if directors:
+            people |= demo.directors()
     return people
 
 

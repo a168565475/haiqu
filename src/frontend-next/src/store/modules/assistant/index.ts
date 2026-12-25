@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { isCancel } from 'axios';
 import {
@@ -17,9 +17,11 @@ import {
   uploadFile
 } from '@/api/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
+import { localStg } from '@/utils/storage';
 import type {
   AssistantConversation,
   AssistantDraft,
+  AssistantGuide,
   AssistantPriceInput,
   AssistantProposal,
   AssistantProposalPress,
@@ -47,7 +49,9 @@ export interface Attachment {
 /** 企业智能体的对话。放在全局，换页面、切页签都不断。 */
 export const useAssistantStore = defineStore('assistant', () => {
   const status = ref<AssistantStatus | null>(null);
-  const opened = ref(false);
+  const opened = ref(localStg.get('assistantOpened') ?? false);
+  /** 聊天窗收着的时候答完了，还没看 */
+  const unread = ref(false);
   const view = ref<'chat' | 'history'>('chat');
   const conversations = ref<AssistantConversation[]>([]);
   const conversationId = ref('');
@@ -67,12 +71,17 @@ export const useAssistantStore = defineStore('assistant', () => {
   let owner = '';
   let polling: { turnId: string; controller: AbortController } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let openPage: (path: string) => void = () => {};
+  let openPage: (path: string, guide?: AssistantGuide) => void = () => {};
   const openedActions = new Set<string>();
 
   const activeTurn = computed(() => turns.value.find(turn => turn.active) ?? null);
   const visible = computed(() => Boolean(status.value?.can_use));
   const uploading = computed(() => attachments.value.some(item => !item.id && !item.error));
+  watch(opened, value => {
+    localStg.set('assistantOpened', value);
+    if (value) unread.value = false;
+  });
+
   const usable = computed(() => Boolean(status.value?.can_use && status.value.enabled));
 
   function stopPolling() {
@@ -93,7 +102,7 @@ export const useAssistantStore = defineStore('assistant', () => {
       const key = `${turn.id}:${index}`;
       if (!action.now || openedActions.has(key)) return;
       openedActions.add(key);
-      openPage(action.path);
+      openPage(action.path, action.guide);
     });
   }
 
@@ -117,6 +126,7 @@ export const useAssistantStore = defineStore('assistant', () => {
         if (turn.active) next();
         else {
           polling = null;
+          unread.value = !opened.value;
           if (turn.memories.length || turn.exports.length) memoryChanges.value += 1;
         }
       } catch (error) {
@@ -134,6 +144,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   function newConversation() {
     stopPolling();
+    unread.value = false;
     conversationId.value = '';
     title.value = '';
     turns.value = [];
@@ -340,6 +351,7 @@ export const useAssistantStore = defineStore('assistant', () => {
   return {
     status,
     opened,
+    unread,
     view,
     conversations,
     conversationId,

@@ -15,10 +15,13 @@ from rest_framework.exceptions import ValidationError
 from apps.mailer.credentials import CredentialError, decrypt_password, encrypt_password
 
 from .llm.base import LLMError, LLMRequest
-from .models import AIKey, AISettings, LLMCallLog, LLMProvider
+from .models import AIKey, AIModule, AISettings, LLMCallLog, LLMProvider
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+
+
+ASSISTANT_TASKS = "assistant."  # 企业智能体的调用都用这个开头
 
 
 @dataclass(frozen=True)
@@ -72,13 +75,18 @@ def _decrypt(key: AIKey) -> str:
 
 
 @sensitive_variables()
+def _active_keys(module: str) -> list[KeyChoice]:
+    return [KeyChoice(key, _decrypt(key)) for key in AIKey.objects.filter(is_active=True, module=module)]
+
+
+@sensitive_variables()
 def current_config(config: AISettings | None = None, only_key: AIKey | None = None) -> LLMConfig:
-    """页面上填了的用页面的，没填的用环境变量。Key：页面上启用的按顺序；一个都没有时用环境变量里的。"""
+    """获客用的。页面上填了的用页面的，没填的用环境变量。Key：页面上启用的按顺序；一个都没有时用环境变量里的。"""
     config = config or AISettings.load()
     if only_key is not None:
         keys = [KeyChoice(only_key, _decrypt(only_key))]
     else:
-        keys = [KeyChoice(key, _decrypt(key)) for key in AIKey.objects.filter(is_active=True)]
+        keys = _active_keys(AIModule.OUTREACH)
         if not keys and settings.OUTREACH_OPENAI_API_KEY:
             keys = [KeyChoice(None, settings.OUTREACH_OPENAI_API_KEY)]
     model = config.openai_model or settings.OUTREACH_OPENAI_MODEL
@@ -95,9 +103,19 @@ def current_config(config: AISettings | None = None, only_key: AIKey | None = No
     )
 
 
-def chat_config(*, model: str = "", reasoning_effort: str = "") -> LLMConfig:
-    """智能体用的配置：Key 和地址沿用页面设置，型号、推理强度可以另选，单价跟着型号换。"""
+@sensitive_variables()
+def chat_config(*, model: str = "", reasoning_effort: str = "", own_base_url: str | None = None, only_key: AIKey | None = None) -> LLMConfig:
+    """智能体用的配置：型号、推理强度可以另选，单价跟着型号换。
+
+    ``own_base_url`` 不给时，Key 和地址沿用获客的；给了（空字符串是默认地址）就只用智能体自己的 Key，
+    一个都没有也不去用获客的或环境变量里的，花的是谁的钱要分清。
+    """
     config = current_config()
+    if own_base_url is not None:
+        config = replace(config, provider=LLMProvider.OPENAI.value, keys=_active_keys(AIModule.ASSISTANT), base_url=own_base_url or DEFAULT_OPENAI_BASE_URL,
+                         reasoning_effort="")
+    if only_key is not None:
+        config = replace(config, keys=[KeyChoice(only_key, _decrypt(only_key))])
     if model and model != config.model:
         price = MODELS.get(model)
         config = replace(config, model=model, input_price_per_m=price and price.input,
@@ -145,15 +163,15 @@ def update_ai_settings(*, data: dict, employee=None) -> AISettings:
 
 @sensitive_variables("api_key")
 @transaction.atomic
-def create_key(*, name: str, api_key: str, employee=None) -> AIKey:
+def create_key(*, name: str, api_key: str, employee=None, module: str = AIModule.OUTREACH) -> AIKey:
     api_key = api_key.strip()
     try:
         encrypted = encrypt_password(api_key)
     except CredentialError:
         raise ValidationError({"api_key": ["服务器没有配置加密密钥（OUTREACH_MAILBOX_FERNET_KEYS），暂时不能保存 Key。"]}) from None
-    last = AIKey.objects.select_for_update().order_by("-priority").first()
+    last = AIKey.objects.select_for_update().filter(module=module).order_by("-priority").first()
     return AIKey.objects.create(
-        name=name.strip() or "Key", api_key_encrypted=encrypted, api_key_hint=key_hint(api_key),
+        module=module, name=name.strip() or "Key", api_key_encrypted=encrypted, api_key_hint=key_hint(api_key),
         priority=(last.priority + 1) if last else 0, created_by_employee=employee,
     )
 
@@ -178,7 +196,7 @@ def update_key(*, key: AIKey, data: dict) -> AIKey:
         key.balance_usd = data["balance_usd"]
         key.balance_recorded_at = timezone.now() if data["balance_usd"] is not None else None
     if data.get("make_primary"):
-        first = AIKey.objects.select_for_update().exclude(pk=key.pk).aggregate(m=Min("priority"))["m"]
+        first = AIKey.objects.select_for_update().filter(module=key.module).exclude(pk=key.pk).aggregate(m=Min("priority"))["m"]
         key.priority = (first - 1) if first is not None else 0
     key.save()
     return key
@@ -218,18 +236,28 @@ def key_usage(key: AIKey) -> dict:
     return result
 
 
+def module_usage(module: str, since) -> dict:
+    """按任务名分：``assistant.`` 开头的是企业智能体，其余都是获客。"""
+    rows = LLMCallLog.objects.filter(created_at__gte=since)
+    rows = rows.filter(task__startswith=ASSISTANT_TASKS) if module == AIModule.ASSISTANT else rows.exclude(task__startswith=ASSISTANT_TASKS)
+    totals = rows.aggregate(i=Sum("input_tokens"), o=Sum("output_tokens"), c=Sum("cost_usd"))
+    return {"calls": rows.count(), "failed": rows.filter(succeeded=False).count(),
+            "input_tokens": totals["i"] or 0, "output_tokens": totals["o"] or 0, "cost_usd": totals["c"]}
+
+
 # ── 连通测试 ──
 
 
-def test_connection(config: AISettings | None = None, only_key: AIKey | None = None) -> dict:
-    """列出可用型号；已选型号时再发一句不含客户资料的测试。失败不抛异常，返回原因。"""
+def test_connection(config: AISettings | None = None, only_key: AIKey | None = None, *, resolved: LLMConfig | None = None,
+                    task: str = "connection_check") -> dict:
+    """列出可用型号；已选型号时再发一句不含客户资料的测试。失败不抛异常，返回原因。智能体用 ``resolved`` 给自己的配置。"""
     from .llm.openai import OpenAIClient
     from .registry import FailoverOpenAIClient
 
     result = {"ok": False, "models": [], "error_code": "", "error": "", "reply": "", "model": "",
               "latency_ms": 0, "input_tokens": 0, "output_tokens": 0, "key_name": ""}
     try:
-        resolved = current_config(config, only_key)
+        resolved = resolved or current_config(config, only_key)
         if resolved.provider != LLMProvider.OPENAI:
             raise LLMError("NOT_OPENAI", "当前用的不是 OpenAI，请先把「模型供应商」选成 OpenAI 并保存。")
         if not resolved.keys:
@@ -247,7 +275,7 @@ def test_connection(config: AISettings | None = None, only_key: AIKey | None = N
             raise LLMError("MODEL_NOT_SET", "Key 可用。请从下拉框选一个型号保存后再测试。")
         client = FailoverOpenAIClient(resolved)
         response = client.complete_json(LLMRequest(
-            task="connection_check", system="You are a connectivity test. Reply in JSON.",
+            task=task, system="You are a connectivity test. Reply in JSON.",
             user="Say hello in one short sentence.", prompt_version="check-1", max_tokens=400,
             schema={"type": "object", "properties": {"greeting": {"type": "string"}},
                     "required": ["greeting"], "additionalProperties": False},

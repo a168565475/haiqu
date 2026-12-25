@@ -91,9 +91,26 @@ class RunnerTests(DemoCase):
         self.ask("有几张单？", say("没有权限"), who="nobody")
         self.assertEqual({tool.name for tool in self.client_.calls[0].tools}, {"open_page", "search_history", "remember", "read_file", "export_excel", "my_todos"})
         self.assertIn("周示例", self.client_.calls[0].system)
-        self.assertIn("他没有权限看或做：生产任务和进度、缺料、外发加工、出勤和报工、库存、采购、还没下单的料、BOM 用料、开采购单、领料单。", self.client_.calls[0].system)
+        self.assertIn("他不能让你查或办的只有这几类：生产任务和进度、缺料、外发加工、出勤和报工、库存、采购、还没下单的料、BOM 用料、开采购单、领料单。", self.client_.calls[0].system)
         self.ask("有几张单？", say("3 张"))
-        self.assertNotIn("没有权限看：", self.client_.calls[0].system)
+        self.assertNotIn("他不能让你查或办的", self.client_.calls[0].system)
+
+    def test_what_he_may_not_look_up_is_not_taken_too_far(self):
+        """查不了的只是那几类内容：页面照样去开，能查的先查。看不了缺料、但看得了采购的，要去查没下单的料，不能一口回绝。"""
+        def rules(who):
+            self.ask("还差什么？", say("好"), who=who)
+            return next(row for row in self.client_.calls[0].system.splitlines() if "他不能让你查或办的" in row)
+
+        hint = "去查还没下单的料和采购到货"
+        for who, instead in (("planner", True), ("keeper", False), ("nobody", False)):
+            with self.subTest(who):
+                text = rules(who)
+                self.assertIn("不管页面", text)
+                self.assertIn("先把能查的查了", text)
+                self.assertEqual(hint in text, instead)
+                # 库存是另一个查询、另一项权限：只有真查不了库存的人，这一行里才能出现“库存”
+                self.assertEqual("库存" in text, "find_stock" not in {tool.name for tool in self.client_.calls[0].tools})
+        self.assertIn("没调用过，不要说他没有权限打开", self.client_.calls[0].system)
 
     def test_unverified_numbers_and_references(self):
         evidence = ["HT90001 有多少？", {"quantity": 1320, "due": "2026-12-24"}]

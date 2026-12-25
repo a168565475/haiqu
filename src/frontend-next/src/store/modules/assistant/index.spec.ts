@@ -123,19 +123,37 @@ describe('企业智能体对话', () => {
     expect(store.errorText).toContain('取不到回答');
   });
 
+  it('收着的时候答完了要提醒，打开就算看过；开着的不提醒', async () => {
+    const store = useAssistantStore();
+    mocked.askAssistant.mockResolvedValue(turn());
+    mocked.pollTurn.mockResolvedValue(done());
+    store.opened = true;
+    await store.send('圆管还有多少？', '/');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(store.unread).toBe(false);
+    store.opened = false;
+    await store.send('方管呢？', '/');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(store.unread).toBe(true);
+    store.opened = true;
+    await Promise.resolve();
+    expect(store.unread).toBe(false);
+  });
+
   it('要求打开的页面只打开一次，看历史时不再打开', async () => {
     const store = useAssistantStore();
     const opener = vi.fn();
     store.setPageOpener(opener);
+    const guide = { name: '报工', key: 'report', keyword: '' };
     const actions = [
-      { title: '生产任务单 HT1', path: '/production-tasks/1', now: true },
+      { title: '生产任务单 HT1', path: '/production-tasks/1', now: true, guide },
       { title: '采购跟踪', path: '/purchase-tracking', now: false }
     ];
     mocked.askAssistant.mockResolvedValue(turn());
     mocked.pollTurn.mockResolvedValueOnce(turn({ actions })).mockResolvedValueOnce(done({ actions }));
     await store.send('打开 HT1', '/');
     await vi.advanceTimersByTimeAsync(1_400);
-    expect(opener.mock.calls).toEqual([['/production-tasks/1']]);
+    expect(opener.mock.calls).toEqual([['/production-tasks/1', guide]]);
     mocked.fetchConversation.mockResolvedValue({
       id: 'c2',
       title: '旧的',

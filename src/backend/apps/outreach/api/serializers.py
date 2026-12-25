@@ -3,6 +3,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.ai_gateway import services as ai_services
+from apps.ai_gateway.api.serializers import AIKeySerializer, AIModelOptionSerializer, AIUsageSerializer
 from apps.core.api.concurrency import etag_for_instance
 from apps.mailer.changyou import provider_text
 from apps.mailer.models import InboundCategory, Mailbox, OutboundMessage, SecurityMode, SendChannel, SendSettings, Suppression
@@ -400,42 +401,6 @@ class AISettingsReadSerializer(serializers.Serializer):
     updated_by_name = serializers.CharField()
 
 
-class AIKeySerializer(serializers.Serializer):
-    id = serializers.UUIDField()
-    name = serializers.CharField()
-    hint = serializers.CharField()
-    is_active = serializers.BooleanField()
-    priority = serializers.IntegerField()
-    last_used_at = serializers.DateTimeField(allow_null=True)
-    last_error_code = serializers.CharField()
-    last_error_at = serializers.DateTimeField(allow_null=True)
-    calls_30d = serializers.IntegerField()
-    input_tokens = serializers.IntegerField()
-    output_tokens = serializers.IntegerField()
-    cost_usd = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
-    balance_usd = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
-    balance_recorded_at = serializers.DateTimeField(allow_null=True)
-    spent_since_balance = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
-    remaining_usd = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
-    version = serializers.CharField()
-
-
-class AIUsageSerializer(serializers.Serializer):
-    calls = serializers.IntegerField()
-    failed = serializers.IntegerField()
-    input_tokens = serializers.IntegerField()
-    output_tokens = serializers.IntegerField()
-    cost_usd = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
-
-
-class AIModelOptionSerializer(serializers.Serializer):
-    id = serializers.CharField()
-    name = serializers.CharField()
-    input_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4)
-    cached_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4)
-    output_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4)
-
-
 class AISettingsPageSerializer(serializers.Serializer):
     settings = AISettingsReadSerializer()
     keys = AIKeySerializer(many=True)
@@ -461,52 +426,6 @@ class AISettingsUpdateSerializer(serializers.Serializer):
         if value and not value.startswith("https://"):
             raise serializers.ValidationError("接口地址必须是 https。")
         return value
-
-
-def _validate_api_key(value):
-    if value and (len(value) < 20 or any(ch.isspace() for ch in value)):
-        raise serializers.ValidationError("API Key 格式不对，请完整复制 OpenAI 后台给的 Key。")
-    return value
-
-
-class AIKeyCreateSerializer(serializers.Serializer):
-    name = serializers.CharField(max_length=100)
-    api_key = serializers.CharField(max_length=500, write_only=True)
-
-    def validate_api_key(self, value):
-        return _validate_api_key(value)
-
-
-class AIKeyUpdateSerializer(serializers.Serializer):
-    name = serializers.CharField(max_length=100, required=False)
-    is_active = serializers.BooleanField(required=False)
-    api_key = serializers.CharField(max_length=500, required=False, allow_blank=True, write_only=True)
-    balance_usd = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0, allow_null=True, required=False)
-    make_primary = serializers.BooleanField(required=False)
-
-    def validate_api_key(self, value):
-        return _validate_api_key(value)
-
-
-class AIConnectionTestRequestSerializer(serializers.Serializer):
-    key_id = serializers.UUIDField(required=False, allow_null=True)
-
-
-class AIConnectionTestSerializer(serializers.Serializer):
-    ok = serializers.BooleanField()
-    models = serializers.ListField(child=serializers.CharField())
-    error_code = serializers.CharField()
-    error = serializers.CharField()
-    reply = serializers.CharField()
-    model = serializers.CharField()
-    key_name = serializers.CharField()
-    latency_ms = serializers.IntegerField()
-    input_tokens = serializers.IntegerField()
-    output_tokens = serializers.IntegerField()
-
-
-class AIConnectionTestResponseSerializer(serializers.Serializer):
-    data = AIConnectionTestSerializer()
 
 
 # ---- 开发信模板 ----

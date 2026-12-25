@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="56" height="56" viewBox="0 0 112 112">
+  <g transform="translate(1.5 2)" stroke="#5A7185" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round">
+    <defs>
+      <path id="offline-cap-shell" d="M15 49L91 44L91 68C91 87 76 98 51 98C28 98 15 88 15 69Z"/>
+      <path id="offline-cap-dome" d="M17 45C18 24 34 12 56 12C79 12 96 26 96 54L83 55L76 46Z"/>
+      <path id="offline-cap-ridge" d="M35 42C37 24 44 9 55 9L64 10Q70 11 68 14C59 17 54 25 53 39Z"/>
+      <path id="offline-cap-visor" d="M83 52C78 49 75 48 68 48C49 48 27 58 13 57C6 57 5 52 11 48L17 44Q38 38 63 38C72 38 80 42 83 52Z"/>
+      <path id="offline-cap-ear" d="M91 53C104 53 107 78 92 81L85 81Q80 80 80 73L81 62Q82 54 91 53Z"/>
+    </defs>
+    <g stroke="#fff" fill="#fff" stroke-width="12.6">
+      <use xlink:href="#offline-cap-shell"/>
+      <use xlink:href="#offline-cap-dome"/>
+      <use xlink:href="#offline-cap-ridge"/>
+      <use xlink:href="#offline-cap-visor"/>
+      <use xlink:href="#offline-cap-ear"/>
+    </g>
+    <use fill="#D2DEE6" stroke="none" xlink:href="#offline-cap-shell"/>
+    <path fill="#fff" stroke="none" d="M15 56L77 47C78 79 71 92 46 92C28 92 15 83 15 68Z"/>
+    <path fill="#E5EDF2" stroke="none" d="M15 54L76 44L81 55Q53 53 15 64Z"/>
+    <use fill="none" xlink:href="#offline-cap-shell"/>
+    <use fill="#90A4B4" stroke="none" xlink:href="#offline-cap-dome"/>
+    <path fill="#B6C7D2" stroke="none" d="M17 45C18 24 34 12 56 12C43 17 32 27 27 43Z"/>
+    <path fill="#7C92A4" stroke="none" d="M62 12.3C82 14 96 27 96 54L83 55Q85 32 62 12.3Z"/>
+    <use fill="none" xlink:href="#offline-cap-dome"/>
+    <use fill="#9EB2C2" xlink:href="#offline-cap-ridge"/>
+    <use fill="#90A4B4" xlink:href="#offline-cap-visor"/>
+    <path fill="none" stroke="#CBD9E3" stroke-width="3.4" d="M17 48Q38 42 57 42"/>
+    <use fill="#E0EAF1" xlink:href="#offline-cap-ear"/>
+    <path stroke="#90A4B4" stroke-width="6" d="M92 64L91 71"/>
+    <path fill="none" stroke-width="5" d="M28 70Q34 76 41 70M56 68Q63 74 69 68"/>
+    <path fill="none" stroke-width="4" d="M45 82H53"/>
+  </g>
+</svg>

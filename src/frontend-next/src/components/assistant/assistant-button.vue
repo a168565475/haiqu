@@ -13,6 +13,7 @@ const assistant = useAssistantStore();
     :class="{ 'is-open': assistant.opened }"
     :aria-expanded="assistant.opened"
     aria-controls="assistant-panel"
+    :title="assistant.opened ? '收起智能体' : '打开智能体'"
     @click="assistant.opened = !assistant.opened"
   >
     <ElIcon :size="18"><ChatDotRound /></ElIcon>

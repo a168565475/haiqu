@@ -4,9 +4,9 @@
 
 用户已确认可配置角色权限总方案，采用每阶段验收后再继续的方式。阶段 1—5 已确认通过；阶段 6 回归及管理启用范围已确认，主库 5 个权限迁移和 20 个空角色初始化已完成，**权限管理已开放**。admin 可进入系统配置下的权限管理；销售与其他业务范围开关仍关闭，待员工、团队及审批人配置后开启。客户、询盘、报价、销售订单的范围设计统一取客户当前主负责人，历史负责人不回填。阶段 6 后端 119 项、隔离浏览器 74 项通过，类型检查与构建通过；前端全量 779 项中 772 项通过，7 项失败已在本阶段修改前基线复现。正式启用另有 12 项只读浏览器检查通过，账号、员工及历史授权保持不变。此前阶段 5 的兼容回归限制继续保留，详见阶段报告。
 
-当前入口：[权限管理](http://localhost:8080/settings/access)。实际备份、迁移、初始化及验证见 [正式启用记录](docs/permissions_management_activation_20260928.md)。
+当前入口：[权限管理](http://localhost:8080/settings/access)。
 
-入口：[实施方案](docs/erp_permissions_plan_20260928.md)、[阶段 1 审阅材料](docs/permissions_stage1_20260928/module_matrix_and_gaps.md)、[管理页面预览](docs/permissions_stage1_20260928/management_preview.html)、[阶段 2 后端与迁移审阅](docs/permissions_stage2_20260928.md)、[阶段 3 页面与联调验收](docs/permissions_stage3_20260928.md)、[阶段 4 销售权限验收](docs/permissions_stage4_20260928.md)、[阶段 5 模块与审批验收](docs/permissions_stage5_20260928.md)、[阶段 6 联合回归](docs/permissions_stage6_20260928.md)、[使用说明](docs/permissions_user_guide.md)、[正式启用审阅](docs/permissions_stage6_activation_review.md)。本次不修改客户转移功能，不实现字段级权限或企业微信实际接入。
+文档：[使用说明](docs/permissions_user_guide.md)、[实施方案](docs/erp_permissions_plan_20260928.md)、[模块操作矩阵](docs/permissions_stage1_20260928/module_matrix_and_gaps.md)、[角色配置确认记录](docs/permissions_role_configuration_20260928.md)。各阶段验收记录见 [历史文档索引](docs/历史文档索引.md)。本次不修改客户转移功能，不实现字段级权限或企业微信实际接入。
 
 ## 项目定位与范围
 
@@ -34,13 +34,11 @@ HAIQU ERP 面向户外用品外贸及工厂业务，按模块逐步建设。当�
 
 查阅顺序：[项目执行约定](AGENTS.md) → [正式设计规范](DESIGN.md) → 对应页面最新已确认原型 → 真实组件与页面代码。新增元素或与现有规范不一致时，先提取来源和差异，再按用户要求分批确认后写入。
 
-[已确认汇总与实施差异](qa/design_knowledge_review_20260929/confirmed_design_summary.html)按 5 组提供 50 项通用规则详情，并保留各批审核稿链接；[第 11 批源码差异与页面例外](qa/design_knowledge_review_20260930/design_batch11_source_diff_review.html)、[第 12 批全局页面选项卡差异](qa/design_knowledge_review_20260930/design_batch12_source_diff_review.html)、[第 13 批 CRM v2 侧栏差异](qa/design_knowledge_review_20260930/design_batch13_source_diff_review.html)、[第 14 批页面例外](qa/design_knowledge_review_20260930/design_batch14_source_diff_review.html)和[第 15 批报工与采购详情页面模式](qa/design_knowledge_review_20260930/design_batch15_source_diff_review.html)单独记录实施边界。审核稿是来源证据；后续规则更新以 DESIGN.md 为准。规范已确认不表示旧 ERP 页面已全部实施或验收；代码改动仍按对应开发任务执行，不据此扩展业务、接口、权限或数据写入范围。
+后续规则更新以 DESIGN.md 为准。规范已确认不表示旧 ERP 页面已全部实施或验收；代码改动仍按对应开发任务执行，不据此扩展业务、接口、权限或数据写入范围。
 
 Project Brain 入口：[HAIQU ERP Project Brain](docs/project_brain/README.md)。入口页只负责项目导航、事实来源和当前状态，不复制详细业务规则、设计参数或接口契约。
 
-业务规则：[生产采购库存业务单据编号规范](docs/standards/business_document_numbering.md)，说明 BOM 起的编号格式、共用日流水、版本与历史号码保留边界。
-
-管材规则：[管材数量与采购单位](docs/standards/tube_quantity_and_purchase_units.md)，说明取消新计算的 1% 余量、历史数量保留，以及根数显示与米单价的边界。
+现行文档按模块列在 [文档目录](docs/README.md)。做完的阶段报告只在 [历史文档索引](docs/历史文档索引.md) 留一行要点，正式站每次更新见 [发布记录](docs/deployment/发布记录.md)。
 
 ## 技术与交付形式
 
@@ -53,16 +51,15 @@ Project Brain 入口：[HAIQU ERP Project Brain](docs/project_brain/README.md)�
 
 ## 目录结构
 
-- `docs`：正式 PRD 与源稿
+- `docs`：PRD、业务规则、接口、数据库和运维文档，入口是 `docs/README.md`
 - `src/backend`：Django / DRF 后端
 - `src/frontend`：Vue 3 前端
-- `src/build_prd_docx.py`：PRD 文档生成脚本
 - `data/postgres`：PostgreSQL 宿主机持久化数据
 - `data/redis`：Redis 宿主机持久化数据
 - `backups`：数据库主机备份（不提交 Git）
 - `config`：配置说明
 - `logs`：项目日志
-- `qa`：文档渲染检查中间产物
+- `qa`：浏览器验收脚本，统一入口 `qa/run.py`。截图和报告不进 Git
 
 ## 当前状态
 
@@ -142,8 +139,6 @@ Windows 挂载目录的 Vite 文件监听保留轮询：源码每 1 秒检查一
 
 受保护页面导航可复用最近 30 秒内验证过的前端登录状态；窗口聚焦或可见性改变会使其失效，下次导航重新检查。退出后的公开登录页保持原行为，业务接口仍逐次执行后端 Session、权限和 CSRF 校验。客户列表的业务数据每次进入都重新读取，筛选配置保持发布版本与兼容回退规则。
 
-客户列表加载优化的测量、回归与边界记录见 `qa/customer_list_loading_fix_20260915/report.md`。
-
 ### 独立车间手机端
 
 手机端位于 `src/frontend-mobile`，基于 `vue3-vant-mobile`，与电脑端分别安装和构建，共用现有后端、账号及业务权限。提供生产计划、领料申请、班组长多人报工、金工/车缝半成品入库和装配成品入库提交，仓库确认仍在电脑端 ERP。
@@ -156,15 +151,15 @@ Windows 挂载目录的 Vite 文件监听保留轮询：源码每 1 秒检查一
 
 本轮只提供样式演示，所有页面明确标注“演示数据 · 不写入数据库”。样本集中在 `src/frontend/src/views/boards/demoData.ts`，仅驻留内存，不写数据库或浏览器持久存储。后续接入真实 API 时应替换页面和 `chartOptions.ts` 对该文件的导入，并删除整份模拟数据；当前数值及示例报警阈值不代表正式业务规则。
 
-图表使用 Apache ECharts 6.1.0（Apache-2.0），通过独立路由按需加载。只读验收脚本已登记为 `boards-preview-readonly`，要求 `BOARDS_QA_STORAGE_STATE` 提供已有真实 Session，可按单条白名单运行；详情、命令和资源清理记录见 `docs/qa/boards_20261016.md`。
+图表使用 Apache ECharts 6.1.0（Apache-2.0），通过独立路由按需加载。只读验收脚本已登记为 `boards-preview-readonly`，要求 `BOARDS_QA_STORAGE_STATE` 提供已有真实 Session，可按单条白名单运行。
 
-已补充标题与指标装饰循环、溢出列表约 40px/秒的无缝轮播，以及实时报工每秒收起淡出。普通列表在悬停、键盘聚焦或页面隐藏时暂停；浏览器启用“减少动态效果”时关闭自动播放，仍可手动滚动。动态实测与本轮检查限制见 `docs/qa/boards_motion_fix_20261016.md`。
+已补充标题与指标装饰循环、溢出列表约 40px/秒的无缝轮播，以及实时报工每秒收起淡出。普通列表在悬停、键盘聚焦或页面隐藏时暂停；浏览器启用“减少动态效果”时关闭自动播放，仍可手动滚动。
 
-四页进一步按参考站实测补齐标题纹理与数字字体、指标比较区、整月图表与图例翻页、人员/商品排行，以及进度表列宽、行高和节点位置。看板内纵向、横向滚动条均隐藏，仍能自动和手动滚动。最新逐页对照、截图、只读验收与清理记录见 `docs/qa/boards_refinement_20261016.md`。参考站的呆滞库存区域当时为空，其非空图表样式为 UNKNOWN，当前库龄环图为自建演示样式。
+四页进一步按参考站实测补齐标题纹理与数字字体、指标比较区、整月图表与图例翻页、人员/商品排行，以及进度表列宽、行高和节点位置。看板内纵向、横向滚动条均隐藏，仍能自动和手动滚动。参考站的呆滞库存区域当时为空，其非空图表样式为 UNKNOWN，当前库龄环图为自建演示样式。
 
 ## 注意事项
 
-生产权限定向只读验收入口为 `python qa/run.py permissions --read-only`，需要通过进程环境提供 `UNIT03_QA_USERNAME` / `UNIT03_QA_PASSWORD` 或 `UNIT03_QA_IDENTITIES`；仅允许本机正常登录及业务读取，普通角色和真实写流程的未覆盖项会单列。角色配置使用 `python manage.py configure_production_roles` 预览，实际应用需要目标库名、最新差异摘要、有效管理操作者以及已确认启用的模块/资源开关，详见 `docs/plans/production_access_notifications_20261020/reports/unit03_result.md`。
+生产权限定向只读验收入口为 `python qa/run.py permissions --read-only`，需要通过进程环境提供 `UNIT03_QA_USERNAME` / `UNIT03_QA_PASSWORD` 或 `UNIT03_QA_IDENTITIES`；仅允许本机正常登录及业务读取，普通角色和真实写流程的未覆盖项会单列。角色配置使用 `python manage.py configure_production_roles` 预览，实际应用需要目标库名、最新差异摘要、有效管理操作者以及已确认启用的模块/资源开关。
 
 当前仍缺少完整且现行的公司销售 SOP、客户分级规则、信用政策、汇率与毛利核算口径。PRD 将用可配置规则和待确认项处理，不能将假设误写为既定制度。
 

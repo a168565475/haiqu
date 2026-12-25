@@ -28,6 +28,7 @@ from apps.production_tasks.dashboard import source_context
 from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 
 from .models import AssistantFile, FileState, Turn, TurnStatus
+from .page_guides import guide_for
 from .pages import outsourcing_path, purchase_path, resolve_page, task_path, visible_tasks
 from .prompts import as_material
 
@@ -576,11 +577,20 @@ def read_file(actor, args) -> Found:
 
 
 def open_page(actor, args) -> Found:
-    title, path = resolve_page(actor, args["page"], number=args.get("number", ""), search=args.get("search", ""),
-                               status=args.get("status", ""))
-    now = bool(args.get("now"))
-    return Found({"page": title, "done": "已经替他打开" if now else "已经在回答下面放了打开按钮"},
-                 action={"title": title, "path": path, "now": now})
+    page, search, now = args["page"], args.get("search", ""), bool(args.get("now"))
+    done = "已经替他打开" if now else "已经在回答下面放了打开按钮"
+    if not args.get("guide"):
+        title, path = resolve_page(actor, page, number=args.get("number", ""), search=search, status=args.get("status", ""))
+        return Found({"page": title, "done": done}, action={"title": title, "path": path, "now": now})
+    title, path = resolve_page(actor, page)
+    guide = guide_for(actor, page, args["guide"])
+    if guide is None:
+        return Found({"page": title, "done": f"{done}。他能看这一页，但没有“{args['guide']}”的权限，要告诉他"}, action={"title": title, "path": path, "now": now})
+    # 单号填进选单窗口，不拿去筛页面上的列表
+    keyword = (search or args.get("number", "")).strip()
+    how = "弹出窗口让他选一张单，选好后一步步带着填" if guide.picks else "一步步带着他填"
+    return Found({"page": title, "done": f"{done}，页面会{how}" if now else f"{done}，他点了以后页面会{how}"},
+                 action={"title": title, "path": path, "now": now, "guide": {"name": args["guide"], "key": guide.key, "keyword": keyword}})
 
 
 def search_history(actor, args) -> Found:

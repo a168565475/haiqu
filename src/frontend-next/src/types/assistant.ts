@@ -23,11 +23,19 @@ export interface AssistantStep {
   succeeded: boolean;
 }
 
+export interface AssistantGuide {
+  name: string;
+  key: string;
+  keyword: string;
+}
+
 export interface AssistantAction {
   title: string;
   path: string;
   /** 用户明说要打开的，直接打开；其余只给按钮 */
   now: boolean;
+  /** 说要办事时接上页面上的操作引导；name 是办哪件事，keyword 先填进选单窗口 */
+  guide?: AssistantGuide;
   /** 有这一项的是待办卡，不是按钮 */
   todos?: AssistantTodoGroup[];
 }

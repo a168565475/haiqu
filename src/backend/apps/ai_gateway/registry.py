@@ -98,7 +98,7 @@ class FailoverOpenAIClient:
         from .services import estimate_cost
 
         if not config.keys:
-            raise LLMError("NOT_CONFIGURED", "还没有可用的 API Key：请在「获客 → AI 模型设置」里添加。")
+            raise LLMError("NOT_CONFIGURED", "还没有可用的 API Key：请在「系统配置 → AI 模型」里添加。")
         self.config = config
         self.model_name = config.model
         self.used_key = None

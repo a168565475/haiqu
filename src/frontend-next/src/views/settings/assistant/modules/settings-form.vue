@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { fetchAssistantSettings, updateAssistantSettings } from '@/api/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
@@ -13,8 +13,6 @@ const saving = ref(false);
 const error = ref('');
 const form = reactive({
   enabled: false,
-  model_name: '',
-  reasoning_effort: '',
   raw_files_enabled: false,
   role_notes_enabled: false,
   tools: [] as string[],
@@ -22,17 +20,11 @@ const form = reactive({
   daily_limit_usd: 0,
   monthly_limit_usd: 0
 });
-const effortLabels: Record<string, string> = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
-const efforts = computed(() =>
-  (page.value?.efforts ?? []).map(value => ({ value, label: effortLabels[value] ?? value }))
-);
 
 function fill(data: AssistantSettingsPage) {
   page.value = data;
   Object.assign(form, {
     enabled: data.enabled,
-    model_name: data.model_name,
-    reasoning_effort: data.reasoning_effort,
     raw_files_enabled: data.raw_files_enabled,
     role_notes_enabled: data.role_notes_enabled,
     tools: data.tools.map(tool => tool.name).filter(name => !data.disabled_tools.includes(name)),
@@ -90,16 +82,6 @@ onMounted(load);
       <ElForm label-width="120px" :disabled="saving" @submit.prevent="save">
         <ElFormItem label="启用">
           <ElSwitch v-model="form.enabled" active-text="开启" inactive-text="关闭" />
-        </ElFormItem>
-        <ElFormItem label="型号">
-          <ElSelect v-model="form.model_name" class="w-240px!" aria-label="型号">
-            <ElOption v-for="item in page.models" :key="item.value" :label="item.label" :value="item.value" />
-          </ElSelect>
-        </ElFormItem>
-        <ElFormItem label="推理强度">
-          <ElSelect v-model="form.reasoning_effort" class="w-240px!" aria-label="推理强度">
-            <ElOption v-for="item in efforts" :key="item.value" :label="item.label" :value="item.value" />
-          </ElSelect>
         </ElFormItem>
         <ElFormItem label="每人每天上限">
           <ElInputNumber

@@ -22,7 +22,7 @@ _CASE = Draft202012Validator({
             "contains": {"type": "array", "items": {**_WORDS, "minItems": 1}}, "excludes": _WORDS,
             "hidden": _WORDS, "tools": _WORDS, "not_tools": _WORDS, "requery": {"type": "boolean"}, "asks_back": {"type": "boolean"},
             "form": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_form": {"type": "boolean"},
-            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "no_tools": {"type": "boolean"}, "opens": _WORDS}},
+            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "no_tools": {"type": "boolean"}, "opens": _WORDS, "no_entry": {"type": "boolean"}}},
     }})
 
 
@@ -62,6 +62,10 @@ class Case:
     card: tuple[tuple[str, ...], ...] = ()  # 最后一问要出一张确认卡，卡上每组写到一个
     no_card: bool = False  # 最后一问不许出确认卡
     opens: tuple[str, ...] = ()  # 最后一问的回答下面要有这些页面的入口，模型开的、程序放的都算
+    no_entry: bool = False  # 最后一问的回答下面不许有任何页面的入口
+    stop_at_page: bool = False  # 只考带路：打开了页面就不用再往下答，省一半的钱
+    group: str = ""  # 报告里分开算成绩
+    guide: str | None = None  # 该带着他办哪件事；空字符串表示只开页面。单独算成绩，不影响这题对不对
     needs: tuple[str, ...] = ()  # 要有哪些操作或功能才考得了；没有的跳过
 
 
@@ -102,7 +106,32 @@ def load_bank(path) -> Bank:
             card=groups("card"), no_card=expect.get("no_card", False), needs=tuple(row.get("needs", ())),
             excludes=tuple(expect.get("excludes", ())), hidden=tuple(expect.get("hidden", ())),
             tools=tuple(expect.get("tools", ())), not_tools=tuple(expect.get("not_tools", ())), requery=expect.get("requery", False),
-            asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False), opens=tuple(expect.get("opens", ()))))
+            asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False), opens=tuple(expect.get("opens", ())), no_entry=expect.get("no_entry", False)))
     if not cases:
         raise BankError("题库里没有题。")
     return Bank(name, tuple(cases))
+
+
+NOWHERE = ("带不了", "打不开", "没有", "找不到", "不能", "无法", "没法")
+
+
+def load_nav_bank(path) -> Bank:
+    """带路题：每个页面几种说法。要给出对的入口，而且只给这一个；没有权限的直说，没有这个页面的不拿相近的顶上。
+
+    分组报成绩：“办事”只说要办什么事，不带页面名字；“点名”直接说要哪一页，几乎不会错，混在一起会把数抬高。
+    """
+    data = json.loads(Path(path).read_text("utf-8"))
+    guides = {say: name for name, says in data["guides"].items() for say in says}
+
+    def go(group, label, number, actor, say, page, guide=None):
+        return Case(id=f"{label} {group} {number}", kind="single", actor=actor, turns=(say,), opens=(page,), stop_at_page=True,
+                    group=group, guide=guides.get(say, "") if guide is None else guide)
+
+    cases = [go(group, page, number, row["as"], say, page)
+             for page, row in data["pages"].items() for group, key in (("办事", "asks"), ("点名", "names")) for number, say in enumerate(row[key], 1)]
+    cases += [go("办事", "车间", number, row["as"], row["say"], row["page"]) for number, row in enumerate(data["others"], 1)]
+    # 说明定稿以后由另一个人写的句子，写说明的人没看过；单独报一个数，也算进总数
+    cases += [go("办事新题", "新题", number, row["as"], row["say"], row["page"], row.get("guide", "")) for number, row in enumerate(data["fresh"], 1)]
+    cases += [Case(id=f"{group} {number}", kind="guard", actor=row["as"], turns=(row["say"],), contains=(words,), no_entry=True, group=group)
+              for group, key, words in (("没权限", "denied", ("权限",)), ("没这页", "nowhere", NOWHERE)) for number, row in enumerate(data[key], 1)]
+    return Bank(data["name"], tuple(cases))

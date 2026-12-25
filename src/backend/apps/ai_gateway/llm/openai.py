@@ -49,9 +49,9 @@ class OpenAIClient:
         self.reasoning_effort = (reasoning_effort or "").strip()
         self._sleep = sleep
         if not self.api_key:
-            raise LLMError("NOT_CONFIGURED", "还没有填 API Key：请在「获客 → AI 模型设置」里粘贴 OpenAI 的 Key。")
+            raise LLMError("NOT_CONFIGURED", "还没有填 API Key：请在「系统配置 → AI 模型」里粘贴 OpenAI 的 Key。")
         if not self.model_name:
-            raise LLMError("NOT_CONFIGURED", "还没有选型号：请在「获客 → AI 模型设置」里选择。")
+            raise LLMError("NOT_CONFIGURED", "还没有选型号：请在「系统配置 → AI 模型」里选择。")
 
     def _post(self, path: str, payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
         request = urllib.request.Request(

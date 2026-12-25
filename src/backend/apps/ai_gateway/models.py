@@ -36,8 +36,15 @@ class LLMProvider(models.TextChoices):
     OPENAI = "openai", "OpenAI"
 
 
+class AIModule(models.TextChoices):
+    """各用各的 Key 和地址，互不借用。"""
+
+    OUTREACH = "outreach", "获客"
+    ASSISTANT = "assistant", "企业智能体"
+
+
 class AISettings(TimeStampedModel):
-    """全系统一份。页面上填的值优先；某项没填时用服务器环境变量（OUTREACH_LLM_PROVIDER 等）。"""
+    """获客用的，全系统一份；企业智能体没有单独设置时也用这里的 Key 和地址。页面上填的值优先；某项没填时用服务器环境变量（OUTREACH_LLM_PROVIDER 等）。"""
 
     singleton = models.BooleanField(default=True, unique=True, editable=False)
     provider = models.CharField(max_length=20, choices=LLMProvider.choices, blank=True)
@@ -71,8 +78,9 @@ class AISettings(TimeStampedModel):
 
 
 class AIKey(TimeStampedModel):
-    """OpenAI API Key，可以有多个：按顺序用，额度用完或 Key 失效时自动换下一个。"""
+    """OpenAI API Key，每个模块可以有多个：按顺序用，额度用完或 Key 失效时自动换本模块的下一个。"""
 
+    module = models.CharField(max_length=20, choices=AIModule.choices, default=AIModule.OUTREACH, db_default=AIModule.OUTREACH)
     name = models.CharField(max_length=100)
     # Fernet 密文（OUTREACH_MAILBOX_FERNET_KEYS），明文永不入库、永不从接口返回。
     api_key_encrypted = models.TextField()
@@ -92,6 +100,7 @@ class AIKey(TimeStampedModel):
     class Meta:
         db_table = "outreach_ai_key"
         ordering = ["priority", "created_at"]
+        constraints = [models.CheckConstraint(condition=Q(module__in=AIModule.values), name="outreach_ai_key_module_valid")]
         verbose_name = "AI API Key"
 
     def __str__(self):

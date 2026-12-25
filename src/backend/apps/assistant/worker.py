@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.registry import get_chat_client
-from apps.ai_gateway.services import chat_config, estimate_cost
+from apps.ai_gateway.services import estimate_cost
 
 from .grounding import normalize
 from .history import build_history
@@ -25,7 +25,7 @@ from .prompts import PROMPT_VERSION
 from .redactor import Redactor
 from .runner import AgentRunner, Observer, RunResult
 from .runner import Step as RunStep
-from .services import CHANNEL, CLOSED, INTERRUPTED, WORKER_LOCK, clean_up, limit_problem, record_usage
+from .services import CHANNEL, CLOSED, INTERRUPTED, WORKER_LOCK, clean_up, limit_problem, model_config, record_usage
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +162,7 @@ def answer(turn: Turn, owner: UUID, stopping: threading.Event, *, client=None) -
         if problem:
             _finish(turn, owner, status=TurnStatus.FAILED, error=problem, stop_reason="limit")
             return
-        llm = chat_config(model=config.model_name, reasoning_effort=config.reasoning_effort)
+        llm = model_config(config)
         Turn.objects.filter(pk=turn.pk).update(model_name=llm.model, reasoning_effort=llm.reasoning_effort, prompt_version=PROMPT_VERSION)
         redactor = Redactor.from_database(conversation.customer_codes)
         recorder = TurnRecorder(turn, owner, redactor, stopping)

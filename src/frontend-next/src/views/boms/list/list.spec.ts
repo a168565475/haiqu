@@ -55,7 +55,9 @@ describe('BOM 列表', () => {
   it('已确认的 BOM 有采购用不了的行时在状态下面提示，查询失败不影响列表', async () => {
     const verified = { ...row, id: 'b2', bom_number: 'BOM-02', status: 'VERIFIED' };
     vi.mocked(api.fetchBoms).mockResolvedValue(page(2, [row, verified]));
-    vi.mocked(api.fetchBomPurchaseProblems).mockResolvedValueOnce({ b2: ['五金件第 1 行「铆钉」：还缺单个重量'] });
+    vi.mocked(api.fetchBomPurchaseProblems).mockResolvedValueOnce({
+      b2: ['五金件第 1 行「铆钉」：还缺单个材料重量（kg）']
+    });
     await open();
     await flushPromises();
     expect(api.fetchBomPurchaseProblems).toHaveBeenCalledWith(['b2']);

@@ -45,7 +45,7 @@ def _quantity_problem(section, line, bom, source):
             return "按公斤买，采购重量没填或填得不对"
         if (weight["piece_status"] == PurchaseQuantityParseStatus.READY
                 and weight["unit_status"] != PurchaseQuantityParseStatus.READY):
-            return "按公斤买，还缺单个重量"
+            return "按公斤买，还缺单个材料重量（kg）"
         return "按公斤买，用量没填或填得不对"
     if section.section_type == BomSectionType.PROFILE:
         if (line.raw_values or {}).get("workbook_pipe_allocation_pending"):

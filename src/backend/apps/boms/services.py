@@ -1403,7 +1403,6 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
     material_plan = build_material_save_plan(bom=locked, sections=sections, request=request, for_update=True,
                                             defer_import_material_matching=defer_import_material_matching)
     if intent == "verify":
-        validate_hardware_weights(locked, material_plan["lines"].values())
         validate_duplicate_material_lines(material_plan["lines"].values())
     persist_material_plan(plan=material_plan, bom=locked, request=request, actor_employee=actor_employee,
                           intent=intent, confirmation_token=confirmation_token)
@@ -1706,11 +1705,11 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
         if line.section.title.strip() == "裁剪明细":
             inherit_cutting_fabric_attributes(line)
             line.save(update_fields=["material", "raw_values", "specification", "material_selection_snapshot"])
+    # 缺重量、缺用量都在这里一次列全；标了不采购的五金再由下一步核对重量。
+    require_purchasable_lines(locked)
     validate_hardware_weights(locked, lines)
     validate_duplicate_material_lines(lines)
     validate_used_components(locked, lines)
-
-    require_purchasable_lines(locked)
 
     if has_entry:
         catalog, snapshot = finalize_product_entry(snapshot=locked.product_selection_snapshot,

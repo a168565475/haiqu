@@ -64,18 +64,22 @@ watch(choosingNameIndex, index => {
   window.clearTimeout(openTimer);
   openTimer = window.setTimeout(() => openNamePicker(index), 50);
 });
-/** 从“还差 N 处”或问题清单跳过来，把那一行滚到中间；分区刚切换时要等表格画完 */
-watch(
-  revealedLineIndex,
-  index => {
-    if (index < 0) return;
-    revealedLineIndex.value = -1;
-    const rows = (table.value?.$el as HTMLElement | undefined)?.querySelectorAll('.el-table__row');
-    rows?.[index]?.scrollIntoView?.({ block: 'center' });
-  },
-  { flush: 'post' }
-);
-onBeforeUnmount(() => window.clearTimeout(openTimer));
+/** 从“还差 N 处”或问题清单跳过来，把那一行滚到中间；要等分区切换和红字提示撑开行高以后 */
+let revealTimer: number | undefined;
+function revealRow(index: number) {
+  const rows = (table.value?.$el as HTMLElement | undefined)?.querySelectorAll('.el-table__row');
+  rows?.[index]?.scrollIntoView?.({ block: 'center' });
+}
+watch(revealedLineIndex, index => {
+  if (index < 0) return;
+  revealedLineIndex.value = -1;
+  window.clearTimeout(revealTimer);
+  revealTimer = window.setTimeout(() => revealRow(index), 50);
+});
+onBeforeUnmount(() => {
+  window.clearTimeout(openTimer);
+  window.clearTimeout(revealTimer);
+});
 </script>
 
 <template>

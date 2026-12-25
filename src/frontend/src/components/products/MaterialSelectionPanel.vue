@@ -10,7 +10,7 @@ import { fetchInboundMaterial, fetchInboundMaterialOptions, fetchInboundMaterial
 import type { BomLineInput } from '@/types/bom'
 import type { MaterialAttributeValue, MaterialCatalog, MaterialCatalogOptions, MaterialCatalogSummary, MaterialSelectionInput, PublicMaterialOptions, VersionedMaterialCatalog } from '@/types/materialCatalog'
 import { createClientUuid } from '@/utils/clientUuid'
-import { sameWriting } from '@/utils/materialWriting'
+import { displayWriting, sameWriting } from '@/utils/materialWriting'
 import { matchesPinyinSearch } from '@/utils/pinyinSearch'
 import { applyMaterialSelection, bomCatalogCategories, catalogOwnOptions, inboundCatalogOptions } from './materialSelection'
 import { applyComponentReferenceSelection, COMPONENT_OWN_ATTRIBUTE_KEYS, componentOwnAttributes, componentReferenceSelection } from '@/utils/bomComposition'
@@ -194,7 +194,9 @@ const sameOption = (key: string, value: string, text: string) => sameWriting(val
 function filteredOptions(key: string) {
   const keyword = attributeKeywords.value[key] || ''
   const matches = (value: string) => {
-    if (isBomDropdown.value && keyword.trim() && sameOption(key, value, keyword)) return true
+    // 写法不同也要搜得到：输入 Φ4×3 时列出 Φ4*35
+    if (isBomDropdown.value && keyword.trim() && (sameOption(key, value, keyword)
+      || displayWriting(value).toLowerCase().includes(displayWriting(keyword).toLowerCase()))) return true
     // 规格和厚度中的小数点是有效数据，例如 1.5 与 15。
     if (isBomDropdown.value && (key === 'section_size' || key === 'thickness')) return value.toLowerCase().includes(keyword.trim().toLowerCase())
     return matchesPinyinSearch(value, '', keyword)
@@ -494,6 +496,11 @@ const canCreateAttribute = (key: string) => {
   const { value, hasSame } = attributeSearch(key)
   return !!value && !hasSame && !!props.canEditCatalogAttributes && isBomDropdown.value && (key !== 'section_size' || !!selectedShape.value)
 }
+/** 新建那一行直接显示存下来的写法 */
+const newAttributeText = (key: string) => {
+  const text = attributeKeywords.value[key]?.trim() || ''
+  return key === 'unit' ? text : displayWriting(text, key)
+}
 const attributeRowCount = (key: string) => attributeSearch(key).count + (canCreateAttribute(key) ? 1 : 0)
 function attributeLimit(key: string) {
   if (key === 'unit' || key === 'flow_unit') return 80
@@ -711,7 +718,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
             <p v-else-if="!filteredOptions(field.key).length">无匹配选项，请调整搜索内容。</p>
           </template>
         </div>
-        <button v-if="canCreateAttribute(field.key) && savingField !== field.key" type="button" class="new-option" :class="{ 'is-active': activeIndex(field.key) === attributeSearch(field.key).count }" :disabled="!!savingField" @click="createAttribute(field.key)">新建『{{ attributeKeywords[field.key]!.trim() }}』</button>
+        <button v-if="canCreateAttribute(field.key) && savingField !== field.key" type="button" class="new-option" :class="{ 'is-active': activeIndex(field.key) === attributeSearch(field.key).count }" :disabled="!!savingField" @click="createAttribute(field.key)">新建『{{ newAttributeText(field.key) }}』</button>
       </fieldset>
       <fieldset v-if="showSprayColors && !isBomDropdown" class="attribute-group spray-color-group" :disabled="loading || !catalog.spray_enabled">
         <legend>喷塑颜色</legend>

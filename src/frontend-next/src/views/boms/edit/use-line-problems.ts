@@ -78,7 +78,7 @@ export function useLineProblems(parts: {
     reveal(problem);
   }
 
-  /** 后端逐行返回的原因，例如“五金件第 3 行「铆钉」：按公斤买，还缺单个重量” */
+  /** 后端逐行返回的原因，例如“五金件第 3 行「铆钉」：按公斤买，还缺单个材料重量（kg）” */
   function parseServerProblem(text: string): LineProblem {
     const match = /^(.+?)第 (\d+) 行「.*?」：/.exec(text);
     const sectionIndex = match ? sections.value.findIndex(section => section.title === match[1]) : -1;

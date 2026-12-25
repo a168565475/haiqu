@@ -117,7 +117,10 @@ function printPage() {
         :closable="false"
         show-icon
       >
-        <ElButton size="small" @click="editor.showServerProblems(purchaseProblems)">看是哪几行</ElButton>
+        <template #title>
+          这张 BOM 有 {{ purchaseProblems.length }} 行采购用不了，补全后重新确认。
+          <ElButton link type="primary" @click="editor.showServerProblems(purchaseProblems)">看是哪几行</ElButton>
+        </template>
       </ElAlert>
       <QuantityBar />
 

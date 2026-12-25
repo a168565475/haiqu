@@ -8,7 +8,7 @@ function positiveDecimal(text: string) {
 }
 
 function dimension(value = '') {
-  const parts = value.toLowerCase().replace(/\s/g, '').replace(/(?:毫米|mm)$/, '').replace(/^[φфø]+/, '').split(/[×x*]/).map(positiveDecimal)
+  const parts = value.toLowerCase().replace(/\s/g, '').replace(/(?:毫米|mm)$/, '').replace(/^[φфø∅⌀]+/, '').split(/[×x*]/).map(positiveDecimal)
   return parts.every(Boolean) ? parts.join('×') : ''
 }
 

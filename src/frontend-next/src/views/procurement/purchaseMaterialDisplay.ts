@@ -42,7 +42,7 @@ export function purchaseMaterialName(source: PurchaseMaterial, baseName = source
 function tubeSpecification(source: PurchaseMaterial, fields: Map<string, string>) {
   const saved = fields.get('specification') || source.specification || source.specification_snapshot
   const diameter = fields.get('tube_diameter')
-  const diameterSymbol = saved?.match(/^[ΦφØ⌀]/)?.[0] || ''
+  const diameterSymbol = saved?.match(/^[ΦФφØ∅⌀]/)?.[0] || ''
   const size = fields.get('section_size') || (diameter && /^\d+(?:\.\d+)?$/.test(diameter) ? diameterSymbol + diameter : diameter)
   const thickness = fields.get('thickness') || fields.get('tube_thickness')
   if (!thickness && diameter && saved && /\d/.test(saved)) return saved

@@ -644,7 +644,7 @@ class ProductionTaskApiTests(APITestCase):
                 format="json",
             )
             self.assertEqual(wrong_unit.status_code, 400, wrong_unit.data)
-            self.assertIn("生产维护单位", wrong_unit.data["error"]["message"])
+            self.assertIn("从已有单位里选", wrong_unit.data["error"]["message"])
 
         wrong_color_product = dict(self.payload()["products"][0])
         wrong_color_product["color_code"] = "NOT-MATCHED"

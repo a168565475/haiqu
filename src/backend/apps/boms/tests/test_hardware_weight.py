@@ -144,9 +144,29 @@ class HardwareWeightCalculationTests(unittest.TestCase):
         self.assertEqual(result["unit_weight_g"], "1.01644848")
         self.assertEqual(result["calculation_snapshot"]["dimensions_source"], "STANDARD_TABLE")
         self.assertIn("GB/T 97.1-2002", result["calculation_snapshot"]["notes"][-1])
-        for specification in ("12×6.4×1.6", "GB/T97.2-2002 M6", "GB/T97.1-1985 M6"):
+        for specification in ("GB/T97.2-2002 M6", "GB/T97.1-1985 M6"):
             with self.subTest(specification=specification), self.assertRaises(ValidationError):
                 calculate_hardware_weight({"kind": "PLAIN_WASHER", "material": "碳钢", "specification": specification})
+
+    def test_washer_size_is_read_from_the_specification_in_either_order(self):
+        expected = {"outer_diameter_mm": "9", "inner_diameter_mm": "5", "thickness_mm": "0.8", "density_g_cm3": "7.85"}
+        for specification in ("9*5*0.8", "5*9*0.8", "Ф5*9*0.8", "Ф5*Ф9*0.8", "5×9×0.8", "外Ф9*内Ф5*厚0.8MM", "9 * 5 * 0.8mm"):
+            with self.subTest(specification=specification):
+                result = calculate_hardware_weight({"kind": "PLAIN_WASHER", "material": "铁", "specification": specification})
+                snapshot = result["calculation_snapshot"]
+                self.assertEqual(snapshot["parameters"], expected)
+                self.assertEqual(snapshot["dimensions_source"], "SPECIFICATION")
+                self.assertEqual(calculate_hardware_weight(snapshot["input"]), result)
+                # 以前规格写成内径在前、尺寸另外填的，也不再被当成不一致
+                self.assertEqual(self.washer(material="铁", specification=specification, outer_diameter_mm="9",
+                                             inner_diameter_mm="5", thickness_mm="0.8")["unit_weight_g"], result["unit_weight_g"])
+
+    def test_washer_specification_that_is_not_a_plain_washer_is_not_guessed(self):
+        for specification in ("5", "Ф7×Ф5.3×7", "5*5*0.8", "Ф6.2（内径）×1.5MM厚 镀黑锌", "9*5", "9*5*0.8*2"):
+            with self.subTest(specification=specification), self.assertRaises(ValidationError):
+                calculate_hardware_weight({"kind": "PLAIN_WASHER", "material": "铁", "specification": specification})
+        with self.assertRaises(ValidationError):
+            self.washer(specification="9*5*0.8")
 
     def test_catalog_washer_standard_and_size_are_checked_together(self):
         result = calculate_hardware_weight({

@@ -391,26 +391,6 @@ $settings-surfaces: (
     padding-bottom: 8px;
   }
 
-  /* 生产资料列表中的颜色缩略图收进 40px 数据行。 */
-  .production-table .color-thumb {
-    width: 32px;
-    height: 32px;
-  }
-
-  /* 邮箱测试状态与时间同行显示，避免 24px 标签叠加说明后撑高数据行。 */
-  &.email-account-settings .el-table__body td:nth-child(5) .cell {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  &.email-account-settings .el-table__body td:nth-child(5) .cell small {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   /* 询盘时限表格包含输入控件和说明文字，按内容自适应。 */
   &.inquiry-settings .el-table__body tr,
   &.inquiry-settings .el-table__body td.el-table__cell {

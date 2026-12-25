@@ -36,6 +36,31 @@ class MaterialWritingRuleTests(SimpleTestCase):
                 self.assertNotEqual(compare_key(left), compare_key(right))
 
 
+class UnifiedSymbolIsReadEverywhereTests(SimpleTestCase):
+    """存成 ∅ 以后，算重量、合并采购、选管材的地方都要认得，不能只认以前的 Φ。"""
+
+    def test_diameter_symbol(self):
+        from apps.boms.hardware_weight import _RIVET_SPEC, _WASHER_SPEC
+        from apps.boms.pipe_purchase_identity import _dimension
+        from apps.boms.selectors import pipe_dimension_numbers
+        from apps.boms.services import _tube_specification
+        from apps.boms.tube_metrics import supports_tube_metrics
+        from apps.inventory.public_stock_identity import _dimensions
+        from apps.reference_data.tube_formulas import parse_tube_dimensions
+
+        for mark in "ΦФφфØø∅⌀":
+            with self.subTest(mark=mark):
+                self.assertEqual(pipe_dimension_numbers(f"{mark}25"), pipe_dimension_numbers("25"))
+                self.assertEqual(_dimension(f"{mark}25"), "25")
+                self.assertTrue(parse_tube_dimensions(shape="圆管", specification=f"{mark}25", thickness="1.2", length_mm="500"))
+                self.assertEqual(_tube_specification({"tube_shape": "圆管", "tube_diameter": f"{mark}25", "tube_thickness": "1.2"}),
+                                 "Φ25 × 1.2 mm")
+        self.assertEqual(_dimensions("∅25", "tube_diameter"), _dimensions("Φ25", "tube_diameter"))
+        self.assertTrue(_RIVET_SPEC.fullmatch("∅4*35"))
+        self.assertTrue(_WASHER_SPEC.fullmatch("∅6"))
+        self.assertTrue(supports_tube_metrics(display_value("Φ", "shape")))
+
+
 class MaterialWritingApiTests(APITestCase):
     def setUp(self):
         user = get_user_model().objects.create_superuser(username="writing_admin", password="Writing123!", email="")

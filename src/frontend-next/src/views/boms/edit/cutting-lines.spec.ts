@@ -167,7 +167,7 @@ describe('裁剪规格提醒和新增裁片', () => {
     const { page } = await open();
     expect(page.find('.reference-options-error').exists()).toBe(true);
     expect(editorOf<Editor>(page).editorReferenceOptions?.component_units ?? []).toEqual([]);
-    await button(page, '重新加载生产维护数据').trigger('click');
+    await button(page, '重新加载选项').trigger('click');
     await flushPromises();
     expect(page.find('.reference-options-error').exists()).toBe(false);
     expect(editorOf<Editor>(page).editorReferenceOptions?.component_units ?? []).toEqual([

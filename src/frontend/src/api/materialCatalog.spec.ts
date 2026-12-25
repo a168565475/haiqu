@@ -3,7 +3,7 @@ import {
   addMaterialAllowedUnit, addMaterialAttributeValue, createMaterialCatalog, deleteMaterialAllowedUnit,
   deleteMaterialAttributeValue, fetchMaterialCatalog, fetchMaterialCatalogOptions, fetchMaterialCatalogs,
   materialCatalogError, updateMaterialCatalog, updateMaterialAttributeValue, updateMaterialAllowedUnit,
-  fetchPublicMaterialFields, fetchPublicMaterialOptions, fetchPublicMaterialRecords, updatePublicMaterialRecord, changePublicMaterialRecordStatus,
+  fetchPublicMaterialOptions,
 } from './materialCatalog'
 
 const client = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }))
@@ -14,18 +14,10 @@ const response = { data: { data: record }, headers: { etag: '"version-2"' } }
 beforeEach(() => { vi.resetAllMocks(); Object.values(client).forEach(method => method.mockResolvedValue(response)) })
 
 describe('独立原料管理接口契约', () => {
-  it('公共候选按类别模板和范围读取，维护写入使用独立资源及其版本', async () => {
-    await fetchPublicMaterialFields()
-    expect(client.get).toHaveBeenLastCalledWith(`${base}public-fields/`)
+  it('公共候选按类别模板和范围读取', async () => {
     const query = { category_key: 'TUBE', template_key: 'TUBE', scope: 'SPRAY' as const }
     await fetchPublicMaterialOptions(query)
     expect(client.get).toHaveBeenLastCalledWith(`${base}public-options/`, { params: query })
-    await fetchPublicMaterialRecords('material-attribute-values', { ...query, field_key: 'color', status: 'ACTIVE' })
-    expect(client.get).toHaveBeenLastCalledWith('/api/v1/reference-data/material-attribute-values/', { params: { ...query, field_key: 'color', status: 'ACTIVE' } })
-    await updatePublicMaterialRecord('tube-shape-dimensions', 'relation', { description: '备注' }, '"public-1"')
-    expect(client.patch).toHaveBeenLastCalledWith('/api/v1/reference-data/tube-shape-dimensions/relation/', { description: '备注' }, { headers: { 'If-Match': '"public-1"' } })
-    await changePublicMaterialRecordStatus('material-attribute-values', 'value', 'deactivate', '"public-1"', '不再使用')
-    expect(client.post).toHaveBeenLastCalledWith('/api/v1/reference-data/material-attribute-values/value/deactivate/', { reason: '不再使用', confirm_references: false }, { headers: { 'If-Match': '"public-1"' } })
   })
   it('读取定义、过滤列表及详情并保留响应版本', async () => {
     client.get.mockResolvedValueOnce({ data: { data: { categories: [], spray_fields: [], units: [] } } })

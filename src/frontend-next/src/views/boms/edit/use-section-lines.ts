@@ -64,7 +64,7 @@ export function useSectionLines(parts: {
     if (activeSectionIndex.value !== index) selectedLineIndex.value = -1;
     showSection(index);
     const section = sections.value[index];
-    // 没有关联档案的旧明细才需要生产维护选项
+    // 没有关联档案的旧明细才需要旧的公共选项
     if (!section?.lines.some(line => line.id && !line.never_finished && !line.material_catalog_id)) return;
     if (section.title === '辅料类' || section.title === '面料类') ensureEditorReferenceOptions();
     if (section.title === '五金件' && !tubeCoatingColors.value.length) loadCoatingColors();

@@ -51,7 +51,11 @@ export function useReportSource() {
       Boolean(form.workshopId) &&
       (auth.user?.is_superuser || auth.hasPermission('workshop_config.view_workshopemployee'))
   );
-  const reporterName = computed(() => auth.user?.display_name || auth.user?.username || '');
+  /** 改已有的报工时，负责人是当初报工的人，不是正在改的人 */
+  const savedReporter = ref('');
+  const reporterName = computed(() =>
+    isEdit.value ? savedReporter.value : auth.user?.employee?.display_name || auth.user?.display_name || ''
+  );
   const schemeLine = (id: string) => scheme.value?.lines.find(item => item.id === id);
 
   return {
@@ -66,6 +70,7 @@ export function useReportSource() {
     reportCategory,
     isSewing,
     canManageEmployees,
+    savedReporter,
     reporterName,
     schemeLine
   };

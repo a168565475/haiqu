@@ -194,7 +194,7 @@ def _tube_specification(line_data):
     diameter = line_data.get("tube_diameter", "")
     thickness = line_data.get("tube_thickness", "")
     if shape == "圆管" and diameter:
-        base = f"Φ{diameter}"
+        base = f"Φ{diameter.lstrip('ΦФφфØø∅⌀')}"
     else:
         base = " ".join(value for value in (shape, diameter) if value)
     return f"{base} × {thickness} mm" if base and thickness else base or thickness

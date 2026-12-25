@@ -28,10 +28,10 @@ describe('系统配置入口', () => {
     expect(openable(['assistant.manage_assistant'])).toEqual(['theme', 'aiModels', 'assistant']);
   });
 
-  it('原来那些入口的规则不变', () => {
-    expect(openable([], { user: { is_superuser: true, employee: {} } })).toEqual(
-      expect.arrayContaining(['production', 'email', 'masterData', 'numberRules', 'parameters', 'dictionary'])
-    );
+  it('原来那些入口的规则不变，生产维护、邮件账户和 Codex 已经去掉', () => {
+    const all = openable([], { user: { is_superuser: true, employee: {} } });
+    expect(all).toEqual(expect.arrayContaining(['masterData', 'numberRules', 'parameters', 'dictionary']));
+    for (const removed of ['production', 'email', 'codex']) expect(all).not.toContain(removed);
     expect(openable(['access_control.manage_wecom'])).toEqual(['sendRecords', 'theme', 'wecom']);
     expect(openable(['access_control.manage_notifications'])).toEqual(['notifications', 'sendRecords', 'theme']);
     expect(openable(['reference_data.view_country', 'workflow.view_slapolicy'])).toEqual([

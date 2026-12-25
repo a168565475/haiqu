@@ -124,17 +124,6 @@ describe('ReferenceDataSettingsView', () => {
     expect(fetchDictionaryTypes).not.toHaveBeenCalled()
   })
 
-  it('拥有任一生产资料查看权限时显示无下划线的生产维护入口', async () => {
-    fixtures.granted.add('reference_data.view_productcolor')
-    const wrapper = mount(ReferenceDataSettingsView, { global: { plugins: [createPinia(), ElementPlus] } })
-    await flushPromises()
-
-    const link = wrapper.find('a[href="/settings/production-data"]')
-    expect(link.exists()).toBe(true)
-    expect(link.text()).toContain('生产维护')
-    expect(link.classes()).toContain('page-heading__link')
-  })
-
   it('字典行操作统一收进不带三点图标的选择菜单', async () => {
     fixtures.granted.add('reference_data.change_dictionarytype')
     const wrapper = mount(ReferenceDataSettingsView, {

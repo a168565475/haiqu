@@ -23,8 +23,6 @@ let requestVersion = 0
 let disposed = false
 
 const loaders: Record<SystemSettingsKey, () => Promise<{ default: Component }>> = {
-  production: () => import('./ProductionDataView.vue'),
-  email: () => import('./EmailAccountSettingsView.vue'),
   inquiry: () => import('./InquiryHandlingSettingsView.vue'),
   masterData: () => import('./MasterDataCenterView.vue'),
   numberRules: () => import('./NumberRulesView.vue'),
@@ -33,14 +31,13 @@ const loaders: Record<SystemSettingsKey, () => Promise<{ default: Component }>> 
   theme: () => import('./ThemeSettingsView.vue'),
   parameters: () => import('./ReferenceDataSettingsView.vue'),
   wecom: () => import('./WeComSettingsView.vue'),
-  codex: () => import('./CodexConnectionSettingsView.vue'),
   access: () => import('./AccessManagementView.vue'),
   dictionary: () => import('./ReferenceDataSettingsView.vue'),
 }
 const pageProps = computed(() => {
   const key = activeEntry.value?.key
   if (key === 'parameters' || key === 'dictionary') return { section: key }
-  if (['production', 'email', 'inquiry', 'masterData', 'numberRules', 'notifications', 'sendRecords', 'access', 'wecom', 'codex'].includes(key || '')) return { embedded: true }
+  if (['inquiry', 'masterData', 'numberRules', 'notifications', 'sendRecords', 'access', 'wecom'].includes(key || '')) return { embedded: true }
   return {}
 })
 

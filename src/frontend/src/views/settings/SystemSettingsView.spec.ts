@@ -20,8 +20,6 @@ const pages = vi.hoisted(() => {
 })
 vi.mock('vue-router', () => ({ useRouter: () => navigation, onBeforeRouteLeave: (guard: unknown) => navigation.leave(guard) }))
 vi.mock('@/directives/glassSpotlight', () => ({ vGlassSpotlight: {} }))
-vi.mock('./ProductionDataView.vue', () => ({ default: pages.component('production') }))
-vi.mock('./EmailAccountSettingsView.vue', () => ({ default: pages.component('email') }))
 vi.mock('./InquiryHandlingSettingsView.vue', () => ({ default: pages.component('inquiry') }))
 vi.mock('./MasterDataCenterView.vue', () => ({ default: pages.component('masterData') }))
 vi.mock('./NumberRulesView.vue', () => ({ default: pages.component('numberRules') }))
@@ -30,7 +28,6 @@ vi.mock('./NotificationDeliveryRecordsView.vue', () => ({ default: pages.compone
 vi.mock('./ThemeSettingsView.vue', () => ({ default: pages.component('theme') }))
 vi.mock('./ReferenceDataSettingsView.vue', () => ({ default: pages.component('referenceData') }))
 vi.mock('./WeComSettingsView.vue', () => ({ default: pages.component('wecom') }))
-vi.mock('./CodexConnectionSettingsView.vue', () => ({ default: pages.component('codex') }))
 vi.mock('./AccessManagementView.vue', () => ({ default: pages.component('access') }))
 
 const dialogStub = defineComponent({
@@ -67,9 +64,9 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks() })
 
 describe('系统配置卡片与页面窗口', () => {
-  it('首页展示13个入口，未点击时不实例化任何业务页面', () => {
+  it('首页展示10个入口，未点击时不实例化任何业务页面', () => {
     const wrapper = render()
-    expect(keys(wrapper)).toHaveLength(13)
+    expect(keys(wrapper)).toHaveLength(10)
     expect(keys(wrapper).indexOf('sendRecords')).toBe(keys(wrapper).indexOf('notifications') + 1)
     expect(pages.created).not.toHaveBeenCalled()
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
@@ -77,7 +74,7 @@ describe('系统配置卡片与页面窗口', () => {
   it('按当前用户过滤卡片，普通员工邮件与主题入口不被字典权限挡住', () => {
     useAuthStore().user = { ...useAuthStore().user!, username: 'worker', is_superuser: false, permissions: [] }
     const wrapper = render()
-    expect(keys(wrapper)).toEqual(['email', 'theme'])
+    expect(keys(wrapper)).toEqual(['theme'])
     expect(wrapper.find('[data-settings-key="access"]').exists()).toBe(false)
   })
   it('未登录显示明确空状态且不能打开业务页面', () => {
@@ -88,10 +85,9 @@ describe('系统配置卡片与页面窗口', () => {
     expect(pages.created).not.toHaveBeenCalled()
   })
   it.each([
-    ['production', 'production'], ['email', 'email'], ['inquiry', 'inquiry'], ['masterData', 'masterData'],
+    ['inquiry', 'inquiry'], ['masterData', 'masterData'],
     ['numberRules', 'numberRules'], ['notifications', 'notifications'], ['sendRecords', 'sendRecords'], ['theme', 'theme'],
     ['parameters', 'referenceData'], ['wecom', 'wecom'], ['access', 'access'], ['dictionary', 'referenceData'],
-    ['codex', 'codex'],
   ] as const)('%s 加载原来的 %s 页面并保持当前路由', async (key, target) => {
     const wrapper = render()
     await open(wrapper, key)
@@ -103,7 +99,7 @@ describe('系统配置卡片与页面窗口', () => {
     const dialog = wrapper.findComponent(AppWindowDialog)
     expect(dialog.props()).toMatchObject({ fullscreen: true, edgeToEdge: true, destroyOnClose: true, closeOnClickModal: false, width: 1120, height: 740 })
     if (key === 'parameters' || key === 'dictionary') expect(wrapper.get('[data-loaded-page]').attributes('data-section')).toBe(key)
-    if (['production', 'email', 'inquiry', 'masterData', 'numberRules', 'notifications', 'sendRecords', 'wecom', 'access', 'codex'].includes(key)) expect(wrapper.get('[data-loaded-page]').attributes('data-embedded')).toBe('true')
+    if (['inquiry', 'masterData', 'numberRules', 'notifications', 'sendRecords', 'wecom', 'access'].includes(key)) expect(wrapper.get('[data-loaded-page]').attributes('data-embedded')).toBe('true')
   })
   it('子页面拒绝关闭时保留窗口和路由，通过后销毁且可再次打开', async () => {
     const wrapper = render()

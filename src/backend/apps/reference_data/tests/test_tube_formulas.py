@@ -84,7 +84,7 @@ class TubeFormulaCalculationTests(SimpleTestCase):
 
     def test_existing_explicit_millimeter_and_diameter_notation_remains_supported(self):
         expected = self.calculate()
-        for specification in ("Φ25", "φ25mm", "Ø25毫米", "ø25 MM"):
+        for specification in ("Φ25", "φ25mm", "Ø25毫米", "ø25 MM", "∅25", "⌀25mm", "Ф25"):
             with self.subTest(specification=specification):
                 self.assertEqual(self.calculate(specification=specification, thickness="1.5mm", length_mm="1000毫米"), expected)
         self.assertEqual(self.calculate("RECTANGULAR", specification="25 x 15毫米"), self.calculate("RECTANGULAR"))

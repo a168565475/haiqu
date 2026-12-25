@@ -145,15 +145,6 @@ const canViewMasterData = computed(() => [
   'reference_data.view_port',
   'reference_data.view_courier',
 ].some(can))
-const canViewProductionData = computed(() => [
-  'reference_data.view_productcategory',
-  'reference_data.view_productionunit',
-  'reference_data.view_productcolor',
-  'reference_data.view_productitem',
-  'reference_data.view_fabricmaterial',
-  'reference_data.view_fabricspecification',
-  'reference_data.view_fabricwidth',
-].some(can))
 const selectedCategory = computed(() => categories.find((item) => item.key === selectedCategoryKey.value) ?? categories[0])
 const visibleDictionaryTypes = computed(() => {
   const query = appliedKeyword.value.trim().toLocaleLowerCase()
@@ -699,8 +690,6 @@ onMounted(loadPage)
             <div class="section-heading erp-list-toolbar">
         <div class="page-heading__actions">
           <template v-if="section === 'all'">
-          <el-button v-if="canViewProductionData" class="page-heading__link erp-button-motion" tag="a" href="/settings/production-data">生产维护</el-button>
-          <el-button class="page-heading__link erp-button-motion" tag="a" href="/settings/email-accounts">邮件账户</el-button>
           <el-button v-if="authStore.hasPermission('workflow.view_slapolicy')" class="page-heading__link erp-button-motion" tag="a" href="/settings/inquiry-handling-time">询盘处理时限</el-button>
           <el-button v-if="canViewMasterData" class="page-heading__link erp-button-motion" tag="a" href="/settings/master-data">基础资料中心</el-button>
           <el-button v-if="authStore.user?.is_superuser || authStore.hasPermission('reference_data.view_numberrule')" class="page-heading__link erp-button-motion" tag="a" href="/settings/number-rules">编号规则</el-button>

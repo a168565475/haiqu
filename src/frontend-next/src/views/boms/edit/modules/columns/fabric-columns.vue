@@ -7,7 +7,7 @@ import NameColumn from './name-column.vue';
 import TextColumn from './text-column.vue';
 
 const editor = injectBomEditor();
-/** 没有关联档案的旧面料仍按生产维护选项选；新行先选品名 */
+/** 没有关联档案的旧面料仍按旧的公共选项选；新行先选品名 */
 const isLegacy = (line: BomLineInput) => Boolean(line.id && !line.never_finished && !line.material_catalog_id);
 </script>
 

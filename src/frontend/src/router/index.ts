@@ -78,8 +78,6 @@ const AccessManagementView = () => import('@/views/settings/AccessManagementView
 const MasterDataCenterView = () => import('@/views/settings/MasterDataCenterView.vue')
 const NumberRulesView = () => import('@/views/settings/NumberRulesView.vue')
 const InquiryHandlingSettingsView = () => import('@/views/settings/InquiryHandlingSettingsView.vue')
-const EmailAccountSettingsView = () => import('@/views/settings/EmailAccountSettingsView.vue')
-const ProductionDataView = () => import('@/views/settings/ProductionDataView.vue')
 const ThemeSettingsView = () => import('@/views/settings/ThemeSettingsView.vue')
 const RawMaterialManagementView = () => import('@/views/products/RawMaterialManagementView.vue')
 const ProductManagementView = () => import('@/views/products/ProductManagementView.vue')
@@ -2136,16 +2134,7 @@ export const router = createRouter({
     },
     {
       path: '/settings/email-accounts',
-      name: 'email-account-settings',
-      component: EmailAccountSettingsView,
-      meta: {
-        requiresAuth: true,
-        layout: 'erp',
-        activeMenu: 'settings',
-        headerTitle: '系统配置',
-        breadcrumbs: [{ label: '系统配置' }, { label: '邮件账户' }],
-        pageWidth: 'fluid',
-      },
+      redirect: { name: 'system-settings' },
     },
     {
       path: '/settings/reference-data',
@@ -2194,16 +2183,7 @@ export const router = createRouter({
     },
     {
       path: '/settings/production-data',
-      name: 'production-data',
-      component: ProductionDataView,
-      meta: {
-        requiresAuth: true,
-        layout: 'erp',
-        activeMenu: 'settings',
-        headerTitle: '系统配置',
-        breadcrumbs: [{ label: '系统配置' }, { label: '生产维护' }],
-        pageWidth: 'fluid',
-      },
+      redirect: { name: 'material-catalog' },
     },
     {
       path: '/settings/inquiry-handling-time',

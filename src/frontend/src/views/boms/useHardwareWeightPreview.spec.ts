@@ -128,7 +128,35 @@ describe('五金单重计算', () => {
     expect(value.hardware_weight_mode).not.toBe('AUTO')
   })
 
-  it('垫片不拆猜三数字，明确参数与未知材质密度直接传给后端', async () => {
+  it('认出来的尺寸填进框里，不再多算一次；换规格后重新认', async () => {
+    const recognized = (parameters: Record<string, string>) => ({ ...result, calculation_snapshot: { parameters } })
+    vi.mocked(previewBomHardwareWeight)
+      .mockResolvedValueOnce(recognized({ outer_diameter_mm: '9', inner_diameter_mm: '5', thickness_mm: '0.8', density_g_cm3: '7.85' }))
+      .mockResolvedValueOnce(recognized({ outer_diameter_mm: '10', inner_diameter_mm: '5', thickness_mm: '1', density_g_cm3: '7.85' }))
+    const { draft, state } = setup({ part_name: '铁垫片', material: '铁', specification: '5*9*0.8' })
+    expect(await state.calculate()).toBe(true)
+    expect(draft.value!.hardware_weight_input).toEqual({
+      kind: 'PLAIN_WASHER', material: '铁', specification: '5*9*0.8', outer_diameter_mm: '9', inner_diameter_mm: '5', thickness_mm: '0.8',
+    })
+    expect(state.loading.value).toBe(false)
+    expect(await state.calculate()).toBe(true)
+    expect(previewBomHardwareWeight).toHaveBeenCalledTimes(1)
+    draft.value!.specification = '5*10*1'
+    expect(await state.calculate()).toBe(true)
+    expect(draft.value!.hardware_weight_input).toMatchObject({ outer_diameter_mm: '10', inner_diameter_mm: '5', thickness_mm: '1' })
+    // 框里的数还能改，改了就按改的重新算
+    draft.value!.hardware_weight_input!.thickness_mm = '1.2'
+    expect(await state.calculate()).toBe(true)
+    expect(previewBomHardwareWeight).toHaveBeenLastCalledWith(expect.objectContaining({ thickness_mm: '1.2' }))
+  })
+
+  it('铆钉套不是铆钉，不自动按铆钉算', () => {
+    const value = line({ part_name: '铆钉套', material: '铁', specification: 'Ф7×Ф5.3×7' })
+    initializeHardwareWeight(value)
+    expect(value.hardware_weight_mode).not.toBe('AUTO')
+  })
+
+  it('垫片的明确参数与未知材质密度直接传给后端', async () => {
     const value = line({ part_name: '平垫片', material: '客户合金', specification: '12×6×1' })
     initializeHardwareWeight(value)
     Object.assign(value.hardware_weight_input!, { outer_diameter_mm: '12', inner_diameter_mm: '6', thickness_mm: '1', density_g_cm3: '8.2' })

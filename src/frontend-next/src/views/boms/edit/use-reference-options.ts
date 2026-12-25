@@ -6,7 +6,7 @@ import type { BomEditorReferenceOptions } from '@/types/bom';
 import type { TubeCoatingColor } from '@/types/productionData';
 import { apiError } from './bom-request';
 
-/** 生产维护选项和喷塑颜色：用到时才读取，同时只发一次请求 */
+/** 旧的公共选项和喷塑颜色：用到时才读取，同时只发一次请求 */
 export function useReferenceOptions() {
   const editorReferenceOptions = ref<BomEditorReferenceOptions | null>(null);
   const editorReferenceOptionsLoading = ref(false);
@@ -26,7 +26,7 @@ export function useReferenceOptions() {
         return options;
       })
       .catch(error => {
-        editorReferenceOptionsError.value = apiError(error, '生产维护选项加载失败，请稍后重试。');
+        editorReferenceOptionsError.value = apiError(error, '选项加载失败，请稍后重试。');
         ElMessage.error(editorReferenceOptionsError.value);
         return null;
       })

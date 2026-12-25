@@ -1,6 +1,6 @@
 import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import { previewBomHardwareWeight } from '@/api/boms'
-import type { BomLineInput, HardwareWeightInput, HardwareWeightKind } from '@/types/bom'
+import type { BomLineInput, HardwareWeightInput, HardwareWeightKind, HardwareWeightPreview } from '@/types/bom'
 
 // 与后端目录选料保存的规格顺序保持一致，所有属性都参与尺寸冲突检查。
 const HARDWARE_SPECIFICATION_KEYS = ['fabric_spec', 'specification', 'section_size', 'size', 'model', 'width'] as const
@@ -73,13 +73,23 @@ export function initializeHardwareWeight(line: BomLineInput) {
   if (line.id || line.hardware_weight_mode || String(line.unit_material_weight_kg || '').trim()
     || !line.material?.trim() || !line.specification?.trim()) return
   const name = line.part_name || ''
-  if (/铆钉/.test(name) && !/抽芯|击芯|管状|实心|沉头|半圆头|扁平头|大扁圆|平头/.test(name)
+  if (/铆钉/.test(name) && !/套|抽芯|击芯|管状|实心|沉头|半圆头|扁平头|大扁圆|平头/.test(name)
     && !/空心/.test(name.replace('半空心', ''))
     && /钢|铁|65Mn|65锰|Q195|Q215|Q235|Q345|Q355|SPCC|SWRCH/i.test(line.material) && !/不锈/.test(line.material)) {
     selectHardwareWeight(line, 'RIVET_GB873_STEEL')
   } else if (/平垫|垫片|垫圈/.test(name) && !/弹|波|碟|齿|锥|开口|异形|方/.test(name)) {
     selectHardwareWeight(line, 'PLAIN_WASHER')
   }
+}
+
+const DIMENSION_FIELDS = ['diameter_mm', 'length_mm', 'outer_diameter_mm', 'inner_diameter_mm', 'thickness_mm'] as const
+
+/** 后端从规格里认出来的直径、杆长、外径、内径、厚度填进尺寸框，不用照着规格再抄一遍 */
+function recognizedInput(input: HardwareWeightInput, preview: HardwareWeightPreview): HardwareWeightInput {
+  const parameters = (preview.calculation_snapshot.parameters ?? {}) as Record<string, unknown>
+  const filled = { ...input }
+  for (const key of DIMENSION_FIELDS) if (!filled[key] && typeof parameters[key] === 'string') filled[key] = parameters[key]
+  return filled
 }
 
 /** 单行预览结果只可回填到参数、模式和手工重量都未变化的原行。 */
@@ -101,8 +111,10 @@ export async function calculateHardwareWeight(line: BomLineInput, stillActive: (
     return line.hardware_weight_preview?.input_key === key
       && line.hardware_weight_preview.unit_material_weight_kg === line.unit_material_weight_kg
   }
-  line.hardware_weight_preview = { ...result, input_key: key }
+  const filled = recognizedInput(input, result)
   line.unit_material_weight_kg = result.unit_material_weight_kg
+  line.hardware_weight_preview = { ...result, input_key: JSON.stringify(filled) }
+  line.hardware_weight_input = filled
   return true
 }
 
@@ -146,7 +158,10 @@ export function useHardwareWeightPreview(
   }
 
   watch(() => [active.value, draft.value, draft.value?.part_name, draft.value?.material, draft.value?.specification,
-    draft.value?.hardware_weight_mode, draft.value ? hardwareWeightKey(draft.value) : ''], (_current, previous) => {
+    draft.value?.hardware_weight_mode, draft.value ? hardwareWeightKey(draft.value) : ''], (current, previous) => {
+    // 只是把算出来的尺寸填回框里，不用再算一次
+    const onlyFilled = previous && current.slice(0, 6).every((value, index) => value === previous[index])
+    if (onlyFilled && draft.value?.hardware_weight_preview?.input_key === current[6]) return
     ++generation
     if (timer) clearTimeout(timer)
     pending = null

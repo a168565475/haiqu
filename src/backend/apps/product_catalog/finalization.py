@@ -44,7 +44,7 @@ def finalize_product_entry(*, snapshot, catalog_id=None, request, actor_employee
     if current.get("unit_id") and (unit is None or unit.unit_name != current["unit_name"]):
         _error("unit_name", "所选单位已变化，请重新核对。")
     if unit is None:
-        _require(request, "reference_data.add_productionunit", "确认新的单位需要生产维护的单位新增权限。")
+        _require(request, "reference_data.add_productionunit", "确认新的单位需要新增单位的权限。")
         # 编号是正式单位创建后的内部标识，不在前序单据中伪造关联。
         unit, created = ProductionUnit.objects.get_or_create(unit_name=current["unit_name"],
             defaults={"unit_code": "BOM" + uuid4().hex[:17]})
@@ -53,7 +53,7 @@ def finalize_product_entry(*, snapshot, catalog_id=None, request, actor_employee
                    after={"unit_name": unit.unit_name, "source": "BOM_CONFIRMATION"})
         unit = units.get(pk=unit.pk)
     if unit.archived_at or unit.status != "ACTIVE":
-        _error("unit_name", "同名单位已停用，请在生产维护中核对。")
+        _error("unit_name", "同名单位已停用，请换一个单位。")
 
     categories = ProductCatalogCategory.objects.select_for_update()
     category = categories.filter(pk=current["category_id"]).first() if current.get("category_id") else categories.filter(name=current["category_name"]).first()

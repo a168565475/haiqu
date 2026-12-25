@@ -20,8 +20,7 @@ vi.mock('@/api/boms', async original => ({
 }));
 vi.mock('@/api/productionData', async original => ({
   ...(await original<typeof import('@/api/productionData')>()),
-  fetchAllProductionDataRecords: vi.fn(),
-  createProductionDataRecord: vi.fn()
+  fetchAllProductionDataRecords: vi.fn()
 }));
 const savedBom = {
   id: 'b1',
@@ -96,7 +95,6 @@ describe('BOM 产品核对只保存草稿', () => {
       { product_catalog_id: null, product_selection: item.product_selection, color_code: '', material: '铝' },
       'v1'
     );
-    expect(colors.createProductionDataRecord).not.toHaveBeenCalled();
     expect(vm.sections).toBe(sections);
     expect(vm.productConfirmVisible).toBe(false);
   });
@@ -118,7 +116,6 @@ describe('BOM 产品核对只保存草稿', () => {
       'v1'
     );
     expect(wrapper.find('product-create-dialog-stub').exists()).toBe(false);
-    expect(colors.createProductionDataRecord).not.toHaveBeenCalled();
   });
   it('请求失败保留核对窗口和输入，允许重试', async () => {
     const vm = await open();

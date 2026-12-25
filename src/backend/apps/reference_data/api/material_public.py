@@ -59,7 +59,7 @@ class MaterialAttributePublicValueSerializer(PublicConfigSerializer):
             return attrs.get(key, getattr(self.instance, key, None))
         catalog = context(current("category_key"), current("template_key"), current("scope"))
         if source_for(catalog, current("scope"), current("field_key")) != "material-attribute-values":
-            raise serializers.ValidationError({"field_key": "该属性已有生产维护来源，请使用原维护入口。"})
+            raise serializers.ValidationError({"field_key": "该属性另有来源，不能在这里新增。"})
         if (is_accessory_weight(catalog.category_key, catalog.template_key, current("scope"), current("field_key"))
                 and (self.instance is None or current("value") != self.instance.value)
                 and find_specification_weight(current("value")) is not None):

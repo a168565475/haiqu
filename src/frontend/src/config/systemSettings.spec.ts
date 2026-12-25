@@ -18,19 +18,7 @@ beforeEach(() => {
 })
 
 describe('系统配置卡片访问范围', () => {
-  it('Codex连接仅允许独立管理权限，不借用企微或普通生产权限', () => {
-    const auth = useAuthStore()
-    expect(available()).not.toContain('codex')
-    grantManagement('access_control.manage_wecom')
-    expect(available()).not.toContain('codex')
-    grantManagement('access_control.manage_codex_connection')
-    expect(available()).toContain('codex')
-    auth.user!.employee!.status = 'INACTIVE'
-    expect(available()).not.toContain('codex')
-  })
-  it('普通在职员工可管理自己的邮件和主题，不依赖字典权限', () => {
-    expect(available()).toEqual(['email', 'theme'])
-    useAuthStore().user!.employee = null
+  it('普通在职员工只有界面主题，不依赖字典权限', () => {
     expect(available()).toEqual(['theme'])
   })
   it('未登录与待分配角色状态不展示配置入口', () => {
@@ -40,7 +28,6 @@ describe('系统配置卡片访问范围', () => {
     expect(available()).toEqual([])
   })
   it.each([
-    ['reference_data.view_tubeshape', 'production'],
     ['reference_data.view_country', 'masterData'],
     ['workflow.view_slapolicy', 'inquiry'],
     ['reference_data.view_numberrule', 'numberRules'],
@@ -49,7 +36,7 @@ describe('系统配置卡片访问范围', () => {
     ['reference_data.view_systemparameterdefinition', 'parameters'],
   ] as const)('%s 只新增对应的 %s 入口', (permission, key) => {
     useAuthStore().user!.permissions = [permission]
-    expect(available().filter(value => value !== 'email' && value !== 'theme')).toEqual([key])
+    expect(available().filter(value => value !== 'theme')).toEqual([key])
   })
   it.each([
     ['access_control.manage_wecom', 'wecom'],

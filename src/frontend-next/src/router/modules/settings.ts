@@ -37,18 +37,7 @@ export const settingsRoutes: RouteRecordRaw[] = [
       breadcrumbs: [{ label: '系统配置', to: '/settings' }, { label: '通知规则' }]
     }
   },
-  {
-    path: '/settings/email-accounts',
-    name: 'email-account-settings',
-    component: () => import('@/views/settings/email-accounts/index.vue'),
-    meta: {
-      requiresAuth: true,
-      layout: 'erp',
-      activeMenu: 'settings',
-      headerTitle: '系统配置',
-      breadcrumbs: [{ label: '系统配置' }, { label: '邮件账户' }]
-    }
-  },
+  { path: '/settings/email-accounts', redirect: { name: 'system-settings' } },
   {
     path: '/settings/ai-models',
     name: 'settings-ai-models',
@@ -122,18 +111,7 @@ export const settingsRoutes: RouteRecordRaw[] = [
       breadcrumbs: [{ label: '系统配置' }, { label: '基础资料中心' }]
     }
   },
-  {
-    path: '/settings/production-data',
-    name: 'production-data',
-    component: () => import('@/views/settings/production-data/index.vue'),
-    meta: {
-      requiresAuth: true,
-      layout: 'erp',
-      activeMenu: 'settings',
-      headerTitle: '系统配置',
-      breadcrumbs: [{ label: '系统配置' }, { label: '生产维护' }]
-    }
-  },
+  { path: '/settings/production-data', redirect: { name: 'material-catalog' } },
   {
     path: '/settings/inquiry-handling-time',
     name: 'inquiry-handling-settings',

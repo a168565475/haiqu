@@ -8,6 +8,7 @@ import type { GuideContext } from './guide-context';
 import { leaveField, useGuideFinish } from './guide-finish';
 import type { GuideNotice } from './guide-finish';
 import StepGuide from './step-guide.vue';
+import { markGuideStart } from './guide-running';
 import { followFocusedRow } from './table-rows';
 
 /** 带着填一张单：各页只给出步骤，跟着哪一行、说过“好了”的步骤和收尾都在这里 */
@@ -29,6 +30,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; pick: [value: Value] }>();
 const DocPicker = defineAsyncComponent(() => import('./doc-picker.vue'));
 
+markGuideStart();
 const pageActive = usePageActive();
 const line = ref(0);
 const settled = ref(new Set<string>());

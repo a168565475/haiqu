@@ -123,6 +123,23 @@ describe('企业智能体对话', () => {
     expect(store.errorText).toContain('取不到回答');
   });
 
+  it('收着的时候答完了要提醒，打开就算看过；开着的不提醒', async () => {
+    const store = useAssistantStore();
+    mocked.askAssistant.mockResolvedValue(turn());
+    mocked.pollTurn.mockResolvedValue(done());
+    store.opened = true;
+    await store.send('圆管还有多少？', '/');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(store.unread).toBe(false);
+    store.opened = false;
+    await store.send('方管呢？', '/');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(store.unread).toBe(true);
+    store.opened = true;
+    await Promise.resolve();
+    expect(store.unread).toBe(false);
+  });
+
   it('要求打开的页面只打开一次，看历史时不再打开', async () => {
     const store = useAssistantStore();
     const opener = vi.fn();

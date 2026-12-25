@@ -147,12 +147,6 @@ export type ProductionDataRecord =
   | AccessorySpecification
   | AccessoryColor
   | AccessoryMaterial
-export type ProductionDataInput = Record<string, unknown>
-
-export interface ProductionDataSummary {
-  category_counts: Record<string, number>
-}
-
 export interface ProductionDataQuery {
   page?: number
   page_size?: number
@@ -167,9 +161,4 @@ export interface ProductionDataQuery {
 export interface PaginatedProductionData<T> {
   data: T[]
   meta: PageMeta
-}
-
-export interface VersionedProductionData<T> {
-  data: T
-  etag: string
 }

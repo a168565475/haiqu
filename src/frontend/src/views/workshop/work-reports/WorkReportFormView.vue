@@ -362,7 +362,7 @@ onMounted(load)
         </div>
         <div>
           <ElFormItem label="所属工艺" required><ElSelect v-model="form.craftId" :disabled="isEdit"><ElOption v-for="item in craftOptions" :key="item.id" :label="item.name" :value="item.id" /></ElSelect></ElFormItem>
-          <ElFormItem label="报工负责人" required><ElInput :model-value="auth.user?.display_name || auth.user?.username || ''" readonly /></ElFormItem>
+          <ElFormItem label="报工负责人" required><ElInput :model-value="auth.user?.employee?.display_name || auth.user?.display_name || ''" readonly /></ElFormItem>
         </div>
       </div>
     </section>

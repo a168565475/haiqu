@@ -70,7 +70,7 @@ def _current_formula_snapshot(shape):
         queryset = queryset.select_for_update()
     record = next((record for record in queryset if record.group_key == group), None)
     if record is None:
-        raise ValidationError({"tube_shape": "管材计算公式缺失，请先完成生产维护配置。"})
+        raise ValidationError({"tube_shape": "管材计算公式缺失，请联系管理员处理。"})
     return {"group_key": record.group_key, "area_expression": record.area_expression,
             "weight_expression": record.weight_expression, "updated_at": record.updated_at.isoformat()}
 

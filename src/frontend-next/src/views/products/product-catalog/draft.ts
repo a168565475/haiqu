@@ -49,7 +49,7 @@ export function rowIssues(row: Row, old: Row | undefined, units: string[]): Reco
   const blank =
     productCatalogFields.every(field => !row[field.key].trim()) && listFields.every(({ key }) => !row[key].length);
   if (blank) return { specification: '编码、货号、规格、单位、颜色等至少填一项。' };
-  if (row.unit && row.unit !== old?.unit && !units.includes(row.unit)) return { unit: '请选择生产维护中已有的单位。' };
+  if (row.unit && row.unit !== old?.unit && !units.includes(row.unit)) return { unit: '请从已有的单位里选。' };
   return listIssue(row, old);
 }
 

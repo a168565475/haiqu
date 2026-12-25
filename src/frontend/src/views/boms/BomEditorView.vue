@@ -1009,7 +1009,7 @@ async function ensureEditorReferenceOptions() {
       return options
     })
     .catch((error) => {
-      editorReferenceOptionsError.value = apiError(error, '生产维护选项加载失败，请稍后重试。')
+      editorReferenceOptionsError.value = apiError(error, '选项加载失败，请稍后重试。')
       ElMessage.error(editorReferenceOptionsError.value)
       return null
     })
@@ -2385,7 +2385,7 @@ onBeforeUnmount(() => {
 
           <div v-if="activeSection" class="section-editor" :class="{ 'is-table-fullscreen': tableFullscreen }">
             <ElAlert v-if="(isAuxiliarySection || isFabricSection || isCuttingSection) && editorReferenceOptionsError" class="reference-options-error" type="error" :title="editorReferenceOptionsError" show-icon :closable="false">
-              <template #default><ElButton size="small" @click="ensureEditorReferenceOptions">重新加载生产维护数据</ElButton></template>
+              <template #default><ElButton size="small" @click="ensureEditorReferenceOptions">重新加载选项</ElButton></template>
             </ElAlert>
             <BomMaterialSectionTables
               v-if="isCuttingSection || activeSection.section_type === 'PROFILE' || isHardwareSection || isPlasticSection || isAuxiliarySection || isFabricSection || isPackagingSection || activeSection.lines.length"

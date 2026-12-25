@@ -7,8 +7,6 @@ import type { SystemSettingsEntry, SystemSettingsKey } from '@/config/systemSett
 import { useAuthStore } from '@/stores/auth';
 
 const loaders: Record<SystemSettingsKey, () => Promise<{ default: Component }>> = {
-  production: () => import('../production-data/index.vue'),
-  email: () => import('../email-accounts/index.vue'),
   inquiry: () => import('../inquiry-handling/index.vue'),
   masterData: () => import('../master-data/index.vue'),
   numberRules: () => import('../number-rules/index.vue'),
@@ -17,7 +15,6 @@ const loaders: Record<SystemSettingsKey, () => Promise<{ default: Component }>> 
   theme: () => import('../theme/index.vue'),
   parameters: () => import('../reference-data/index.vue'),
   wecom: () => import('../wecom/index.vue'),
-  codex: () => import('../codex/index.vue'),
   access: () => import('../access/index.vue'),
   dictionary: () => import('../reference-data/index.vue'),
   aiModels: () => import('../ai-models/index.vue'),

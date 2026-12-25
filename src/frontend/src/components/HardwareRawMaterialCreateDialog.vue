@@ -139,7 +139,7 @@ async function loadOptions(): Promise<void> {
       const typeLabel = itemType === 'MATERIAL' ? '材料' : '半成品'
       const expected = props.categoryName ? `${typeLabel} / ${props.categoryName}` : typeLabel
       optionsError.value = matchingCategories.length === 0
-        ? `未找到已启用的“${expected}”类别，请先在生产维护中检查类别配置。`
+        ? `未找到已启用的“${expected}”类别，请联系管理员检查类别。`
         : `“${expected}”类别配置不唯一，请联系管理员处理后重试。`
       return
     }

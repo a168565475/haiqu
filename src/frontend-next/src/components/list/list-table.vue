@@ -10,6 +10,8 @@ defineProps<{
   loading: boolean;
   error: string;
   errorTitle: string;
+  /** 整张表一次读完，不分页 */
+  whole?: boolean;
 }>();
 const emit = defineEmits<{
   retry: [];
@@ -39,6 +41,7 @@ defineOptions({ inheritAttrs: false });
     <footer class="h-56px flex-y-center shrink-0 justify-between px-20px">
       <span class="text-secondary">共 {{ total }} 条</span>
       <ElPagination
+        v-if="!whole"
         :current-page="page"
         :page-size="pageSize"
         :total="total"

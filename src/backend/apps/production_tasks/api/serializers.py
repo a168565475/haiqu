@@ -315,7 +315,7 @@ class ProductionTaskWriteSerializer(serializers.Serializer):
                 raise serializers.ValidationError({"products": f"第 {index} 条明细必须选择单位。"})
             if product is not None and getattr(item.get("unit"), "pk", None) != product.unit_id:
                 raise serializers.ValidationError(
-                    {"products": f"第 {index} 条明细的单位必须使用产品生产维护单位。"}
+                    {"products": f"第 {index} 条明细的单位必须从已有单位里选。"}
                 )
             if currency is not None and item["currency"].pk != currency.pk:
                 raise serializers.ValidationError(

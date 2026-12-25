@@ -41,21 +41,10 @@ const masterDataModels = [
   'port',
   'courier'
 ];
-const productionDataModels = [
-  'productcategory',
-  'productionunit',
-  'productcolor',
-  'productitem',
-  'fabricmaterial',
-  'fabricspecification',
-  'fabricwidth'
-];
 const viewPermission = (model: string) => `reference_data.view_${model}`;
 
 /** 旧网址打开的总览页上，去其他设置页的入口；any 里有一项权限就显示 */
 export const relatedPages: Array<{ label: string; path: string; any?: string[]; manage?: string }> = [
-  { label: '生产维护', path: '/settings/production-data', any: productionDataModels.map(viewPermission) },
-  { label: '邮件账户', path: '/settings/email-accounts' },
   { label: '询盘处理时限', path: '/settings/inquiry-handling-time', any: ['workflow.view_slapolicy'] },
   { label: '基础资料中心', path: '/settings/master-data', any: masterDataModels.map(viewPermission) },
   { label: '编号规则', path: '/settings/number-rules', any: [viewPermission('numberrule')] },

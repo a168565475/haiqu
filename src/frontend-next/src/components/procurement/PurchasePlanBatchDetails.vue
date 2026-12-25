@@ -34,13 +34,13 @@ function formatAmount(value: PurchasePlanAmount | null) {
       </tbody>
     </table>
   </div>
-  <p v-if="!rows.length" class="purchase-plan-empty">暂无采购批次</p>
+  <p v-if="!rows.length" class="purchase-plan-empty">还没下过单</p>
   <div v-else class="purchase-plan-detail-scroll">
-    <table class="purchase-plan-detail-table" aria-label="采购批次及回厂明细">
+    <table class="purchase-plan-detail-table" aria-label="下单及回厂明细">
       <thead>
         <tr>
           <th scope="col">采购单号</th>
-          <th scope="col">批次</th>
+          <th scope="col">第几次</th>
           <th scope="col">供应商</th>
           <th scope="col">下单日期</th>
           <th scope="col">约定回厂日期</th>

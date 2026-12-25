@@ -15,7 +15,7 @@ type UpdatePayload = Parameters<typeof updatePurchaseOrder>[1];
 
 const matches = (value: string | null | undefined, pattern: RegExp) => pattern.test(value || '') && Number(value) > 0;
 
-/** 只有采购需求的批次草稿可以跳过材料，后端规则相同 */
+/** 只有采购单的批次草稿可以跳过材料，后端规则相同 */
 export function canSkipLines(order: PurchaseOrderDetail): boolean {
   return Boolean(order.purchase_group_id) && order.status === 'DRAFT';
 }
@@ -94,7 +94,7 @@ export function confirmationErrors(order: PurchaseOrderDetail): string[] {
   return [
     ...(lines.length ? [] : [emptyMessage]),
     ...lines.flatMap(line => lineProblems(order, line)),
-    ...(order.currency_code === 'CNY' ? [] : ['采购金额单位固定为元，当前采购订单不是人民币。'])
+    ...(order.currency_code === 'CNY' ? [] : ['采购金额单位固定为元，当前采购单不是人民币。'])
   ];
 }
 

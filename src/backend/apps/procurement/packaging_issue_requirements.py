@@ -107,13 +107,13 @@ def task_packaging_requirements(task_id, *, lock=False):
             products.add(group.product_line_id_snapshot)
         covered.update(products)
         if group.compatibility_issues:
-            blockers.append(_blocker(f"采购需求 {group.group_number} 来源待核对。"))
+            blockers.append(_blocker(f"采购单 {group.group_number} 来源待核对。"))
             continue
         for line in group.lines.all():
             saved = line.source_snapshot
             try:
                 if not isinstance(saved, dict) or line.compatibility_issues:
-                    raise ValidationError("采购需求行来源不完整。")
+                    raise ValidationError("采购单行来源不完整。")
                 if saved.get("purchase_required") is False:
                     continue
                 amount = saved.get("packaging_issue_required_quantity", previous_skips.get(str(line.pk),

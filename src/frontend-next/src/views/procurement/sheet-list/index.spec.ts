@@ -90,7 +90,7 @@ afterEach(() => {
 });
 
 describe('供应商采购表：查询范围', () => {
-  it('从采购订单进入时先准备默认草稿，再查询；不会自动发布', async () => {
+  it('从采购单进入时先准备默认草稿，再查询；不会自动发布', async () => {
     await open('/list?purchase_order_id=order-1');
     expect(api.ensureDefaultPurchaseSheets).toHaveBeenCalledExactlyOnceWith('order-1');
     expect(lastQuery()).toEqual({ page: 1, page_size: 50, purchase_order_id: 'order-1', is_current: true });
@@ -108,7 +108,7 @@ describe('供应商采购表：查询范围', () => {
     expect(api.fetchSupplierPurchaseSheets).toHaveBeenCalledTimes(1);
   });
 
-  it('按采购需求查看各批采购表，显示批次号', async () => {
+  it('按采购单查看各批采购表，显示批次号', async () => {
     mockSheets(
       { ...draft, purchase_batch_number: 2 },
       { ...published, purchase_batch_number: 3 },
@@ -117,7 +117,7 @@ describe('供应商采购表：查询范围', () => {
     await open('/list?purchase_group_id=group-1');
     expect(api.ensureDefaultPurchaseSheets).not.toHaveBeenCalled();
     expect(lastQuery()).toMatchObject({ purchase_group_id: 'group-1' });
-    expect(column('采购批次')).toEqual(['第 2 批', '第 3 批', '—']);
+    expect(column('第几次下单')).toEqual(['第 2 次', '第 3 次', '—']);
   });
 
   it('包材采购带上范围和会话号', async () => {
@@ -125,7 +125,7 @@ describe('供应商采购表：查询范围', () => {
     expect(lastQuery()).toMatchObject({ purchase_scope: 'PACKAGING', batch_session_id: 'batch-1' });
   });
 
-  it('换到另一张采购订单时回到第一页，并清掉已勾选的行', async () => {
+  it('换到另一张采购单时回到第一页，并清掉已勾选的行', async () => {
     const { router } = await open('/list?purchase_group_id=group-1&page=2');
     expect(lastQuery()).toMatchObject({ purchase_group_id: 'group-1', page: 2 });
     await select([draft]);

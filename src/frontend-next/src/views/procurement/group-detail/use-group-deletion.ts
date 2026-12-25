@@ -19,12 +19,12 @@ interface DeletionOptions {
 /** 删除条件不满足时抛出的是带原因的普通错误，原样显示 */
 function deletionMessage(error: unknown): string {
   if (error instanceof Error && !isAxiosError(error)) return error.message;
-  return apiErrorMessage(error, { fallback: '采购需求删除失败，请稍后重试。' });
+  return apiErrorMessage(error, { fallback: '采购单删除失败，请稍后重试。' });
 }
 
-/** 删除采购需求及未确认草稿：确认前重读，冲突时重读条件但不自动重试 */
+/** 删除采购单及未确认草稿：确认前重读，冲突时重读条件但不自动重试 */
 export function useGroupDeletion(context: GroupContext, { canDelete, deleting, completing, onStart }: DeletionOptions) {
-  const { group, groupEtag, packaging, fetchGroup, startRequest, currentRequest, returnToList } = context;
+  const { group, groupEtag, fetchGroup, startRequest, currentRequest, returnToList } = context;
 
   const deletionError = ref('');
   const deletionBlockedReason = computed(() => purchaseGroupDeletionBlock(group.value));
@@ -40,10 +40,10 @@ export function useGroupDeletion(context: GroupContext, { canDelete, deleting, c
       if (request !== currentRequest()) return;
       applyGroup(context, latest);
       deletionError.value =
-        deletionBlockedReason.value || `${message} 已读取最新信息，请重新点击“删除采购需求”核对并确认。`;
+        deletionBlockedReason.value || `${message} 已读取最新信息，请重新点击“删除采购单”核对并确认。`;
     } catch {
       if (request === currentRequest()) {
-        deletionError.value = '采购需求已变化，但最新信息读取失败。请刷新后重新确认删除。';
+        deletionError.value = '采购单已变化，但最新信息读取失败。请刷新后重新确认删除。';
       }
     }
   }
@@ -61,11 +61,11 @@ export function useGroupDeletion(context: GroupContext, { canDelete, deleting, c
       applyGroup(context, latest);
       await confirmPurchaseGroupDeletion(latest);
       if (request !== currentRequest() || !canDelete.value) return;
-      await (packaging.value ? deletePurchaseGroup(id, latest.etag, true) : deletePurchaseGroup(id, latest.etag));
+      await deletePurchaseGroup(id, latest.etag, true);
       if (request !== currentRequest()) return;
       group.value = null;
       groupEtag.value = '';
-      ElMessage.success('采购需求及未确认草稿批次已删除，可按最新 BOM 重新创建。');
+      ElMessage.success('包材采购和没确认的草稿已删除，可按最新 BOM 重新建。');
       returnToList();
     } catch (error) {
       if (request !== currentRequest() || error === 'cancel' || error === 'close') return;

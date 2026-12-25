@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onDeactivated, onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import type { RouteLocationRaw } from 'vue-router';
 import { Plus, Refresh } from '@element-plus/icons-vue';
 import { fetchPurchaseGroupFilterOptions, fetchPurchaseGroups } from '@/api/purchaseGroups';
-import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import { useListPage } from '@/hooks/use-list-page';
 import { formatDate } from '@/utils/format';
 import CellLink from '@/components/list/cell-link.vue';
@@ -13,7 +12,6 @@ import ListPage from '@/components/list/list-page.vue';
 import ListTable from '@/components/list/list-table.vue';
 import RowActions from '@/components/list/row-actions.vue';
 import StatusTag from '@/components/list/status-tag.vue';
-import TodoNotice from '@/components/list/todo-notice.vue';
 import type { PurchaseGroup, PurchaseGroupFilterOptions } from '@/types/purchaseGroup';
 import type { RowAction } from '@/components/list/row-action';
 import { errorResponse } from '../../list-error';
@@ -23,18 +21,10 @@ import { groupProducts, groupStatusTag, totalPurchaseProgress } from '../group-d
 import { useGroupRemoval } from '../use-group-removal';
 import ProductCell from './product-cell.vue';
 
-const props = defineProps<{ canAdd: boolean; canDelete?: boolean; packaging?: boolean }>();
+/** 包材采购列表 */
+const props = defineProps<{ canAdd: boolean; canDelete?: boolean }>();
 const router = useRouter();
 const newFilters = () => ({ production_task_id: '' });
-
-/** 还没下单的任务多数连采购需求都没建，列表里看不到 */
-const UnstartedDialog = defineAsyncComponent(() => import('@/views/workbench/purchase/modules/items-dialog.vue'));
-const todos = useMenuTodoStore();
-const unstarted = computed(() => (props.packaging ? 0 : (todos.counts['purchase-orders'] ?? 0)));
-const unstartedOpen = ref(false);
-onDeactivated(() => {
-  unstartedOpen.value = false;
-});
 
 let loadVersion = 0;
 
@@ -48,16 +38,15 @@ const list = useListPage<PurchaseGroup, ReturnType<typeof newFilters>>({
       page_size: pageSize,
       ...(filters.production_task_id ? { production_task_id: filters.production_task_id } : {})
     };
-    return props.packaging ? fetchPurchaseGroups(query, true) : fetchPurchaseGroups(query);
+    return fetchPurchaseGroups(query, true);
   },
-  errorMessage: error => errorResponse(error)?.data?.error?.message || '采购需求加载失败，请重试。',
+  errorMessage: error => errorResponse(error)?.data?.error?.message || '包材采购加载失败，请重试。',
   refreshOnReturn: true
 });
 const { rows, total, loading, error: errorMessage, draft, state, hasFilters, load, search } = list;
 const { deletingId, deleteError, removeGroup } = useGroupRemoval({
   list,
   loadVersion: () => loadVersion,
-  packaging: () => Boolean(props.packaging),
   canDelete: () => Boolean(props.canDelete)
 });
 
@@ -67,7 +56,7 @@ const optionsError = ref('');
 async function loadOptions(): Promise<void> {
   optionsError.value = '';
   try {
-    const options = await (props.packaging ? fetchPurchaseGroupFilterOptions(true) : fetchPurchaseGroupFilterOptions());
+    const options = await fetchPurchaseGroupFilterOptions(true);
     tasks.value = options.production_tasks;
   } catch {
     optionsError.value = '生产订单筛选选项加载失败。';
@@ -91,11 +80,8 @@ type DisplayRow = (typeof displayRows.value)[number];
 /** ElTableColumn 的 row 没有类型，在模板里先标明 */
 const asDisplay = (row: unknown) => row as DisplayRow;
 
-const title = computed(() => (props.packaging ? '包材采购' : '采购需求'));
-const createRoute = computed(() => ({ name: props.packaging ? 'packaging-purchase-create' : 'purchase-order-create' }));
-
 const detailRoute = (row: PurchaseGroup): RouteLocationRaw => ({
-  name: props.packaging ? 'packaging-purchase-detail' : 'purchase-group-detail',
+  name: 'packaging-purchase-detail',
   params: { id: row.id }
 });
 
@@ -103,14 +89,14 @@ type GroupAction = 'fill' | 'view' | 'sheets' | 'remove';
 
 function rowActions(row: PurchaseGroup): Array<RowAction<GroupAction>> {
   const actions: Array<RowAction<GroupAction>> = [];
-  if (props.canAdd && canFillFirstPurchaseBatch(row, props.packaging)) actions.push({ key: 'fill', label: '填写采购' });
+  if (props.canAdd && canFillFirstPurchaseBatch(row, true)) actions.push({ key: 'fill', label: '填写采购' });
   actions.push({ key: 'view', label: '查看' });
   const hasConfirmedBatch = row.batches.some(batch => batch.status !== 'DRAFT');
   actions.push({
     key: 'sheets',
     label: '采购表格',
     disabled: !hasConfirmedBatch,
-    title: hasConfirmedBatch ? undefined : '确认采购批次后可查看采购表格'
+    title: hasConfirmedBatch ? undefined : '确认下单记录后可查看采购表格'
   });
   if (props.canDelete) {
     const deletionBlock = purchaseGroupDeletionBlock(row);
@@ -127,17 +113,12 @@ function rowActions(row: PurchaseGroup): Array<RowAction<GroupAction>> {
 }
 
 const actionHandlers: Record<GroupAction, (row: PurchaseGroup) => unknown> = {
-  fill: row =>
-    router.push(
-      props.packaging
-        ? { name: 'packaging-purchase-batch', query: { group_ids: [row.id] } }
-        : { name: 'purchase-batch-create', params: { groupId: row.id } }
-    ),
+  fill: row => router.push({ name: 'packaging-purchase-batch', query: { group_ids: [row.id] } }),
   view: row => router.push(detailRoute(row)),
   sheets: row =>
     router.push({
       name: 'supplier-purchase-sheets',
-      query: { purchase_group_id: row.id, ...(props.packaging ? { purchase_scope: 'PACKAGING' } : {}) }
+      query: { purchase_group_id: row.id, purchase_scope: 'PACKAGING' }
     }),
   remove: removeGroup
 };
@@ -149,25 +130,22 @@ onMounted(() => {
 </script>
 
 <template>
-  <ListPage :title="title">
+  <ListPage title="包材采购">
     <template #actions>
       <ElButton :icon="Refresh" @click="load">刷新</ElButton>
       <ElButton
-        v-if="packaging"
         @click="
           router.push({ name: 'purchase-return-records', query: { purchase_scope: 'PACKAGING', from: 'orders' } })
         "
       >
         包材退货
       </ElButton>
-      <ElButton v-else data-testid="purchase-tracking-entry" @click="router.push({ name: 'purchase-tracking' })">
-        采购跟踪
+      <ElButton v-if="canAdd" type="primary" :icon="Plus" @click="router.push({ name: 'packaging-purchase-create' })">
+        新建包材采购
       </ElButton>
-      <ElButton v-if="canAdd" type="primary" :icon="Plus" @click="router.push(createRoute)">新建{{ title }}</ElButton>
     </template>
 
-    <template v-if="unstarted || optionsError || deleteError" #notice>
-      <TodoNotice v-if="unstarted" :text="`${unstarted} 张任务的 BOM 已确认，还没下单`" @open="unstartedOpen = true" />
+    <template v-if="optionsError || deleteError" #notice>
       <ElAlert v-if="optionsError" class="shrink-0" type="warning" :title="optionsError" :closable="false" show-icon>
         <ElButton link type="primary" @click="loadOptions">重试选项</ElButton>
       </ElAlert>
@@ -182,14 +160,14 @@ onMounted(() => {
     </template>
 
     <template #filters>
-      <ListFilters :label="`筛选${title}`" @search="search" @reset="list.reset">
+      <ListFilters label="筛选包材采购" @search="search" @reset="list.reset">
         <ElSelect
           v-model="draft.production_task_id"
           class="w-280px!"
           filterable
           clearable
           placeholder="全部生产订单"
-          aria-label="采购需求按生产订单筛选"
+          aria-label="包材采购按生产订单筛选"
           @change="search"
         >
           <ElOption
@@ -209,15 +187,15 @@ onMounted(() => {
       :page-size="state.pageSize"
       :loading="loading"
       :error="errorMessage"
-      :error-title="`${title}加载失败`"
+      error-title="包材采购加载失败"
       @retry="load"
       @update:page="list.changePage"
       @update:page-size="list.changePageSize"
     >
-      <ElTableColumn label="采购需求单号" min-width="136" fixed="left">
+      <ElTableColumn label="采购单号" min-width="136" fixed="left">
         <template #default="{ row: { row } }">
           <CellLink :to="detailRoute(row)" :text="row.group_number" />
-          <div v-if="row.combined_into_group_id" class="text-12px text-secondary leading-16px">已并入合并需求</div>
+          <div v-if="row.combined_into_group_id" class="text-12px text-secondary leading-16px">已并入合并的单</div>
         </template>
       </ElTableColumn>
       <ElTableColumn label="生产任务单号" min-width="108" show-overflow-tooltip>
@@ -283,15 +261,9 @@ onMounted(() => {
         </template>
       </ElTableColumn>
       <template #empty>
-        <strong class="text-ink font-600">{{ hasFilters ? `没有符合当前条件的${title}` : '暂无采购需求' }}</strong>
+        <strong class="text-ink font-600">{{ hasFilters ? '没有符合当前条件的包材采购' : '暂无包材采购' }}</strong>
         <ElButton v-if="hasFilters" @click="list.reset">清除筛选</ElButton>
       </template>
     </ListTable>
-    <UnstartedDialog
-      v-if="unstartedOpen"
-      category="unstarted"
-      title="BOM 已确认未下单"
-      @close="unstartedOpen = false"
-    />
   </ListPage>
 </template>

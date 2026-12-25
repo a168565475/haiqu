@@ -1,130 +1,78 @@
 <script setup lang="ts">
 import { useTemplateRef } from 'vue';
-import { useRoute } from 'vue-router';
 import type { SelectInstance } from 'element-plus';
 import { useGuidedFields } from '@/hooks/use-guided-start';
 import FactList from '@/components/page/fact-list.vue';
 import PagePanel from '@/components/page/page-panel.vue';
-import StatusTag from '@/components/list/status-tag.vue';
-import type { StatusTone } from '@/components/list/status-tone';
-import type { PurchaseOrderProductionTaskOption } from '@/types/purchaseOrder';
 import { useOrderFormContext } from '../form-context';
-import { sourceQuantityText } from '../use-product-selection';
 
-/** 第一步：选生产订单或打样单 */
-const {
-  sourceTypeFilter,
-  selectedTaskId,
-  selectedTask,
-  sourceTypeLabel,
-  isSampleSource,
-  productRows,
-  visibleSourceOptions,
-  optionsLoading,
-  loadError,
-  handleSourceTypeFilterChange,
-  handleTaskSelection,
-  refreshOptions
-} = useOrderFormContext();
+/** 第一步：选打样单 */
+const { selectedSampleId, selectedSample, availableSamples, optionsLoading, loadError, selectSample, refreshOptions } =
+  useOrderFormContext();
 
-const route = useRoute();
 const sourceSelect = useTemplateRef<SelectInstance>('sourceSelect');
-// 从生产订单等页面带着来源进来时会自动选好，不用引导
 useGuidedFields(
-  [{ select: () => sourceSelect.value, filled: () => Boolean(selectedTaskId.value) }],
-  () => !optionsLoading.value && !loadError.value && !Object.keys(route.query).length
+  [{ select: () => sourceSelect.value, filled: () => Boolean(selectedSampleId.value) }],
+  () => !optionsLoading.value && !loadError.value
 );
-
-const typeLabel = (task: PurchaseOrderProductionTaskOption) => (task.source_type === 'SAMPLE' ? '打样单' : '生产订单');
-
-function sourceStatus(task: PurchaseOrderProductionTaskOption): { label: string; tone: StatusTone } {
-  if (!task.can_create)
-    return { label: task.source_status_display || task.status_display || '暂不可采购', tone: 'neutral' };
-  if (task.source_type === 'SAMPLE') return { label: '待采购', tone: 'waiting' };
-  return { label: task.source_status_display || '可采购', tone: 'done' };
-}
 </script>
 
 <template>
-  <PagePanel title="采购来源" note="选择订单，勾选要一起采购的产品" class="flex-none">
+  <PagePanel title="打样单" class="flex-none">
     <div class="flex flex-wrap gap-8px">
       <ElSelect
-        v-model="sourceTypeFilter"
-        class="type-filter"
-        aria-label="采购来源类型"
-        @change="handleSourceTypeFilterChange"
-      >
-        <ElOption label="全部来源" value="ALL" />
-        <ElOption label="生产订单" value="PRODUCTION" />
-        <ElOption label="打样单" value="SAMPLE" />
-      </ElSelect>
-      <ElSelect
         ref="sourceSelect"
-        v-model="selectedTaskId"
+        :model-value="selectedSampleId"
         class="source-select"
         filterable
         clearable
         :loading="optionsLoading"
-        placeholder="搜索来源单号"
-        no-data-text="没有匹配的采购来源"
-        data-testid="production-task-select"
+        placeholder="搜索打样单号"
+        no-data-text="没有要采购的打样单"
+        data-testid="sample-select"
         popper-class="order-form-source-popper"
-        aria-label="选择采购来源"
-        @change="handleTaskSelection"
+        aria-label="选择打样单"
+        @change="selectSample($event || '')"
       >
-        <template #label>{{ selectedTask?.source_number }} · {{ sourceTypeLabel }}</template>
         <template #header>
           <div class="source-row text-12px text-secondary">
-            <span>来源单号</span>
-            <span>来源</span>
+            <span>打样单号</span>
             <span>客户</span>
-            <span>采购内容</span>
+            <span>要买的料</span>
             <span>交期</span>
-            <span>状态</span>
           </div>
         </template>
         <ElOption
-          v-for="task in visibleSourceOptions"
-          :key="task.id"
-          :label="`${task.source_number} · ${typeLabel(task)} · ${task.customer_name}`"
-          :value="task.id"
+          v-for="sample in availableSamples"
+          :key="sample.id"
+          :label="[sample.source_number, sample.customer_name].filter(Boolean).join(' · ')"
+          :value="sample.id"
         >
-          <div class="source-row" :data-task-id="task.id">
-            <strong class="truncate font-500">{{ task.task_number }}</strong>
-            <span>{{ typeLabel(task) }}</span>
-            <span class="truncate" :title="task.customer_name">{{ task.customer_name || '—' }}</span>
-            <span class="truncate">{{ sourceQuantityText(task) }}</span>
-            <span>{{ task.delivery_date || '—' }}</span>
-            <span><StatusTag v-bind="sourceStatus(task)" /></span>
+          <div class="source-row">
+            <strong class="truncate font-500">{{ sample.source_number }}</strong>
+            <span class="truncate" :title="sample.customer_name">{{ sample.customer_name || '—' }}</span>
+            <span>{{ sample.demand_count || 0 }} 项</span>
+            <span>{{ sample.delivery_date || '—' }}</span>
           </div>
         </ElOption>
       </ElSelect>
       <ElButton @click="refreshOptions">刷新</ElButton>
     </div>
     <FactList
-      v-if="selectedTask"
+      v-if="selectedSample"
       class="source-facts"
-      data-testid="selected-production-task-summary"
-      :label-width="isSampleSource ? 56 : 84"
+      data-testid="selected-sample-summary"
+      :label-width="56"
       :facts="[
-        { label: '订单来源', value: sourceTypeLabel },
-        { label: '客户', value: selectedTask.customer_name },
-        { label: '交期', value: selectedTask.delivery_date },
-        {
-          label: isSampleSource ? '采购需求' : '待建需求产品',
-          value: `${(isSampleSource ? selectedTask.demand_count : productRows.length) ?? 0} 项`
-        }
+        { label: '客户', value: selectedSample.customer_name },
+        { label: '交期', value: selectedSample.delivery_date },
+        { label: '要买的料', value: `${selectedSample.demand_count ?? 0} 项` }
       ]"
     />
-    <p v-else class="mt-8px text-secondary">选择后显示采购来源、客户、交期和采购需求</p>
   </PagePanel>
 </template>
 
 <style scoped lang="scss">
-.type-filter {
-  width: 120px;
-}
-
 .source-select {
   width: 480px;
 }
@@ -137,13 +85,13 @@ function sourceStatus(task: PurchaseOrderProductionTaskOption): { label: string;
 
 .source-row {
   display: grid;
-  grid-template-columns: 150px 64px minmax(0, 1fr) 130px 84px 96px;
+  grid-template-columns: 160px minmax(0, 1fr) 72px 92px;
   align-items: center;
   gap: 12px;
 }
 
 :global(.order-form-source-popper) {
-  width: min(820px, calc(100vw - 48px));
+  width: min(640px, calc(100vw - 48px));
 
   // 表头和下面各行左右对齐
   .el-select-dropdown__header {

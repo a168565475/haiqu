@@ -322,7 +322,7 @@ describe('状态与完成记录', () => {
     await open(batchFixture({ display_status: 'COMPLETED', completed_at: null }));
     expect(status()).toMatchObject({ label: '采购完成', tone: 'done' });
     expect(wrapper.text()).toContain('暂无完成记录');
-    expect(wrapper.get('header').text()).toContain('CGZD-1 · 第 1 批 · 正常采购');
+    expect(wrapper.get('header').text()).toContain('CGZD-1 · 第 1 次下单 · 正常采购');
   });
 
   it('旧批次缺少履约状态时沿用采购状态', async () => {
@@ -392,14 +392,14 @@ describe('返回、采购表与读取失败', () => {
   it.each([403, 404])('采购需求 %s 时明细仍可看并返回订单列表，恢复后返回采购需求', async code => {
     fetchGroup.mockRejectedValueOnce(httpError(code));
     await open(batchFixture());
-    expect(wrapper.text()).toContain('采购需求信息暂不可读，批次明细仍可查看。');
-    expect(wrapper.get('header').text()).toContain('已关联采购需求');
-    await button(wrapper, '返回采购订单').trigger('click');
+    expect(wrapper.text()).toContain('采购单信息暂不可读，这次下单的明细仍可查看。');
+    expect(wrapper.get('header').text()).toContain('次下单');
+    await button(wrapper, '返回打样采购').trigger('click');
     await flushPromises();
     expect(location()).toMatchObject({ name: 'purchase-orders', query: { view: 'orders' } });
     wrapper.unmount();
     await open(batchFixture());
-    await button(wrapper, '返回采购需求').trigger('click');
+    await button(wrapper, '返回采购单').trigger('click');
     await flushPromises();
     expect(location()).toMatchObject({ name: 'purchase-group-detail', params: { id: 'group-1' } });
   });
@@ -408,7 +408,7 @@ describe('返回、采购表与读取失败', () => {
     state.permissions = ['procurement.manage_packagingpurchase'];
     await open(batchFixture({ purchase_scope: 'PACKAGING' }));
     expect(fetchGroup).toHaveBeenCalledWith('group-1', undefined, true);
-    await button(wrapper, '返回采购需求').trigger('click');
+    await button(wrapper, '返回采购单').trigger('click');
     await flushPromises();
     expect(location()).toMatchObject({ name: 'packaging-purchase-detail', params: { id: 'group-1' } });
     wrapper.unmount();
@@ -445,8 +445,8 @@ describe('返回、采购表与读取失败', () => {
   });
 
   it.each([
-    { error: httpError(404, '后端说明'), text: '采购订单不存在或不在可查看范围内。' },
-    { error: httpError(403, '后端说明'), text: '当前账号无权查看此采购订单。' },
+    { error: httpError(404, '后端说明'), text: '采购单不存在或不在可查看范围内。' },
+    { error: httpError(403, '后端说明'), text: '当前账号无权查看此采购单。' },
     { error: httpError(400, '后端说明'), text: '后端说明' },
     { error: new Error('采购订单编号格式不正确。'), text: '采购订单编号格式不正确。' }
   ])('读取失败说明原因并可重试：$text', async ({ error, text }) => {

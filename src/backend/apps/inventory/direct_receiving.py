@@ -1,4 +1,4 @@
-"""仓库按生产任务直接收货。只共享采购收货的物料来源结构，不创建采购需求或采购批次。"""
+"""仓库按生产任务直接收货。只共享采购收货的物料来源结构，不创建采购单或采购批次。"""
 import hashlib
 import json
 from decimal import Decimal

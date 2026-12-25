@@ -4,6 +4,7 @@ import type { PurchaseLineDraft } from '../../types';
 
 const props = defineProps<{ line: PurchaseLineDraft; index: number }>();
 const {
+  gridColumns,
   canWriteLines,
   supplierName,
   lineSupplierOptions,
@@ -22,11 +23,11 @@ const change = (value?: string | null) => editLine(props.line, { supplier_id: va
   <div
     data-grid-field
     :data-grid-row="index"
-    data-grid-column="0"
+    :data-grid-column="gridColumns.supplier"
     data-testid="purchase-line-supplier"
     @copy.capture="copyGridTerm($event, line, 'supplier_id')"
     @paste.capture="pasteGridTerm($event, line, 'supplier_id')"
-    @keydown.capture="handleGridNavigation($event, index, 0)"
+    @keydown.capture="handleGridNavigation($event, index, gridColumns.supplier)"
   >
     <ElSelect
       :model-value="line.supplier_id"

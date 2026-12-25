@@ -24,7 +24,7 @@ export function useOrderOptions() {
       const result = await fetchPurchaseOrderFilterOptions();
       if (request === latest) options.value = result;
     } catch (error) {
-      if (request === latest) optionsError.value = orderErrorMessage(error, '采购订单筛选项加载失败，请稍后重试。');
+      if (request === latest) optionsError.value = orderErrorMessage(error, '采购单筛选项加载失败，请稍后重试。');
     }
   }
 

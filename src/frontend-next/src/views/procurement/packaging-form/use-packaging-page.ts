@@ -36,7 +36,7 @@ interface PageHooks {
   onMerge: () => void;
 }
 
-/** 选任务、读取采购需求、刷新时保留已填内容 */
+/** 选任务、读取采购单、刷新时保留已填内容 */
 export function usePackagingPage({ canPurchase, onReset, onMerge }: PageHooks) {
   const route = useRoute();
   const router = useRouter();
@@ -45,7 +45,7 @@ export function usePackagingPage({ canPurchase, onReset, onMerge }: PageHooks) {
   const sources = ref<PackagingPurchaseSource[]>([]);
   const unavailableProducts = ref<PackagingPurchaseSourcesPage['unavailable_products']>([]);
   const options = ref<PackagingPurchaseOptions | null>(null);
-  /** 每条采购需求明细填写的内容，按明细 ID 保存 */
+  /** 每条采购单明细填写的内容，按明细 ID 保存 */
   const inputs = reactive(new Map<string, PackagingLine>());
   /** 本次填写的会话号：写在地址栏，刷新后接着填，重复提交时后端据此识别 */
   const sessionId = ref('');
@@ -233,7 +233,7 @@ export function usePackagingPage({ canPurchase, onReset, onMerge }: PageHooks) {
     await changeTasks([taskId], existingGroupIds);
   }
 
-  /** 选中任务对应的已有采购需求 */
+  /** 选中任务对应的已有采购单 */
   function existingGroups(next: string[], addedTasks: Set<string>) {
     return [
       ...sources.value.flatMap(source =>
@@ -284,7 +284,7 @@ export function usePackagingPage({ canPurchase, onReset, onMerge }: PageHooks) {
             }
           : { name: 'packaging-purchase-create', query: {} }
       );
-      if (sourcesToPrepare.length) ElMessage.success('包材采购需求已就绪。');
+      if (sourcesToPrepare.length) ElMessage.success('包材采购单已就绪。');
     } catch (cause) {
       if (version === requestVersion) {
         error.value = apiErrorMessage(cause, { fallback: '加载所选任务的包材明细失败。' });

@@ -26,7 +26,7 @@ def apply_set_pricing(line, submitted):
             del line.calculation_snapshot["set_pricing"]
         return
     if not line.purchase_group_line_id:
-        raise ValidationError({"lines": "只有从采购需求创建的材料批次可以按套采购。"})
+        raise ValidationError({"lines": "只有从采购单创建的材料批次可以按套采购。"})
     if line.unit_price is not None:
         raise ValidationError({"lines": f"第 {line.line_number} 行已按套计价，请清空单件价格。"})
     if not line.actual_purchase_quantity:

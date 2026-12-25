@@ -5,7 +5,9 @@ import { disablePastDeliveryDate } from './use-bulk-terms';
 import type { BulkTerms } from './use-bulk-terms';
 import type { FormState } from './use-form-state';
 
-/** 可用键盘操作的列：供应商、交期、数量、单价 */
+/** 可用键盘操作的四列，数字是从左到右的顺序；采购单页面和打样采购的列顺序不同 */
+const defaultColumns = { supplier: 0, delivery: 1, quantity: 2, price: 3 };
+export type GridColumns = typeof defaultColumns;
 const LAST_COLUMN = 3;
 const supplierClipboardType = 'application/x-haiqu-supplier-id';
 
@@ -30,7 +32,7 @@ export function focusPipeQuantity(lineKey: string): void {
 }
 
 /** 表格像电子表格一样用：回车向下填，方向键移动，供应商和交期可复制粘贴 */
-export function useGridNavigation(state: FormState, terms: BulkTerms) {
+export function useGridNavigation(state: FormState, terms: BulkTerms, gridColumns: GridColumns = defaultColumns) {
   const { lines, options, canWriteLines, sourceLoading, saving } = state;
   const { onLineSupplierChange, onLineDeliveryChange } = terms;
   const formPage = shallowRef<HTMLElement | null>(null);
@@ -92,10 +94,10 @@ export function useGridNavigation(state: FormState, terms: BulkTerms) {
     if (locked() || rowIndex < 0 || rowIndex >= lines.value.length - 1) return;
     const current = lines.value[rowIndex];
     const next = lines.value[rowIndex + 1];
-    if (columnIndex === 0 && current.supplier_id) {
+    if (columnIndex === gridColumns.supplier && current.supplier_id) {
       next.supplier_id = current.supplier_id;
       onLineSupplierChange(next);
-    } else if (columnIndex === 1 && current.delivery_date) {
+    } else if (columnIndex === gridColumns.delivery && current.delivery_date) {
       next.delivery_date = current.delivery_date;
       onLineDeliveryChange(next);
     }
@@ -136,7 +138,7 @@ export function useGridNavigation(state: FormState, terms: BulkTerms) {
     const control = input || pipeTrigger;
     if (!control || control.disabled || (pipeTrigger && key === 'Enter')) return null;
     const popupExpanded = Boolean(control.closest('[data-grid-field]')?.querySelector('[aria-expanded="true"]'));
-    if (popupExpanded && !(columnIndex === 1 && ['ArrowDown', 'ArrowUp'].includes(key))) return null;
+    if (popupExpanded && !(columnIndex === gridColumns.delivery && ['ArrowDown', 'ArrowUp'].includes(key))) return null;
     return { input };
   }
 
@@ -147,7 +149,7 @@ export function useGridNavigation(state: FormState, terms: BulkTerms) {
 
     let step = arrowSteps[event.key];
     if (event.key === 'Enter') {
-      if (!event.shiftKey && columnIndex <= 1) {
+      if (!event.shiftKey && [gridColumns.supplier, gridColumns.delivery].includes(columnIndex)) {
         fillNextGridRow(rowIndex, columnIndex);
         // 末行也消费回车，避免重新展开选择框或触发表单默认动作。
         event.preventDefault();
@@ -165,5 +167,13 @@ export function useGridNavigation(state: FormState, terms: BulkTerms) {
     focusGridField(targetRow, targetColumn);
   }
 
-  return { setFormPage, copyGridTerm, pasteGridTerm, fillNextGridRow, focusGridField, handleGridNavigation };
+  return {
+    gridColumns,
+    setFormPage,
+    copyGridTerm,
+    pasteGridTerm,
+    fillNextGridRow,
+    focusGridField,
+    handleGridNavigation
+  };
 }

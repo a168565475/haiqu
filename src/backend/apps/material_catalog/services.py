@@ -260,7 +260,7 @@ def delete_unused_private_units(catalog, unit_ids):
     remaining = {str(pk) for pk in candidates.values_list("pk", flat=True)}
     if not remaining:
         return
-    # 旧采购需求可能合并多个来源而没有逐项单位。只有明确独立的采购快照能排除其他单位。
+    # 旧采购单可能合并多个来源而没有逐项单位。只有明确独立的采购快照能排除其他单位。
     purchases = frozen_purchase_sources(catalog).values_list("source_snapshot", flat=True)
     for source in purchases.iterator():
         selection = source.get("material_selection_snapshot")

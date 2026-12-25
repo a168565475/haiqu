@@ -50,7 +50,7 @@ def sample_source(procurement):
     if existing:
         blockers.append({"code": "PURCHASE_ORDER_EXISTS", "message": "该打样单缺料已建立采购订单，请进入原采购单继续处理。"})
     if not procurement.lines:
-        blockers.append({"code": "SAMPLE_NO_SHORTAGE", "message": "该打样单没有已确认的缺料采购需求。"})
+        blockers.append({"code": "SAMPLE_NO_SHORTAGE", "message": "该打样单没有已确认的缺料采购单。"})
     from apps.samples.pipe_materials import sample_pipe_snapshot
     from apps.samples.material_identity import sample_material_snapshot
     from .pipe_purchase import sample_weight_source_snapshot
@@ -100,7 +100,7 @@ def sample_source(procurement):
             "part_name": row["name"], "specification": row["specification"],
             "raw_material": row["material"], "material": row["material"], "product_color": row.get("color", ""),
             "section_type": section, "section_title": category, "category": category,
-            "product_name": "样品采购需求", "product_number": "", "product_specification": "",
+            "product_name": "样品采购单", "product_number": "", "product_specification": "",
             "sample_demand_quantity": row["quantity"], "sample_supply_quantity": row["supplyQuantity"],
             "sample_demand_unit": row["unitLabel"],
             "required_quantity": row["shortageQuantity"], "source_quantity_text": row["shortageQuantity"],
@@ -137,7 +137,7 @@ def create_sample_purchase_order(*, validated_data, actor_employee, request):
     procurement_id = validated_data["sample_procurement_request_id"]
     candidate = sample_procurement_sources(request).filter(pk=procurement_id).first()
     if candidate is None:
-        raise NotFound("打样采购需求不存在、当前不可采购或不在账号数据范围内。")
+        raise NotFound("打样采购单不存在、当前不可采购或不在账号数据范围内。")
     SampleRequest.objects.select_for_update().get(pk=candidate.material_request.sample_request_id)
     procurement = sample_procurement_sources(request).select_for_update(of=("self",)).filter(pk=procurement_id).first()
     if procurement is None:
@@ -195,7 +195,7 @@ def create_sample_purchase_order(*, validated_data, actor_employee, request):
         line = PurchaseOrderLine.objects.create(
             material_catalog_id=row.get('material_catalog_id'),
             material_selection_snapshot=row.get('material_selection_snapshot', {}),
-            purchase_order=order, line_number=row["line_number"], product_name_snapshot="样品采购需求",
+            purchase_order=order, line_number=row["line_number"], product_name_snapshot="样品采购单",
             section_type_snapshot=row["section_type"], section_title_snapshot=row["section_title"], category_snapshot=row["category"],
             part_name_snapshot=row["part_name"], specification_snapshot=row["specification"], raw_material_snapshot=row["raw_material"],
             color_snapshot=row["product_color"], required_quantity=required,

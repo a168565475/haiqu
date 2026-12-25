@@ -53,7 +53,7 @@ WANTS = {DraftForm.PURCHASE: re.compile("采购|下单|买|订"), DraftForm.ISSU
 
 @dataclass(frozen=True)
 class Row:
-    """页面上的一行。``ids`` 是它的几种编号：采购需求建立以后，行的编号会从 BOM 行换成需求行。"""
+    """页面上的一行。``ids`` 是它的几种编号：采购单打开以后，行的编号会从 BOM 行换成采购单的行。"""
 
     key: str
     ids: frozenset[str]
@@ -62,7 +62,7 @@ class Row:
     words: tuple[str, ...]
     unit: str
     left: Decimal
-    home: str = ""  # 在哪张采购需求里；空是还没建
+    home: str = ""  # 在哪张采购单里；空是还没打开过
     bom: str = ""
     free_quantity: bool = True  # 能不能改数量
     stock: Decimal = Decimal(0)
@@ -134,7 +134,7 @@ def _purchase_sheet(actor, args, **match) -> Sheet:
     for item in found:
         row, home = make(item), item["purchase_group_id"]
         ready = {action["kind"] for action in item["actions"]} & {"create_batch", "create_group"}
-        why = ("这张采购需求已经人工完成" if item["group_status"] == "人工完成需求" else "；".join(item["verification_notes"]) or "已经买足了" if not ready
+        why = ("这张采购单已经完成" if item["group_status"] == "人工完成需求" else "；".join(item["verification_notes"]) or "已经买足了" if not ready
                else refused.get(row.bom, "") if not home else "")
         if why:
             sheet.blocked.append((row, why))
@@ -142,19 +142,6 @@ def _purchase_sheet(actor, args, **match) -> Sheet:
             sheet.rows.append(row)
     sheet.blocked += [(make(item), "包材要到“包材采购”里填") for item in coverage_rows(task_ids=[task.pk], purchase_scope=PurchaseScope.PACKAGING)]
     return sheet
-
-
-def _main_home(rows: list[Row]) -> str:
-    """一次只能开一张采购需求的页面，行最多的那张先填。"""
-    return Counter(row.home for row in rows).most_common(1)[0][0]
-
-
-def _purchase_path(sheet: Sheet, rows: list[Row]) -> str:
-    if rows[0].home:
-        return f"/purchase-groups/{rows[0].home}/batches/new"
-    boms = {row.bom for row in rows}
-    sheet.query = {"production_task_id": str(sheet.task_id), **({"bom_id": boms.pop()} if len(boms) == 1 else {})}
-    return "/purchase-orders/new"
 
 
 def _issue_sheet(actor, args, **match) -> Sheet:
@@ -317,10 +304,7 @@ def prepare(actor, args) -> Found:
     if sheet.note:
         notes.append(sheet.note)
     elif form == DraftForm.PURCHASE and picked:
-        home = _main_home([row for row, _ in picked])
-        missed += [{"material": _label(row), "why": "在另一张采购需求里，要另外填一次"} for row, _ in picked if row.home != home]
-        picked = [(row, amount) for row, amount in picked if row.home == home]
-        sheet.path = _purchase_path(sheet, [row for row, _ in picked])
+        sheet.path = f"/purchase-orders/tasks/{sheet.task_id}"
     lines, skipped = _amounts(form, picked[:MAX_LINES])
     skipped = _once([*missed, *skipped])
     if not lines and not sheet.note:
@@ -337,7 +321,6 @@ def prepare(actor, args) -> Found:
     return Found({
         "page": title, "task_number": sheet.task_number, "saved": "没有保存，要他核对后自己点保存", "filled": len(lines), "rows": shown[:SHOWN],
         "not_filled": skipped[:SHOWN], "notes": notes, "he_fills": LEFT_TO_HIM[form],
-        "first_step": "还没有建采购需求：产品已经替他选好，要他点“下一步”，再填明细" if form == DraftForm.PURCHASE and not picked[0][0].home else None,
     }, total=len(lines), truncated=len(lines) > SHOWN, action={"title": title, "path": path, "now": True})
 
 
@@ -347,7 +330,7 @@ def prepare(actor, args) -> Found:
 def open_draft(actor, draft: Draft) -> dict:
     """按现在的权限和余量再找一遍。只给页面要填的几格，别的字段就算存了也不给。"""
     content, now = draft.content, timezone.now()
-    result = {"id": str(draft.pk), "form": draft.form, "task_number": draft.task_number, "group_id": None, "bom_ids": [],
+    result = {"id": str(draft.pk), "form": draft.form, "task_number": draft.task_number,
               "path": "", "lines": [], "skipped": content.get("skipped", []), "notes": content.get("notes", []), "problem": ""}
     if draft.expires_at <= now or not content:
         return {**result, "skipped": [], "notes": [], "problem": "这份草稿过了 30 分钟，没有填。要用请让智能体重新填一次。"}
@@ -364,15 +347,10 @@ def open_draft(actor, draft: Draft) -> dict:
             why = next((why for row, why in sheet.blocked if line["key"] in row.ids), "这一行已经变了，或本人看不到")
             gone.append({"material": line["name"], "why": why})
         else:
-            picked.setdefault(row.key, (row, line))  # 几款产品合建一张需求时，同一种料并成了一行
+            picked.setdefault(row.key, (row, line))  # 几款产品在一张采购单里，同一种料并成了一行
     picked = list(picked.values())
     if draft.form == DraftForm.PURCHASE and picked:
-        home = _main_home([row for row, _ in picked])
-        gone += [{"material": line["name"], "why": "在另一张采购需求里"} for row, line in picked if row.home != home]
-        picked = [(row, line) for row, line in picked if row.home == home]
-        rows = [row for row, _ in picked]
-        sheet.path = _purchase_path(sheet, rows)
-        result |= {"group_id": home or None, "bom_ids": sorted({row.bom for row in rows if row.bom})}
+        sheet.path = f"/purchase-orders/tasks/{sheet.task_id}"
     lines, short = _amounts(draft.form, [(row, _amount_now(row, line)) for row, line in picked])
     due = {row.key: line["delivery_date"] for row, line in picked}
     today = timezone.localdate().isoformat()

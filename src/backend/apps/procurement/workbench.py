@@ -7,10 +7,12 @@ from django.db.models.functions import TruncMonth
 
 from apps.audit.models import AuditLog
 from apps.production_scheduling.models import ProductionScheduleProduct
+from apps.production_tasks.models import ProductionTask
 from .models import PurchaseOrderLine, SupplierCategory
 from .purchase_scope import standard_order_lines
+from .task_order_selectors import task_line_counts, task_order_states, todo_task_ids
 from .tracking_rules import BEIJING
-from .tracking_selectors import VALID_PURCHASE_STATUSES, arrival_rows, coverage_rows
+from .tracking_selectors import VALID_PURCHASE_STATUSES, arrival_rows, blank_coverage_row, coverage_rows
 
 
 COVERAGE_CATEGORIES = ('unstarted', 'shortage', 'bom_changed')
@@ -18,6 +20,7 @@ ARRIVAL_CATEGORIES = ('near_due', 'due_today', 'overdue', 'late_for_use', 'missi
 
 
 def coverage_queues(task_ids):
+    task_ids = list(task_ids)
     queues = {key: [] for key in COVERAGE_CATEGORIES}
     by_task = defaultdict(list)
     unknown_requirements = 0
@@ -31,13 +34,23 @@ def coverage_queues(task_ids):
             queues['shortage'].append(row)
         if any(risk['code'] == 'DEMAND_CHANGED' for risk in row['risks']):
             queues['bom_changed'].append(row)
-    for task_rows in by_task.values():
-        if all(row['group_status'] != '人工完成需求' and row['source_reliable']
-               and row['required_quantity'] and Decimal(row['required_quantity']) > 0
-               and Decimal(row['purchased_quantity']) == 0 for row in task_rows):
-            names = dict.fromkeys(name for row in task_rows if (name := row['product_name']))
-            queues['unstarted'].append({**task_rows[0], 'material_count': len(task_rows), 'task_products': '、'.join(names)})
+    queues['unstarted'] = _tasks_to_order(task_ids, by_task)
     return queues, unknown_requirements
+
+
+def _tasks_to_order(task_ids, by_task):
+    """还没下完单的任务，和菜单角标、采购单列表的“没下完”是同一批。最晚采购日取还没买的料里最急的一行。"""
+    states = task_order_states(task_ids)
+    tasks = ProductionTask.objects.filter(pk__in=todo_task_ids(states)).prefetch_related('products')
+    counts = task_line_counts(states, [task.pk for task in tasks])
+    rows = []
+    for task in tasks:
+        open_rows = [row for row in by_task.get(str(task.pk), ())
+                     if row['remaining_quantity'] and Decimal(row['remaining_quantity']) > 0]
+        base = min(open_rows, key=lambda row: row['latest_purchase_date'] or '9999-12-31', default=None) or blank_coverage_row(task)
+        names = dict.fromkeys(product.product_name_snapshot for product in task.products.all())
+        rows.append({**base, 'material_count': sum(counts[task.pk]), 'task_products': '、'.join(names)})
+    return rows
 
 
 def arrival_queues(task_ids, today):

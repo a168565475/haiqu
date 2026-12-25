@@ -227,7 +227,7 @@ def _requirement_boms(group, task_groups, rows, operation, product_id):
     boms = {str(bom.product_line_id): bom for bom in Bom.objects.select_related("product_line").filter(
         pk__in=memberships.values(), production_task_id=group.production_task_id)}
     if not boms or boms.keys() != memberships.keys():
-        raise ValidationError({"product_line_id": "请选择当前采购需求所属的产品。"})
+        raise ValidationError({"product_line_id": "请选择当前采购单所属的产品。"})
     if not latest_purchase_boms_ready(group.production_task_id, memberships):
         raise Conflict("当前产品的最新 BOM 须已确认，且数量与订单产品一致，才能调整包材需求。")
     return boms
@@ -250,7 +250,7 @@ def change_packaging_requirement(*, allowed_groups, data, request):
     group = next(group for group in groups if group.pk == data["group_id"])
     task_groups = [item for item in groups if item.production_task_id == group.production_task_id]
     if PurchaseOrder.objects.filter(batch_session_id=session, archived_at__isnull=True).exclude(status=PurchaseOrderStatus.DRAFT).exists():
-        raise Conflict("本批已确认，请从采购需求重新新增批次。")
+        raise Conflict("本批已确认，请从采购单重新下单。")
     operation = data["operation"]
     line_ids = set(data.get("line_ids", [])) or ({data["line_id"]} if "line_id" in data else set())
     rows = []
@@ -267,14 +267,14 @@ def change_packaging_requirement(*, allowed_groups, data, request):
     for item in affected.values():
         if (item.manual_completed_at or item.compatibility_issues or item.production_task.status not in purchasable_task_statuses()
                 or item.combined_into_sources.filter(purchase_group__archived_at__isnull=True).exists()):
-            raise Conflict("当前采购需求已结单、已合并或状态不允许调整。")
+            raise Conflict("当前采购单已结单、已合并或状态不允许调整。")
 
     boms = _requirement_boms(group, task_groups, rows, operation, data.get("product_line_id"))
     keep = data.get("keep_quantity", Decimal(0))
     audit = {"operation": operation, "product_line_ids": list(boms)}
     if operation == "separate":
         if len(affected) != 1:
-            raise ValidationError({"line_id": "请选择当前采购需求中的原行。"})
+            raise ValidationError({"line_id": "请选择当前采购单中的原行。"})
         audit.update(line_id=rows[0]["id"], product_lines=_separate_unused_line(group, rows[0]))
     else:
         if any(row["remaining_purchase_quantity"] is None for row in rows):

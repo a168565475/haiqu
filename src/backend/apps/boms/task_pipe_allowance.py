@@ -39,7 +39,7 @@ def _component(product_line_id, identity):
 
 
 def purchased_components(task_id):
-    """采购需求和采购单按保存时的产品与部位匹配，BOM 换版不会放开。"""
+    """采购单和采购单按保存时的产品与部位匹配，BOM 换版不会放开。"""
     from apps.procurement.models import PurchaseGroupLine
     from apps.procurement.selectors import active_purchase_orders
     found = set()

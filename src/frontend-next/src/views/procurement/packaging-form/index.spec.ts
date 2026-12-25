@@ -462,7 +462,7 @@ it('续填时保留本批草稿和对应任务，满量行收起后仍可统一�
   expect(api.fetchPackagingPurchasePage).toHaveBeenCalledWith([], session);
   expect(materialTable(page).text()).toContain('暂无待采购包材');
   expect(page.text()).toContain('已保存 1 张供应商草稿');
-  expect(selectNamed(page, '采购批次类型').props('modelValue')).toBe('SUPPLEMENT');
+  expect(selectNamed(page, '下单记录类型').props('modelValue')).toBe('SUPPLEMENT');
   const confirm = page.findAll('button').find(node => node.text() === '统一确认采购')!;
   expect(confirm.element.disabled).toBe(false);
   await choose(page, []);
@@ -853,7 +853,7 @@ it('相同实物在同一行填写，确认时各任务取自己的剩余数量'
   const { page } = await open(
     `/packaging-purchases/batch?group_ids=group-one&group_ids=group-two&batch_session_id=${session}`
   );
-  const batchType = selectNamed(page, '采购批次类型');
+  const batchType = selectNamed(page, '下单记录类型');
   expect(batchType.props('modelValue')).toBe('NORMAL');
   expect(batchType.findAllComponents(ElOption).map(option => option.props('label'))).toEqual(['正常采购', '补料']);
   batchType.vm.$emit('update:modelValue', 'SUPPLEMENT');
@@ -1014,7 +1014,7 @@ it('提交结果不明时只能原样重试，不能返回修改，重试使用�
   await button(page, '统一确认采购').trigger('click');
   vi.mocked(api.writePackagingPurchasePage)
     .mockRejectedValueOnce({ isAxiosError: true, response: { status: 502 } })
-    .mockRejectedValueOnce({ isAxiosError: true, response: { status: 412, data: { detail: '采购需求已变化。' } } });
+    .mockRejectedValueOnce({ isAxiosError: true, response: { status: 412, data: { detail: '采购单已变化。' } } });
   await button(page, '确认并发布').trigger('click');
   await flushPromises();
   expect(page.text()).toContain('提交结果尚未确认。请重试本次提交。');
@@ -1025,7 +1025,7 @@ it('提交结果不明时只能原样重试，不能返回修改，重试使用�
   expect(second[4]!.request_id).toBe(first[4]!.request_id);
   expect(second).toEqual(first);
   expect(button(page, '返回修改').element.disabled).toBe(false);
-  expect(page.text()).toContain('采购需求已变化。请关闭核对窗口后刷新。');
+  expect(page.text()).toContain('采购单已变化。请关闭核对窗口后刷新。');
 });
 
 it('按供应商保存草稿前必须填好供应商和交期', async () => {

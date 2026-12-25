@@ -57,7 +57,7 @@ class PackagingPageQuerySerializer(serializers.Serializer):
 
     def validate_group_ids(self, ids):
         if ids is not None and len(set(ids)) != len(ids):
-            raise serializers.ValidationError("采购需求不能重复。")
+            raise serializers.ValidationError("采购单不能重复。")
         return ids
 
 
@@ -87,7 +87,7 @@ class PackagingRequirementSerializer(PackagingPageQuerySerializer):
     def validate(self, attrs):
         operation = attrs["operation"]
         if attrs["group_id"] not in attrs["group_ids"]:
-            raise serializers.ValidationError({"group_id": "请选择本页中的采购需求。"})
+            raise serializers.ValidationError({"group_id": "请选择本页中的采购单。"})
         if "line_ids" in attrs:
             ids = attrs["line_ids"]
             if "line_id" in attrs or len(ids) != len(set(ids)) or operation == "separate":
@@ -128,5 +128,5 @@ class PackagingPrepareSerializer(PackagingPageQuerySerializer):
 
     def validate(self, attrs):
         if attrs["group_ids"] and "batch_session_id" not in attrs:
-            raise serializers.ValidationError({"batch_session_id": "保留已有采购需求时，请提供本次填写批次。"})
+            raise serializers.ValidationError({"batch_session_id": "保留已有采购单时，请提供本次填写批次。"})
         return attrs

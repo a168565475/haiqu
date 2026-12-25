@@ -3,7 +3,7 @@ import { Check } from '@element-plus/icons-vue';
 
 /** 采购填写的两步，填完在弹窗里核对并确认 */
 defineProps<{ current: number }>();
-const steps = ['选择来源', '填写并确认'];
+const steps = ['选择打样单', '填写并确认'];
 </script>
 
 <template>

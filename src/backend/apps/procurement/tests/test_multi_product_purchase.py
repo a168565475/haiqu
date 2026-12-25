@@ -453,7 +453,7 @@ class MultiProductPurchaseTests(MultiProductPurchaseFixture, APITestCase):
         self.group_id = first["id"]
         self.line_id = first["progress"]["lines"][0]["id"]
         draft = self.batch("1000", confirm=False)
-        # 兼容更新前仅在总单表头记录来源的采购需求。
+        # 兼容更新前仅在总单表头记录来源的采购单。
         PurchaseGroup.objects.get(pk=self.group_id).bom_sources.all().delete()
         source = self.get_source(self.task)
         self.assertEqual(source.status_code, 200, source.data)

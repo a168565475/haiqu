@@ -41,7 +41,7 @@ const returnFrom = computed(() => {
 });
 const backLabel = computed(() => {
   if (returnFrom.value === 'inbound') return '返回采购入库';
-  return purchaseScope.value === 'PACKAGING' ? '返回包材采购' : '返回采购需求';
+  return purchaseScope.value === 'PACKAGING' ? '返回包材采购' : '返回采购单';
 });
 
 function goBack() {

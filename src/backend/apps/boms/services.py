@@ -1722,6 +1722,8 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
     )
     from apps.procurement.external_supply import sync_external_supply
     sync_external_supply(locked, lines, actor_employee=actor_employee, request=request)
+    from apps.procurement.task_ordering import refresh_after_bom_confirmed
+    refresh_after_bom_confirmed(locked, actor_employee=actor_employee, request=request)
     register_task_boms_confirmed(task_id=locked.production_task_id, actor_employee=actor_employee,
                                  confirmed_at=locked.confirmed_at)
     return locked
@@ -1747,7 +1749,9 @@ def delete_locked_boms(*, task, boms, actor_employee, request):
     from apps.procurement.models import PurchaseGroup, PurchaseOrderLine
     from apps.production_tasks.selectors import bom_business_blocker
 
+    from apps.procurement.task_ordering import release_unordered_groups
     bom_ids = [bom.pk for bom in boms]
+    release_unordered_groups(task.pk, bom_ids)
     blocker = bom_business_blocker(bom_ids)
     if blocker:
         raise Conflict(blocker)
@@ -1757,7 +1761,7 @@ def delete_locked_boms(*, task, boms, actor_employee, request):
         Q(source_bom_id_snapshot__in=bom_ids) | Q(bom_sources__bom_id_snapshot__in=bom_ids)
         | Q(lines__source_bom_line_id_snapshot__in=line_ids)
     ).exists():
-        raise Conflict("该 BOM 已被采购需求引用，无法删除。")
+        raise Conflict("该 BOM 已被采购单引用，无法删除。")
     if PurchaseOrderLine.objects.filter(source_bom_line_id_snapshot__in=line_ids).exists():
         raise Conflict("该 BOM 已被采购明细引用，无法删除。")
 

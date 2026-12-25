@@ -2,11 +2,11 @@ import type { RouteLocationNamedRaw } from 'vue-router';
 import type { PurchaseUnstartedTask, PurchaseWorkbenchSummary } from '@/types/purchaseWorkbench';
 import type { RankItem } from '../components/rank-list.vue';
 
-/** 去下单：已有采购需求的接着办，没有的从这张任务新建 */
-export function orderPage(task: PurchaseUnstartedTask): RouteLocationNamedRaw {
-  if (task.purchase_group_id) return { name: 'purchase-group-detail', params: { id: task.purchase_group_id } };
-  return { name: 'purchase-order-create', query: { production_task_id: task.production_task_id } };
-}
+/** 去下单：打开这张任务单的采购单 */
+export const orderPage = (task: PurchaseUnstartedTask): RouteLocationNamedRaw => ({
+  name: 'purchase-task-order',
+  params: { taskId: task.production_task_id }
+});
 
 const shortDate = (value: string) => value.slice(5, 10).replace('-', '/');
 

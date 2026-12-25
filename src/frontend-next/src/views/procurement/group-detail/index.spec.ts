@@ -153,11 +153,10 @@ let wrapper: VueWrapper;
 let router: Router;
 const page = () => wrapper.vm as unknown as PageState;
 
-async function open(group = groupFixture(), url = '/purchase-group-detail/group-1') {
+async function open(group = groupFixture(), url = '/packaging-purchase-detail/group-1') {
   fetchGroup.mockResolvedValue({ data: group, etag: 'parent-v1' });
   const blank = { render: () => null };
   const names = [
-    'purchase-group-detail',
     'packaging-purchase-detail',
     'purchase-orders',
     'packaging-purchases',
@@ -167,10 +166,7 @@ async function open(group = groupFixture(), url = '/purchase-group-detail/group-
   ];
   router = createRouter({
     history: createMemoryHistory(),
-    routes: [
-      ...names.map(name => ({ path: `/${name}/:id?`, name, component: blank })),
-      { path: '/purchase-batch-create/:groupId', name: 'purchase-batch-create', component: blank }
-    ]
+    routes: [...names.map(name => ({ path: `/${name}/:id?`, name, component: blank }))]
   });
   await router.push(url);
   wrapper = mount(GroupDetail, { attachTo: document.body, global: { plugins: [router, ElementPlus] } });
@@ -195,12 +191,7 @@ const location = () => {
 beforeEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
-  auth.permissions = [
-    'procurement.view_purchaseorder',
-    'procurement.add_purchaseorder',
-    'procurement.delete_purchaseorder',
-    'access_control.complete_purchaseorder'
-  ];
+  auth.permissions = ['procurement.manage_packagingpurchase'];
 });
 afterEach(() => {
   wrapper.unmount();
@@ -214,7 +205,7 @@ describe('采购需求资料', () => {
     group.progress.lines[0].source_snapshot.product_name_snapshot = '错误的第一款产品';
     await open(group);
     const header = wrapper.get('header').text();
-    for (const text of ['CGZD-1', '采购中', 'SC-1', 'XS-1', '测试客户', '2026-11-20', '0 批', '0/2 项']) {
+    for (const text of ['CGZD-1', '采购中', 'SC-1', 'XS-1', '测试客户', '2026-11-20', '0 次', '0/2 项']) {
       expect(header).toContain(text);
     }
     expect(tableRows('product-table')).toEqual([['订单产品', '180×80', '色卡A / 深蓝 / B12', '铝合金', '240.0000 套']]);
@@ -262,7 +253,7 @@ describe('采购需求资料', () => {
     expect(byTestId('purchase-group-add-batch').exists()).toBe(false);
     await byTestId('open-combined-group').trigger('click');
     await flushPromises();
-    expect(location()).toMatchObject({ name: 'purchase-group-detail', params: { id: 'combined-id' } });
+    expect(location()).toMatchObject({ name: 'packaging-purchase-detail', params: { id: 'combined-id' } });
   });
 
   it('读取失败可重试，没有权限不请求', async () => {
@@ -275,7 +266,7 @@ describe('采购需求资料', () => {
     fetchGroup.mockClear();
     auth.permissions = [];
     await open();
-    expect(wrapper.text()).toContain('当前账号无权查看采购需求。');
+    expect(wrapper.text()).toContain('当前账号无权查看包材采购。');
     expect(fetchGroup).not.toHaveBeenCalled();
   });
 });
@@ -425,8 +416,8 @@ describe('材料采购进度', () => {
   });
 });
 
-describe('采购批次与新增', () => {
-  it('优先显示后端入库完成状态，旧数据回退到采购状态，草稿才有编辑入口', async () => {
+describe('下单记录', () => {
+  it('优先显示后端入库完成状态，旧数据回退到采购状态', async () => {
     const statuses = [
       ['PURCHASING', 'COMPLETED'],
       ['PURCHASING', 'PURCHASING'],
@@ -444,7 +435,6 @@ describe('采购批次与新增', () => {
     const rows = tableRows('batch-table');
     expect(rows.map(row => row[3])).toEqual(['采购完成', '采购中', '草稿', '采购完成', '已确认']);
     expect(rows[0][4]).toBe('100.00 CNY');
-    expect(rows.map(row => row[5].includes('编辑 / 确认'))).toEqual([false, false, true, false, false]);
   });
 
   it('草稿批次按原会话继续填写', async () => {
@@ -455,8 +445,8 @@ describe('采购批次与新增', () => {
       .trigger('click');
     await flushPromises();
     expect(location()).toEqual({
-      name: 'purchase-batch-create',
-      params: { groupId: 'group-1' },
+      name: 'packaging-purchase-batch',
+      params: {},
       query: { batch_session_id: 'session-1' }
     });
   });
@@ -469,47 +459,18 @@ describe('采购批次与新增', () => {
     group.progress.status = item.status;
     await open(group);
     expect(disabled('purchase-group-add-batch')).toBe(item.blocked);
-    expect(wrapper.text().includes('暂不能追加批次')).toBe(item.blocked);
+    expect(wrapper.text().includes('暂时不能再下单')).toBe(item.blocked);
   });
 
-  it('本机有未填完的批次时可继续填写或另开，到期后恢复为新增', async () => {
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-    try {
-      const sessionId = '11111111-1111-4111-8111-111111111111';
-      const draft = {
-        sessionId,
-        batchType: 'NORMAL',
-        supplierCategory: null,
-        rows: [],
-        expiresAt: Date.now() + 60_000
-      };
-      localStorage.setItem('purchase-batch-drafts:v1:7:group-1', JSON.stringify([draft]));
-      await open();
-      expect(byTestId('purchase-group-add-batch').text()).toBe('继续填写采购批次');
-      expect(wrapper.text()).toContain('另开新批次');
-      await byTestId('purchase-group-add-batch').trigger('click');
-      await flushPromises();
-      expect(location().query).toEqual({ batch_session_id: sessionId });
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(byTestId('purchase-group-add-batch').text()).toBe('新增采购批次');
-      expect(wrapper.text()).not.toContain('另开新批次');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('包材需求走包材接口和包材页面，不读本机草稿', async () => {
-    auth.permissions = ['procurement.manage_packagingpurchase'];
+  it('读取、完成和再下单都走包材接口和包材页面', async () => {
     await open(
       deletableGroup({
         completion: { can_complete: true, blocked_reason: '' },
         batches: [batch({ status: 'DRAFT', batch_session_id: 'session-1' })]
-      }),
-      '/packaging-purchase-detail/group-1'
+      })
     );
     expect(fetchGroup).toHaveBeenCalledWith('group-1', undefined, true);
     expect(wrapper.text()).toContain('返回包材采购');
-    expect(wrapper.text()).not.toContain('编辑 / 确认');
     completeGroup.mockResolvedValue({ data: completedGroup(), etag: 'v2' });
     await page().openCompletion();
     await page().submitCompletion();
@@ -551,7 +512,7 @@ describe('采购总单手动完成', () => {
     await byTestId('purchase-group-complete').trigger('click');
     await flushPromises();
     expect(vm.groupEtag).toBe('parent-v2');
-    expect(document.body.textContent).toContain('材料进度保留实际入库情况，完成后仍可新增采购批次');
+    expect(document.body.textContent).toContain('材料进度保留实际入库情况，完成后仍可再下单');
     vm.closeCompletion();
     await flushPromises();
     expect(vm.completionVisible).toBe(false);
@@ -594,7 +555,7 @@ describe('采购总单手动完成', () => {
     await flushPromises();
     document.querySelector<HTMLElement>('[data-testid="purchase-group-completion-submit"]')!.click();
     await flushPromises();
-    expect(completeGroup).toHaveBeenCalledWith('group-1', '按实际需求结束', 'parent-v2');
+    expect(completeGroup).toHaveBeenCalledWith('group-1', '按实际需求结束', 'parent-v2', true);
     expect(vm.groupEtag).toBe('parent-v3');
     expect(vm.completionVisible).toBe(false);
     expect([tableRows('progress-table'), tableRows('batch-table')]).toEqual(before);
@@ -617,7 +578,7 @@ describe('采购总单手动完成', () => {
     vm.completionRemark = '   ';
     completeGroup.mockResolvedValueOnce({ data: completedGroup(), etag: 'v2' });
     await vm.submitCompletion();
-    expect(completeGroup).toHaveBeenCalledWith('group-1', '', 'parent-v1');
+    expect(completeGroup).toHaveBeenCalledWith('group-1', '', 'parent-v1', true);
   });
 
   it('提交中阻止重复点击、关闭和刷新', async () => {
@@ -650,7 +611,7 @@ describe('采购总单手动完成', () => {
     expect(wrapper.text()).toContain('CGZD-新');
     completeGroup.mockResolvedValueOnce({ data: completedGroup(), etag: 'parent-v3' });
     await vm.submitCompletion();
-    expect(completeGroup).toHaveBeenLastCalledWith('group-1', '人工说明', 'parent-v2');
+    expect(completeGroup).toHaveBeenLastCalledWith('group-1', '人工说明', 'parent-v2', true);
   });
 
   it('冲突刷新后不可完成则保留原因和备注，阻止重试', async () => {
@@ -705,7 +666,7 @@ describe('采购总单手动完成', () => {
       pending = vm.openCompletion();
     }
     fetchGroup.mockResolvedValue({ data: completableGroup({ id: 'group-2' }), etag: 'other-v1' });
-    await router.push('/purchase-group-detail/group-2');
+    await router.push('/packaging-purchase-detail/group-2');
     await flushPromises();
     request.resolve({ data: completedGroup(), etag: 'stale-v2' });
     await pending;
@@ -717,7 +678,7 @@ describe('采购总单手动完成', () => {
 describe('删除采购总单与未确认草稿', () => {
   const mockConfirm = () => vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never);
 
-  it('缺删除条件、被拦截或没有权限时不放行', async () => {
+  it('缺删除条件或被拦截时不放行', async () => {
     let vm = await open(groupFixture());
     expect(disabled('purchase-group-delete')).toBe(true);
     await vm.removeGroup();
@@ -726,11 +687,7 @@ describe('删除采购总单与未确认草稿', () => {
     expect(disabled('purchase-group-delete')).toBe(true);
     await vm.removeGroup();
     wrapper.unmount();
-    auth.permissions = ['procurement.view_purchaseorder'];
-    vm = await open(deletableGroup());
-    expect(byTestId('purchase-group-delete').exists()).toBe(false);
-    await vm.removeGroup();
-    expect(fetchGroup).toHaveBeenCalledTimes(3);
+    expect(fetchGroup).toHaveBeenCalledTimes(2);
     expect(deleteGroup).not.toHaveBeenCalled();
   });
 
@@ -746,7 +703,7 @@ describe('删除采购总单与未确认草稿', () => {
     );
     expect(deleteGroup).not.toHaveBeenCalled();
     expect(vm.deletionError).toBe('');
-    expect(location().name).toBe('purchase-group-detail');
+    expect(location().name).toBe('packaging-purchase-detail');
   });
 
   it('使用重读版本删除一次，成功返回列表', async () => {
@@ -760,13 +717,13 @@ describe('删除采购总单与未确认草稿', () => {
     await vm.removeGroup();
     await vm.load();
     expect(deleteGroup).toHaveBeenCalledTimes(1);
-    expect(deleteGroup).toHaveBeenCalledWith('group-1', 'parent-v2');
+    expect(deleteGroup).toHaveBeenCalledWith('group-1', 'parent-v2', true);
     request.resolve(undefined);
     await pending;
     expect(vm.group).toBeNull();
     expect(vm.deleting).toBe(false);
     await flushPromises();
-    expect(location()).toMatchObject({ name: 'purchase-orders', query: { view: 'groups' } });
+    expect(location()).toMatchObject({ name: 'packaging-purchases' });
   });
 
   it.each([409, 412])('冲突 %s 重读条件而不自动重试，再点击必须再次确认', async status => {
@@ -802,7 +759,7 @@ describe('删除采购总单与未确认草稿', () => {
     { phase: 'read', message: '读取失败', asked: 0 },
     { phase: 'version', message: '采购需求版本信息缺失，请刷新后重试。', asked: 0 },
     { phase: 'delete', message: '删除请求失败', asked: 1 },
-    { phase: 'refresh', message: '采购需求已变化，但最新信息读取失败。请刷新后重新确认删除。', asked: 1 }
+    { phase: 'refresh', message: '采购单已变化，但最新信息读取失败。请刷新后重新确认删除。', asked: 1 }
   ])('$phase 失败保留页面及错误，不假成功', async ({ phase, message, asked }) => {
     const confirm = mockConfirm();
     const vm = await open(deletableGroup());
@@ -820,7 +777,7 @@ describe('删除采购总单与未确认草稿', () => {
     expect(vm).toMatchObject({ deletionError: message, groupEtag: '', deleting: false });
     expect(confirm).toHaveBeenCalledTimes(asked);
     expect(deleteGroup).toHaveBeenCalledTimes(asked);
-    expect(location().name).toBe('purchase-group-detail');
+    expect(location().name).toBe('packaging-purchase-detail');
   });
 
   it('切换详情后迟到的删除响应不能清空新需求或跳转', async () => {
@@ -831,12 +788,12 @@ describe('删除采购总单与未确认草稿', () => {
     const pending = vm.removeGroup();
     await flushPromises();
     fetchGroup.mockResolvedValue({ data: deletableGroup({ id: 'group-2' }), etag: 'other-v1' });
-    await router.push('/purchase-group-detail/group-2');
+    await router.push('/packaging-purchase-detail/group-2');
     await flushPromises();
     request.resolve(undefined);
     await pending;
     expect(vm.group?.id).toBe('group-2');
     expect(vm.groupEtag).toBe('other-v1');
-    expect(location()).toMatchObject({ name: 'purchase-group-detail', params: { id: 'group-2' } });
+    expect(location()).toMatchObject({ name: 'packaging-purchase-detail', params: { id: 'group-2' } });
   });
 });

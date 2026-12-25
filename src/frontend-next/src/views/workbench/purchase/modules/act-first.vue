@@ -20,7 +20,7 @@ const auth = useAuthStore();
 const expanded = ref(false);
 const suppliers = computed(() => supplierRanks(props.summary.overdue_suppliers));
 const tasks = computed(() => props.summary.unstarted_tasks ?? []);
-const canOrder = computed(() => canOpenPage('purchase-order-create', auth));
+const canOrder = computed(() => canOpenPage('purchase-task-order', auth));
 </script>
 
 <template>

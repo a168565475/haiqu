@@ -100,10 +100,15 @@ def _tracked(actor):
     return accessible_tracking_task_ids(actor)
 
 
-def _unstarted_purchases(actor, today):
-    from apps.procurement.workbench import coverage_queues
+def _purchases_to_order(actor, today):
+    from apps.procurement.task_order_selectors import task_line_counts, task_order_rows, task_order_states
+    from apps.production_tasks.selectors import accessible_production_tasks
 
-    return _by_task(coverage_queues(_tracked(actor))[0]["unstarted"], lambda row: row["task_products"], lambda row: f"{row['material_count']} 种料还没开单")
+    states = task_order_states(accessible_production_tasks(actor).filter(archived_at__isnull=True).order_by().values_list("pk", flat=True))
+    tasks = task_order_rows(states, "OPEN")[:SOME]
+    counts = task_line_counts(states, [task.pk for task in tasks])
+    return [_row(task.task_number, "、".join(dict.fromkeys(item.product_name_snapshot for item in task.products.all())),
+                 f"{sum(counts[task.pk])} 种料还没下单", f"/purchase-orders/tasks/{task.pk}") for task in tasks]
 
 
 def _overdue_purchases(actor, today):
@@ -191,7 +196,7 @@ KINDS = (
     Kind("派给我的工作", "/factory-work", query=_my_work),
     Kind("等着排产的任务", "/workshop/scheduling/new", query=_to_schedule,
          hint=("schedule-create", "说“给某张单排产”，再说材料、金工、车缝、成品四个日期和工艺，我来备好排产单。")),
-    Kind("该采购、还没开单的任务", "/purchase-orders", _unstarted_purchases, "purchase-orders"),
+    Kind("还没下完单的采购单", "/purchase-orders", _purchases_to_order, "purchase-orders"),
     Kind("逾期没到的采购", "/purchase-tracking?risk=OVERDUE", _overdue_purchases, "purchase-tracking"),
     Kind("待收货的采购", "/purchase-inbound?status=WAITING_RECEIPT", _inbounds, "purchase-inbounds"),
     Kind("待检验的到货", "/purchase-inbound/records", _checks, "purchase-receipt-records"),

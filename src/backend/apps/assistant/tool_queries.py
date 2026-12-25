@@ -21,6 +21,7 @@ from apps.inventory.api.warehouse_board import can_read_stock
 from apps.inventory.bom_inventory_sections import RAW_SECTIONS
 from apps.inventory.public_inventory_queries import public_raw_inventory_page, public_semi_inventory_page
 from apps.inventory.public_stock_mode import public_flow_enabled
+from apps.procurement.models import PurchaseGroupLine
 from apps.procurement.tracking_permissions import tracking_task_scopes
 from apps.procurement.tracking_rules import coverage_is_incomplete
 from apps.procurement.tracking_selectors import arrival_rows, coverage_rows
@@ -93,9 +94,17 @@ def _words(text: str) -> list[str]:
     return [word.lower() for word in _spec(text or "").replace("，", " ").replace(",", " ").split()]
 
 
+MADE_OF = ("不锈钢", "碳钢", "铁", "铝", "铜", "钢")
+
+
 def _has_words(words: list[str], *values) -> bool:
     haystack = _spec(" ".join(str(value) for value in values if value)).lower()
-    return all(word in haystack for word in words)
+    return all(word in haystack or _with_material(word, haystack) for word in words)
+
+
+def _with_material(word: str, haystack: str) -> bool:
+    """“铁圆管、方铁管”：名称是圆管、方管，材质另有一栏是铁。拆开两边都对上才算。"""
+    return any(made in word and made in haystack and (rest := word.replace(made, "", 1)) and rest in haystack for made in MADE_OF)
 
 
 def category_words(key: str | None) -> str:
@@ -507,17 +516,30 @@ def _by_supplier(rows) -> list[dict]:
 
 
 NEEDS_NOTE = "这里是要买的减去已经下单的，没有扣掉仓库现有库存。够不够用要再查库存。"
+BOUGHT_NOTE = "已经买够的单不在这里：他还问已经下单多少、一共买了多少的，再用 purchase_arrivals 查，不能只拿这里的数答。"
+
+
+def not_buying(rows) -> dict[str, str]:
+    """采购单里标了“不买”的行（有库存、客供、线下已买）：{行的编号: 原因}。采购单页面不算它们没下单，这里也不能算。"""
+    marks = {}
+    for line in PurchaseGroupLine.objects.filter(purchase_group_id__in={row["purchase_group_id"] for row in rows} - {None}).exclude(skip_reason=""):
+        inside = [item.get("bom_line_id") for item in (line.source_snapshot or {}).get("source_contributions", [])]
+        for pk in (line.pk, line.source_bom_line_id_snapshot, *inside):
+            marks[str(line.purchase_group_id), str(pk)] = line.get_skip_reason_display()
+    return {row["row_key"]: mark for row in rows if (mark := marks.get((str(row["purchase_group_id"]), row["row_key"].rsplit(":", 1)[-1])))}
 
 
 def needs(actor, args) -> tuple[list[dict], dict[str, str], list]:
-    """还没下单的料，口径同“采购跟踪”页的采购缺料；已经人工完成的需求不算，和采购工作台一致。最急的在前；流程也用它。"""
+    """还没下单的料，口径同“采购跟踪”页的采购缺料；已经完成的采购单、标了“不买”的料不算，和采购单页面一致。最急的在前；流程也用它。"""
     wanted, words = _numbers(args), _words(args.get("keyword", ""))
     rows, links, scope_ids = [], {}, []
     for scope, tasks in purchase_scopes(actor).items():
         tasks = list(tasks)
         scope_ids += tasks
-        for row in coverage_rows(task_ids=tasks, purchase_scope=scope):
-            if (not coverage_is_incomplete(row) or row["group_status"] == "人工完成需求" or not _number_matches(wanted, row["task_number"])
+        found = coverage_rows(task_ids=tasks, purchase_scope=scope)
+        skipped = not_buying(found)
+        for row in found:
+            if (row["row_key"] in skipped or not coverage_is_incomplete(row) or row["group_status"] == "人工完成需求" or not _number_matches(wanted, row["task_number"])
                     or not _has_words(words, row["material_name"], row["material"], row["raw_material"], row["specification"],
                                       category_words(row["material_category_key"]))):
                 continue
@@ -540,7 +562,7 @@ def needs(actor, args) -> tuple[list[dict], dict[str, str], list]:
 def purchase_needs(actor, args) -> Found:
     today, wanted, words = timezone.localdate(), _numbers(args), _words(args.get("keyword", ""))
     rows, links, scope_ids = needs(actor, args)
-    warnings = [NEEDS_NOTE] if rows else []
+    warnings = [NEEDS_NOTE, *([BOUGHT_NOTE] if words else [])] if rows else []
     if wanted:
         warnings = [*_explain_missing(wanted, rows, ProductionTask.objects.filter(pk__in=scope_ids), "没有还没下单的料。"), *warnings]
     if not wanted and not words:

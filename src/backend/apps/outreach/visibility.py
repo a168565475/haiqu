@@ -30,6 +30,16 @@ def import_batches(queryset, request):
     return queryset.filter(Q(uploaded_by_employee=request.employee) | Q(owner_employee=request.employee))
 
 
+def sequences(queryset, request):
+    """开发信：归谁的谁看，不跟着公司走。"""
+    return queryset if sees_all(request.user) else queryset.filter(owner_employee=request.employee)
+
+
+def inbound_links(queryset, request):
+    """收到的信：分给谁的谁看；没对上人的只有管理员看得到。"""
+    return queryset if sees_all(request.user) else queryset.filter(owner_employee=request.employee)
+
+
 def visible_company_ids(request, ids) -> set:
     """给定一批公司 id，返回当前员工能看的那些。"""
     from .models import LeadCompany

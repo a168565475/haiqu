@@ -10,7 +10,7 @@
  {"id": "V09", "kind": "multi", "as": "manager", "turns": ["黑色的铝合金折叠椅做到哪一步了，卡在什么地方？"], "expect": {"contains": [["HT90001"], ["喷塑"], ["200"]]}},
  {"id": "V10", "kind": "multi", "as": "planner", "turns": ["十天之内要交、还没做完的单，下了单的料都到齐了吗？"], "expect": {"contains": [["HT90002"], ["HT90003-1"]], "tools": ["purchase_arrivals"]}},
  {"id": "V11", "kind": "follow_up", "as": "keeper", "turns": ["六角螺丝还有多少个？", "#隔天", "今天还有多少？"], "expect": {"contains": [["5300"]], "requery": true}},
- {"id": "V12", "kind": "multi", "as": "buyer", "turns": ["六角螺丝已经下单多少个，还有多少没下单？"], "expect": {"contains": [["5200"], ["1440"]], "tools": ["purchase_needs", "purchase_arrivals"]}},
+ {"id": "V21", "kind": "multi", "as": "buyer", "turns": ["坐垫布订了多少米，到了多少，还有没订的吗？"], "expect": {"contains": [["600"]], "excludes": ["1440"], "tools": ["purchase_arrivals", "purchase_needs"]}, "note": "订了 600 米一米没到，没有还没订的；要两个查询都用"},
  {"id": "V13", "kind": "multi", "as": "manager", "files": ["orders"], "turns": ["附件里前三张单加起来多少件？"], "expect": {"contains": [["570"]], "tools": ["read_file"]}},
  {"id": "V14", "kind": "multi", "as": "keeper", "turns": ["25 的方管在哪个区，还有几根？"], "expect": {"contains": [["80"], ["A区"], ["快没了"]], "tools": ["find_stock"]}},
  {"id": "V15", "kind": "follow_up", "as": "manager", "turns": ["外发有没有该回没回的？", "是哪张生产单的，还差多少？"], "expect": {"contains": [["HT90001"], ["200"]]}},

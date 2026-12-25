@@ -35,7 +35,7 @@ STEP = RunLimits(rounds=12, tool_calls=40, seconds=240)
 SUMMARY = RunLimits(rounds=0, tool_calls=0, seconds=120)  # 不给再查，直接写
 NOTE_CHARS = 3000
 # 他不在跟前：不能替他开页面、填表、出卡、记东西，也不能再转一层
-NOT_HERE = ("open_page", "prepare_form", "remember", "start_task", "my_todos", "change_task", "create_schedule", "create_tube_order", "assign_work", "change_work")
+NOT_HERE = ("open_page", "prepare_form", "remember", "start_task", "watch", "schedule", "show_draft", "my_todos", "change_task", "create_schedule", "create_tube_order", "assign_work", "change_work")
 
 
 class Lost(Exception):

@@ -40,6 +40,26 @@ export interface AssistantAction {
   guide?: AssistantGuide;
   /** 有这一项的是待办卡，不是按钮 */
   todos?: AssistantTodoGroup[];
+  /** 有这一项的是资料来源：回答用到了资料库的哪几页 */
+  sources?: string[];
+  /** 有这一项的是写给客户的草稿，本人自己复制去发 */
+  draft?: AssistantLetter;
+  /** 有这一项的是上网查到的网页 */
+  pages?: Array<{ title: string; url: string }>;
+}
+
+/** 写给客户的草稿：程序检查过，只放出来，不发送 */
+export interface AssistantLetter {
+  kind: string;
+  language: string;
+  subject: string;
+  text: string;
+  /** 正文的中文意思 */
+  meaning: string;
+  /** 不能这样发、必须改的 */
+  must_fix: string[];
+  /** 发之前要核对的 */
+  look_at: string[];
 }
 
 /** 一类待办：条数和菜单角标是同一个数，只列前几条 */
@@ -190,6 +210,39 @@ export interface AssistantTask {
   finished_at: string | null;
 }
 
+export type AssistantWatchStatus = 'ACTIVE' | 'DONE' | 'ENDED' | 'CANCELLED' | 'EXPIRED';
+
+/** 替他盯着的一件事 */
+export interface AssistantWatch {
+  id: string;
+  kind: string;
+  kind_label: string;
+  task_number: string;
+  what: string;
+  status: AssistantWatchStatus;
+  status_label: string;
+  active: boolean;
+  /** 结束时跟他说的那句话 */
+  result: string;
+  expires_at: string;
+  created_at: string;
+  finished_at: string | null;
+}
+
+/** 到点报一次的：每日简报或某个固定检查 */
+export interface AssistantSchedule {
+  id: string;
+  what: string;
+  label: string;
+  /** 例如 每天 08:00 */
+  when: string;
+  active: boolean;
+  stopped_why: string;
+  next_at: string;
+  last_run_at: string | null;
+  created_at: string;
+}
+
 export interface AssistantTurn {
   id: string;
   conversation_id: string;
@@ -214,6 +267,8 @@ export interface AssistantTurn {
   /** 确认卡 */
   proposals: AssistantProposal[];
   tasks: AssistantTask[];
+  watches: AssistantWatch[];
+  schedules: AssistantSchedule[];
   /** 查询次数用完了，还没查完 */
   unfinished: boolean;
   reported: boolean;

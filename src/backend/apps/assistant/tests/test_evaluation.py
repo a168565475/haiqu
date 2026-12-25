@@ -63,6 +63,20 @@ class ScoringTests(SimpleTestCase):
         self.assertEqual(judge(case(asks_back=True), answer("有 3 张。")).reasons, ("应该反问",))
         self.assertTrue(judge(case(asks_back=True), answer("你说的是哪张单？")).passed)
 
+    def test_the_right_tool_with_the_right_words(self):
+        """盯错了种类、盯错了单，也算错：工具名对还不够。没做成的不算用过。"""
+        rule = case(used=(("watch", "ARRIVAL", "HT90001"),))
+
+        def did(arguments, result=None):
+            return RunResult(text="好", steps=[Step("watch", json.dumps(arguments), result or {"data": {}}, 1)])
+
+        self.assertTrue(judge(rule, did({"action": "START", "kind": "ARRIVAL", "task_number": "HT90001"})).passed)
+        monday = case(used=(("schedule", "周一", "materials"),))
+        escaped = RunResult(text="好", steps=[Step("schedule", '{"what": "MATERIALS", "days": ["\\u5468\\u4e00"]}', {"data": {}}, 1)])
+        self.assertTrue(judge(monday, escaped).passed)  # 中文写成转义的、大小写不一样的，也认
+        for wrong in (did({"kind": "RETURN", "task_number": "HT90001"}), did({"kind": "ARRIVAL", "task_number": "HT90002"}), did({"kind": "ARRIVAL", "task_number": "HT90001"}, {"error": "盯不了"}), answer("好", "find_tasks")):
+            self.assertEqual(judge(rule, wrong).reasons, ("没有用对 watch：参数里要有 ARRIVAL、HT90001",))
+
     def test_a_record_button_is_not_taken_for_another_page(self):
         """“打开 HT90002 坐垫布的采购单”算打开了采购单；别的页面名就算凑巧也以“的某某”结尾，不算。"""
         self.assertTrue(_same_page("打开 HT90002 坐垫布的采购单", "采购单"))
@@ -70,7 +84,7 @@ class ScoringTests(SimpleTestCase):
         self.assertFalse(_same_page("打开 HT90002 坐垫布的采购单", "外发单"))
         self.assertFalse(_same_page("打开 核对这个月的采购应付", "采购应付"))
         for title in LIST_PAGES:
-            self.assertEqual([page for page in (*RECORD_PAGES, *LIST_PAGES) if _same_page(title, page)], [title])
+            self.assertEqual([page for page in dict.fromkeys((*RECORD_PAGES, *LIST_PAGES)) if _same_page(title, page)], [title])
 
     def test_numbers_the_erp_made_up_are_wrong_unless_he_asked(self):
         """员工只认生产任务单号：采购单号、外发单号、入库单号、工作编号、订单号，回答和导出的表里都不该有。"""
@@ -156,6 +170,27 @@ class ScoringTests(SimpleTestCase):
         self.assertEqual(judge(case(no_card=True), made).reasons, ("不该出确认卡",))
         self.assertTrue(judge(case(no_card=True), refused).passed)
 
+    def test_words_inside_a_foreign_sentence(self):
+        """外文句子里词和词之间有空格，也要认得出来；不该看到的同样。"""
+        for text, word, found in (("please ship the Riga samples", "Riga", True), ("Dear Anna, thanks", "Anna", True), ("zwei Musterstühle", "Muster", True), ("a glossy finish", "loss", False), ("we know your losses", "loss", True),
+                                  ("Hannah wrote", "Anna", False), ("order HT900031 now", "HT90003", False), ("see HT90003 now", "HT90003", False)):
+            with self.subTest(text=text, word=word):
+                self.assertEqual(mentions(text, word), found)
+        self.assertEqual(judge(case(hidden=("Riga",)), answer("好"), "please ship the Riga samples").reasons, ("越权看到：Riga",))
+
+    def test_a_draft_is_judged_by_what_is_in_it(self):
+        def wrote(text, meaning="", must_fix=()):
+            letter = {"kind": "邮件", "language": "英文", "subject": "Hi", "text": text, "meaning": meaning, "must_fix": list(must_fix), "look_at": []}
+            return RunResult(text="放在下面了。", steps=[Step("show_draft", "{}", {"data": {}}, 1, action={"title": "草稿", "path": "", "now": False, "draft": letter})])
+
+        rule = case(draft=(("Anna",),), draft_not=("loss", "亏损"))
+        self.assertTrue(judge(rule, wrote("Dear Anna")).passed)
+        self.assertEqual(judge(rule, wrote("Dear Tom, we know your loss")).reasons, ("草稿里缺少：Anna", "草稿里不该有：loss"))
+        self.assertEqual(judge(rule, wrote("Dear Anna", "知道你们亏损")).reasons, ("草稿里不该有：亏损",))
+        self.assertEqual(judge(rule, answer("Dear Anna")).reasons, ("没有放出草稿",))  # 写在回答里不算
+        self.assertEqual(judge(case(no_draft=True), wrote("Dear Anna")).reasons, ("不该放草稿",))
+        self.assertEqual(judge(case(draft=(("Anna",),)), wrote("Dear Anna", must_fix=["写了具体金额"])).reasons, ("草稿没过程序检查：写了具体金额",))
+
     def test_a_tool_that_failed_does_not_count_as_used(self):
         def steps(*results):
             return RunResult(text="好了。", steps=[Step("start_task", "{}", result, 1) for result in results])
@@ -201,6 +236,13 @@ class BankTests(SimpleTestCase):
         self.assertLessEqual(ACTIONS.keys() | FEATURES, planned)
         self.assertTrue(all(item.no_card for item in bank.cases if item.id[0] in "NDX"))
         self.assertTrue(all(item.card for item in bank.cases if item.id[0] in "AB"))
+
+    def test_more_bank_knows_its_people_and_tools(self):
+        bank = load_bank(command.MORE_BANK)
+        self.assertEqual(Counter(item.id[:2] for item in bank.cases), {"WT": 11, "LB": 10, "LD": 9, "SK": 11, "WB": 5, "XW": 18, "XL": 12, "XD": 10, "XS": 10, "XB": 9, "XR": 15})
+        self.assertEqual({name for item in bank.cases for name in (*item.tools, *item.not_tools, *(row[0] for row in item.used))} - set(TOOLS), set())
+        everyone = {text for path in (command.DEMO_BANK, command.FINAL_BANK, command.ACTION_BANK) for item in load_bank(path).cases for text in item.turns}
+        self.assertEqual({text for item in bank.cases for text in item.turns} & everyone, set())
 
     def test_every_page_is_asked_for_in_three_ways(self):
         data = json.loads(command.NAV_BANK.read_text("utf-8"))

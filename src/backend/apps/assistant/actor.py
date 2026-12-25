@@ -6,10 +6,13 @@ from typing import Any
 
 from django.db import connection, transaction
 
+from apps.access_control.module_policy import has_permission
 from apps.access_control.superuser_services import sync_role_superuser
 from apps.core.auth import active_employee_for
 from apps.organizations.models import Employee
 from apps.wecom.selectors import waiting_for_role
+
+from .permissions import USE
 
 
 class ActorDenied(Exception):
@@ -34,6 +37,8 @@ class ActorContext:
     conversation_id: Any = None
     files: tuple = ()  # 这个对话里上传过的文件
     disabled: tuple = ()  # 管理员关掉的工具，导出时也不能绕过
+    earlier: tuple = ()  # 这一问里前面做成了的：（工具名，参数）
+    refused: tuple = ()  # 这一问里前面没做成的工具名
     parser_context: dict = field(default_factory=dict)
     query_params: dict = field(default_factory=dict)
     data: dict = field(default_factory=dict)
@@ -55,6 +60,12 @@ def actor_for(employee_id, tester_id=None) -> ActorContext:
     if waiting_for_role(user):
         raise ActorDenied("这个员工还没有分配岗位。")
     return ActorContext(user=user, employee=current, tester_id=tester_id)
+
+
+def may_still_use(actor: ActorContext) -> None:
+    """后台替他做事之前：还能不能用企业智能体。收回了就停。"""
+    if not has_permission(actor, USE):
+        raise ActorDenied("这个员工已经不能使用企业智能体。")
 
 
 @contextmanager

@@ -2,7 +2,7 @@ from django.urls import path
 from rest_framework.routers import SimpleRouter
 
 from .model_settings import ModelSettingsViewSet
-from .views import AssistantStatusView, CompanyAliasViewSet, ConversationViewSet, DraftViewSet, FileViewSet, ManageViewSet, MineViewSet, PollView, ProposalViewSet, RoleNoteViewSet, TaskViewSet, TurnViewSet
+from .views import AssistantStatusView, CompanyAliasViewSet, ConversationViewSet, DraftViewSet, FileViewSet, ManageViewSet, MineViewSet, PollView, ProposalViewSet, RoleNoteViewSet, ScheduleViewSet, TaskViewSet, TurnViewSet, WatchViewSet
 
 router = SimpleRouter()
 router.register("conversations", ConversationViewSet, basename="assistant-conversation")
@@ -10,6 +10,8 @@ router.register("turns", TurnViewSet, basename="assistant-turn")
 router.register("drafts", DraftViewSet, basename="assistant-draft")
 router.register("proposals", ProposalViewSet, basename="assistant-proposal")
 router.register("tasks", TaskViewSet, basename="assistant-task")
+router.register("watches", WatchViewSet, basename="assistant-watch")
+router.register("schedules", ScheduleViewSet, basename="assistant-schedule")
 router.register("files", FileViewSet, basename="assistant-file")
 router.register("role-notes", RoleNoteViewSet, basename="assistant-role-note")
 router.register("model-settings", ModelSettingsViewSet, basename="assistant-model-settings")

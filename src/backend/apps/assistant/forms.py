@@ -28,9 +28,9 @@ from apps.production_tasks.selectors import accessible_production_tasks
 from .actor import read_only
 from .memory import Said
 from .models import Draft, DraftForm
-from .pages import as_page
+from .pages import as_page, task_purchase_path
 from .spoken import as_day, asked, knows_material, knows_task, said_dates, said_numbers
-from .tool_queries import Found, _has_words, _words, category_words
+from .tool_queries import Found, _has_words, _words, category_words, not_buying
 
 KEEP = timedelta(minutes=30)
 MAX_LINES = 200
@@ -131,10 +131,11 @@ def _purchase_sheet(actor, args, **match) -> Sheet:
                    item["unit"] or "", Decimal(item["remaining_quantity"] or 0), home, "" if home else boms.get(tail, ""),
                    free_quantity=item["required_root_count"] is None)
 
+    skipped = not_buying(found)
     for item in found:
         row, home = make(item), item["purchase_group_id"]
         ready = {action["kind"] for action in item["actions"]} & {"create_batch", "create_group"}
-        why = ("这张采购单已经完成" if item["group_status"] == "人工完成需求" else "；".join(item["verification_notes"]) or "已经买足了" if not ready
+        why = (f"采购单里标了不买（{skipped[item['row_key']]}）" if item["row_key"] in skipped else "这张采购单已经完成" if item["group_status"] == "人工完成需求" else "；".join(item["verification_notes"]) or "已经买足了" if not ready
                else refused.get(row.bom, "") if not home else "")
         if why:
             sheet.blocked.append((row, why))
@@ -304,7 +305,7 @@ def prepare(actor, args) -> Found:
     if sheet.note:
         notes.append(sheet.note)
     elif form == DraftForm.PURCHASE and picked:
-        sheet.path = f"/purchase-orders/tasks/{sheet.task_id}"
+        sheet.path = task_purchase_path(sheet.task_id)
     lines, skipped = _amounts(form, picked[:MAX_LINES])
     skipped = _once([*missed, *skipped])
     if not lines and not sheet.note:
@@ -350,7 +351,7 @@ def open_draft(actor, draft: Draft) -> dict:
             picked.setdefault(row.key, (row, line))  # 几款产品在一张采购单里，同一种料并成了一行
     picked = list(picked.values())
     if draft.form == DraftForm.PURCHASE and picked:
-        sheet.path = f"/purchase-orders/tasks/{sheet.task_id}"
+        sheet.path = task_purchase_path(sheet.task_id)
     lines, short = _amounts(draft.form, [(row, _amount_now(row, line)) for row, line in picked])
     due = {row.key: line["delivery_date"] for row, line in picked}
     today = timezone.localdate().isoformat()

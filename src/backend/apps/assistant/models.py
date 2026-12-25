@@ -386,9 +386,91 @@ class BackgroundTask(TimeStampedModel):
         return self.goal[:50]
 
 
+class WatchKind(models.TextChoices):
+    ARRIVAL = "ARRIVAL", "采购到货"
+    RETURN = "RETURN", "外发回货"
+    STATUS = "STATUS", "生产任务状态变化"
+    DUE = "DUE", "交期前还没完工"
+    MATERIAL = "MATERIAL", "缺料解除"
+
+
+class WatchStatus(models.TextChoices):
+    ACTIVE = "ACTIVE", "在盯"
+    DONE = "DONE", "等到了"
+    ENDED = "ENDED", "盯不了了"
+    CANCELLED = "CANCELLED", "已取消"
+    EXPIRED = "EXPIRED", "到期了"
+
+
+class Watch(TimeStampedModel):
+    """替他盯着的一件事，见 ``watches.py``。程序隔一阵看一遍，满足了通知一次就结束。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.SET_NULL, related_name="watches")  # 哪一问要盯的；对话删了照样盯
+    kind = models.CharField(max_length=10, choices=WatchKind.choices)
+    task_number = models.CharField(max_length=50)
+    what = models.CharField(max_length=200)  # 盯什么，程序写的一句话
+    state = models.JSONField(default=dict)  # 开始盯时的样子：哪几笔、哪种状态
+    status = models.CharField(max_length=10, choices=WatchStatus.choices, default=WatchStatus.ACTIVE)
+    next_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    reminded_at = models.DateTimeField(null=True, blank=True)  # 提醒过快到期了
+    failing_since = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    result = models.CharField(max_length=300, blank=True)  # 结束时跟他说的那句话
+
+    class Meta:
+        db_table = "assistant_watch"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["employee", "kind", "what"], condition=Q(status="ACTIVE"), name="assistant_watch_once"),
+            models.CheckConstraint(condition=Q(kind__in=WatchKind.values), name="assistant_watch_kind_valid"),
+            models.CheckConstraint(condition=Q(status__in=WatchStatus.values), name="assistant_watch_status_valid"),
+        ]
+        indexes = [models.Index(fields=["next_at"], condition=Q(status="ACTIVE"), name="assistant_watch_due_idx")]
+
+    def __str__(self):
+        return self.what
+
+
+class ScheduleKind(models.TextChoices):
+    BRIEF = "BRIEF", "每日简报"
+    MATERIALS = "MATERIALS", "缺料跟催"
+    DELIVERY = "DELIVERY", "下周交期检查"
+    OUTSOURCING = "OUTSOURCING", "外发超期处理"
+
+
+class Schedule(TimeStampedModel):
+    """到点报一次的：每日简报，或某个固定检查。见 ``schedules.py``。同一样一个人只留一份，再定就是改时间。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.SET_NULL, related_name="schedules")
+    what = models.CharField(max_length=12, choices=ScheduleKind.choices)
+    at = models.TimeField()  # 中国时间
+    weekdays = models.JSONField(default=list, blank=True)  # 1 是周一；空着是每天
+    active = models.BooleanField(default=True)
+    stopped_why = models.CharField(max_length=200, blank=True)
+    next_at = models.DateTimeField()
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    seen = models.JSONField(null=True, blank=True)  # 上次报了什么，这次用来比；还没报过是空的
+    failing_since = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "assistant_schedule"
+        ordering = ["at", "created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["employee", "what"], condition=Q(active=True), name="assistant_schedule_once"),
+            models.CheckConstraint(condition=Q(what__in=ScheduleKind.values), name="assistant_schedule_what_valid"),
+        ]
+        indexes = [models.Index(fields=["next_at"], condition=Q(active=True), name="assistant_schedule_due_idx")]
+
+    def __str__(self):
+        return self.get_what_display()
+
+
 # 方案把库存、采购、BOM 放在第 1b 步上线：工具已经写好，默认关着，管理员可以单独打开。
 def default_disabled_tools() -> list[str]:
-    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel", "prepare_form", "my_todos", "run_flow", "start_task"]
+    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel", "prepare_form", "my_todos", "run_flow", "start_task", "watch", "schedule", "search_library", "find_leads", "lead_detail", "lead_mails", "use_skill", "read_method", "show_draft", "search_web"]
 
 
 class AssistantSettings(TimeStampedModel):

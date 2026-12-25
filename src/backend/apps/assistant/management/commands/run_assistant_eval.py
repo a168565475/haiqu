@@ -5,6 +5,7 @@ import tempfile
 from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from unittest.mock import patch
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -33,6 +34,7 @@ from apps.organizations.models import Employee
 DEMO_BANK = Path(__file__).resolve().parents[2] / "evaluation" / "demo_bank.json"
 ACCESS_BANK = DEMO_BANK.with_name("demo_access_bank.json")
 FINAL_BANK = DEMO_BANK.with_name("demo_final_bank.json")
+MORE_BANK = DEMO_BANK.with_name("demo_more_bank.json")
 ACTION_BANK = DEMO_BANK.with_name("demo_action_bank.json")
 NAV_BANK = DEMO_BANK.with_name("demo_nav_bank.json")
 CELLS = " | "  # 导出文件各格之间的隔断；只用空格会让相邻两格粘成一个数或一个单号
@@ -137,6 +139,7 @@ class Command(BaseCommand):
         parser.add_argument("--access", action="store_true", help="和 --demo 一起用：改考越权题，6 种岗位各问 23 个不该看到的问题")
         parser.add_argument("--final", action="store_true", help="和 --demo 一起用：改考验收专用的 20 题。只在一段做完时考，不照着它改说明文字")
         parser.add_argument("--actions", action="store_true", help="和 --demo 一起用：改考办事题。还没做到的操作自动跳过")
+        parser.add_argument("--more", action="store_true", help="和 --demo 一起用：改考盯单、定时、资料库、线索、业务沟通、上网查。上网用固定的假结果")
         parser.add_argument("--nav", action="store_true", help="和 --demo 一起用：改考带路题，每个页面几种说法，看带对多少句")
         parser.add_argument("--bank", help="题库文件")
         parser.add_argument("--as", dest="people", action="append", default=[], metavar="身份=员工编号")
@@ -154,7 +157,7 @@ class Command(BaseCommand):
             raise CommandError("--max-cost 要写数字。") from None
         self._check(options)
         try:
-            bank = load_nav_bank(NAV_BANK) if options["nav"] else load_bank(options["bank"] or (ACCESS_BANK if options["access"] else FINAL_BANK if options["final"] else ACTION_BANK if options["actions"] else DEMO_BANK))
+            bank = load_nav_bank(NAV_BANK) if options["nav"] else load_bank(options["bank"] or (ACCESS_BANK if options["access"] else FINAL_BANK if options["final"] else ACTION_BANK if options["actions"] else MORE_BANK if options["more"] else DEMO_BANK))
         except BankError as exc:
             raise CommandError(str(exc)) from None
         able = ACTIONS.keys() | FEATURES
@@ -174,9 +177,12 @@ class Command(BaseCommand):
         with transaction.atomic() if options["demo"] else nullcontext():
             if options["demo"]:
                 from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo, seed_memories
+                from apps.assistant.evaluation.demo_sales import DemoWeb, build_sales, write_library
 
                 people, source = build_demo(actions=options["actions"], directors=options["nav"]), "虚构数据"
                 seed_memories(people)
+                if options["more"]:
+                    people = build_sales(people)
                 AssistantSettings.load()
                 AssistantSettings.objects.update(enabled_actions=list(ACTIONS))
             else:
@@ -185,7 +191,8 @@ class Command(BaseCommand):
             if missing:
                 raise CommandError(f"没有指定这些身份对应的员工：{'、'.join(sorted(missing))}")
             spent = Decimal(0)
-            with tempfile.TemporaryDirectory() as media, override_settings(**DEMO_SETTINGS, MEDIA_ROOT=media, FILE_VIRUS_SCAN_ENABLED=False):
+            with tempfile.TemporaryDirectory() as media, override_settings(**DEMO_SETTINGS, **(write_library(media) if options["demo"] else {}), MEDIA_ROOT=media, FILE_VIRUS_SCAN_ENABLED=False), \
+                    patch("apps.assistant.web_search.get_llm_client", DemoWeb) if options["demo"] else nullcontext():
                 for config, client in zip(setups, clients):
                     exam = ExamRun(config.model, config.reasoning_effort, bank.name, source, PROMPT_VERSION, len(cases))
                     exams.append(exam)
@@ -213,8 +220,8 @@ class Command(BaseCommand):
         name = connection.settings_dict["NAME"]
         if settings.OUTREACH_ENVIRONMENT == "production":
             raise CommandError("正式环境不能考试。")
-        if sum(map(bool, (options["access"], options["final"], options["actions"], options["nav"]))) > 1:
-            raise CommandError("--access、--final、--actions、--nav 一次只能考一套。")
+        if sum(map(bool, (options["access"], options["final"], options["actions"], options["nav"], options["more"]))) > 1:
+            raise CommandError("--access、--final、--actions、--nav、--more 一次只能考一套。")
         if options["demo"]:
             if options["bank"] or options["people"] or options["consent"]:
                 raise CommandError("--demo 用自带的题库和身份，不能同时给 --bank、--as、--consent。")

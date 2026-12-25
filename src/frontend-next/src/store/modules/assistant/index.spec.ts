@@ -29,6 +29,8 @@ function turn(values: Partial<AssistantTurn> = {}): AssistantTurn {
     drafts: [],
     proposals: [],
     tasks: [],
+    watches: [],
+    schedules: [],
     unfinished: false,
     reported: false,
     report_note: '',
@@ -147,6 +149,15 @@ describe('企业智能体对话', () => {
     store.newConversation();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(mocked.pollTurn).not.toHaveBeenCalled();
+  });
+
+  it('对话已经删了或过期清掉，直说，不报错', async () => {
+    const store = useAssistantStore();
+    mocked.fetchConversation.mockRejectedValue(
+      Object.assign(new Error('404'), { isAxiosError: true, response: { status: 404, data: {} } })
+    );
+    await store.openConversation('gone');
+    expect(store.errorText).toBe('这段对话已经删除，或者过期清掉了。');
   });
 
   it('去掉的附件从服务器删掉，还在传的传完也删', async () => {

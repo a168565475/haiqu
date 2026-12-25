@@ -13,7 +13,7 @@ from apps.outsourcing.models import TubeOutsourcingOrder
 from apps.outsourcing.unified_selectors import unified_order_sources
 from apps.procurement.models import PurchaseOrder
 from apps.production_tasks.dashboard import source_context, source_permissions
-from apps.production_tasks.models import ProductionTaskStatus
+from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 from apps.production_tasks.selectors import accessible_production_tasks
 from apps.workflow.factory_access import is_manager, manager_work
 
@@ -25,7 +25,7 @@ TASK_VIEW = "production_tasks.view_productiontask"
 
 
 RECORD_PAGES = ("生产任务单", "外发单", "采购单")
-PAGE_NAMES = (*RECORD_PAGES, *LIST_PAGES)
+PAGE_NAMES = tuple(dict.fromkeys((*RECORD_PAGES, *LIST_PAGES)))  # “采购单”既是清单页也是一张单：给了单号开那张，没给开清单
 
 
 class GoToPage(ValidationError):
@@ -54,6 +54,10 @@ def outsourcing_path(pk) -> str:
 
 def purchase_path(pk) -> str:
     return f"/purchase-orders/{pk}/details"
+
+
+def task_purchase_path(pk) -> str:
+    return f"/purchase-orders/tasks/{pk}"
 
 
 @contextmanager
@@ -85,6 +89,14 @@ def _visible_purchases(actor):
 
     ids = [pk for tasks in purchase_scopes(actor).values() for pk in tasks]
     return PurchaseOrder.objects.filter(production_task_id__in=ids, archived_at__isnull=True)
+
+
+def purchase_tasks(actor):
+    """采购单页面看得到的生产任务。采购的人多半没有看生产订单的权限，不能拿 visible_tasks 判断。"""
+    from apps.procurement.api.task_order_views import TaskOrderViewSet
+
+    with as_page(actor, TaskOrderViewSet, "list", "本人没有查看采购单的权限。"):
+        return ProductionTask.objects.filter(pk__in=list(accessible_production_tasks(actor).filter(archived_at__isnull=True).order_by().values_list("pk", flat=True)))
 
 
 def _granted(actor, kind: str) -> bool:
@@ -126,6 +138,18 @@ def _find_order(actor, name: str, number: str, search: str) -> tuple[str, str]:
     return found[0][0], found[0][2]
 
 
+def _purchase_page(actor, number: str) -> tuple[str, str] | None:
+    """一张生产任务单就是一张采购单，还没下过单的也有；有几张分单就开清单搜出来。"""
+    try:
+        tasks = dict(purchase_tasks(actor).filter(Q(task_number=number) | Q(task_number__startswith=f"{number}-")).values_list("task_number", "pk"))
+    except PermissionDenied:  # 只管包材的人没有这一页
+        return None
+    if len(tasks) > 1 and number not in tasks:
+        return resolve_page(actor, "采购单", search=number)
+    found = number if number in tasks else next(iter(tasks), None)
+    return (f"采购单 {found}", task_purchase_path(tasks[found])) if found else None
+
+
 def list_entry(actor, name: str) -> tuple[str, str] | None:
     """这个清单页面的入口；他打不开就没有。"""
     try:
@@ -136,12 +160,14 @@ def list_entry(actor, name: str) -> tuple[str, str] | None:
 
 def resolve_page(actor, name: str, *, number: str = "", search: str = "", status: str = "") -> tuple[str, str]:
     """返回（按钮上的字，页面地址）。单据要本人看得到才给。"""
-    if name in RECORD_PAGES:
+    if name in RECORD_PAGES and (number.strip() or name not in LIST_PAGES):
         number = number.strip().upper()
         if not number:
             raise ValidationError({"number": f"打开{name}要给完整的生产任务单号。"})
         if not _granted(actor, name):
             raise PermissionDenied(f"本人没有查看{name}的权限。")
+        if name == "采购单" and not search.strip() and (page := _purchase_page(actor, number)):
+            return page  # 他还说了料名或厂家的，往下找那一次下单的明细
         if name != "生产任务单":
             return _find_order(actor, name, number, search)
         pk = visible_tasks(actor).filter(task_number=number).values_list("pk", flat=True).first()
@@ -168,6 +194,7 @@ _RECORD_PATHS = (
     (re.compile(r"^/production-tasks/([0-9a-f-]{36})(?:/edit)?$"), "生产任务单", visible_tasks, "task_number"),
     (re.compile(r"^/(?:workshop|warehouse)/outsourcing/tube/([0-9a-f-]{36})$"), "外发单", _visible_outsourcing, "product_line__production_task__task_number"),
     (re.compile(r"^/purchase-orders/([0-9a-f-]{36})/\w+$"), "采购单", _visible_purchases, "production_task__task_number"),
+    (re.compile(r"^/purchase-orders/tasks/([0-9a-f-]{36})$"), "采购单", purchase_tasks, "task_number"),
     (re.compile(r"^/factory-work/([0-9a-f-]{36})$"), "工作", manager_work, "task__task_number"),
     (re.compile(r"^/boms/([0-9a-f-]{36})/\w+$"), "BOM", None, "production_task__task_number"),
 )

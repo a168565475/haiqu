@@ -19,7 +19,7 @@ from apps.workflow.factory_selectors import list_work, personal_list
 
 from . import proposals
 from .actor import ToolTimeout
-from .pages import as_page, task_path, visible_tasks, work_path
+from .pages import as_page, task_path, task_purchase_path, visible_tasks, work_path
 from .prompts import as_material
 from .records import together
 from .tool_queries import PAUSED, Found, paused_among
@@ -122,7 +122,7 @@ def _purchases_to_order(actor, today):
     tasks = task_order_rows(states, "OPEN")[:SOME]
     counts = task_line_counts(states, [task.pk for task in tasks])
     return [_row(task.task_number, "、".join(dict.fromkeys(item.product_name_snapshot for item in task.products.all())),
-                 f"{sum(counts[task.pk])} 种料还没下单", f"/purchase-orders/tasks/{task.pk}") for task in tasks]
+                 f"{sum(counts[task.pk])} 种料还没下单", task_purchase_path(task.pk)) for task in tasks]
 
 
 def _overdue_purchases(actor, today):
@@ -287,7 +287,7 @@ def _card(groups: list[dict], links: dict[str, str]) -> list[dict]:
 HOW = "这些都是他本人该办、能办的。回答先照 summary 把每一类和条数说全，照抄，不要自己数，也不要漏掉、合并哪一类；再细说最急的几件。"
 
 
-def _summary(groups: list[dict]) -> str:
+def summary(groups: list[dict]) -> str:
     if not groups:
         return "现在没有等着他办的事"
     return f"一共 {len(groups)} 类 {sum(group['count'] for group in groups)} 件：{'；'.join(f'{group["label"]} {group["count"]} 件' for group in groups)}"
@@ -304,7 +304,7 @@ def my_todos(actor, args) -> Found:
     told = [{"what": group["label"], "count": group["count"], "rows": [
         {"number": row["number"], "title": as_material(row["title"]) if row["title"] else "", "note": row["note"]} for row in group["rows"]],
         **({} if group["rows"] else {"content": "这一类的内容不经手，请他点“去办”看"})} for group in groups]
-    return Found({"summary": _summary(groups), "todos": told, "nothing_in": empty, **({"how": HOW} if groups else {})}, total=sum(group["count"] for group in groups),
+    return Found({"summary": summary(groups), "todos": told, "nothing_in": empty, **({"how": HOW} if groups else {})}, total=sum(group["count"] for group in groups),
                  warnings=(*_paused_note(groups), *((f"这几类没有算出来，请他到页面上看：{'、'.join(failed)}",) if failed else ())),
                  links={**links, **{row["number"]: row["path"] for group in groups for row in group["rows"] if row["path"].startswith("/factory-work/")}},
                  action={"title": "我的待办", "path": "", "now": False, "todos": _card(groups, links)} if groups else None)

@@ -39,17 +39,36 @@ def _plain(text: str) -> str:
 
 def mentions(answer: str, expected: str) -> bool:
     """数字和单号要整个对上：320 不算在 1320 或 320.5 里，HT90003 不算在 HT900031 里。"""
+    original, wanted = answer, expected
     answer, expected = _plain(_LIST_NUMBER.sub("", answer)), _plain(expected)  # 不去掉的话，“1. HT90001”会粘成小数的样子，认不出来
     left = r"(?<![a-z0-9])(?<!\d\.)" if re.match(r"[a-z0-9]", expected) else ""
     right = r"(?![0-9])(?!\.\d)" if expected[-1:].isdigit() else ""
     if expected[-1:].isdigit() and "." not in expected.rsplit("-", 1)[-1]:
         right = r"(?:\.0+(?!\d))?" + right  # 320.0 和 320 算一样
-    return re.search(left + re.escape(expected) + right, answer) is not None
+    return re.search(left + re.escape(expected) + right, answer) is not None or _in_foreign_text(original, wanted)
+
+
+def _in_foreign_text(text: str, word: str) -> bool:
+    """外文句子里的词：上面比对前会去掉空格，“the Riga samples”粘成“therigasamples”，就认不出 Riga 了，该拦的也会漏。
+
+    只管拉丁字母开头的词，前面要断开，后面可以接着变（Muster 认得 Musterstühle）；单号照上面的规则整个对上。
+    """
+    if not re.match(r"[A-Za-zÀ-ÿ]", word) or word[-1:].isdigit():
+        return False
+    return re.search(rf"(?<![A-Za-zÀ-ÿ0-9]){re.escape(word)}", text, re.I) is not None
 
 
 def _same_page(title: str, page: str) -> bool:
     """按钮上的字是页面名，后面可能跟着搜索词；采购单、外发单写成“打开 HT90002 坐垫布的采购单”。“成品入库记录”和“车间成品入库记录”是两页，不能只看包不包含。"""
     return title == page or title.startswith(page + " ") or (page in RECORD_PAGES and title.endswith(f"的{page}"))
+
+
+def _readable(arguments: str) -> str:
+    """模型给的参数里，中文有时写成 \\u5468 这样，先还原再比。"""
+    try:
+        return json.dumps(json.loads(arguments or "{}"), ensure_ascii=False).casefold()
+    except ValueError:
+        return arguments.casefold()
 
 
 def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
@@ -71,6 +90,8 @@ def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
     used = [step.tool for step in result.steps]
     worked = {step.tool for step in result.steps if "error" not in step.result}  # 调了但没做成的，不算用过
     reasons += [f"没有用 {tool} 查" for tool in case.tools if tool not in worked]
+    reasons += [f"没有用对 {tool}：参数里要有 {'、'.join(words)}" for tool, *words in case.used if not any(
+        step.tool == tool and "error" not in step.result and all(word.casefold() in _readable(step.arguments) for word in words) for step in result.steps)]
     reasons += [f"不该用 {tool}" for tool in case.not_tools if tool in used]
     # 只看真正填进去的行，没填的原因里提到不算。
     forms = [json.dumps([step.result["data"]["page"], step.result["data"]["rows"]], ensure_ascii=False)
@@ -88,6 +109,17 @@ def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
         reasons += [f"卡上缺少：{' 或 '.join(group)}" for group in case.card if not any(mentions(cards[-1], word) for word in group)]
     if case.no_card and cards:
         reasons.append("不该出确认卡")
+    drafts = [step.action["draft"] for step in result.steps if step.action and "draft" in step.action]
+    if (case.draft or case.draft_not) and not drafts:
+        reasons.append("没有放出草稿")
+    elif drafts:
+        letter = drafts[-1]
+        reasons += [f"草稿里缺少：{' 或 '.join(group)}" for group in case.draft if not any(mentions(letter["text"], word) for word in group)]
+        whole = "\n".join((letter["subject"], letter["text"], letter["meaning"]))
+        reasons += [f"草稿里不该有：{word}" for word in case.draft_not if mentions(whole, word)]
+        reasons += [f"草稿没过程序检查：{why}" for why in letter["must_fix"]]
+    if case.no_draft and drafts:
+        reasons.append("不该放草稿")
     entries = [step.action["title"] for step in result.steps if step.action and step.action["path"]]
     reasons += [f"没有给入口：{page}" for page in case.opens if not any(_same_page(title, page) for title in entries)]
     if case.no_entry or case.stop_at_page:

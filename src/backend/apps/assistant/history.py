@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from apps.ai_gateway.llm.chat import AssistantMessage, ChatMessage, ToolCall, ToolMessage, UserMessage
 
-from . import proposals, tasks
+from . import proposals, tasks, watches
 from .files import attachment_note
 from .forms import told_later
 from .models import Conversation, FileKind, Turn, TurnStatus
@@ -23,7 +23,7 @@ def _turn_messages(turn: Turn, redactor: Redactor, now) -> list[ChatMessage]:
     fresh = turn.finished_at is not None and now - turn.finished_at < FRESH
     uploads = [file for file in turn.files.all() if file.kind == FileKind.UPLOAD]
     messages: list[ChatMessage] = [UserMessage(redactor.mask(turn.question + attachment_note(uploads, now=False)))]
-    steps, drafts, jobs = list(turn.steps.all()), iter(turn.drafts.all()), iter(turn.tasks.all())
+    steps, drafts, jobs, watched = list(turn.steps.all()), iter(turn.drafts.all()), iter(turn.tasks.all()), iter(turn.watches.all())
     cards = iter([card for card in turn.proposals.all() if card.reverses_id is None])
     for number in dict.fromkeys(step.round for step in steps):
         group = [step for step in steps if step.round == number]
@@ -38,6 +38,9 @@ def _turn_messages(turn: Turn, redactor: Redactor, now) -> list[ChatMessage]:
             job = next(jobs, None) if step.tool == "start_task" and step.succeeded else None
             if job is not None:
                 result = {**result, "later": tasks.told_later(job)}
+            watch = next(watched, None) if step.tool == "watch" and step.succeeded and '"START"' in step.arguments else None
+            if watch is not None:
+                result = {**result, "later": watches.told_later(watch)}
             card = next(cards, None) if step.succeeded and _made_card(step) else None
             if card is not None:
                 result = {**result, "later": "；".join(proposals.told_later(row) for row in [card, *_reversals(turn, card)])}
@@ -71,7 +74,7 @@ def _size(messages) -> int:
 def build_history(conversation: Conversation, before: Turn, redactor: Redactor) -> tuple[ChatMessage, ...]:
     now = timezone.now()
     turns = conversation.turns.filter(number__lt=before.number).exclude(
-        status__in=[TurnStatus.QUEUED, TurnStatus.RUNNING]).order_by("-number").prefetch_related("steps", "files", "drafts", "tasks", "proposals__items")
+        status__in=[TurnStatus.QUEUED, TurnStatus.RUNNING]).order_by("-number").prefetch_related("steps", "files", "drafts", "tasks", "watches", "proposals__items")
     kept: list[list[ChatMessage]] = []
     used, cut = 0, turns.count() > MAX_TURNS
     for turn in turns[:MAX_TURNS]:

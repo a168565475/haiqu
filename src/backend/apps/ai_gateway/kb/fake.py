@@ -1,4 +1,5 @@
 from .base import KBItem
+from .matching import rank
 
 
 class FakeKnowledgeBaseClient:
@@ -12,10 +13,4 @@ class FakeKnowledgeBaseClient:
         return [item for item in self.items if item.category in wanted]
 
     def search(self, query: str, categories: list[str], top_k: int = 8) -> list[KBItem]:
-        terms = [term for term in query.casefold().split() if term]
-        matches = [
-            item
-            for item in self.list_items(categories)
-            if any(term in (item.title + " " + item.content).casefold() for term in terms)
-        ]
-        return matches[:top_k]
+        return rank(query.split(), self.list_items(categories), top_k)

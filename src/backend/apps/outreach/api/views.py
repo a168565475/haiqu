@@ -1064,8 +1064,7 @@ class SequenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
         queryset = (Sequence.objects.select_related("contact__company", "owner_employee", "mailbox", "template_set",
                                                     "reviewed_by_employee", "poster").defer("poster__image")
                     .prefetch_related("drafts__outbound_message", "drafts__research").order_by("-created_at"))
-        if not self.request.user.has_perm("outreach.review_all_sequences"):
-            queryset = queryset.filter(owner_employee=self.request.employee)
+        queryset = visibility.sequences(queryset, self.request)
         status_filter = self.request.query_params.get("status", "")
         if self.action == "list" and status_filter:
             queryset = queryset.filter(status__in=status_filter.split(","))
@@ -1258,9 +1257,7 @@ class InboundViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         queryset = InboundLink.objects.select_related(
             "inbound__mailbox", "inbound__outbound_message", "company", "contact", "owner_employee", "handled_by_employee",
             "reply_message")
-        if not self.request.user.has_perm("outreach.review_all_sequences"):
-            queryset = queryset.filter(owner_employee=self.request.employee)
-        return queryset
+        return visibility.inbound_links(queryset, self.request)
 
     def get_queryset(self):
         queryset = self._visible().order_by("-inbound__received_at")

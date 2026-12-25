@@ -276,7 +276,7 @@ class AdviceTests(FlowCase):
 
     def test_buying_gets_the_page(self):
         found = self.run_flow("buyer", BUY)
-        self.assertEqual(found.action, {"title": "采购需求", "path": "/purchase-orders", "now": False})
+        self.assertEqual(found.action, {"title": "采购单", "path": "/purchase-orders", "now": False})
         self.assertIn("button", found.result["data"])
 
     def test_late_in_the_day_is_due_tomorrow(self):

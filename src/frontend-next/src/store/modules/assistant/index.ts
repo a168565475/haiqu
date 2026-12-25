@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
-import { isCancel } from 'axios';
+import { isAxiosError, isCancel } from 'axios';
 import {
   askAssistant,
   deleteConversation,
@@ -11,8 +11,10 @@ import {
   forget,
   pollTurn,
   reportTurn,
+  changeWatch as sendChangeWatch,
   pressProposal as sendPress,
   priceProposal as sendPrices,
+  stopSchedule as sendStopSchedule,
   stopTask as sendStopTask,
   stopTurn,
   uploadFile
@@ -180,6 +182,23 @@ export const useAssistantStore = defineStore('assistant', () => {
     if (turn) turn.tasks = turn.tasks.map(row => (row.id === saved.id ? saved : row));
   }
 
+  /** 对话里和“我的智能体”页都能取消，两边一起更新 */
+  async function changeWatch(id: string, what: 'stop' | 'renew') {
+    const saved = await sendChangeWatch(id, what);
+    turns.value.forEach(turn => {
+      turn.watches = turn.watches.map(row => (row.id === saved.id ? saved : row));
+    });
+    memoryChanges.value += 1;
+  }
+
+  async function stopSchedule(id: string) {
+    const saved = await sendStopSchedule(id);
+    turns.value.forEach(turn => {
+      turn.schedules = turn.schedules.map(row => (row.id === saved.id ? saved : row));
+    });
+    memoryChanges.value += 1;
+  }
+
   function newConversation() {
     stopPolling();
     unread.value = false;
@@ -245,7 +264,11 @@ export const useAssistantStore = defineStore('assistant', () => {
       detail.turns.forEach(turn => turn.actions.forEach((_, index) => openedActions.add(`${turn.id}:${index}`)));
       if (active) startPolling(active.id);
     } catch (error) {
-      if (current === generation) errorText.value = apiErrorMessage(error, { fallback: '对话加载失败。' });
+      if (current !== generation) return;
+      const gone = isAxiosError(error) && error.response?.status === 404;
+      errorText.value = gone
+        ? '这段对话已经删除，或者过期清掉了。'
+        : apiErrorMessage(error, { fallback: '对话加载失败。' });
     } finally {
       loading.value = false;
     }
@@ -416,6 +439,8 @@ export const useAssistantStore = defineStore('assistant', () => {
     send,
     stop,
     stopTask,
+    changeWatch,
+    stopSchedule,
     stopPolling,
     report,
     undoRemembered,

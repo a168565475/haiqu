@@ -92,8 +92,9 @@ class ReleaseTests(unittest.TestCase):
     def test_assistant_worker_can_be_added_once_and_then_follows_the_backend(self):
         del self.current["services"]["assistant-worker"]
         template = self.current["services"]["outreach-worker"]
+        library = {"source": "/srv/haiqu-erp/kb", "target": "/kb", "read_only": True}
         template.update(command=["old"], mem_limit="1", environment={"HTTPS_PROXY": "http://proxy"},
-                        volumes=[{"target": "/app/media"}, {"target": "/kb"}])
+                        volumes=[{"target": "/app/media"}, library])
         # 没加入之前，原来的发布方式不变
         release.candidate(self.current, self.args.rid, ["backend", "notification-worker"])
         together = ["backend", "notification-worker", "assistant-worker"]
@@ -103,11 +104,37 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(added["image"], f"haiqu-erp-server-backend:{self.args.rid}")
         self.assertEqual(added["command"], ["python", "manage.py", "run_assistant_worker"])
         self.assertEqual((added["mem_limit"], added["environment"], added["volumes"]),
-                         ("629145600", {"HTTPS_PROXY": "http://proxy"}, [{"target": "/app/media"}]))
+                         ("629145600", {"HTTPS_PROXY": "http://proxy"}, [{"target": "/app/media"}, library]))
         self.assertNotIn("assistant-worker", self.current["services"])
         self.assertEqual(template["command"], ["old"])
         with self.assertRaisesRegex(RuntimeError, "必须同版"):
             release.candidate(model(self.args.base), self.args.rid, ["backend", "notification-worker"])
+
+    def test_assistant_worker_gets_the_library_the_backend_has(self):
+        """已经在跑的智能体后台没有挂资料库：和后端一起发布时补上，只补这一样。"""
+        together, library = ["backend", "notification-worker", "assistant-worker"], {"source": "/srv/haiqu-erp/kb", "target": "/kb", "read_only": True}
+        services = self.current["services"]
+        services["assistant-worker"]["volumes"] = [{"target": "/app/media"}]
+        plain = release.candidate(self.current, self.args.rid, together)["services"]["assistant-worker"]
+        self.assertEqual(plain["volumes"], [{"target": "/app/media"}])  # 后端没有挂，不凭空加
+        services["backend"]["volumes"] = [{"target": "/app/media"}, library]
+        made = release.candidate(self.current, self.args.rid, together)
+        self.assertEqual(made["services"]["assistant-worker"]["volumes"], [{"target": "/app/media"}, library])
+        self.assertEqual(services["assistant-worker"]["volumes"], [{"target": "/app/media"}])  # 线上登记的配置不改
+        for key, spec in made["services"].items():
+            before = {name: value for name, value in services[key].items() if name != "image"}
+            after = {name: value for name, value in spec.items() if name != "image" and not (key == "assistant-worker" and name == "volumes")}
+            self.assertEqual(after, {name: value for name, value in before.items() if not (key == "assistant-worker" and name == "volumes")}, key)
+        self.assertEqual(release.candidate(made, self.args.rid, together), made)  # 再发一次不会挂两份
+        self.assertEqual(release.candidate(self.current, self.args.rid, ["web"])["services"]["assistant-worker"], services["assistant-worker"])
+        services["backend"]["volumes"][1] = {**library, "read_only": False}
+        with self.assertRaisesRegex(RuntimeError, "不是只读"):
+            release.candidate(self.current, self.args.rid, together)
+        # 第一次加入时照抄获客 worker 的，也一样要查
+        services["backend"]["volumes"][1], services["outreach-worker"]["volumes"] = library, [{**library, "read_only": False}]
+        del services["assistant-worker"]
+        with self.assertRaisesRegex(RuntimeError, "不是只读"):
+            release.candidate(self.current, self.args.rid, together)
 
     def test_stale_base_or_pending_cleanup_blocks_plan(self):
         self.args.base = "20261215-v2"

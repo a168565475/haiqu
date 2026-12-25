@@ -12,7 +12,7 @@ from apps.assistant.actions import ACTIONS
 from apps.assistant.actor import actor_for
 from apps.assistant.evaluation.scoring import own_numbers
 from apps.assistant.models import AssistantSettings, Turn
-from apps.assistant.pages import describe_page, purchase_path, resolve_page
+from apps.assistant.pages import PAGE_NAMES, describe_page, purchase_path, resolve_page, task_purchase_path
 from apps.assistant.records import Record, buttons, title
 from apps.assistant.tools import TOOLS, execute_tool
 from apps.inventory.models import MaterialInbound, MaterialInboundLine, WarehouseZone
@@ -131,7 +131,7 @@ class OpenTests(LiveCase):
     def test_opened_by_the_model_is_not_repeated(self):
         turn = self.answer(self.ask("打开 HT90002 坐垫布的采购单"), use("purchase_arrivals", task_numbers=["HT90002"]),
                            use("open_page", page="采购单", number="HT90002", now=True), say("打开了 HT90002 坐垫布的采购单。"))
-        self.assertEqual([(row["title"], row["now"]) for row in turn.actions], [("打开 HT90002 坐垫布的采购单", True)])
+        self.assertEqual([(row["title"], row["now"]) for row in turn.actions], [("采购单 HT90002", True)])
 
     def test_a_card_already_has_its_own_link(self):
         turn = self.answer(self.ask("HT90001 停一下，等客户改图纸", employee=self.manager), use("outsourcing_status", task_numbers=["HT90001"]),
@@ -141,21 +141,39 @@ class OpenTests(LiveCase):
 
     def test_orders_are_found_by_the_production_task_number(self):
         manager, order = actor_for(self.manager.pk), PurchaseOrder.objects.get(order_number="CGDD2099010101")
-        self.assertEqual(resolve_page(manager, "采购单", number="ht90001"), ("打开 HT90001 六角螺丝的采购单", purchase_path(order.pk)))
-        self.assertEqual(resolve_page(manager, "采购单", number="HT90003"), resolve_page(manager, "采购单", number="HT90003-1"))
+        self.assertEqual(resolve_page(manager, "采购单", number="ht90001", search="螺丝"), ("打开 HT90001 六角螺丝的采购单", purchase_path(order.pk)))  # 说了料名：那一次下单的明细
         self.assertEqual(resolve_page(manager, "采购单", number="CGDD2099010101")[0], "打开 HT90001 六角螺丝的采购单")  # 给的就是它自己的号，也认
         self.assertRegex(resolve_page(manager, "外发单", number="HT90001")[0], "^打开 HT90001 .+的外发单$")
+        with self.assertRaisesMessage(ValidationError, "没有查到 HT99999 的采购单"):
+            resolve_page(manager, "采购单", number="HT99999")
         with self.assertRaisesMessage(ValidationError, "没有查到 HT90001 的采购单（坐垫布）"):
             resolve_page(manager, "采购单", number="HT90001", search="坐垫布")
         with self.assertRaises(PermissionDenied):
             resolve_page(actor_for(self.follower.pk), "外发单", number="HT90001")
+
+    def test_one_production_task_is_one_purchase_page(self):
+        """采购的人多半看不了生产订单，还没下过单的也要打得开：这正是他最常办的。"""
+        self.assertEqual(len(PAGE_NAMES), len(set(PAGE_NAMES)))
+        for who in ("buyer", "planner", "manager"):
+            actor = actor_for(self.people[who])
+            self.assertEqual(resolve_page(actor, "采购单"), ("采购单", "/purchase-orders"))  # 没说哪张：清单
+            for number in ("HT90001", "HT90002", "HT90003-2", "HT90004"):
+                with self.subTest(who=who, number=number):
+                    title, path = resolve_page(actor, "采购单", number=number.lower())
+                    self.assertEqual((title, path), (f"采购单 {number}", task_purchase_path(ProductionTask.objects.get(task_number=number).pk)))
+                    self.assertEqual(describe_page(actor, path), f"生产任务单 {number} 的采购单")
+            self.assertEqual(resolve_page(actor, "采购单", number="HT90003"), ("采购单 HT90003", "/purchase-orders?search=HT90003"))  # 有几张分单
+        with self.assertRaises(ValidationError):  # 不归他跟的单
+            resolve_page(actor_for(self.follower.pk), "采购单", number="HT90002")
+        with self.assertRaises(PermissionDenied):
+            resolve_page(actor_for(self.people["nobody"]), "采购单", number="HT90001")
 
     def test_several_orders_are_listed_to_choose(self):
         manager, first = actor_for(self.manager.pk), PurchaseOrder.objects.get(order_number="CGDD2099010101")
         second = PurchaseOrder.objects.get(order_number="CGDD2099010102")
         PurchaseOrder.objects.filter(pk=second.pk).update(production_task=first.production_task)
         with self.assertRaises(ValidationError) as caught:
-            resolve_page(manager, "采购单", number="HT90001")
+            resolve_page(manager, "采购单", number="HT90001", search="示例")
         text = str(caught.exception.detail)
         for part in ("HT90001 有 2 张采购单", "六角螺丝", "坐垫布", "蓝海"):
             self.assertIn(part, text)

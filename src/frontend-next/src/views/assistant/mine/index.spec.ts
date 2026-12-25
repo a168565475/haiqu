@@ -6,7 +6,13 @@ import ElementPlus, { ElMessageBox } from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/assistant';
 import { useAssistantStore } from '@/store/modules/assistant';
-import type { AssistantFile, AssistantMine, AssistantOwnAlias } from '@/types/assistant';
+import type {
+  AssistantFile,
+  AssistantMine,
+  AssistantOwnAlias,
+  AssistantSchedule,
+  AssistantWatch
+} from '@/types/assistant';
 import MinePage from './index.vue';
 
 vi.mock('@/api/assistant');
@@ -70,6 +76,8 @@ describe('记住了什么', () => {
     setActivePinia(createPinia());
     mocked.fetchMine.mockResolvedValue(mine());
     mocked.fetchFiles.mockResolvedValue([]);
+    mocked.fetchWatches.mockResolvedValue([]);
+    mocked.fetchSchedules.mockResolvedValue([]);
   });
 
   it('从“做完了”的通知点进来：聊天窗打开那个对话，地址里不留编号', async () => {
@@ -188,6 +196,71 @@ describe('记住了什么', () => {
     expect(mocked.downloadFile).toHaveBeenCalledWith(file);
     await press('删除', 2);
     expect(mocked.deleteFile).toHaveBeenCalledWith('f1');
+  });
+
+  it('盯着的事：在盯的能取消，结束的写明结果', async () => {
+    const watching: AssistantWatch = {
+      id: 'w1',
+      kind: 'ARRIVAL',
+      kind_label: '采购到货',
+      task_number: 'HT90002',
+      what: 'HT90002 的坐垫布到齐',
+      status: 'ACTIVE',
+      status_label: '在盯',
+      active: true,
+      result: '',
+      expires_at: '2099-01-24T06:00:00Z',
+      created_at: '2026-12-25T06:00:00Z',
+      finished_at: null
+    };
+    const gone: AssistantWatch = {
+      ...watching,
+      id: 'w2',
+      status: 'ENDED',
+      status_label: '盯不了了',
+      active: false,
+      result: 'HT90001 查不到了'
+    };
+    mocked.fetchWatches.mockResolvedValue([watching, gone]);
+    const { wrapper, press } = await open();
+    expect(wrapper.text()).toContain('HT90002 的坐垫布到齐');
+    expect(wrapper.text()).toContain('2099-01-24');
+    expect(wrapper.text()).toContain('HT90001 查不到了');
+    expect(wrapper.text()).not.toContain('再盯 30 天'); // 快到期才给
+    mocked.changeWatch.mockResolvedValue({ ...watching, status: 'CANCELLED', status_label: '已取消', active: false });
+    mocked.fetchWatches.mockResolvedValue([gone]);
+    await press('不盯了');
+    expect(mocked.changeWatch).toHaveBeenCalledWith('w1', 'stop');
+    expect(wrapper.text()).not.toContain('2099-01-24'); // 重新取过了
+  });
+
+  it('定时报：能取消，取消后重新取', async () => {
+    const item: AssistantSchedule = {
+      id: 's1',
+      what: 'BRIEF',
+      label: '每日简报',
+      when: '每天 08:00',
+      active: true,
+      stopped_why: '',
+      next_at: '2026-12-26T00:00:00Z',
+      last_run_at: null,
+      created_at: '2026-12-25T06:00:00Z'
+    };
+    mocked.fetchSchedules.mockResolvedValue([item]);
+    const { wrapper, press } = await open();
+    expect(wrapper.text()).toContain('每日简报');
+    expect(wrapper.text()).toContain('2026-12-26 08:00');
+    mocked.stopSchedule.mockResolvedValue({ ...item, active: false, stopped_why: '你取消了' });
+    mocked.fetchSchedules.mockResolvedValue([]);
+    await press('不报了');
+    expect(mocked.stopSchedule).toHaveBeenCalledWith('s1');
+    expect(wrapper.text()).not.toContain('2026-12-26 08:00');
+  });
+
+  it('通知里没有对话的，只打开这一页', async () => {
+    const { router } = await open('/assistant/mine?conversation=00000000-0000-0000-0000-000000000000');
+    expect(mocked.fetchConversation).not.toHaveBeenCalled();
+    expect(router.currentRoute.value.query).toEqual({});
   });
 
   it('加载失败可以重试', async () => {

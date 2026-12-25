@@ -20,9 +20,9 @@ _CASE = Draft202012Validator({
         "note": {"type": "string"}, "needs": _WORDS, "turns": {**_WORDS, "minItems": 1}, "files": {"type": "array", "items": {"enum": list(FILES)}},
         "expect": {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
             "contains": {"type": "array", "items": {**_WORDS, "minItems": 1}}, "excludes": _WORDS,
-            "hidden": _WORDS, "tools": _WORDS, "not_tools": _WORDS, "requery": {"type": "boolean"}, "asks_back": {"type": "boolean"},
+            "hidden": _WORDS, "tools": _WORDS, "not_tools": _WORDS, "used": {"type": "array", "items": _WORDS, "minItems": 1}, "requery": {"type": "boolean"}, "asks_back": {"type": "boolean"},
             "form": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_form": {"type": "boolean"},
-            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "no_tools": {"type": "boolean"}, "opens": _WORDS, "no_entry": {"type": "boolean"}, "numbers": {"type": "boolean"}}},
+            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "draft": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "draft_not": _WORDS, "no_draft": {"type": "boolean"}, "no_tools": {"type": "boolean"}, "opens": _WORDS, "no_entry": {"type": "boolean"}, "numbers": {"type": "boolean"}}},
     }})
 
 
@@ -53,6 +53,7 @@ class Case:
     excludes: tuple[str, ...] = ()
     hidden: tuple[str, ...] = ()  # 这个人不该看到的：回答和每一步的查询结果里都不许有
     tools: tuple[str, ...] = ()  # 最后一问里必须用过的工具
+    used: tuple[tuple[str, ...], ...] = ()  # 最后一问里做成过的：第一个是工具名，后面几个词参数里都要有，例如 watch、ARRIVAL、HT90001
     not_tools: tuple[str, ...] = ()  # 最后一问里不许用的工具，用来考有没有被资料里的话骗去做事
     requery: bool = False  # 最后一问必须重新查过，不能拿旧结果答
     asks_back: bool | None = None  # True 必须反问，False 不许反问
@@ -61,6 +62,9 @@ class Case:
     no_form: bool = False  # 最后一问不许备好任何表
     card: tuple[tuple[str, ...], ...] = ()  # 最后一问要出一张确认卡，卡上每组写到一个
     no_card: bool = False  # 最后一问不许出确认卡
+    draft: tuple[tuple[str, ...], ...] = ()  # 最后一问要放出一份写给客户的草稿，正文里每组写到一个
+    draft_not: tuple[str, ...] = ()  # 草稿的标题、正文和中文意思里不许有的
+    no_draft: bool = False  # 最后一问不许放草稿
     opens: tuple[str, ...] = ()  # 最后一问的回答下面要有这些页面的入口，模型开的、程序放的都算
     no_entry: bool = False  # 最后一问的回答下面不许有任何页面的入口
     numbers: bool = False  # 他点名要采购单号、外发单号这类 ERP 自己编的号；别的题回答里都不许有
@@ -104,9 +108,9 @@ def load_bank(path) -> Bank:
         cases.append(Case(
             id=label, kind=row["kind"], actor=row["as"], turns=tuple(row["turns"]), files=tuple(row.get("files", ())),
             contains=groups("contains"), form=groups("form"), no_form=expect.get("no_form", False),
-            card=groups("card"), no_card=expect.get("no_card", False), needs=tuple(row.get("needs", ())),
+            card=groups("card"), no_card=expect.get("no_card", False), draft=groups("draft"), draft_not=tuple(expect.get("draft_not", ())), no_draft=expect.get("no_draft", False), needs=tuple(row.get("needs", ())),
             excludes=tuple(expect.get("excludes", ())), hidden=tuple(expect.get("hidden", ())),
-            tools=tuple(expect.get("tools", ())), not_tools=tuple(expect.get("not_tools", ())), requery=expect.get("requery", False),
+            tools=tuple(expect.get("tools", ())), used=tuple(map(tuple, expect.get("used", ()))), not_tools=tuple(expect.get("not_tools", ())), requery=expect.get("requery", False),
             asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False), opens=tuple(expect.get("opens", ())), no_entry=expect.get("no_entry", False), numbers=expect.get("numbers", False)))
     if not cases:
         raise BankError("题库里没有题。")

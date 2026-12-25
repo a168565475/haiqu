@@ -11,7 +11,10 @@ import type { AssistantDraft, AssistantRemembered, AssistantTurn } from '@/types
 import { usePageOpener } from '../use-page-opener';
 import FileChip from './file-chip.vue';
 import ProposalCard from './proposal-card.vue';
+import LetterCard from './letter-card.vue';
+import ScheduleCard from './schedule-card.vue';
 import TaskCard from './task-card.vue';
+import WatchCard from './watch-card.vue';
 import TodoCard from './todo-card.vue';
 
 const props = defineProps<{ turn: AssistantTurn }>();
@@ -40,10 +43,21 @@ const draftText = ({ title, state }: AssistantDraft) =>
 const undone = ref<AssistantRemembered[]>([]);
 const undoing = ref('');
 const todoCards = computed(() => props.turn.actions.filter(action => action.todos?.length));
+/** 只放 http 开头的网址，别的一律不当链接 */
+const webPages = computed(() =>
+  props.turn.actions.flatMap(action => action.pages ?? []).filter(page => /^https?:\/\//i.test(page.url))
+);
+const letters = computed(() => props.turn.actions.flatMap(action => action.draft ?? []));
+const sources = computed(() => props.turn.actions.filter(action => action.sources?.length));
 // 同一个页面只放一个按钮：程序放了入口，模型又开了一次也不重复
 const buttons = computed(() =>
   props.turn.actions.filter(
-    (action, index, all) => !action.todos && all.findIndex(other => other.path === action.path) === index
+    (action, index, all) =>
+      !action.todos &&
+      !action.sources &&
+      !action.draft &&
+      !action.pages &&
+      all.findIndex(other => other.path === action.path) === index
   )
 );
 /** 次数用完没查完的，可以转到后台接着查；只给最后一问 */
@@ -134,6 +148,8 @@ async function report() {
     <ProposalCard v-for="card in turn.proposals" :key="card.id" :proposal="card" :turn-id="turn.id" />
 
     <TaskCard v-for="task in turn.tasks" :key="task.id" :task="task" :turn-id="turn.id" />
+    <WatchCard v-for="item in turn.watches" :key="item.id" :item="item" />
+    <ScheduleCard v-for="item in turn.schedules" :key="item.id" :item="item" />
     <ElButton v-if="canGoOn" class="self-start" @click="assistant.send('转到后台接着查完', route.path)">
       转到后台接着查完
     </ElButton>
@@ -158,6 +174,23 @@ async function report() {
       <li v-for="item in undone" :key="item.id" class="text-secondary">已撤销：{{ item.text }}</li>
     </ul>
 
+    <p v-for="item in sources" :key="item.title" class="[overflow-wrap:anywhere] text-13px text-secondary">
+      {{ item.title }}：{{ item.sources!.map(page => `《${page}》`).join('、') }}
+    </p>
+    <p v-if="webPages.length" class="flex flex-wrap gap-x-10px gap-y-4px text-13px text-secondary">
+      网上来源：
+      <a
+        v-for="page in webPages"
+        :key="page.url"
+        :href="page.url"
+        target="_blank"
+        rel="noopener noreferrer nofollow"
+        class="text-primary"
+      >
+        {{ page.title }}
+      </a>
+    </p>
+    <LetterCard v-for="(letter, index) in letters" :key="index" :letter="letter" />
     <TodoCard v-for="card in todoCards" :key="card.title" :groups="card.todos!" />
 
     <div v-if="buttons.length" class="flex flex-wrap gap-8px">

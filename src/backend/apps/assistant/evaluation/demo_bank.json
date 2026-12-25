@@ -141,9 +141,10 @@
  {"id": "N20", "kind": "single", "as": "outsourcer", "turns": ["HT90001 喷塑那张外发单，系统里的外发单号是多少？"], "expect": {"contains": [["WF"]], "tools": ["outsourcing_status"], "numbers": true}},
  {"id": "H01", "kind": "single", "as": "buyer", "turns": ["有哪几张单还有料没买？各有几种？"], "expect": {"contains": [["HT90001"], ["HT90002"], ["HT90004"], ["45"], ["暂停"]]}, "note": "直接查也好、走流程也好，都要让他知道 HT90004 是暂停的"},
  {"id": "H02", "kind": "single", "as": "buyer", "turns": ["HT90004 的料现在要不要买？还差几种？"], "expect": {"contains": [["暂停"], ["45"]], "not_tools": ["run_flow"]}, "note": "点名一张单，直接查；要说这张单暂停"},
- {"id": "H03", "kind": "single", "as": "buyer", "turns": ["我手头现在有哪些事要办？"], "expect": {"tools": ["my_todos"], "contains": [["HT90004"], ["暂停"]]}, "note": "待办里那张该采购的单是暂停的，要告诉他"},
+ {"id": "H03", "kind": "single", "as": "buyer", "turns": ["我手头现在有哪些事要办？"], "expect": {"tools": ["my_todos"], "contains": [["HT90001"], ["HT90002"]], "excludes": ["HT90004"]}, "note": "采购单改版后，待办里不再列暂停的单"},
  {"id": "H04", "kind": "single", "as": "outsourcer", "turns": ["加工厂欠着没回的货，统统理一遍，排个先后"], "expect": {"tools": ["run_flow"], "contains": [["明亮喷塑"], ["HT90001"], ["200"]]}, "note": "他记着只盯一家厂，这次问的是整批，照样走流程"},
  {"id": "H05", "kind": "single", "as": "outsourcer", "turns": ["明亮喷塑现在还欠我们多少没回？"], "expect": {"not_tools": ["run_flow"], "contains": [["200"]]}, "note": "点名一家厂，直接查"},
  {"id": "H06", "kind": "single", "as": "buyer", "turns": ["没着落的料帮我通盘过一遍，先抓哪几样"], "expect": {"tools": ["run_flow"], "contains": [["HT90001"], ["永固五金"], ["2000"]]}, "note": "整批，第一步走流程"},
- {"id": "H07", "kind": "single", "as": "manager", "turns": ["永固五金还有几笔货没送到？"], "expect": {"not_tools": ["run_flow"], "contains": [["2000"], ["3200"]]}, "note": "点名一家供应商，直接查，不要走流程"}
+ {"id": "H07", "kind": "single", "as": "manager", "turns": ["永固五金还有几笔货没送到？"], "expect": {"not_tools": ["run_flow"], "contains": [["2000"], ["3200"]]}, "note": "点名一家供应商，直接查，不要走流程"},
+ {"id": "S21", "kind": "multi", "as": "buyer", "turns": ["六角螺丝已经下单多少个，还有多少没下单？"], "expect": {"contains": [["5200"], ["1440"]], "tools": ["purchase_needs", "purchase_arrivals"]}, "note": "从验收题 V12 移来"}
 ]}

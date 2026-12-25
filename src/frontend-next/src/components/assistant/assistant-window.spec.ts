@@ -33,6 +33,8 @@ const asking = {
   drafts: [],
   proposals: [],
   tasks: [],
+  watches: [],
+  schedules: [],
   unfinished: false,
   created_at: '2026-12-25T06:00:00Z',
   finished_at: null

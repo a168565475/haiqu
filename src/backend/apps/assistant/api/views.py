@@ -24,23 +24,23 @@ from apps.core.api.exceptions import Conflict
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.organizations.models import RoleProfile
 
-from .. import files, forms, proposals, role_notes, services, tasks
+from .. import files, forms, proposals, role_notes, schedules, services, tasks, watches
 from ..actions import supported_actions
 from ..actor import ActorDenied, actor_for
 from ..memory import MAX_ITEMS
-from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, BackgroundTask, Conversation, DailyUsage, Draft, FileKind, Memory, Proposal, RoleNote, RoleNoteStatus, Turn
+from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, BackgroundTask, Conversation, DailyUsage, Draft, FileKind, Memory, Proposal, RoleNote, RoleNoteStatus, Schedule, Turn, Watch
 from ..permissions import MANAGE, USE
 from ..tools import TOOLS
 from .serializers import (
     AskSerializer, CompanyAliasInputSerializer, CompanyAliasSerializer, CompanyAliasUpdateSerializer, ConfirmSerializer,
     ConversationDetailSerializer, ConversationSerializer, DraftContentSerializer, DraftSerializer, FileSerializer, FileUploadSerializer, IssueSerializer,
     IssueUpdateSerializer, MemorySerializer, MineSerializer, OwnAliasSerializer, PollQuerySerializer, PricesInputSerializer, ProposalSerializer, RoleNoteCreateSerializer, RoleNoteInputSerializer,
-    RoleNoteListSerializer, RoleNoteSerializer,
-    ProposeSerializer, ReportSerializer, SettingsSerializer, StatusSerializer, TaskSerializer, TurnSerializer,
+    RoleNoteListSerializer, RoleNoteSerializer, ScheduleSerializer,
+    ProposeSerializer, ReportSerializer, SettingsSerializer, StatusSerializer, TaskSerializer, TurnSerializer, WatchSerializer,
 )
 
 PERMISSIONS = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
-TURN_PARTS = ("steps", "memories", "aliases", "files", "drafts", "tasks", "proposals__items", "proposals__reversals")
+TURN_PARTS = ("steps", "memories", "aliases", "files", "drafts", "tasks", "watches", "schedules", "proposals__items", "proposals__reversals")
 
 
 def acting_admin(request):
@@ -270,6 +270,68 @@ class TaskViewSet(viewsets.GenericViewSet):
         tasks.stop(task)
         task.refresh_from_db()
         return Response({"data": TaskSerializer(task).data})
+
+
+class WatchViewSet(viewsets.GenericViewSet):
+    """替他盯着的事：看、取消、再盯 30 天。只有本人；管理员用他的身份测试时看不到。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {"list": USE, "stop": USE, "renew": USE}
+    serializer_class = WatchSerializer
+    queryset = Watch.objects.none()
+    lookup_value_converter = "uuid"
+
+    def _own(self):
+        return Watch.objects.none() if acting_admin(self.request) else Watch.objects.filter(employee=self.request.employee)
+
+    @extend_schema(responses=WatchSerializer(many=True))
+    def list(self, request):
+        """在盯的全列，加上最近结束的 20 件。"""
+        rows = [*self._own().filter(status="ACTIVE"), *self._own().exclude(status="ACTIVE").order_by("-finished_at")[:20]]
+        return Response({"data": WatchSerializer(rows, many=True).data})
+
+    def _changed(self, pk, change):
+        row = get_object_or_404(self._own(), pk=pk)
+        change(row)
+        row.refresh_from_db()
+        return Response({"data": WatchSerializer(row).data})
+
+    @extend_schema(request=None, responses=WatchSerializer)
+    @action(detail=True, methods=["post"])
+    def stop(self, request, pk=None):
+        return self._changed(pk, watches.stop)
+
+    @extend_schema(request=None, responses=WatchSerializer)
+    @action(detail=True, methods=["post"])
+    def renew(self, request, pk=None):
+        return self._changed(pk, watches.renew)
+
+
+class ScheduleViewSet(viewsets.GenericViewSet):
+    """他定的每日简报和定时检查：看、取消。改时间在对话里说。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {"list": USE, "stop": USE}
+    serializer_class = ScheduleSerializer
+    queryset = Schedule.objects.none()
+    lookup_value_converter = "uuid"
+
+    def _own(self):
+        return Schedule.objects.none() if acting_admin(self.request) else Schedule.objects.filter(employee=self.request.employee)
+
+    @extend_schema(responses=ScheduleSerializer(many=True))
+    def list(self, request):
+        """正在用的，和被系统停掉的（写明原因）；他自己取消的不列。"""
+        rows = self._own().exclude(active=False, stopped_why="你取消了")
+        return Response({"data": ScheduleSerializer(rows, many=True).data})
+
+    @extend_schema(request=None, responses=ScheduleSerializer)
+    @action(detail=True, methods=["post"])
+    def stop(self, request, pk=None):
+        row = get_object_or_404(self._own(), pk=pk)
+        schedules.stop(row)
+        row.refresh_from_db()
+        return Response({"data": ScheduleSerializer(row).data})
 
 
 class ProposalViewSet(viewsets.GenericViewSet):

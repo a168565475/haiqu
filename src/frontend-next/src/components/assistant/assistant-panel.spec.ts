@@ -35,6 +35,8 @@ const answered: AssistantTurn = {
   drafts: [],
   proposals: [],
   tasks: [],
+  watches: [],
+  schedules: [],
   unfinished: false,
   reported: false,
   report_note: '',
@@ -195,6 +197,164 @@ describe('对话栏', () => {
     ];
     await flushPromises();
     expect(card().get('a[data-reference]').attributes('href')).toBe('/production-tasks/1');
+  });
+
+  it('盯单：写明盯什么、盯到哪天，能取消；快到期才给“再盯 30 天”，等到了显示结果', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    const item = {
+      id: 'w1',
+      kind: 'ARRIVAL',
+      kind_label: '采购到货',
+      task_number: 'HT90002',
+      what: 'HT90002 的坐垫布到齐',
+      status: 'ACTIVE' as const,
+      status_label: '在盯',
+      active: true,
+      result: '',
+      expires_at: '2099-01-24T06:00:00Z',
+      created_at: '2026-12-25T06:00:00Z',
+      finished_at: null
+    };
+    const card = () => wrapper.get('section[aria-label="盯单"]');
+    const buttons = () =>
+      card()
+        .findAll('button')
+        .map(button => button.text());
+    assistant.conversationId = 'c1';
+    assistant.turns = [{ ...answered, watches: [item] }];
+    await flushPromises();
+    expect(card().text()).toContain('HT90002 的坐垫布到齐');
+    expect(card().text()).toContain('盯到 2099-01-24');
+    expect(buttons()).toEqual(['不盯了']);
+    mocked.changeWatch.mockResolvedValue({
+      ...item,
+      status: 'CANCELLED',
+      status_label: '已取消',
+      active: false
+    });
+    await card().get('button').trigger('click');
+    await flushPromises();
+    expect(mocked.changeWatch).toHaveBeenCalledWith('w1', 'stop');
+    expect(card().text()).toContain('已取消');
+    expect(buttons()).toEqual([]);
+    assistant.turns = [
+      { ...answered, watches: [{ ...item, expires_at: new Date(Date.now() + 3600_000).toISOString() }] }
+    ];
+    await flushPromises();
+    expect(buttons()).toEqual(['再盯 30 天', '不盯了']);
+    const result = 'HT90002 的坐垫布到齐了，一共 600 米';
+    assistant.turns = [
+      { ...answered, watches: [{ ...item, status: 'DONE', status_label: '等到了', active: false, result }] }
+    ];
+    await flushPromises();
+    expect(card().text()).toContain(result);
+    expect(card().text()).not.toContain('盯到');
+  });
+
+  it('定时报：写明报什么、几点、下一次，能取消', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    const item = {
+      id: 's1',
+      what: 'BRIEF',
+      label: '每日简报',
+      when: '每天 08:00',
+      active: true,
+      stopped_why: '',
+      next_at: '2026-12-26T00:00:00Z',
+      last_run_at: null,
+      created_at: '2026-12-25T06:00:00Z'
+    };
+    const card = () => wrapper.get('section[aria-label="定时报"]');
+    assistant.conversationId = 'c1';
+    assistant.turns = [{ ...answered, schedules: [item] }];
+    await flushPromises();
+    expect(card().text()).toContain('每日简报，每天 08:00');
+    expect(card().text()).toContain('下一次 2026-12-26 08:00');
+    mocked.stopSchedule.mockResolvedValue({ ...item, active: false, stopped_why: '你取消了' });
+    await card().get('button').trigger('click');
+    await flushPromises();
+    expect(mocked.stopSchedule).toHaveBeenCalledWith('s1');
+    expect(card().text()).toContain('你取消了');
+    expect(card().find('button').exists()).toBe(false);
+  });
+
+  it('用到资料库的，写明是哪几页，不当成按钮', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    assistant.conversationId = 'c1';
+    assistant.turns = [
+      {
+        ...answered,
+        actions: [{ title: '资料来源', path: '', now: false, sources: ['起订量和交期', '样品怎么收费'] }]
+      }
+    ];
+    await flushPromises();
+    expect(wrapper.text()).toContain('资料来源：《起订量和交期》、《样品怎么收费》');
+    expect(wrapper.findAll('button').some(button => button.text() === '资料来源')).toBe(false);
+    assistant.turns = [
+      { ...answered, actions: [{ title: '查过的资料', path: '', now: false, sources: ['样品怎么收费'] }] }
+    ];
+    await flushPromises();
+    expect(wrapper.text()).toContain('查过的资料：《样品怎么收费》');
+  });
+
+  it('打开只有一问的对话从头看起，有几问的停在最后', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900);
+    const { wrapper, assistant } = await mountPanel();
+    const top = () => (wrapper.get('.overflow-auto').element as HTMLElement).scrollTop;
+    const open = async (id: string, turns: (typeof answered)[]) => {
+      assistant.conversationId = id;
+      assistant.turns = turns;
+      await flushPromises();
+    };
+    await open('c1', [answered, { ...answered, id: 't2', number: 2 }]);
+    expect(top()).toBe(900);
+    await open('c2', [answered]);
+    expect(top()).toBe(0);
+    await open('c3', [{ ...answered, active: true, status: 'RUNNING' }]);
+    expect(top()).toBe(900);
+    height.mockRestore();
+  });
+
+  it('写给客户的草稿：能复制，要改的和要核对的分开写，没有发送按钮', async () => {
+    const written = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: written } });
+    const { wrapper, assistant } = await mountPanel();
+    const draft = {
+      kind: '邮件',
+      language: '英文',
+      subject: 'Folding chairs',
+      text: 'Hi Anna,\n\nReady in 45 days.',
+      meaning: '你好，45 天能好。',
+      must_fix: [],
+      look_at: ['写了天数或周数，核对做不做得到']
+    };
+    assistant.conversationId = 'c1';
+    assistant.turns = [{ ...answered, actions: [{ title: '草稿', path: '', now: false, draft }] }];
+    await flushPromises();
+    const card = wrapper.get('section[aria-label="草稿"]');
+    expect(card.text()).toContain('邮件草稿');
+    expect(card.text()).toContain('没有发送');
+    expect(card.text()).toContain('发之前核对');
+    expect(card.text()).not.toContain('这样不能发');
+    expect(card.findAll('button').map(button => button.text())).toEqual(['复制标题', '复制正文']);
+    await card.findAll('button')[1].trigger('click');
+    expect(written).toHaveBeenCalledWith(draft.text);
+    vi.unstubAllGlobals();
+  });
+
+  it('上网查到的网页另开窗口，不是 http 开头的不当链接', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    const pages = [
+      { title: 'news.example', url: 'https://news.example/a' },
+      { title: 'bad', url: 'data:text/html,x' }
+    ];
+    assistant.conversationId = 'c1';
+    assistant.turns = [{ ...answered, actions: [{ title: '网上来源', path: '', now: false, pages }] }];
+    await flushPromises();
+    const links = wrapper.findAll('a[target="_blank"]');
+    expect(links.map(link => link.attributes('href'))).toEqual(['https://news.example/a']);
+    expect(links[0].attributes('rel')).toContain('noopener');
+    expect(wrapper.html()).not.toContain('data:text/html');
   });
 
   it('没查完的最后一问，开了后台任务才给“转到后台接着查完”', async () => {

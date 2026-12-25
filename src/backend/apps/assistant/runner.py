@@ -19,6 +19,7 @@ from .records import Record
 from .redactor import Redactor
 from .tools import available_tools, blocked_topics, closed_topics, execute_tool
 
+SLOW = {"search_web": 80.0}  # 一次上网查要一分钟左右，一问最多查成两次：用了它的这一问多给这么多秒，别的不变
 FINAL_RESERVE = 25.0  # 留给最后作答的时间：剩下不足这么多秒就不再查
 RECALL_FROM = 5  # 最近几句话里出现的叫法才带上
 
@@ -84,6 +85,14 @@ def _with_note(message: ChatMessage, note: str) -> ChatMessage:
     return replace(message, text=message.text + note) if isinstance(message, UserMessage) else replace(message, output=message.output + note)
 
 
+def _arguments(step: Step) -> dict:
+    try:
+        found = json.loads(step.arguments or "{}")
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
 class AgentRunner:
     """``client`` 见 ai_gateway 的 ChatClient；``cost`` 按用量算花费。"""
 
@@ -116,15 +125,16 @@ class AgentRunner:
             self.said = replace(self.said, page=page, meanings=tuple(meaning for _, meaning in remembered.aliases))
             system = self.redactor.mask(system_prompt(
                 actor, blocked=blocked_topics(tools, self.disabled), closed=closed_topics(self.closed), page=page, recall=remembered,
-                todos="my_todos" in tools))
+                tools=tools))
             specs, note = tuple(tool.spec for tool in tools.values()), self.redactor.mask(reminder(remembered))
             while True:
                 self._check_stop()
                 elapsed = time.monotonic() - started
+                allowed = self.limits.seconds + max((SLOW.get(step.tool, 0) for step in result.steps), default=0)
                 stop = (result.rounds >= self.limits.rounds or len(result.steps) >= self.limits.tool_calls
-                        or elapsed > self.limits.seconds - FINAL_RESERVE)
+                        or elapsed > allowed - FINAL_RESERVE)
                 response = self._ask_model(result, system + (LIMIT_NOTE if stop else ""), (*history, *new[:-1], _with_note(new[-1], note)),
-                                           () if stop else specs, max(self.limits.seconds - elapsed, FINAL_RESERVE), started)
+                                           () if stop else specs, max(allowed - elapsed, FINAL_RESERVE), started)
                 new.append(response.message)
                 if stop or not response.message.tool_calls:
                     result.stop_reason = "limit" if stop else "answered"
@@ -208,7 +218,9 @@ class AgentRunner:
         except ValueError:
             arguments = call.arguments  # 不是合法 JSON，由工具层报给模型
         outcome = execute_tool(self.employee_id, call.name, arguments, tester_id=self.tester_id, disabled=self.disabled,
-                               said=self.said, turn_id=self.turn_id, conversation_id=self.conversation_id, files=self.attachments)
+                               said=self.said, turn_id=self.turn_id, conversation_id=self.conversation_id, files=self.attachments,
+                               earlier=[(step.tool, _arguments(step)) for step in result.steps if "error" not in step.result],
+                               refused=[step.tool for step in result.steps if "error" in step.result])
         step = Step(call.name, arguments, outcome.result, int((time.monotonic() - started) * 1000),
                     call_id=call.id, round=result.rounds, links=outcome.links, records=outcome.records, action=outcome.action)
         result.steps.append(step)

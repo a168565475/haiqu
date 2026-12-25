@@ -64,6 +64,12 @@ class FormCase(ApiCase):
 
 
 class PurchaseDraftTests(FormCase):
+    def test_a_line_marked_as_not_to_buy_is_not_filled(self):
+        PurchaseGroupLine.objects.filter(source_snapshot__part_name_snapshot="六角螺丝").update(skip_reason="SUPPLIED")
+        outcome = self.screws("把 HT90002 没下单的螺丝填到采购单")
+        self.assertIn("标了不买（客供或外供）", str(outcome.result))
+        self.assertFalse(Draft.objects.exists())
+
     def test_fills_only_what_he_named_and_writes_no_business_data(self):
         before = PurchaseOrder.objects.count(), PurchaseGroup.objects.count()
         outcome = self.screws(f"把 HT90002 没下单的螺丝填到采购单，{self.day.month}月{self.day.day}号要", due_date=str(self.day))

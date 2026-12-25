@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 
 from .base import KBItem, KnowledgeBaseError
+from .matching import rank
 
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n?", re.S)
 CALLOUT = re.compile(r"^>\s*\[!(待确认|冲突)\].*(?:\n>.*)*\n?", re.M)
@@ -70,7 +71,4 @@ class ObsidianKnowledgeBaseClient:
                 if not wanted or str(meta.get("分类", "")) in wanted]
 
     def search(self, query: str, categories: list[str], top_k: int = 8) -> list[KBItem]:
-        terms = [term for term in query.casefold().split() if term]
-        items = self.list_items(categories)
-        scored = [(sum((item.title + item.content).casefold().count(term) for term in terms), item) for item in items]
-        return [item for score, item in sorted(scored, key=lambda pair: -pair[0]) if score][:top_k]
+        return rank(query.split(), self.list_items(categories), top_k)

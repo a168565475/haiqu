@@ -21,6 +21,7 @@ class Record:
     who: str = ""  # 供应商、加工厂
     day: str = ""  # 约定哪天到
     more: tuple[str, str] | None = None  # 张数多时改放的清单入口：（名字，地址）
+    title: str = ""  # 按钮上的字，空着就按类别写
 
 
 def mentions(text: str, number: str) -> bool:
@@ -32,6 +33,8 @@ def title(kind: str, task: str = "", what: str = "", who: str = "") -> str:
     """按钮上的字，例如“打开 HT90002 坐垫布的采购单”；没挂生产任务单的写供应商。"""
     if kind == "工作":
         return f"打开 {what}"
+    if kind == "客户":
+        return f"打开客户 {what}"
     return f"打开 {' '.join(filter(None, (task or who, what)))}的{kind}"
 
 
@@ -44,6 +47,8 @@ def _told(text: str, record: Record) -> bool:
     if record.task and not mentions(text, record.task):
         return False
     now = plain(text)
+    if record.kind == "客户":  # “客户”两个字到处都有，要写到了这家的名字才算
+        return plain(record.what) in now
     return any(plain(word) in now for word in (record.what, record.who, record.kind, *_SAID.get(record.kind, ())) if plain(word))
 
 
@@ -58,7 +63,7 @@ def buttons(text: str, records: Iterable[Record]) -> list[dict]:
         if lists:
             return [_button(*entry) for entry in lists][:MOST]
         found = dict(list(found.items())[:MOST])
-    names = {path: title(rows[0].kind, rows[0].task, together(row.what for row in rows), rows[0].who) for path, rows in found.items()}
+    names = {path: rows[0].title or title(rows[0].kind, rows[0].task, together(row.what for row in rows), rows[0].who) for path, rows in found.items()}
     for part in ("who", "day"):  # 名字一样的，写上厂家；还一样，再写约定哪天到
         same = {name for name in names.values() if list(names.values()).count(name) > 1}
         for path, name in names.items():

@@ -14,8 +14,8 @@ from apps.assistant import flow_tools
 from apps.assistant.actor import ActorDenied, actor_for
 from apps.assistant.evaluation import demo_data
 from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
-from apps.assistant.models import AssistantSettings
-from apps.assistant.prompts import RULES
+from apps.assistant.models import AssistantSettings, default_disabled_tools
+from apps.assistant.prompts import FOR_SOME, RULES
 from apps.assistant.redactor import Redactor
 from apps.assistant.tool_queries import Found, _lines
 from apps.assistant.tools import TOOLS, available_tools, call_tool, clean
@@ -23,7 +23,7 @@ from apps.boms.models import BomLine
 from apps.material_issues.requirements import build_requirement_specs
 from apps.organizations.models import Employee
 from apps.outsourcing.models import OutsourcingFactory
-from apps.procurement.models import PurchaseOrderLine
+from apps.procurement.models import PurchaseGroupLine, PurchaseOrderLine
 from apps.procurement.tracking_selectors import arrival_rows
 from apps.production_tasks.models import ProductionTask
 
@@ -91,6 +91,14 @@ class ToolDataTests(DemoCase):
         self.assertEqual({row["zone"]: row["quantity"] for row in data["rows"]}, {"A区": 260, "B区": 60})
         self.assertEqual(self.call("find_stock", keyword="圆管")["data"]["total_by_unit"],
                          [{"kind": "半成品", "unit": "支", "quantity": 300}, {"kind": "原料", "unit": "根", "quantity": 365}])
+
+    def test_stock_is_found_when_the_material_is_inside_the_name(self):
+        """BOM 里连着说“铁圆管、方铁管”，库存里名称是圆管、方管，材质另有一栏是铁。"""
+        for keyword, many in (("黑色 铁圆管", 320), ("黑色 铁圆管 20×1.0", 320), ("方铁管 25 1.2", 80), ("铁管 25×25", 80)):
+            with self.subTest(keyword=keyword):
+                self.assertEqual(self.call("find_stock", keyword=keyword, kind="RAW")["data"]["total_by_unit"], [{"kind": "原料", "unit": "根", "quantity": many}])
+        for keyword in ("铝圆管", "不锈钢方管"):  # 材质对不上的不能算
+            self.assertEqual(self.call("find_stock", keyword=keyword, kind="RAW")["total"], 0, keyword)
 
     def test_stock_is_found_by_the_size_written_in_a_bom(self):
         """BOM 写的是下料长度，库存是原管长度；整串去查不能变成“0 根”。"""
@@ -233,6 +241,15 @@ class PurchaseAndBomTests(DemoCase):
         self.assertEqual(data["total_by_unit"], [{"unit": "个", "not_ordered": 1440}])
         self.assertEqual([row["task_number"] for row in data["rows"]], ["HT90002"])
 
+    def test_lines_marked_as_not_to_buy_are_not_missing(self):
+        """采购单里标了“不买”的（有库存、客供、线下已买），采购单页面不算没下单，这里也不能说还没买。"""
+        self.assertEqual(PurchaseGroupLine.objects.filter(source_snapshot__part_name_snapshot="六角螺丝").update(skip_reason="IN_STOCK"), 1)
+        self.assertEqual(self.call("purchase_needs", keyword="螺丝")["total"], 0)
+        self.assertNotIn("HT90002", {row["task_number"] for row in self.call("purchase_needs")["data"]})
+
+    def test_asking_by_material_points_to_what_was_already_bought(self):
+        self.assertTrue(any("purchase_arrivals" in text for text in self.call("purchase_needs", keyword="螺丝")["warnings"]))
+
     def test_needs_explain_a_number_with_nothing_left(self):
         result = self.call("purchase_needs", task_numbers=["HT99999", "HT90005"])
         self.assertIn("没有查到生产任务 HT99999", result["warnings"][0])
@@ -344,7 +361,7 @@ class ToolAccessTests(DemoCase):
         self.assertEqual(set(available_tools(actor_for(self.people["follower"]))),
                          {"find_tasks", "production_progress", "production_overview", "delivery_risks", "purchase_arrivals", "purchase_needs",
                           "bom_lines", "open_page", "search_history", "remember", "read_file",
-                          "export_excel", "my_todos", "run_flow", "start_task"})
+                          "export_excel", "my_todos", "run_flow", "start_task", "watch", "schedule"})
         self.assertEqual(set(available_tools(actor_for(self.people["nobody"]))), {"open_page", "search_history", "remember", "read_file",
                           "export_excel", "my_todos"})  # 一样都查不了的，不给流程和后台任务
 
@@ -378,7 +395,7 @@ class ToolAccessTests(DemoCase):
 class ToolContractTests(DemoCase):
     def test_what_the_model_is_told_gives_no_answers_away(self):
         """说明和工具描述里举的例子，不能是考试数据里的料名、厂家、产品、数量和日期，也不能是题目原话：不然分不清它是查到的，还是照着例子说的。"""
-        told = {"说明": RULES, "流程": flow_tools.HOW, **{name: json.dumps([tool.description, tool.parameters], ensure_ascii=False) for name, tool in TOOLS.items()}}
+        told = {"说明": RULES, "用得上的人才给的": "\n".join(text for _, text in FOR_SOME), "流程": flow_tools.HOW, **{name: json.dumps([tool.description, tool.parameters], ensure_ascii=False) for name, tool in TOOLS.items()}}
         names = set(PurchaseOrderLine.objects.values_list("part_name_snapshot", flat=True)) | set(PurchaseOrderLine.objects.values_list("supplier_name_snapshot", flat=True))
         names |= set(BomLine.objects.values_list("part_name", flat=True)) | set(OutsourcingFactory.objects.values_list("name", flat=True))
         names |= {name for task in ProductionTask.objects.prefetch_related("products") for name in (task.task_number, *(line.product_name_snapshot for line in task.products.all()))}
@@ -450,3 +467,19 @@ class UpgradeTests(TestCase):
         migration.forget(apps, None)
         config.refresh_from_db()
         self.assertEqual(config.disabled_tools, ["find_stock"])
+
+    def test_everything_of_this_step_is_off_after_the_upgrade(self):
+        """从上一版升级上来的设置：这一步的新功能一样都不能自己打开，原来开着的不动。"""
+        migration = import_module("apps.assistant.migrations.0017_step3_off")
+        before = ["remember"]
+        AssistantSettings.load()
+        AssistantSettings.objects.update(enabled=True, disabled_tools=before)
+        migration.turn_off(apps, None)
+        migration.turn_off(apps, None)
+        self.assertEqual(AssistantSettings.objects.get().disabled_tools, [*before, *migration.NAMES])
+        # 新装时默认关的，和升级时补关的是同一批；以后再加工具忘了写迁移，这里会过不去
+        known = {"find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel", "prepare_form", "my_todos", "run_flow", "start_task"}
+        self.assertEqual(set(default_disabled_tools()) - known, set(migration.NAMES))
+        self.assertLessEqual(set(migration.NAMES), set(TOOLS))
+        migration.forget(apps, None)
+        self.assertEqual(AssistantSettings.objects.get().disabled_tools, before)

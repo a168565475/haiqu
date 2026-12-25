@@ -189,9 +189,9 @@ def calls(http):
 class SearchBackgroundTests(SimpleTestCase):
     """联网搜索：后台提交，再隔几秒问结果；问的时候断线不会重新搜。"""
 
-    def search(self, http):
+    def search(self, http, **options):
         with patch("urllib.request.urlopen", http):
-            return client().search_json(request(task="outreach.search"), WebSearchOptions(country="mx"))
+            return client().search_json(request(task="outreach.search"), WebSearchOptions(country="mx", **options))
 
     def test_submits_in_background_and_polls_until_done(self):
         http = FakeHTTP(QUEUED, RUNNING, search_done())
@@ -218,6 +218,14 @@ class SearchBackgroundTests(SimpleTestCase):
         self.assertEqual(ctx.exception.code, "TIMEOUT")
         self.assertEqual(calls(http)[-1], ("POST", "/responses/resp_1/cancel"))
         self.assertEqual(len(http.requests), 5)
+
+    def test_a_caller_in_a_hurry_waits_less(self):
+        """企业智能体一问只有两分钟，不能等满 10 分钟。"""
+        http = FakeHTTP(QUEUED, RUNNING, RUNNING, RUNNING, {"id": "resp_1", "status": "cancelled"})
+        with self.assertRaises(LLMError) as ctx:
+            self.search(http, seconds=10.0)
+        self.assertIn("10 秒", str(ctx.exception))
+        self.assertEqual(calls(http)[-1], ("POST", "/responses/resp_1/cancel"))
 
     def test_failed_search_reports_the_reason(self):
         cases = [

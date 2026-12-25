@@ -20,6 +20,8 @@ from .models import (
 CHANNEL = "assistant_turn"  # PostgreSQL 通知频道：有新问题时叫醒后台程序
 QUESTION_CHARS = 2000
 CONVERSATION_DAYS = 180
+REPORT_DAYS = 14  # 定时报出来的对话
+SCHEDULED = "scheduled"  # 这一问不是他问的，是到点报的
 RESULT_DAYS = 30
 CLOSED = "企业智能体现在关着，请联系管理员。"
 INTERRUPTED = "回答到一半中断了，请重新问一次。"
@@ -324,10 +326,11 @@ def update_settings(*, data: dict, employee, request=None) -> AssistantSettings:
 
 
 def clean_up(now=None) -> None:
-    """结果原文保留 30 天，对话保留 180 天。"""
+    """结果原文保留 30 天，对话保留 180 天；定时报的，他没有接着问过的，14 天。"""
     now = now or timezone.now()
     Step.objects.filter(created_at__lt=now - timedelta(days=RESULT_DAYS), result__isnull=False).update(result=None)
     Conversation.objects.filter(last_turn_at__lt=now - timedelta(days=CONVERSATION_DAYS)).exclude(turns__status__in=ACTIVE_STATUSES).exclude(
         turns__tasks__status__in=["QUEUED", "RUNNING"]).delete()
+    Conversation.objects.filter(last_turn_at__lt=now - timedelta(days=REPORT_DAYS), turns__stop_reason=SCHEDULED).exclude(turns__number__gt=1).delete()
     Draft.objects.filter(expires_at__lt=now).exclude(content={}).update(content={})
     files.clean_up(now)  # 放最后：上面删掉的对话，它们的文件也在这里从磁盘上清掉

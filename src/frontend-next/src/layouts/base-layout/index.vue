@@ -7,7 +7,7 @@ import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import { useThemeStore } from '@/store/modules/theme';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { vGlassSpotlight } from '@/directives/glassSpotlight';
-import AssistantPanel from '@/components/assistant/assistant-panel.vue';
+import AssistantWindow from '@/components/assistant/assistant-window.vue';
 import { useAuthStore } from '@/stores/auth';
 import AccountSwitchTransitionView from '@/views/auth/AccountSwitchTransitionView.vue';
 import GlobalContent from '../modules/global-content/index.vue';
@@ -82,6 +82,6 @@ onBeforeUnmount(menuTodos.stop);
       <GlobalContent v-if="identityCurrent" :route="route" :page="page" />
       <AccountSwitchTransitionView v-else />
     </AdminLayout>
-    <AssistantPanel v-if="identityCurrent && assistant.visible" v-show="assistant.opened" />
+    <AssistantWindow v-if="identityCurrent && assistant.visible" />
   </div>
 </template>

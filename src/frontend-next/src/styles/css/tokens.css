@@ -5,6 +5,12 @@
   --erp-radius-surface: 8px;
   --erp-radius-tag: 4px;
 
+  /* 浮在弹窗之上的几层，说明见 theme/layers.ts，两边要一致 */
+  --erp-layer-guide-ring: 999990;
+  --erp-layer-chat: 1000000;
+  --erp-layer-guide: 2000000;
+  --erp-layer-confirm: 3000000;
+
   --erp-color-page: #f5f7fa;
   --erp-color-surface: #fff;
   --erp-color-elevated: #fff;

@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Clock, Close, EditPen, Memo, Setting } from '@element-plus/icons-vue';
+import { useRouter } from 'vue-router';
+import { ArrowLeft, Clock, EditPen, Memo, Minus, Setting } from '@element-plus/icons-vue';
 import { useAssistantStore } from '@/store/modules/assistant';
-import { guideRequested } from '@/components/guide/guide-request';
+import mascot from '@/assets/assistant/idle.svg';
 import AskBox from './modules/ask-box.vue';
 import ConversationList from './modules/conversation-list.vue';
 import TurnItem from './modules/turn-item.vue';
 import { usePageOpener } from './use-page-opener';
 
+/** 按住标题栏拖动，由外面的聊天窗处理 */
+const emit = defineEmits<{ grab: [event: PointerEvent] }>();
 const assistant = useAssistantStore();
-const route = useRoute();
 const router = useRouter();
 const openPage = usePageOpener();
 const list = ref<HTMLElement>();
@@ -37,11 +38,6 @@ watch(
   }
 );
 
-// 屏幕窄时对话栏盖住整页，打开了别的页面、或在这一页开始引导时就让开
-watch([() => route.fullPath, guideRequested], () => {
-  if (window.matchMedia?.('(max-width: 1200px)').matches) assistant.opened = false;
-});
-
 function onDrop(event: DragEvent) {
   askBox.value?.add([...(event.dataTransfer?.files ?? [])]);
 }
@@ -55,7 +51,7 @@ onBeforeUnmount(() => assistant.setPageOpener(() => {}));
 
 <template>
   <aside id="assistant-panel" class="assistant-panel" aria-label="企业智能体" @dragover.prevent @drop.prevent="onDrop">
-    <header class="panel-header">
+    <header class="panel-header" @pointerdown="emit('grab', $event)">
       <ElButton
         v-if="assistant.view === 'history'"
         text
@@ -64,6 +60,7 @@ onBeforeUnmount(() => assistant.setPageOpener(() => {}));
         title="返回对话"
         @click="assistant.view = 'chat'"
       />
+      <img v-else :src="mascot" alt="" class="h-28px w-28px flex-none" draggable="false" />
       <h2 class="min-w-0 flex-1 ellipsis-text text-16px font-600">
         {{ assistant.view === 'history' ? '历史对话' : assistant.title || '企业智能体' }}
       </h2>
@@ -93,7 +90,7 @@ onBeforeUnmount(() => assistant.setPageOpener(() => {}));
         title="管理智能体"
         @click="router.push({ name: 'settings-assistant' })"
       />
-      <ElButton text :icon="Close" aria-label="关闭" title="关闭" @click="assistant.opened = false" />
+      <ElButton text :icon="Minus" aria-label="收起" title="收起" @click="assistant.opened = false" />
     </header>
 
     <ConversationList v-if="assistant.view === 'history'" />
@@ -114,11 +111,8 @@ onBeforeUnmount(() => assistant.setPageOpener(() => {}));
 <style scoped lang="scss">
 .assistant-panel {
   display: flex;
-  width: 420px;
   height: 100%;
-  flex: none;
   flex-direction: column;
-  border-left: 1px solid var(--erp-color-border);
   background: var(--erp-color-surface);
   color: var(--erp-color-text-primary);
   font-size: 14px;
@@ -130,24 +124,16 @@ onBeforeUnmount(() => assistant.setPageOpener(() => {}));
   flex: none;
   align-items: center;
   gap: 4px;
-  padding: 0 8px 0 16px;
+  padding: 0 8px 0 12px;
   border-bottom: 1px solid var(--erp-color-border);
+  cursor: move;
+  touch-action: none;
+  user-select: none;
 
   :deep(.el-button) {
     width: 32px;
     margin: 0;
     padding: 0;
-  }
-}
-
-/* 屏幕窄时盖住整页，不再和业务页面抢宽度 */
-@media (max-width: 1200px) {
-  .assistant-panel {
-    position: fixed;
-    z-index: 1500;
-    inset: 0;
-    width: auto;
-    border-left: 0;
   }
 }
 </style>

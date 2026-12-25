@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { GuideStep } from '@/hooks/use-step-guide';
+import { markGuideStart } from '@/components/guide/guide-running';
 import StepGuide from '@/components/guide/step-guide.vue';
 import type { PlanCategory } from '@/types/productionScheduling';
 import type { GuideTopic } from './guide-topics';
@@ -9,6 +10,7 @@ import GuideTaskPicker from './guide-task-picker.vue';
 defineProps<{ step?: GuideStep; phases: string[]; topic: GuideTopic; category?: PlanCategory }>();
 const emit = defineEmits<{ close: [] }>();
 const picking = defineModel<boolean>('picking', { required: true });
+markGuideStart();
 </script>
 
 <template>

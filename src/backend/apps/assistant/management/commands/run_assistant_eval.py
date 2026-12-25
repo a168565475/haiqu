@@ -18,7 +18,7 @@ from apps.ai_gateway.registry import get_chat_client
 from apps.ai_gateway.services import chat_config, estimate_cost
 from apps.assistant import files
 from apps.assistant.actions import ACTIONS, FEATURES
-from apps.assistant.evaluation.bank import NEW_CHAT, NEXT_DAY, BankError, load_bank
+from apps.assistant.evaluation.bank import NEW_CHAT, NEXT_DAY, BankError, load_bank, load_nav_bank
 from apps.assistant.evaluation.demo_files import demo_upload
 from apps.assistant.evaluation.report import CaseRun, ExamRun, summarize, write_report
 from apps.assistant.evaluation.scoring import judge
@@ -26,13 +26,14 @@ from apps.assistant.history import EXPIRED
 from apps.assistant.models import AssistantFile, AssistantSettings, FileKind
 from apps.assistant.prompts import PROMPT_VERSION
 from apps.assistant.redactor import Redactor
-from apps.assistant.runner import AgentRunner
+from apps.assistant.runner import AgentRunner, Observer
 from apps.organizations.models import Employee
 
 DEMO_BANK = Path(__file__).resolve().parents[2] / "evaluation" / "demo_bank.json"
 ACCESS_BANK = DEMO_BANK.with_name("demo_access_bank.json")
 FINAL_BANK = DEMO_BANK.with_name("demo_final_bank.json")
 ACTION_BANK = DEMO_BANK.with_name("demo_action_bank.json")
+NAV_BANK = DEMO_BANK.with_name("demo_nav_bank.json")
 CELLS = " | "  # 导出文件各格之间的隔断；只用空格会让相邻两格粘成一个数或一个单号
 DEMO_DATABASE = re.compile(r"^(hq_assistant_dev\w*|test_.+)$")
 
@@ -53,6 +54,18 @@ def _exported(employee_id) -> str:
     return CELLS.join(texts)
 
 
+class StopAtPage(Observer):
+    """给出入口就停，不用等它把话说完。"""
+
+    opened = False
+
+    def step_finished(self, step):
+        self.opened = self.opened or bool(step.action and step.action["path"])
+
+    def should_stop(self):
+        return self.opened
+
+
 def _answer(case, people, client, cost):
     employee = Employee.objects.get(pk=people[case.actor])
     attached = [files.save_upload(demo_upload(key), employee=employee) for key in case.files]
@@ -61,7 +74,8 @@ def _answer(case, people, client, cost):
         file.save(update_fields=["number"])  # 解析后会重新取库，编号要存着
 
     def new_chat():
-        return AgentRunner(client, employee.pk, redactor=Redactor.from_database(), cost=cost, attachments=attached, role_notes=True)
+        return AgentRunner(client, employee.pk, redactor=Redactor.from_database(), cost=cost, attachments=attached, role_notes=True,
+                           observer=StopAtPage() if case.stop_at_page else None)
 
     runner, history, total, result = new_chat(), (), Decimal(0), None
     for question in case.turns:
@@ -110,6 +124,7 @@ class Command(BaseCommand):
         parser.add_argument("--access", action="store_true", help="和 --demo 一起用：改考越权题，6 种岗位各问 23 个不该看到的问题")
         parser.add_argument("--final", action="store_true", help="和 --demo 一起用：改考验收专用的 20 题。只在一段做完时考，不照着它改说明文字")
         parser.add_argument("--actions", action="store_true", help="和 --demo 一起用：改考办事题。还没做到的操作自动跳过")
+        parser.add_argument("--nav", action="store_true", help="和 --demo 一起用：改考带路题，每个页面几种说法，看带对多少句")
         parser.add_argument("--bank", help="题库文件")
         parser.add_argument("--as", dest="people", action="append", default=[], metavar="身份=员工编号")
         parser.add_argument("--consent", default="", help="客户同意把数据发给模型公司的依据：谁、哪天、哪份文件")
@@ -126,7 +141,7 @@ class Command(BaseCommand):
             raise CommandError("--max-cost 要写数字。") from None
         self._check(options)
         try:
-            bank = load_bank(options["bank"] or (ACCESS_BANK if options["access"] else FINAL_BANK if options["final"] else ACTION_BANK if options["actions"] else DEMO_BANK))
+            bank = load_nav_bank(NAV_BANK) if options["nav"] else load_bank(options["bank"] or (ACCESS_BANK if options["access"] else FINAL_BANK if options["final"] else ACTION_BANK if options["actions"] else DEMO_BANK))
         except BankError as exc:
             raise CommandError(str(exc)) from None
         able = ACTIONS.keys() | FEATURES
@@ -147,7 +162,7 @@ class Command(BaseCommand):
             if options["demo"]:
                 from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo, seed_memories
 
-                people, source = build_demo(actions=options["actions"]), "虚构数据"
+                people, source = build_demo(actions=options["actions"], directors=options["nav"]), "虚构数据"
                 seed_memories(people)
                 AssistantSettings.load()
                 AssistantSettings.objects.update(enabled_actions=list(ACTIONS))
@@ -171,6 +186,10 @@ class Command(BaseCommand):
             summary = summarize(exam)
             self.stdout.write(f"{summary['model']} {summary['effort']}：答对 {summary['passed']}/{summary['total']}，一半 {summary['seconds_half']} 秒，"
                               f"九成 {summary['seconds_90']} 秒，花费 {summary['cost_usd']} 美元{'，' + summary['stopped'] if summary['stopped'] else ''}")
+            if summary["by_group"]:
+                self.stdout.write("分组：" + "，".join(f"{group} {row['passed']}/{row['total']}（{row['passed'] / row['total']:.0%}）" for group, row in summary["by_group"].items()))
+            if summary["guides"]:
+                self.stdout.write("操作引导：" + "，".join(f"{name} {row['passed']}/{row['total']}" for name, row in summary["guides"].items()))
         self.stdout.write(f"报告：{Path(options['out']) / 'report.md'}")
 
     def _show(self, text):
@@ -181,8 +200,8 @@ class Command(BaseCommand):
         name = connection.settings_dict["NAME"]
         if settings.OUTREACH_ENVIRONMENT == "production":
             raise CommandError("正式环境不能考试。")
-        if sum(map(bool, (options["access"], options["final"], options["actions"]))) > 1:
-            raise CommandError("--access、--final、--actions 一次只能考一套。")
+        if sum(map(bool, (options["access"], options["final"], options["actions"], options["nav"]))) > 1:
+            raise CommandError("--access、--final、--actions、--nav 一次只能考一套。")
         if options["demo"]:
             if options["bank"] or options["people"] or options["consent"]:
                 raise CommandError("--demo 用自带的题库和身份，不能同时给 --bank、--as、--consent。")

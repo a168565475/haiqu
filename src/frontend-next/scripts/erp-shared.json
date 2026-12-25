@@ -317,7 +317,8 @@
     "src/components/products/MaterialColorOptions.vue"
   ],
   "overrides": [
-    "src/styles/crm/_tokens.scss"
+    "src/styles/crm/_tokens.scss",
+    "src/config/systemSettings.ts"
   ],
   "files": [
     "src/api/access.ts",
@@ -516,7 +517,6 @@
     "src/composables/useWorkbenchCardCache.ts",
     "src/config/notificationMenuGroups.ts",
     "src/config/sidebarMenu.ts",
-    "src/config/systemSettings.ts",
     "src/directives/glassSpotlight.ts",
     "src/router/loginRedirect.ts",
     "src/router/pageAccess.ts",

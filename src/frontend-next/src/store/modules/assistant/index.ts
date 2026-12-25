@@ -20,6 +20,7 @@ import { apiErrorMessage } from '@/utils/api-error';
 import type {
   AssistantConversation,
   AssistantDraft,
+  AssistantGuide,
   AssistantPriceInput,
   AssistantProposal,
   AssistantProposalPress,
@@ -67,7 +68,7 @@ export const useAssistantStore = defineStore('assistant', () => {
   let owner = '';
   let polling: { turnId: string; controller: AbortController } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let openPage: (path: string) => void = () => {};
+  let openPage: (path: string, guide?: AssistantGuide) => void = () => {};
   const openedActions = new Set<string>();
 
   const activeTurn = computed(() => turns.value.find(turn => turn.active) ?? null);
@@ -93,7 +94,7 @@ export const useAssistantStore = defineStore('assistant', () => {
       const key = `${turn.id}:${index}`;
       if (!action.now || openedActions.has(key)) return;
       openedActions.add(key);
-      openPage(action.path);
+      openPage(action.path, action.guide);
     });
   }
 

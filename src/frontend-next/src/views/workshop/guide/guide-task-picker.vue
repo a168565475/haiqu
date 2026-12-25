@@ -11,7 +11,7 @@ import type { GuideTopic } from './guide-topics';
 import { useGuideTasks } from './use-guide-tasks';
 
 /** 车间各个引导的第一步：按车间选一张生产任务单 */
-const props = defineProps<{ topic: GuideTopic; category?: PlanCategory }>();
+const props = defineProps<{ topic: GuideTopic; category?: PlanCategory; search?: string }>();
 const visible = defineModel<boolean>({ required: true });
 const router = useRouter();
 
@@ -19,7 +19,8 @@ const config = computed(() => guideTopics[props.topic]);
 
 const { tabs, category, keyword, appliedKeyword, tasks, loading, error, load, changeCategory } = useGuideTasks(
   () => props.topic,
-  () => props.category
+  () => props.category,
+  props.search
 );
 const searchSoon = useDebounceFn(load, 300);
 

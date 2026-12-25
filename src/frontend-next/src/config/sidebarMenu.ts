@@ -56,7 +56,7 @@ export const sidebarMenuItems: MenuItem[] = [
       ]),
       ...menuSection('设置', [
         { key: 'outreach-send-settings', label: '发信设置', to: { name: 'outreach-send-settings' }, permission: 'mailer.view_sendsettings' },
-        { key: 'outreach-ai-settings', label: 'AI 模型设置', to: { name: 'outreach-ai-settings' }, permission: 'ai_gateway.view_aisettings' },
+        { key: 'outreach-ai-settings', label: '回信和分级', to: { name: 'outreach-ai-settings' }, permission: 'ai_gateway.view_aisettings' },
       ]),
     ],
   },

@@ -154,7 +154,7 @@ watch(editorOpen, open => {
   if (!open) guiding.value = false;
 });
 
-defineExpose({ openEditor });
+defineExpose({ openEditor, editorOpen });
 </script>
 
 <template>

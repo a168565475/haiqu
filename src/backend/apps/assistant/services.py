@@ -7,8 +7,8 @@ from django.db.models import F, Max, Sum
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from apps.ai_gateway.models import LLMCallLog
-from apps.ai_gateway.services import MODELS, REASONING_EFFORTS
+from apps.ai_gateway.models import AIKey, AIModule, LLMCallLog
+from apps.ai_gateway.services import MODELS, REASONING_EFFORTS, LLMConfig, chat_config
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 
@@ -264,7 +264,32 @@ def delete_company_alias(alias: Alias, *, employee, request=None) -> None:
     alias.delete()
 
 
-SETTING_FIELDS = ("enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "role_notes_enabled", "enabled_actions", "daily_limit_usd", "monthly_limit_usd")
+SETTING_FIELDS = ("enabled", "model_name", "reasoning_effort", "own_connection", "llm_base_url", "disabled_tools", "raw_files_enabled", "role_notes_enabled", "enabled_actions", "daily_limit_usd", "monthly_limit_usd")
+
+
+def model_config(config: AssistantSettings, only_key: AIKey | None = None) -> LLMConfig:
+    """智能体这一问用哪个型号、哪个 Key。单独设置后只用自己的，不够用也不去用获客的。"""
+    own = config.own_connection or only_key is not None  # 单独测自己的 Key 时，用自己的地址
+    return chat_config(model=config.model_name, reasoning_effort=config.reasoning_effort, only_key=only_key,
+                       own_base_url=config.llm_base_url if own else None)
+
+
+def log_key(key: AIKey, action: str, *, employee, request=None, before: dict | None = None) -> None:
+    """Key 的操作日志：只记名字、尾号和启用没启用，不记 Key。"""
+    write_audit_log(object_type="ASSISTANT_AI_KEY", object_id=key.pk, action=action, actor_employee=employee, request=request,
+                    before_data=before, after_data=None if action == "DELETED" else key_summary(key))
+
+
+def keep_one_key(key: AIKey) -> None:
+    """单独设置开着时，最后一个能用的 Key 不能删、不能停：一停全公司每一问都答不了。"""
+    config = AssistantSettings.objects.select_for_update().get(pk=AssistantSettings.load().pk)  # 和“改成单独设置”排队，不会两边同时过
+    others = AIKey.objects.filter(module=AIModule.ASSISTANT, is_active=True).exclude(pk=key.pk)
+    if config.own_connection and key.is_active and not others.exists():
+        raise ValidationError({"detail": "这是企业智能体最后一个在用的 Key，删掉或停用后谁都用不了。请先添加一个，或者改回“沿用获客的”并保存。"})
+
+
+def key_summary(key: AIKey) -> dict:
+    return {"name": key.name, "hint": key.api_key_hint, "is_active": key.is_active, "priority": key.priority}
 
 
 @transaction.atomic
@@ -282,6 +307,8 @@ def update_settings(*, data: dict, employee, request=None) -> AssistantSettings:
         raise ValidationError({"disabled_tools": "有不认识的查询。"})
     if set(data.get("enabled_actions", ())) - ACTIONS.keys():
         raise ValidationError({"enabled_actions": "有不认识的操作。"})
+    if data.get("own_connection") and not config.own_connection and not AIKey.objects.filter(module=AIModule.ASSISTANT, is_active=True).exists():
+        raise ValidationError({"own_connection": "企业智能体还没有自己的 Key。请先添加一个，再改成单独设置。"})
     before = {name: getattr(config, name) for name in SETTING_FIELDS}
     for name in SETTING_FIELDS:
         if name in data:

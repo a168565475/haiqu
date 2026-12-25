@@ -7,12 +7,12 @@ import type { DocGuide, GuideDoc, PickerItem } from './doc-guide';
 import GuidePicker from './guide-picker.vue';
 
 /** 列出现在等着办的单子，选一张就开始 */
-const props = defineProps<{ guide: DocGuide<Value> }>();
+const props = defineProps<{ guide: DocGuide<Value>; search?: string }>();
 const emit = defineEmits<{ pick: [value: Value] }>();
 const visible = defineModel<boolean>({ required: true });
 
 const docs = shallowRef([]) as Ref<GuideDoc<Value>[]>;
-const keyword = ref('');
+const keyword = ref(props.search ?? '');
 const appliedKeyword = ref('');
 const loading = ref(false);
 const error = ref('');

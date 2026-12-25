@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { ElMessage } from 'element-plus';
 import { ArrowDown, Guide } from '@element-plus/icons-vue';
 import { formatDateTime, formatQuantity } from '@/utils/format';
 import { useAuthStore } from '@/stores/auth';
 import UnderlineTabs from '@/components/common/UnderlineTabs.vue';
+import { onGuideRequest } from '@/components/guide/guide-request';
 import PagePanel from '@/components/page/page-panel.vue';
 import type { ConsumableMovement } from '@/types/consumables';
 import EditorDialog from './modules/editor-dialog.vue';
@@ -15,6 +17,14 @@ const directionTabs = { ALL: '全部', IN: '入库', OUT: '出库' };
 const auth = useAuthStore();
 const canRegister = computed(() => auth.hasPermission('inventory.add_consumablemovement'));
 const editor = ref<InstanceType<typeof EditorDialog>>();
+onGuideRequest(
+  () => (canRegister.value ? ['consumable-in', 'consumable-out'] : []),
+  key => {
+    // 重新打开会清掉已填的内容
+    if (editor.value?.editorOpen) ElMessage.warning('登记窗口已经开着，先把这一笔处理好。');
+    else editor.value?.openEditor(key === 'consumable-in', true);
+  }
+);
 
 const {
   stock,

@@ -145,8 +145,8 @@ async function report() {
     <TodoCard v-for="card in todoCards" :key="card.title" :groups="card.todos!" />
 
     <div v-if="buttons.length" class="flex flex-wrap gap-8px">
-      <ElButton v-for="action in buttons" :key="action.path" @click="openPage(action.path)">
-        {{ action.title }}
+      <ElButton v-for="action in buttons" :key="action.path" @click="openPage(action.path, action.guide)">
+        {{ action.guide ? `${action.title}：一步步带我${action.guide.name}` : action.title }}
         <ElIcon class="ml-6px"><Right /></ElIcon>
       </ElButton>
     </div>

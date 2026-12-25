@@ -21,7 +21,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.views.decorators.debug import sensitive_variables
 
-from apps.ai_gateway.models import AIKey, AISettings
+from apps.ai_gateway.models import AIKey, AIModule, AISettings
 from apps.mailer.credentials import decrypt_password, encrypt_password
 from apps.mailer.models import Mailbox, SendSettings
 from apps.organizations.models import Employee
@@ -89,7 +89,7 @@ def export(output: str, key_output: str) -> dict:
     data = {
         "format": FORMAT, "exported_at": datetime.now(dt_timezone.utc).isoformat(),
         "ai_settings": _row(AISettings.load()),
-        "ai_keys": [{**_row(k), "secret": _wrap(box, k.api_key_encrypted)} for k in AIKey.objects.order_by("priority", "name")],
+        "ai_keys": [{**_row(k), "secret": _wrap(box, k.api_key_encrypted)} for k in AIKey.objects.filter(module=AIModule.OUTREACH).order_by("priority", "name")],
         "channels": [{**_row(c), "secret": _wrap(box, c.api_credentials)} for c in SearchChannel.objects.order_by("sort_order")],
         "search_settings": {**_row(search), "owner": _code(search.owner_employee)},
         "send_settings": _row(SendSettings.load()),
@@ -144,7 +144,7 @@ def import_config(path: str, key_path: str, *, mapping: dict[str, str] | None = 
         lines.append(f"AI 模型设置：覆盖（型号 {settings_obj.openai_model or '—'}）")
 
         for row in data["ai_keys"]:
-            key = AIKey.objects.filter(name=row["name"]).first()
+            key = AIKey.objects.filter(module=AIModule.OUTREACH, name=row["name"]).first()  # 企业智能体自己的 Key 不搬也不改
             action = "更新" if key else "新建"
             key = key or AIKey()
             _assign(key, row)

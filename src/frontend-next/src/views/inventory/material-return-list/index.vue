@@ -6,6 +6,7 @@ import { fetchMaterialReturns } from '@/api/materialReturns';
 import { useListPage } from '@/hooks/use-list-page';
 import { formatDateTime } from '@/utils/format';
 import { workbenchErrorMessage } from '@/utils/workbench';
+import { onGuideRequest } from '@/components/guide/guide-request';
 import { guideState } from '@/components/guide/guide-start';
 import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
@@ -35,15 +36,16 @@ function open(record: MaterialReturnRecord) {
 const workshopNames = (record: MaterialReturnRecord) =>
   [...new Set(record.lines.map(line => line.workshop_name))].join('、') || '—';
 
+const startGuide = () => router.push({ name: 'material-return-new', state: guideState });
+onGuideRequest(() => ['material-return'], startGuide);
+
 onMounted(list.load);
 </script>
 
 <template>
   <ListPage title="退料记录">
     <template #actions>
-      <ElButton :icon="Guide" @click="router.push({ name: 'material-return-new', state: guideState })">
-        教我退料
-      </ElButton>
+      <ElButton :icon="Guide" @click="startGuide">教我退料</ElButton>
       <ElButton type="primary" :icon="Plus" @click="router.push({ name: 'material-return-new' })">登记退料</ElButton>
     </template>
 

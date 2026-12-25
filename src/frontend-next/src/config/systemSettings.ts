@@ -1,4 +1,4 @@
-import type { useAuthStore } from '@/stores/auth'
+import type { useAuthStore } from '@/stores/auth';
 
 export const systemSettings = [
   { key: 'production', name: '生产维护', description: '维护生产基础资料与材料选项' },
@@ -14,36 +14,69 @@ export const systemSettings = [
   { key: 'codex', name: 'Codex 连接设置', description: '管理专属账号、模型与连接测试' },
   { key: 'access', name: '权限管理', description: '管理角色授权、团队与授权记录' },
   { key: 'dictionary', name: '字典配置', description: '维护分类选项、启停与排序' },
-] as const
+  { key: 'aiModels', name: 'AI 模型', description: '获客和企业智能体各自的 Key、型号与用量' },
+  { key: 'assistant', name: '企业智能体', description: '开关、功能、用量、错题和岗位知识' }
+] as const;
 
-export type SystemSettingsKey = typeof systemSettings[number]['key']
-export type SystemSettingsEntry = typeof systemSettings[number]
+export type SystemSettingsKey = (typeof systemSettings)[number]['key'];
+export type SystemSettingsEntry = (typeof systemSettings)[number];
 
 const productionModels = [
-  'productcategory', 'productionunit', 'productcolor', 'productitem',
-  'fabricmaterial', 'fabricspecification', 'fabricwidth',
-  'accessoryproductname', 'accessoryspecification', 'accessorycolor', 'accessorymaterial',
-  'tubeproductname', 'tubethickness', 'tubediameter', 'tubematerial', 'tubeshape', 'tubecoatingcolor',
-]
-const masterDataModels = ['country', 'currency', 'exchangerate', 'unit', 'incoterm', 'paymentmethod', 'transportmethod', 'port', 'courier']
+  'productcategory',
+  'productionunit',
+  'productcolor',
+  'productitem',
+  'fabricmaterial',
+  'fabricspecification',
+  'fabricwidth',
+  'accessoryproductname',
+  'accessoryspecification',
+  'accessorycolor',
+  'accessorymaterial',
+  'tubeproductname',
+  'tubethickness',
+  'tubediameter',
+  'tubematerial',
+  'tubeshape',
+  'tubecoatingcolor'
+];
+const masterDataModels = [
+  'country',
+  'currency',
+  'exchangerate',
+  'unit',
+  'incoterm',
+  'paymentmethod',
+  'transportmethod',
+  'port',
+  'courier'
+];
 
-export function canOpenSystemSetting(auth: ReturnType<typeof useAuthStore>, key: SystemSettingsKey): boolean {
-  if (!auth.isAuthenticated || auth.waitingForRole) return false
-  const canView = (models: string[]) => auth.user?.is_superuser === true
-    || auth.hasAnyPermission(models.map(model => `reference_data.view_${model}`))
-  switch (key) {
-    case 'production': return canView(productionModels)
-    case 'masterData': return canView(masterDataModels)
-    case 'email': return auth.user?.employee != null
-    case 'inquiry': return auth.hasPermission('workflow.view_slapolicy')
-    case 'numberRules': return canView(['numberrule'])
-    case 'notifications': return auth.managementCan('access_control.manage_notifications')
-    case 'sendRecords': return auth.managementCan('access_control.manage_notifications') || auth.managementCan('access_control.manage_wecom')
-    case 'wecom': return auth.managementCan('access_control.manage_wecom')
-    case 'codex': return auth.managementCan('access_control.manage_codex_connection')
-    case 'access': return auth.canReadAccessDirectory
-    case 'dictionary': return canView(['dictionarytype', 'referencedictionary'])
-    case 'parameters': return canView(['systemparameterdefinition'])
-    case 'theme': return true
-  }
+type Auth = ReturnType<typeof useAuthStore>;
+
+const canView = (auth: Auth, models: string[]) =>
+  auth.user?.is_superuser === true || auth.hasAnyPermission(models.map(model => `reference_data.view_${model}`));
+const managesAssistant = (auth: Auth) => auth.hasPermission('assistant.manage_assistant');
+
+const rules: Record<SystemSettingsKey, (auth: Auth) => boolean> = {
+  production: auth => canView(auth, productionModels),
+  masterData: auth => canView(auth, masterDataModels),
+  email: auth => Boolean(auth.user?.employee),
+  inquiry: auth => auth.hasPermission('workflow.view_slapolicy'),
+  numberRules: auth => canView(auth, ['numberrule']),
+  notifications: auth => auth.managementCan('access_control.manage_notifications'),
+  sendRecords: auth =>
+    auth.managementCan('access_control.manage_notifications') || auth.managementCan('access_control.manage_wecom'),
+  wecom: auth => auth.managementCan('access_control.manage_wecom'),
+  codex: auth => auth.managementCan('access_control.manage_codex_connection'),
+  access: auth => auth.canReadAccessDirectory,
+  dictionary: auth => canView(auth, ['dictionarytype', 'referencedictionary']),
+  parameters: auth => canView(auth, ['systemparameterdefinition']),
+  theme: () => true,
+  aiModels: auth => auth.hasPermission('ai_gateway.view_aisettings') || managesAssistant(auth),
+  assistant: managesAssistant
+};
+
+export function canOpenSystemSetting(auth: Auth, key: SystemSettingsKey): boolean {
+  return auth.isAuthenticated && !auth.waitingForRole && rules[key](auth);
 }

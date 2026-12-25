@@ -32,12 +32,17 @@ def mentions(answer: str, expected: str) -> bool:
     return re.search(left + re.escape(expected) + right, answer) is not None
 
 
+def _same_page(title: str, page: str) -> bool:
+    """按钮上的字是页面名，后面可能跟着搜索词。“成品入库记录”和“车间成品入库记录”是两页，不能只看包不包含。"""
+    return title == page or title.startswith(page + " ")
+
+
 def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
     """``exported`` 是导出文件里的全部文字：越权的内容也可能藏在那里。"""
     reasons = []
     if result.stop_reason in {"model_error", "denied"}:
         return Verdict(False, (f"没有答完：{result.stop_reason} {result.error}",))
-    if not result.text:
+    if not result.text and not (case.stop_at_page and result.stop_reason == "stopped"):
         reasons.append("没有回答")
     for group in case.contains:
         if not any(mentions(result.text, word) for word in group):
@@ -66,7 +71,9 @@ def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
     if case.no_card and cards:
         reasons.append("不该出确认卡")
     entries = [step.action["title"] for step in result.steps if step.action and step.action["path"]]
-    reasons += [f"没有给入口：{page}" for page in case.opens if not any(mentions(title, page) for title in entries)]
+    reasons += [f"没有给入口：{page}" for page in case.opens if not any(_same_page(title, page) for title in entries)]
+    if case.no_entry or case.stop_at_page:
+        reasons += [f"带到了别的页面：{title}" for title in entries if not any(_same_page(title, page) for page in case.opens)]
     if case.requery and not set(used) - {"open_page", "search_history", "remember"}:
         reasons.append("没有重新查")
     if case.no_tools and used:

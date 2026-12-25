@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
-import type { AiKeysState } from '../use-ai-keys';
+import type { ModelKeysState } from '../use-model-keys';
 
-const props = defineProps<{ keysState: AiKeysState }>();
+const props = defineProps<{ keysState: ModelKeysState }>();
 const { keyDialog, closeKeyDialog, submitKeyDialog } = props.keysState;
 
 const title = computed(

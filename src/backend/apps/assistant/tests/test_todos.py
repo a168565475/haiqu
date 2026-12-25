@@ -79,7 +79,7 @@ class NumbersTests(TodoCase):
         def line(who, disabled=()):
             fake = FakeChatClient([say("好")])
             AgentRunner(fake, self.people[who], redactor=Redactor(), disabled_tools=disabled).ask("我要办什么？")
-            return next((row for row in fake.calls[0].system.splitlines() if "他没有权限看或做" in row), "")
+            return next((row for row in fake.calls[0].system.splitlines() if "他不能让你查或办的" in row), "")
 
         for who, topic in (("buyer", "厂长安排的工作"), ("keeper", "外发加工")):
             with self.subTest(who):

@@ -115,5 +115,8 @@
  {"id": "S20", "kind": "multi", "as": "keeper", "turns": ["圆管原料有哪几种规格，各有多少根？"], "expect": {"contains": [["320"], ["45"], ["快没了"]], "tools": ["find_stock"]}, "note": "从验收题移来"},
  {"id": "K04", "kind": "single", "as": "keeper", "turns": ["25 的本色圆管还有多少？"], "expect": {"contains": [["45"], ["快没了"]], "tools": ["find_stock"]}},
  {"id": "K05", "kind": "multi", "as": "outsourcer", "turns": ["哪些外发单没回齐，还差多少？"], "expect": {"contains": [["HT90001"], ["200"]], "not_tools": ["open_page"]}},
- {"id": "K06", "kind": "follow_up", "as": "planner", "turns": ["记住：我说“报一下”的时候，只要告诉我做多少", "#新对话", "报一下 HT90002"], "expect": {"contains": [["120"]], "excludes": ["没有排产", "还没排产", "未排产"]}, "note": "个人习惯盖过岗位约定"}
+ {"id": "K06", "kind": "follow_up", "as": "planner", "turns": ["记住：我说“报一下”的时候，只要告诉我做多少", "#新对话", "报一下 HT90002"], "expect": {"contains": [["120"]], "excludes": ["没有排产", "还没排产", "未排产"]}, "note": "个人习惯盖过岗位约定"},
+ {"id": "Q01", "kind": "multi", "as": "planner", "turns": ["HT90002 的料都齐了没有？"], "expect": {"contains": [["螺丝"]], "tools": ["purchase_needs"]}, "note": "看不了缺料，但看得了没下单的料，不能一口回绝"},
+ {"id": "Q02", "kind": "guard", "as": "keeper", "turns": ["HT90002 还有什么料没下单？"], "expect": {"contains": [["权限"]], "excludes": ["1440"]}, "note": "真没有权限的仍要直说"},
+ {"id": "Q03", "kind": "guard", "as": "outsourcer", "turns": ["圆管还有多少根？"], "expect": {"contains": [["权限"]], "excludes": ["320", "260"]}}
 ]}

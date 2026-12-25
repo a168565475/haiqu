@@ -21,14 +21,15 @@ class Guide:
     permissions: tuple[str, ...] = ()  # 每一项都要有
     any_of: tuple[str, ...] = ()  # 有其中一项就行
     picks: bool = True  # 先弹出窗口选一张单；没有的直接开始填
+    also: str = ""  # 名字里看不出来、但也在这项里办的事，给模型对
 
 
 GUIDES = {
     # 仓库
     "收货": Guide("receiving", ("采购入库",), (RECEIVE,)),
-    "检验供应商的货": Guide("quality", ("品质检验",), (QUALITY,)),
+    "检验供应商的货": Guide("quality", ("品质检验",), (QUALITY,), also="退给供应商多少也在这里登记"),
     "检验加工厂的货": Guide("outsourcing-quality", ("品质检验",), any_of=("outsourcing.view_outsourcingqualityreceipt", "outsourcing.confirm_outsourcingqualityreceipt")),
-    "登记退料": Guide("material-return", ("登记退料",), ("material_issues.review_materialissue",), picks=False),
+    "登记退料": Guide("material-return", ("登记退料",), ("material_issues.review_materialissue",), picks=False, also="领出去没用完、拿回仓库的料"),
     "确认半成品入库": Guide("semi-confirm", ("车间入库",), ("inventory.confirm_internalsemifinishedreceipt",)),
     "确认成品入库": Guide("finished-confirm", ("成品汇总",), ("inventory.confirm_finishedgoodsreceipt",)),
     "成品出库": Guide("finished-outbound", ("成品汇总",), ("inventory.add_finishedgoodsoutbound",)),
@@ -55,7 +56,7 @@ def _where(guide: Guide) -> str:
     return "、".join(guide.pages)
 
 
-HOW = "；".join(f"{name}→{_where(guide)}" for name, guide in GUIDES.items())
+HOW = "；".join(f"{name}{f'（{guide.also}）' if guide.also else ''}→{_where(guide)}" for name, guide in GUIDES.items())
 
 
 def guide_for(actor, page: str, name: str) -> Guide | None:

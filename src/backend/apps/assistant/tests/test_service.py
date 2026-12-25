@@ -334,6 +334,12 @@ class PageTests(LiveCase):
         for name, other in (("开发信审核", "模板"), ("采购跟踪", "采购批次"), ("员工管理", "生产配置"), ("采购入库", "耗材管理"), ("退货明细", "品质检验"), ("委外加工", "委外管理"), ("车间入库", "委外管理")):
             self.assertIn(other, LIST_PAGES[name].about)  # 名字相近的写清去哪办
 
+    def test_asking_how_counts_as_doing_it(self):
+        guide = TOOLS["open_page"].parameters["properties"]["guide"]["description"]
+        self.assertIn("怎么弄、怎么办理、怎么登记的，也算要办", guide)
+        self.assertIn("检验供应商的货（退给供应商多少也在这里登记）→品质检验", guide)
+        self.assertIn("包材采购", TOOLS["prepare_form"].description)  # 包材的单这里填不了，直接带过去
+
     def test_common_sayings_point_to_one_page(self):
         says = [word for page in LIST_PAGES.values() for word in page.says]
         self.assertEqual(len(says), len(set(says)))

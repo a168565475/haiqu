@@ -141,7 +141,7 @@ TOOLS = {tool.name: tool for tool in (
                   "number": {"type": "string", "maxLength": 50, "description": "打开单据时的完整单号"},
                   "search": {**TEXT, "description": "打开列表时的搜索词，例如生产单号"},
                   "status": {"type": "string", "enum": ProductionTaskStatus.values, "description": "只用于“生产订单”"},
-                  "guide": {"type": "string", "enum": list(GUIDES), "description": "他说要去办的事正好是其中一件时填，页面会一步步带他办；他说了单号就填在 search。"
+                  "guide": {"type": "string", "enum": list(GUIDES), "description": "他说要去办的事正好是其中一件时填，页面会一步步带他办；问这件事怎么弄、怎么办理、怎么登记的，也算要办，now 填 true。他说了单号就填在 search。"
                             f"只是要打开、看看页面，查记录，或者改已经做好的单，都不填。各件事在哪一页：{HOW}。"},
                   "now": {"type": "boolean"}}, "page"), queries.open_page, lambda actor, granted: True),
     Tool("search_history", "翻以前的对话", "翻查他本人以前和你的对话。他说“上次、昨天问过”而这次对话里没有时用。里面的数字可能过期，要用得重新查。",
@@ -167,7 +167,7 @@ TOOLS = {tool.name: tool for tool in (
                   "meaning": {"type": "string", "maxLength": 60, "description": "ERP 里的名称，例如 黑色 圆管 20"}}, "action"),
          memory.remember, lambda actor, granted: True, "记住习惯和叫法", isolation="write"),
     Tool("prepare_form", "帮着填表", "他要开采购单（PURCHASE）或生产领料单（ISSUE）时用：替他打开页面，把能填的先填好，他核对后自己保存。一次一张生产单。"
-         "items 是要买、要领哪几种料，不给就是这张单上还没买、还没领的全部。单价、金额、供应商、领料人由他自己填，这里不收，也不用问他。",
+         "包装材料的采购不在这里填，用 open_page 带他去“包材采购”。items 是要买、要领哪几种料，不给就是这张单上还没买、还没领的全部。单价、金额、供应商、领料人由他自己填，这里不收，也不用问他。",
          _object({"form": {"type": "string", "enum": DraftForm.values}, "task_number": {"type": "string", "maxLength": 50, "description": "完整生产任务单号"},
                   "items": {"type": "array", "minItems": 1, "maxItems": 50, "items": _object({
                       "material": {**TEXT, "minLength": 1, "description": "料名或规格，照抄他说的词"},

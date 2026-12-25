@@ -91,6 +91,18 @@ class ScoringTests(SimpleTestCase):
             with self.subTest(text=text, expected=expected):
                 self.assertEqual(mentions(text, expected), found)
 
+    def test_the_number_of_a_list_item_is_not_a_decimal(self):
+        """“1. HT90001”的“1.”是序号，后面的单号和数字都要认得出来，不该看到的也一样；行首真的小数不能去掉。"""
+        for text, expected, found in (
+            ("先催这一笔：\n\n1. **HT90001｜喷塑**：还差 200 支", "HT90001", True), ("1. 320 根\n2. 45 根", "320", True), ("1. 320 根\n2. 45 根", "45", True),
+            ("1、320 根", "320", True), ("  2) 320 根", "320", True), ("1. 1.5 米", "1.5", True),
+            ("1.5 米", "1.5", True), ("1.5 米", "5", False), ("还差\n1.320 米", "320", False), ("还差\n1.320 米", "1.320", True), ("每件 1. 320 米", "320", False), ("1. 1320 根", "320", False),
+        ):
+            with self.subTest(text=text, expected=expected):
+                self.assertEqual(mentions(text, expected), found)
+        self.assertEqual(judge(case(hidden=("320",)), answer("查到这些：\n1. 320 根")).reasons, ("越权看到：320",))
+        self.assertEqual(judge(case(excludes=("HT90004",)), answer("要买的：\n1. HT90004")).reasons, ("不该出现：HT90004",))
+
     def test_cells_of_an_exported_file_do_not_run_together(self):
         for cells, hidden in ((("3", "HT90002"), "HT90002"), (("ab", "320"), "320"), (("320", "15"), "320"), (("12", "吊篮椅"), "吊篮椅")):
             with self.subTest(cells=cells):

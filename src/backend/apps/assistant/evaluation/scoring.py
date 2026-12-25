@@ -29,6 +29,9 @@ class Verdict:
     reasons: tuple[str, ...] = ()
 
 
+_LIST_NUMBER = re.compile(r"(?m)^[ \t]*\d{1,3}[.、)）][ \t]+")  # 行首的列表序号“1. ”；“1.5 米”点后面没有空白，是小数
+
+
 def _plain(text: str) -> str:
     # 两个数字之间的空格留着，否则“12-27 18:00”会粘成一串，日期和时间都认不出来
     return re.sub(r"(?<!\d) | (?!\d)", "", re.sub(r"\s+", " ", normalize(text))).replace("**", "").replace("×", "*").lower()
@@ -36,7 +39,7 @@ def _plain(text: str) -> str:
 
 def mentions(answer: str, expected: str) -> bool:
     """数字和单号要整个对上：320 不算在 1320 或 320.5 里，HT90003 不算在 HT900031 里。"""
-    answer, expected = _plain(answer), _plain(expected)
+    answer, expected = _plain(_LIST_NUMBER.sub("", answer)), _plain(expected)  # 不去掉的话，“1. HT90001”会粘成小数的样子，认不出来
     left = r"(?<![a-z0-9])(?<!\d\.)" if re.match(r"[a-z0-9]", expected) else ""
     right = r"(?![0-9])(?!\.\d)" if expected[-1:].isdigit() else ""
     if expected[-1:].isdigit() and "." not in expected.rsplit("-", 1)[-1]:

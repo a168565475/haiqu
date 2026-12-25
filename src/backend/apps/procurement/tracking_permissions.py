@@ -2,12 +2,15 @@
 from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 
+from apps.access_control import module_policy
 from apps.access_control.sales_policy import access_for
 from apps.access_control.selectors import effective_access
 from apps.customers.models import CustomerAccount, CustomerAssignment, CustomerDataAccessGrant
 from apps.organizations.models import Employee
 from apps.production_tasks.models import ProductionTask
+from .models import PurchaseScope
 from .purchase_scope import PACKAGING_PERMISSION
 
 
@@ -118,6 +121,22 @@ def accessible_tracking_task_ids(request, permission=VIEW_PERMISSION):
 
 def accessible_packaging_tracking_task_ids(request):
     return packaging_tracking_tasks(request.user, request.employee, access_for(request)).order_by().values_list('pk', flat=True)
+
+
+def tracking_task_scopes(request, selected=None):
+    """本人能看的采购范围（普通、包材）和各自的生产任务；``selected`` 可以是一个范围或 ALL，不填按本人权限取默认。"""
+    can_standard = module_policy.has_permission(request, VIEW_PERMISSION)
+    can_packaging = module_policy.has_permission(request, PACKAGING_PERMISSION) or (
+        can_standard and can_read_packaging_as_pmc(access_for(request)))
+    selected = selected or (PurchaseScope.STANDARD if can_standard else PurchaseScope.PACKAGING)
+    scopes = {}
+    if can_standard and selected in (PurchaseScope.STANDARD, 'ALL'):
+        scopes[PurchaseScope.STANDARD] = accessible_tracking_task_ids(request)
+    if can_packaging and selected in (PurchaseScope.PACKAGING, 'ALL'):
+        scopes[PurchaseScope.PACKAGING] = accessible_packaging_tracking_task_ids(request)
+    if not scopes:
+        raise PermissionDenied('当前账号无权查看所选采购范围。')
+    return scopes
 
 
 def employee_can_view_task(employee, task_id, *, packaging=False):

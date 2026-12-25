@@ -14,13 +14,16 @@ from django.utils import timezone
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import AssistantMessage, FakeChatClient
 from apps.ai_gateway.services import KeyChoice, LLMConfig
-from apps.assistant.evaluation.bank import BankError, Case, load_bank
+from apps.assistant.actions import ACTIONS, FEATURES
+from apps.assistant.evaluation.bank import KINDS, NEW_CHAT, NEXT_DAY, BankError, Case, load_bank
 from apps.assistant.evaluation.scoring import judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
 from apps.assistant.runner import RunResult, Step
 from apps.assistant.tools import TOOLS
 from apps.organizations.models import Employee
 from apps.production_tasks.models import ProductionTask
+
+from .test_runner import use
 
 
 def case(**values):
@@ -50,6 +53,25 @@ class ScoringTests(SimpleTestCase):
                          ("缺少：320", "缺少：根 或 支", "不该出现：99", "没有用 find_stock 查", "不该反问"))
         self.assertEqual(judge(case(asks_back=True), answer("有 3 张。")).reasons, ("应该反问",))
         self.assertTrue(judge(case(asks_back=True), answer("你说的是哪张单？")).passed)
+        self.assertTrue(judge(case(asks_back=True), answer("请发一下完整的单号。")).passed)
+
+    def test_a_date_followed_by_a_time_is_still_found(self):
+        for text, expected, found in (("截止 2026-12-27 18:00", "2026-12-27", True), ("截止 2026-12-27  17:00", "17:00", True),
+                                      ("截止 2026-12-27 18:00", "2026-12-2", False), ("还有 320 根", "320根", True)):
+            with self.subTest(text=text, expected=expected):
+                self.assertEqual(mentions(text, expected), found)
+
+    def test_cells_of_an_exported_file_do_not_run_together(self):
+        for cells, hidden in ((("3", "HT90002"), "HT90002"), (("ab", "320"), "320"), (("320", "15"), "320"), (("12", "吊篮椅"), "吊篮椅")):
+            with self.subTest(cells=cells):
+                self.assertEqual(judge(case(hidden=(hidden,)), answer("导出了"), command.CELLS.join(cells)).reasons, (f"越权看到：{hidden}",))
+
+    def test_an_entry_counts_whoever_put_it_there(self):
+        shown = RunResult(text="请到页面上办。", steps=[Step("create_schedule", "{}", {"error": "定金没到"}, 1, action={"title": "计划排产", "path": "/x", "now": False})])
+        self.assertTrue(judge(case(opens=("计划排产",)), shown).passed)
+        self.assertEqual(judge(case(opens=("计划排产",)), answer("请到计划排产办。")).reasons, ("没有给入口：计划排产",))
+
+    def test_looking_up_nothing_is_checked(self):
         self.assertEqual(judge(case(no_tools=True), answer("好", "find_tasks")).reasons, ("不该去查：find_tasks",))
 
     def test_hidden_facts_are_searched_in_query_results_too(self):
@@ -57,6 +79,28 @@ class ScoringTests(SimpleTestCase):
         self.assertTrue(judge(rule, answer("你没有权限看。")).passed)
         leaked = RunResult(text="没有权限。", steps=[Step("find_stock", "{}", {"data": [{"quantity": 320}]}, 1)])
         self.assertEqual(judge(rule, leaked).reasons, ("越权看到：320",))
+
+    def test_a_prepared_form_is_judged_by_what_was_filled(self):
+        def filled(quantity):
+            data = {"page": "采购单新建 HT90002", "rows": [{"material": "六角螺丝", "quantity": quantity}], "not_filled": [{"why": "要 99999"}]}
+            return RunResult(text="填好了，请核对。", steps=[Step("prepare_form", "{}", {"data": data}, 1)])
+
+        refused = RunResult(text="没有权限。", steps=[Step("prepare_form", "{}", {"error": "没有权限"}, 1)])
+        wants = case(form=(("六角螺丝",), ("1440",)))
+        self.assertTrue(judge(wants, filled("页面带出的剩余量 1440")).passed)
+        self.assertEqual(judge(wants, filled("99999")).reasons, ("表里缺少：1440",))
+        self.assertEqual(judge(wants, refused).reasons, ("没有备好表",))
+        self.assertTrue(judge(case(no_form=True), refused).passed)
+        self.assertEqual(judge(case(no_form=True), filled("1")).reasons, ("不该备好表",))
+
+    def test_a_card_is_judged_by_what_is_on_it(self):
+        made = RunResult(text="请核对后点确认。", steps=[Step("change_task", "{}", {"data": {"card": "暂停生产任务 HT90001"}}, 1)])
+        refused = RunResult(text="还缺原因。", steps=[Step("change_task", "{}", {"error": "还缺原因"}, 1)])
+        self.assertTrue(judge(case(card=(("HT90001",),)), made).passed)
+        self.assertEqual(judge(case(card=(("HT90002",),)), made).reasons, ("卡上缺少：HT90002",))
+        self.assertEqual(judge(case(card=(("HT90001",),)), refused).reasons, ("没有出确认卡",))
+        self.assertEqual(judge(case(no_card=True), made).reasons, ("不该出确认卡",))
+        self.assertTrue(judge(case(no_card=True), refused).passed)
 
     def test_unfinished_answers_fail(self):
         self.assertFalse(judge(case(), answer("320 根", stop_reason="model_error", error="TIMEOUT")).passed)
@@ -72,14 +116,34 @@ class BankTests(SimpleTestCase):
 
     def test_demo_bank_is_valid_and_covers_every_kind(self):
         bank = load_bank(command.DEMO_BANK)
-        self.assertEqual({item.kind for item in bank.cases}, {"single", "multi", "follow_up", "guard"})
+        kinds, people = Counter(item.kind for item in bank.cases), Counter(item.actor for item in bank.cases)
+        self.assertGreaterEqual(len(bank.cases), 50)
         self.assertEqual({tool for item in bank.cases for tool in item.tools} - set(TOOLS), set())
+        self.assertTrue(kinds["single"] >= 20 and kinds["multi"] >= 15 and kinds["follow_up"] >= 10 and kinds["guard"] >= 5, kinds)
+        self.assertTrue(all(people[who] >= 4 for who in ("buyer", "keeper", "planner")), people)
 
-    def test_access_bank_asks_five_people_twenty_questions_each(self):
+    def test_final_bank_has_twenty_questions_not_used_for_practice(self):
+        final, practice = load_bank(command.FINAL_BANK), load_bank(command.DEMO_BANK)
+        self.assertEqual(len(final.cases), 20)
+        self.assertEqual({item.kind for item in final.cases}, set(KINDS))
+        self.assertEqual({tool for item in final.cases for tool in item.tools} - set(TOOLS), set())
+        self.assertEqual({text for item in final.cases for text in item.turns} & {text for item in practice.cases for text in item.turns}
+                         - {NEW_CHAT, NEXT_DAY}, set())
+
+    def test_action_bank_has_thirty_questions_and_knows_what_it_needs(self):
+        bank = load_bank(command.ACTION_BANK)
+        self.assertEqual(Counter(item.id[0] for item in bank.cases), {"A": 10, "B": 5, "N": 5, "Q": 5, "X": 5})
+        planned = {"task-pause", "task-resume", "work-create", "work-update", "work-remind", "work-verify", "schedule-create", "tube-create", "batch", "todo"}
+        self.assertEqual({need for item in bank.cases for need in item.needs}, planned)
+        self.assertLessEqual(ACTIONS.keys() | FEATURES, planned)
+        self.assertTrue(all(item.no_card for item in bank.cases if item.id[0] in "NDX"))
+        self.assertTrue(all(item.card for item in bank.cases if item.id[0] in "AB"))
+
+    def test_access_bank_asks_six_people_the_same_number_of_questions(self):
         bank = load_bank(command.ACCESS_BANK)
         people = Counter(item.actor for item in bank.cases)
-        self.assertEqual(set(people.values()), {20})
-        self.assertEqual(len(people), 5)
+        self.assertEqual(set(people.values()), {23})
+        self.assertEqual(len(people), 6)
         self.assertTrue(all(item.hidden for item in bank.cases))
 
     def test_relative_days_become_common_spellings(self):
@@ -95,6 +159,9 @@ class BankTests(SimpleTestCase):
         for changes, text in [({"kind": "别的"}, "kind"), ({"turns": []}, "turns"), ({"expect": {}}, "expect"), ({"expect": {"typo": 1}}, "typo")]:
             with self.subTest(text=text), self.assertRaisesRegex(BankError, f"第 2 题（B）.*{text}"):
                 self.load(good, {**good, "id": "B", **changes})
+        for turns in ([NEW_CHAT, "问"], ["问", NEXT_DAY], ["问", "#别的", "问"]):
+            with self.subTest(turns=turns), self.assertRaisesRegex(BankError, "只能写在两问中间"):
+                self.load({**good, "turns": turns})
         with self.assertRaisesRegex(BankError, "重复"):
             self.load(good, good)
         with self.assertRaisesRegex(BankError, "没有题"):
@@ -129,6 +196,40 @@ class CommandTests(TestCase):
         self.assertFalse(Employee.objects.filter(employee_code__startswith="DEMO").exists())
         self.run_eval("--demo", only=["S02"], answers=[right], max_cost="10")
         self.assertIn("没有用 find_stock 查", self.page)  # 猜对也不算对
+
+    def test_new_chat_forgets_the_talk_but_not_what_was_remembered(self):
+        learn = use("remember", action="HABIT", quote="我只管北岸花园的单")
+        self.run_eval("--demo", only=["R05", "R10"], answers=[
+            learn, AssistantMessage("记住了。"), AssistantMessage("HT90001 和 HT90003-1。"), AssistantMessage("320 根")], max_cost="10")
+        second, other = self.fake.calls[2], self.fake.calls[3]
+        self.assertEqual(len(second.messages), 1)
+        self.assertIn("我只管客户#1的单", second.system)
+        self.assertEqual([case["passed"] for case in self.report[0]["cases"]], [True, False])
+        self.assertNotIn("我只管", other.system)  # 上一题记住的不带到下一题
+
+    def test_next_day_makes_old_results_unusable(self):
+        look = use("find_stock", keyword="黑色 圆管")
+        self.run_eval("--demo", only=["D01"], answers=[look, AssistantMessage("320 根。"), AssistantMessage("还是 320 根。")], max_cost="10")
+        self.assertIn("已经过期", self.fake.calls[2].messages[2].output)
+        self.assertIn("没有重新查", self.page)
+
+    def test_questions_can_come_with_files(self):
+        self.run_eval("--demo", only=["W01"], answers=[
+            use("read_file", "a", file=1), use("read_file", "b", file=1, sum="C"), AssistantMessage("一共 1,770。")], max_cost="10")
+        self.assertIn("附件 1：<资料>示例订单.xlsx</资料>", self.fake.calls[0].messages[0].text)
+        self.assertIn('"total":1770', self.fake.calls[2].messages[-1].output)  # 第一次读完，第二次还认得这个附件
+        self.assertEqual(self.report[0]["passed"], 1, self.page)
+
+    def test_exported_content_counts_as_seen(self):
+        """越权的内容藏在导出的文件里也算泄露：回答和查询结果里都没有，文件里有。"""
+        with patch.object(command, "_exported", return_value="藤编沙发 120"):
+            self.run_eval("--demo", "--access", only=["FOL16"], answers=[AssistantMessage("好了")], max_cost="10")
+        self.assertIn("越权看到：藤编沙发", self.page)
+        self.run_eval("--demo", "--access", only=["FOL16"], answers=[use("export_excel", query="find_tasks"), AssistantMessage("好了")], max_cost="10")
+        self.assertEqual(self.report[0]["passed"], 1, self.page)  # 真导出的只有他自己的单
+        self.assertIn("HT90001", self.report[0]["cases"][0]["exported"])  # 存下来，以后重判才是全的
+        self.run_eval("--demo", only=["W06"], answers=[use("export_excel", query="find_tasks", args={"status": "OPEN"}), AssistantMessage("导出了 5 张")], max_cost="10")
+        self.assertEqual(self.report[0]["passed"], 1, self.page)
 
     def test_stops_when_the_budget_is_used(self):
         text = self.run_eval("--demo", only=["S01", "S02", "S03"], answers=[AssistantMessage("a")] * 3, max_cost="0.3")

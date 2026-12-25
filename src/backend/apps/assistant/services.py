@@ -1,4 +1,4 @@
-"""对话的写操作：发问、停止、评价、改设置、清理。网页服务只做这些短事务，真正回答在后台程序里。"""
+"""对话的写操作：发问、停止、评价、审核叫法、改设置、清理。网页服务只做这些短事务，真正回答在后台程序里。"""
 from datetime import timedelta
 from decimal import Decimal
 
@@ -12,7 +12,10 @@ from apps.ai_gateway.services import MODELS, REASONING_EFFORTS
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 
-from .models import ACTIVE_STATUSES, AssistantSettings, Conversation, DailyUsage, IssueKind, Step, Turn, TurnStatus
+from . import files
+from .models import (
+    ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, Draft, FileKind, IssueKind, Step, Turn, TurnStatus,
+)
 
 CHANNEL = "assistant_turn"  # PostgreSQL 通知频道：有新问题时叫醒后台程序
 QUESTION_CHARS = 2000
@@ -83,7 +86,7 @@ def wake_worker() -> None:
 
 
 @transaction.atomic
-def ask(*, employee, question: str, conversation_id=None, page_path: str = "", tester=None) -> Turn:
+def ask(*, employee, question: str, conversation_id=None, page_path: str = "", tester=None, file_ids=()) -> Turn:
     question = question.strip()
     if not question:
         raise ValidationError({"question": "请输入问题。"})
@@ -114,8 +117,25 @@ def ask(*, employee, question: str, conversation_id=None, page_path: str = "", t
             turn = Turn.objects.create(conversation=conversation, number=number, question=question, page_path=page_path[:300])
     except IntegrityError:
         raise Conflict("上一问还没答完，请等它答完，或先停止。") from None
+    if file_ids:
+        _attach(turn, file_ids, employee=employee, tester=tester, config=config)
     wake_worker()
     return turn
+
+
+def _attach(turn: Turn, file_ids, *, employee, tester, config) -> None:
+    ids = list(dict.fromkeys(file_ids))
+    if len(ids) > files.MAX_PER_QUESTION:
+        raise ValidationError({"file_ids": f"一次最多带 {files.MAX_PER_QUESTION} 个文件。"})
+    rows = {row.pk: row for row in AssistantFile.objects.select_for_update().filter(
+        pk__in=ids, employee=employee, tested_by=tester, kind=FileKind.UPLOAD, turn=None, expires_at__gt=timezone.now())}
+    if len(rows) < len(ids):
+        raise ValidationError({"file_ids": "有附件不存在，或已经发过，请重新上传。"})
+    if "read_file" in config.disabled_tools or (not config.raw_files_enabled and any(row.send_original for row in rows.values())):
+        raise ValidationError({"file_ids": "管理员没有开放这类文件。"})
+    last = turn.conversation.files.aggregate(last=Max("number"))["last"] or 0
+    for number, pk in enumerate(ids, last + 1):
+        AssistantFile.objects.filter(pk=pk).update(conversation=turn.conversation, turn=turn, number=number, updated_at=timezone.now())
 
 
 @transaction.atomic
@@ -164,14 +184,92 @@ def delete_conversation(conversation: Conversation) -> None:
         settle(turn)
     if conversation.turns.filter(status=TurnStatus.RUNNING).exists():
         raise Conflict("正在回答，请先停止再删除。")
+    files.remove(list(conversation.files.all()))
     conversation.delete()
 
 
-SETTING_FIELDS = ("enabled", "model_name", "reasoning_effort", "disabled_tools", "daily_limit_usd", "monthly_limit_usd")
+@transaction.atomic
+def propose_alias(alias: Alias, *, on: bool) -> Alias:
+    """本人提议全厂用；只有这时管理员才看得到。审核前可以撤回。"""
+    alias = Alias.objects.select_for_update().get(pk=alias.pk)
+    if alias.status == AliasStatus.APPROVED:
+        raise Conflict("这条已经全厂可用了。")
+    alias.status = AliasStatus.PROPOSED if on else AliasStatus.PRIVATE
+    alias.reviewed_by = alias.reviewed_at = None
+    alias.save()
+    return alias
+
+
+def check_alias(phrase: str, meaning: str) -> tuple[str, str]:
+    """给别人也用的叫法：内容要过关，还不能带客户名。"""
+    from .memory import MIN_PHRASE, check_content, plain
+    from .redactor import Redactor
+
+    phrase, meaning = " ".join(phrase.split()), " ".join(meaning.split())
+    if len(plain(phrase)) < MIN_PHRASE or not meaning or plain(phrase) == plain(meaning):
+        raise ValidationError("要有叫法（至少两个字）和它在 ERP 里的名称，两个不能一样。")
+    mask = Redactor.from_database().mask
+    check_content(f"{phrase} {meaning}", mask)
+    if "客户#" in mask(f"{phrase} {meaning}"):
+        raise ValidationError("里面有客户名，不能给别人用：看不到这个客户的人会因此看到名字。")
+    return phrase, meaning
+
+
+def _company_text(phrase: str, meaning: str, *, but=None) -> tuple[str, str]:
+    phrase, meaning = check_alias(phrase, meaning)
+    same = Alias.objects.filter(status=AliasStatus.APPROVED, phrase__iexact=phrase).exclude(pk=but).first()
+    if same:
+        raise Conflict(f"已经有全厂叫法“{same}”，请直接改那一条。")
+    return phrase, meaning
+
+
+def _audit_alias(alias: Alias, action: str, before, *, employee, request) -> None:
+    after = None if action == "DELETED" else {"alias": str(alias), "status": alias.status}
+    write_audit_log(object_type="ASSISTANT_ALIAS", object_id=alias.pk, action=action, actor_employee=employee, request=request,
+                    before_data=before, after_data=after)
+
+
+@transaction.atomic
+def save_company_alias(*, phrase: str, meaning: str, employee, alias: Alias | None = None, request=None) -> Alias:
+    """新增、修改全厂叫法，或通过员工提议的那一条（通过时可以顺手改文字）。"""
+    before = None
+    if alias is not None:
+        alias = Alias.objects.select_for_update().get(pk=alias.pk)
+        before = {"alias": str(alias), "status": alias.status}
+    phrase, meaning = _company_text(phrase, meaning, but=alias and alias.pk)
+    action = "CREATED" if alias is None else "UPDATED" if alias.status == AliasStatus.APPROVED else "APPROVED"
+    alias = alias or Alias(employee=employee)
+    alias.phrase, alias.meaning, alias.status = phrase, meaning, AliasStatus.APPROVED
+    alias.reviewed_by, alias.reviewed_at = employee, timezone.now()
+    alias.save()
+    _audit_alias(alias, action, before, employee=employee, request=request)
+    return alias
+
+
+@transaction.atomic
+def reject_alias(alias: Alias, *, employee, request=None) -> Alias:
+    alias = Alias.objects.select_for_update().get(pk=alias.pk)
+    if alias.status != AliasStatus.PROPOSED:
+        raise Conflict("这条已经处理过了，请刷新。")
+    before = {"alias": str(alias), "status": alias.status}
+    alias.status, alias.reviewed_by, alias.reviewed_at = AliasStatus.REJECTED, employee, timezone.now()
+    alias.save()
+    _audit_alias(alias, "REJECTED", before, employee=employee, request=request)
+    return alias
+
+
+@transaction.atomic
+def delete_company_alias(alias: Alias, *, employee, request=None) -> None:
+    _audit_alias(alias, "DELETED", {"alias": str(alias), "status": alias.status}, employee=employee, request=request)
+    alias.delete()
+
+
+SETTING_FIELDS = ("enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "role_notes_enabled", "enabled_actions", "daily_limit_usd", "monthly_limit_usd")
 
 
 @transaction.atomic
 def update_settings(*, data: dict, employee, request=None) -> AssistantSettings:
+    from .actions import ACTIONS
     from .tools import TOOLS
 
     config = AssistantSettings.objects.select_for_update().get(pk=AssistantSettings.load().pk)
@@ -179,9 +277,11 @@ def update_settings(*, data: dict, employee, request=None) -> AssistantSettings:
         raise ValidationError({"model_name": "请从列表里选型号。"})
     if data.get("reasoning_effort") and data["reasoning_effort"] not in REASONING_EFFORTS:
         raise ValidationError({"reasoning_effort": "推理强度不对。"})
-    switchable = {name for name, tool in TOOLS.items() if tool.topic}
+    switchable = {name for name, tool in TOOLS.items() if tool.topic and not tool.actions}
     if set(data.get("disabled_tools", ())) - switchable:
         raise ValidationError({"disabled_tools": "有不认识的查询。"})
+    if set(data.get("enabled_actions", ())) - ACTIONS.keys():
+        raise ValidationError({"enabled_actions": "有不认识的操作。"})
     before = {name: getattr(config, name) for name in SETTING_FIELDS}
     for name in SETTING_FIELDS:
         if name in data:
@@ -201,3 +301,5 @@ def clean_up(now=None) -> None:
     now = now or timezone.now()
     Step.objects.filter(created_at__lt=now - timedelta(days=RESULT_DAYS), result__isnull=False).update(result=None)
     Conversation.objects.filter(last_turn_at__lt=now - timedelta(days=CONVERSATION_DAYS)).exclude(turns__status__in=ACTIVE_STATUSES).delete()
+    Draft.objects.filter(expires_at__lt=now).exclude(content={}).update(content={})
+    files.clean_up(now)  # 放最后：上面删掉的对话，它们的文件也在这里从磁盘上清掉

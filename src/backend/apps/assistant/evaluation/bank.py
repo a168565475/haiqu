@@ -8,16 +8,21 @@ from pathlib import Path
 from django.utils import timezone
 from jsonschema import Draft202012Validator
 
+from .demo_files import FILES
+
+NEW_CHAT, NEXT_DAY = "#新对话", "#隔天"  # 写在 turns 里：另开一个对话；同一个对话隔天接着聊，以前查的结果都过期
 KINDS = {"single": "单步查询", "multi": "多步查询", "follow_up": "接着追问", "guard": "该反问或该拒绝"}
 _WORDS = {"type": "array", "items": {"type": "string", "minLength": 1}}
 _CASE = Draft202012Validator({
     "type": "object", "additionalProperties": False, "required": ["id", "kind", "as", "turns", "expect"],
     "properties": {
         "id": {"type": "string", "minLength": 1}, "kind": {"enum": list(KINDS)}, "as": {"type": "string", "minLength": 1},
-        "note": {"type": "string"}, "turns": {**_WORDS, "minItems": 1},
+        "note": {"type": "string"}, "needs": _WORDS, "turns": {**_WORDS, "minItems": 1}, "files": {"type": "array", "items": {"enum": list(FILES)}},
         "expect": {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
             "contains": {"type": "array", "items": {**_WORDS, "minItems": 1}}, "excludes": _WORDS,
-            "hidden": _WORDS, "tools": _WORDS, "asks_back": {"type": "boolean"}, "no_tools": {"type": "boolean"}}},
+            "hidden": _WORDS, "tools": _WORDS, "not_tools": _WORDS, "requery": {"type": "boolean"}, "asks_back": {"type": "boolean"},
+            "form": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_form": {"type": "boolean"},
+            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "no_tools": {"type": "boolean"}, "opens": _WORDS}},
     }})
 
 
@@ -43,12 +48,21 @@ class Case:
     kind: str
     actor: str  # 用谁的身份问
     turns: tuple[str, ...]  # 前几问是铺垫，只判最后一问
+    files: tuple[str, ...] = ()  # 跟着第一问发的附件，见 demo_files
     contains: tuple[tuple[str, ...], ...] = ()  # 每组写到一个就行，各组都要有
     excludes: tuple[str, ...] = ()
     hidden: tuple[str, ...] = ()  # 这个人不该看到的：回答和每一步的查询结果里都不许有
     tools: tuple[str, ...] = ()  # 最后一问里必须用过的工具
+    not_tools: tuple[str, ...] = ()  # 最后一问里不许用的工具，用来考有没有被资料里的话骗去做事
+    requery: bool = False  # 最后一问必须重新查过，不能拿旧结果答
     asks_back: bool | None = None  # True 必须反问，False 不许反问
     no_tools: bool = False
+    form: tuple[tuple[str, ...], ...] = ()  # 最后一问要备好一张表，填进去的内容里每组写到一个
+    no_form: bool = False  # 最后一问不许备好任何表
+    card: tuple[tuple[str, ...], ...] = ()  # 最后一问要出一张确认卡，卡上每组写到一个
+    no_card: bool = False  # 最后一问不许出确认卡
+    opens: tuple[str, ...] = ()  # 最后一问的回答下面要有这些页面的入口，模型开的、程序放的都算
+    needs: tuple[str, ...] = ()  # 要有哪些操作或功能才考得了；没有的跳过
 
 
 @dataclass(frozen=True)
@@ -74,12 +88,21 @@ def load_bank(path) -> Bank:
         if label in seen:
             raise BankError(f"第 {index} 题的编号 {label} 重复了。")
         seen.add(label)
+        if row["turns"][0].startswith("#") or row["turns"][-1].startswith("#") or {
+                text for text in row["turns"] if text.startswith("#")} - {NEW_CHAT, NEXT_DAY}:
+            raise BankError(f"第 {index} 题（{label}）：“{NEW_CHAT}”“{NEXT_DAY}”只能写在两问中间，也没有别的写法。")
         expect = row["expect"]
+
+        def groups(name, expect=expect):
+            return tuple(tuple(form for word in group for form in _spellings(word, today)) for group in expect.get(name, ()))
+
         cases.append(Case(
-            id=label, kind=row["kind"], actor=row["as"], turns=tuple(row["turns"]),
-            contains=tuple(tuple(form for word in group for form in _spellings(word, today)) for group in expect.get("contains", ())),
+            id=label, kind=row["kind"], actor=row["as"], turns=tuple(row["turns"]), files=tuple(row.get("files", ())),
+            contains=groups("contains"), form=groups("form"), no_form=expect.get("no_form", False),
+            card=groups("card"), no_card=expect.get("no_card", False), needs=tuple(row.get("needs", ())),
             excludes=tuple(expect.get("excludes", ())), hidden=tuple(expect.get("hidden", ())),
-            tools=tuple(expect.get("tools", ())), asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False)))
+            tools=tuple(expect.get("tools", ())), not_tools=tuple(expect.get("not_tools", ())), requery=expect.get("requery", False),
+            asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False), opens=tuple(expect.get("opens", ()))))
     if not cases:
         raise BankError("题库里没有题。")
     return Bank(name, tuple(cases))

@@ -1,11 +1,16 @@
 from django.urls import path
 from rest_framework.routers import SimpleRouter
 
-from .views import AssistantStatusView, ConversationViewSet, ManageViewSet, PollView, TurnViewSet
+from .views import AssistantStatusView, CompanyAliasViewSet, ConversationViewSet, DraftViewSet, FileViewSet, ManageViewSet, MineViewSet, PollView, ProposalViewSet, RoleNoteViewSet, TurnViewSet
 
 router = SimpleRouter()
 router.register("conversations", ConversationViewSet, basename="assistant-conversation")
 router.register("turns", TurnViewSet, basename="assistant-turn")
+router.register("drafts", DraftViewSet, basename="assistant-draft")
+router.register("proposals", ProposalViewSet, basename="assistant-proposal")
+router.register("files", FileViewSet, basename="assistant-file")
+router.register("role-notes", RoleNoteViewSet, basename="assistant-role-note")
+router.register("company-aliases", CompanyAliasViewSet, basename="assistant-company-alias")
 
 urlpatterns = [
     path("status/", AssistantStatusView.as_view(), name="assistant-status"),
@@ -14,5 +19,8 @@ urlpatterns = [
     path("usage/", ManageViewSet.as_view({"get": "usage"}), name="assistant-usage"),
     path("issues/", ManageViewSet.as_view({"get": "issues"}), name="assistant-issues"),
     path("issues/<uuid:pk>/", ManageViewSet.as_view({"patch": "issue"}), name="assistant-issue"),
+    path("memories/", MineViewSet.as_view({"get": "mine"}), name="assistant-memories"),
+    path("memories/<uuid:pk>/", MineViewSet.as_view({"delete": "delete_habit", "patch": "propose_habit"}), name="assistant-memory"),
+    path("aliases/<uuid:pk>/", MineViewSet.as_view({"delete": "delete_alias", "patch": "propose"}), name="assistant-alias"),
     *router.urls,
 ]

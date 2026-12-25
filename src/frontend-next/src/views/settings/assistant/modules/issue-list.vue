@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { fetchAssistantIssues, updateAssistantIssue } from '@/api/assistant';
+import { fetchAssistantIssues, fetchRoleNotes, updateAssistantIssue } from '@/api/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
 import { formatDateTime } from '@/utils/format';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import MarkdownText from '@/components/common/markdown-text.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import PagePanel from '@/components/page/page-panel.vue';
-import type { AssistantIssue, AssistantIssueKind } from '@/types/assistant';
+import type { AssistantIssue, AssistantIssueKind, AssistantRole, AssistantRoleNoteInput } from '@/types/assistant';
+import RoleNoteDialog from './role-note-dialog.vue';
 
 const kinds: Array<{ value: AssistantIssueKind; label: string }> = [
   { value: 'MISSING_TOOL', label: '缺工具' },
@@ -58,6 +59,29 @@ async function save() {
   } finally {
     saving.value = false;
   }
+}
+
+const roles = ref<AssistantRole[]>([]);
+const noteVisible = ref(false);
+const noteStart = ref<Partial<AssistantRoleNoteInput>>({});
+
+/** 把这条错题写成岗位说明：岗位按提问人预选，备注当底稿 */
+async function writeNote() {
+  const issue = current.value;
+  if (!issue) return;
+  try {
+    ({ roles: roles.value } = await fetchRoleNotes());
+  } catch (reason) {
+    ElMessage.error(apiErrorMessage(reason, { fallback: '岗位没有读出来，请再试一次。' }));
+    return;
+  }
+  const known = new Set(roles.value.map(role => role.id));
+  noteStart.value = {
+    text: form.issue_note.trim().slice(0, 200),
+    role_ids: issue.roles.map(role => role.id).filter(id => known.has(id)),
+    issue_id: issue.id
+  };
+  noteVisible.value = true;
 }
 
 onMounted(load);
@@ -122,10 +146,12 @@ onMounted(load);
         </ElForm>
       </div>
       <template #footer>
+        <ElButton class="mr-auto" :disabled="saving" @click="writeNote">加进岗位说明</ElButton>
         <ElButton @click="visible = false">取消</ElButton>
         <ElButton type="primary" :loading="saving" @click="save">保存</ElButton>
       </template>
     </AppWindowDialog>
+    <RoleNoteDialog v-model="noteVisible" :note="null" :roles="roles" :start="noteStart" />
   </div>
 </template>
 

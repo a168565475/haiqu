@@ -58,6 +58,16 @@ def quantity_text(value):
     return format(value, 'f') if value is not None else None
 
 
+def coverage_is_incomplete(row):
+    """采购覆盖量为零的行不展示；需求量未知时保留待核对提醒。"""
+    remaining = decimal_value(row.get('remaining_quantity'))
+    if remaining is not None:
+        return remaining > 0
+    return not row.get('source_reliable') or any(
+        item['code'] in {'DEMAND_UNKNOWN', 'DEMAND_CHANGED'} for item in row.get('risks', [])
+    )
+
+
 def root_count_value(value):
     number = decimal_value(value)
     if number is None or not 0 < number <= 9223372036854775807 or number != number.to_integral_value():

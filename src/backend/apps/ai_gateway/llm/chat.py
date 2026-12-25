@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from .base import LLMError
+from .base import LLMError, LLMFile
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,7 @@ class ToolSpec:
 @dataclass(frozen=True)
 class UserMessage:
     text: str
+    files: tuple[LLMFile, ...] = ()  # 原样发给模型的 PDF、图片
 
 
 @dataclass(frozen=True)

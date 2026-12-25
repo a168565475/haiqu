@@ -1,0 +1,288 @@
+"""我的待办：各岗位工作台里等着本人办的事，只查只带路，不在这里办。
+
+条数不另算：有菜单角标的直接用角标的（``core.menu_todos``），没有的用对应页面自己的查询，所以点“去办”进去看到的条数和这里一样。
+明细只取前几条给人看。涉及价格和客户资料的只给条数，内容不过模型。
+"""
+import json
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from django.db import transaction
+from django.utils import timezone
+from rest_framework.exceptions import APIException
+
+from apps.access_control.module_policy import has_permission
+from apps.core.menu_todos import SOURCES
+from apps.workflow.factory_access import is_manager
+from apps.workflow.factory_selectors import list_work, personal_list
+
+from . import proposals
+from .actor import ToolTimeout
+from .pages import as_page, task_path, visible_tasks, work_path
+from .prompts import as_material
+from .tool_queries import Found
+
+logger = logging.getLogger(__name__)
+SOME = 8  # 每类最多列几条
+MANY = 20  # 后面能一起办的，多列一些，好说“这几项都……”
+
+
+def _row(number, title="", note="", path="") -> dict:
+    return {"number": number, "title": title, "note": note, "path": path}
+
+
+def _by_task(rows, title, note) -> list[dict]:
+    return [_row(row["task_number"], title(row), note(row)) for row in rows]
+
+
+# ── 明细：和角标同一个查询函数，取前几条 ──
+
+
+def _inbounds(actor, today):
+    from apps.inventory.warehouse_workbench_internal_purchase import waiting_purchases
+
+    lines = {}
+    for row, _ in waiting_purchases(actor):  # 采购入库页面里，同一张生产任务的几张采购单是一行
+        lines.setdefault(row["task_number"] or row["number"], _row(row["task_number"] or row["number"], row["product"], f"{row['date'] or '没写日期'} 到，{row['status']}"))
+    return list(lines.values())
+
+
+def _checks(actor, today):
+    from apps.inventory.purchase_receipt_records import purchase_receipt_scope, receipt_record_permissions
+    from apps.outsourcing.quality_services import QUALITY_CONFIRM, quality_schema_ready, scoped_quality_receipts
+
+    rows = []
+    if has_permission(actor, "inventory.quality_confirm_material"):
+        records, _, _ = purchase_receipt_scope(actor, receipt_record_permissions(actor))
+        rows += [_row(record.inbound_number, f"采购单 {record.purchase_order.order_number}" if record.purchase_order_id else "采购到货", "采购到货待检")
+                 for record in records.filter(status="PENDING_QUALITY").order_by("created_at", "pk")[:SOME]]
+    if has_permission(actor, QUALITY_CONFIRM) and quality_schema_ready():
+        receipts = scoped_quality_receipts(actor, QUALITY_CONFIRM).filter(status="PENDING").select_related("production_task").order_by("receipt_date", "pk")
+        rows += [_row(receipt.receipt_number, " ".join(filter(None, (receipt.production_task and receipt.production_task.task_number, receipt.craft_name))),
+                      f"{receipt.receipt_date} 回来，外发回货待检") for receipt in receipts[:SOME]]
+    return rows
+
+
+def _warehouse_outsourcing(actor, today):
+    from apps.inventory.warehouse_workbench_external import ACTIONS, items
+
+    found = {}
+    for side, codes in ACTIONS.items():
+        if any(has_permission(actor, code) for code in codes):
+            for row in items(actor, side, {"page": 1, "page_size": SOME})[1]:
+                what = "该发出" if side == "dispatch" else "该收回"
+                found.setdefault(row["id"], _row(row["number"], f"{row['task_number']} {row['product']}", f"{row['date']} {what}，{row['party']}",
+                                                 f"/warehouse/outsourcing/tube/{row['id']}"))
+    return list(found.values())
+
+
+def _issues(actor, today):
+    from apps.inventory.warehouse_workbench_internal import ISSUE, REVIEW
+    from apps.material_issues.selectors import accessible_material_issues
+
+    waiting = accessible_material_issues(actor, ISSUE).filter(
+        pk__in=accessible_material_issues(actor, REVIEW).order_by().values("pk"), status="PENDING_REVIEW", assembly_root__isnull=True)
+    return [_row(issue.issue_number, issue.production_task.task_number if issue.production_task_id else "", issue.workshop.name if issue.workshop_id else "")
+            for issue in waiting.select_related("production_task", "workshop").order_by("submitted_at", "pk")[:SOME]]
+
+
+def _semi_receipts(actor, today):
+    from apps.inventory.warehouse_workbench_internal import receipt_page
+
+    rows = receipt_page(actor, "PENDING", 0, SOME * 4)[1]
+    return [_row(row["number"] or row["task_number"], f"{row['task_number']} {row['product']}", row["party"]) for row in rows if row["kind"] == "semi"]
+
+
+def _tracked(actor):
+    from apps.procurement.tracking_permissions import accessible_tracking_task_ids
+
+    return accessible_tracking_task_ids(actor)
+
+
+def _unstarted_purchases(actor, today):
+    from apps.procurement.workbench import coverage_queues
+
+    return _by_task(coverage_queues(_tracked(actor))[0]["unstarted"], lambda row: row["task_products"], lambda row: f"{row['material_count']} 种料还没开单")
+
+
+def _overdue_purchases(actor, today):
+    from apps.procurement.workbench import arrival_queues
+
+    rows = sorted(arrival_queues(_tracked(actor), today)[0]["overdue"], key=lambda row: row["delivery_date"] or "")
+    return [_row(row["purchase_order_no"], f"{row['task_number']} {row['material_name']}", f"{row['supplier_name']}，约定 {row['delivery_date']} 到") for row in rows]
+
+
+def _late_plans(category):
+    def rows(actor, today):
+        from apps.production_tasks.director_workbench import late_plan_tasks
+        from apps.production_tasks.models import ProductionTask
+
+        late = late_plan_tasks(actor, today).get(category, ())
+        tasks = ProductionTask.objects.filter(pk__in=late).order_by("delivery_date", "task_number")
+        return [_row(task.task_number, "、".join(task.products.values_list("product_name_snapshot", flat=True)[:3]), f"交期 {task.delivery_date}") for task in tasks[:SOME]]
+
+    return rows
+
+
+def _unordered_sewing(actor, today):
+    from apps.outsourcing.sewing_workbench import unordered_tasks
+
+    return _by_task([row for row in unordered_tasks(actor, today)["tasks"] if row["sewing_return_date"] < today],
+                    lambda row: row["products"], lambda row: f"计划 {row['sewing_return_date']} 车缝回货")
+
+
+# ── 角标没有的几类，用对应页面自己的查询 ──
+
+
+def _submitted_work(actor, today):
+    if not is_manager(actor):
+        return None
+    page = list_work(actor, status="SUBMITTED")
+    return page["count"], [_row(row["number"], row["title"], f"{row['assignee']} 交的", work_path(row["id"])) for row in page["items"]]
+
+
+def _my_work(actor, today):
+    rows = [row for row in personal_list(actor)["items"] if row["can_feedback"]]
+    note = {"PENDING": "还没接单", "BLOCKED": "遇到阻碍"}
+    return len(rows), [_row(row["number"], row["title"], f"{row['manager']} 派的，{row['due_at'][:10]} 前" + (f"，{note[row['status']]}" if row["status"] in note else ""),
+                            work_path(row["id"])) for row in rows]
+
+
+def _to_schedule(actor, today):
+    from apps.production_scheduling.api.views import ProductionScheduleViewSet
+
+    if not has_permission(actor, "production_scheduling.add_productionschedule"):
+        return None
+    with as_page(actor, ProductionScheduleViewSet, "task_candidates", "本人没有查看排产的权限。") as view:
+        page = view.task_candidates(actor).data
+    return page["meta"]["total"], [_row(task["task_number"], "、".join(product["product_name"] for product in task["product_summaries"][:3]), f"交期 {task['delivery_date']}")
+                                   for task in page["data"]]
+
+
+def _wages_to_approve(actor, today):
+    from apps.workshop_reporting.api.views import WageSchemeViewSet
+
+    if not has_permission(actor, "workshop_reporting.approve_wagescheme"):
+        return None
+    with as_page(actor, WageSchemeViewSet, "list", "本人没有查看工价方案的权限。") as view:
+        actor.query_params = {"status": "PENDING_APPROVAL", "page_size": "1"}
+        try:
+            return view.list(actor).data["meta"]["total"], []
+        finally:
+            actor.query_params = {}
+
+
+@dataclass(frozen=True)
+class Kind:
+    label: str
+    path: str  # “去办”打开的页面，和菜单角标点进去的一样
+    rows: Callable | None = None  # 只列前几条
+    badge: str = ""  # 菜单角标的名字，条数用它的
+    plan: str = ""  # 作业计划按车间计划分开
+    query: Callable | None = None  # 没有角标的：一次给出条数和明细，没有权限给 None
+    hint: tuple[str, str] = ("", "")  # （哪个操作开了、本人能办才说，接着可以怎么说）
+    show: int = SOME
+
+
+KINDS = (
+    Kind("等我验收的工作", "/factory-work", query=_submitted_work, show=MANY,
+         hint=("work-verify", "看过结果后，说“这几项都验收通过”可以一起验收；要退回的，说哪一项、什么原因、改到哪天。")),
+    Kind("派给我的工作", "/factory-work", query=_my_work),
+    Kind("等着排产的任务", "/workshop/scheduling/new", query=_to_schedule,
+         hint=("schedule-create", "说“给某张单排产”，再说材料、金工、车缝、成品四个日期和工艺，我来备好排产单。")),
+    Kind("该采购、还没开单的任务", "/purchase-orders", _unstarted_purchases, "purchase-orders"),
+    Kind("逾期没到的采购", "/purchase-tracking?risk=OVERDUE", _overdue_purchases, "purchase-tracking"),
+    Kind("待收货的采购", "/purchase-inbound?status=WAITING_RECEIPT", _inbounds, "purchase-inbounds"),
+    Kind("待检验的到货", "/purchase-inbound/records", _checks, "purchase-receipt-records"),
+    Kind("该发出或收回的委外单", "/warehouse/outsourcing?waiting=1", _warehouse_outsourcing, "warehouse-outsourcing"),
+    Kind("待审核的领料", "/workshop/material-issues?status=PENDING_REVIEW", _issues, "material-issues"),
+    Kind("待确认的半成品入库", "/inventory/semi-finished/receipts?pending=1", _semi_receipts, "semi-receipt-records"),
+    *(Kind(f"逾期的{name}作业计划", f"/workshop/plans/{page}?late=1", _late_plans(category), "workshop-internal-plan", category)
+      for category, name, page in (("METAL", "金工", "metalworking"), ("CUTTING", "裁剪", "cutting"), ("SEWING", "车缝", "sewing"), ("ASSEMBLY", "装配", "assembly"))),
+    Kind("该开、还没开的车缝外协单", "/workshop/outsourcing", _unordered_sewing, "workshop-outsourcing"),
+    Kind("待审核的开发信", "/outreach/sequences", badge="outreach-sequences"),
+    Kind("待审批的工价方案", "/workshop/wage-schemes?status=PENDING_APPROVAL", query=_wages_to_approve),
+)
+
+
+def _count(actor, kind: Kind, today) -> tuple[int, list[dict]] | None:
+    if kind.query is not None:
+        return kind.query(actor, today)
+    value = SOURCES[kind.badge](actor, today)
+    if isinstance(value, dict):
+        value = value.get(kind.plan)
+    if value is None:
+        return None
+    return value, kind.rows(actor, today) if value and kind.rows else []
+
+
+def collect(actor) -> tuple[list[dict], list[str], list[str]]:
+    """（有事的几类，查过没有的几类，没算出来的几类）。没有权限的类别三处都不出现。"""
+    today, groups, empty, failed = timezone.localdate(), [], [], []
+    for index, kind in enumerate(KINDS):
+        try:
+            with transaction.atomic():
+                found = _count(actor, kind, today)
+        except APIException:  # 岗位不符、功能没启用：和角标一样，等于没有这一类
+            continue
+        except ToolTimeout:
+            failed += [rest.label for rest in KINDS[index:]]
+            break
+        except Exception:
+            logger.exception("待办 %s 没有算出来", kind.label)
+            failed.append(kind.label)
+            continue
+        if found is None:
+            continue
+        count, rows = found
+        if not count:
+            empty.append(kind.label)
+            continue
+        groups.append({"label": kind.label, "count": count, "path": kind.path, "rows": rows[:kind.show], "hint": _hint(actor, kind)})
+    return groups, empty, failed
+
+
+def _hint(actor, kind: Kind) -> str:
+    action, text = kind.hint
+    return text if action and actor.tester_id is None and action in proposals.enabled_actions() and proposals.can_do(actor, action) else ""
+
+
+def _link_tasks(actor, groups: list[dict]) -> None:
+    """生产单号能点开的给链接；本人看不到的不给。"""
+    numbers = {row["number"] for group in groups for row in group["rows"] if not row["path"]}
+    paths = {number: task_path(pk) for number, pk in visible_tasks(actor).filter(task_number__in=numbers).values_list("task_number", "pk")}
+    for group in groups:
+        for row in group["rows"]:
+            row["path"] = row["path"] or paths.get(row["number"], "")
+
+
+HOW = "这些都是他本人该办、能办的。回答先照 summary 把每一类和条数说全，照抄，不要自己数，也不要漏掉、合并哪一类；再细说最急的几件。"
+
+
+def _summary(groups: list[dict]) -> str:
+    if not groups:
+        return "现在没有等着他办的事"
+    return f"一共 {len(groups)} 类 {sum(group['count'] for group in groups)} 件：{'；'.join(f'{group["label"]} {group["count"]} 件' for group in groups)}"
+
+
+def my_todos(actor, args) -> Found:
+    groups, empty, failed = collect(actor)
+    if has_permission(actor, "production_tasks.view_productiontask"):
+        _link_tasks(actor, groups)
+    told = [{"what": group["label"], "count": group["count"], "rows": [
+        {"number": row["number"], "title": as_material(row["title"]) if row["title"] else "", "note": row["note"]} for row in group["rows"]],
+        **({} if group["rows"] else {"content": "这一类的内容不经手，请他点“去办”看"})} for group in groups]
+    return Found({"summary": _summary(groups), "todos": told, "nothing_in": empty, **({"how": HOW} if groups else {})}, total=sum(group["count"] for group in groups),
+                 warnings=(f"这几类没有算出来，请他到页面上看：{'、'.join(failed)}",) if failed else (),
+                 links={row["number"]: row["path"] for group in groups for row in group["rows"] if row["path"]},
+                 action={"title": "我的待办", "path": "", "now": False, "todos": groups} if groups else None)
+
+
+def listed_in(output: str) -> list[str]:
+    """从给模型的结果里取出卡上列了哪几条，按先后；后面他说“这些都……”时用来认是哪几条。"""
+    try:
+        found = json.loads(output)["data"]["todos"]
+    except (ValueError, KeyError, TypeError):
+        return []
+    return [f"{row['number']} {row.get('title', '')}" for group in found for row in group.get("rows", ())]

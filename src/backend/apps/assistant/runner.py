@@ -2,20 +2,24 @@
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
-from apps.ai_gateway.llm.base import LLMError
+from apps.ai_gateway.llm.base import LLMError, LLMFile
 from apps.ai_gateway.llm.chat import AssistantMessage, ChatCancelled, ChatClient, ChatMessage, ChatRequest, ToolMessage, UserMessage
 
+from . import files, todos
 from .actor import ActorDenied, actor_for
 from .grounding import unverified
+from .history import CUT_NOTE
+from .memory import Recall, Said, recall
 from .pages import describe_page
-from .prompts import LIMIT_NOTE, PROMPT_VERSION, system_prompt
+from .prompts import LIMIT_NOTE, PROMPT_VERSION, reminder, system_prompt
 from .redactor import Redactor
 from .tools import available_tools, blocked_topics, closed_topics, execute_tool
 
 FINAL_RESERVE = 25.0  # 留给最后作答的时间：剩下不足这么多秒就不再查
+RECALL_FROM = 5  # 最近几句话里出现的叫法才带上
 
 
 @dataclass(frozen=True)
@@ -73,33 +77,50 @@ class Observer:
         return False
 
 
+def _with_note(message: ChatMessage, note: str) -> ChatMessage:
+    """贴在最后一条后面：第一次是他的问题，查过以后是最后一个查询结果。"""
+    return replace(message, text=message.text + note) if isinstance(message, UserMessage) else replace(message, output=message.output + note)
+
+
 class AgentRunner:
     """``client`` 见 ai_gateway 的 ChatClient；``cost`` 按用量算花费。"""
 
     def __init__(self, client: ChatClient, employee_id, *, redactor: Redactor, limits: RunLimits = RunLimits(),
                  cost: Callable[[int, int, int], Decimal | None] | None = None, task: str = "assistant.chat",
-                 tester_id=None, disabled_tools=(), observer: Observer | None = None):
+                 tester_id=None, disabled_tools=(), observer: Observer | None = None, turn_id=None, conversation_id=None,
+                 attachments=(), role_notes: bool = False):
         self.client, self.employee_id, self.redactor = client, employee_id, redactor
         self.limits, self.cost, self.task = limits, cost, task
         self.tester_id, self.disabled, self.observer = tester_id, frozenset(disabled_tools), observer or Observer()
+        self.turn_id, self.conversation_id, self.said = turn_id, conversation_id, None
+        self.attachments = tuple(attachments)  # 这个对话里上传过的，按编号
+        self.role_notes = role_notes  # 带不带本岗位的约定和叫法
 
-    def ask(self, question: str, history: tuple[ChatMessage, ...] = (), *, page_path: str = "") -> RunResult:
+    def ask(self, question: str, history: tuple[ChatMessage, ...] = (), *, page_path: str = "", attached=()) -> RunResult:
+        """``attached`` 是跟着这一问一起发来的文件。"""
         started = time.monotonic()
-        result = RunResult()
-        new: list[ChatMessage] = [UserMessage(self.redactor.mask(question))]
+        result, remembered = RunResult(), Recall()
+        originals = tuple(LLMFile(file.name, files.RAW_TYPES[file.suffix][0], files.source(file).read_bytes()) for file in attached if file.send_original)
+        new: list[ChatMessage] = [UserMessage(self.redactor.mask(question + files.attachment_note(attached, now=True)), originals)]
+        self.said = self._said(history, new[0].text)
         try:
             actor = actor_for(self.employee_id, self.tester_id)
             tools = available_tools(actor, self.disabled)
+            if "remember" in tools or self.role_notes:
+                remembered = recall(actor, [self.redactor.unmask(text) for text in self.said.words[-RECALL_FROM:]],
+                                    remembers="remember" in tools, roles=self.role_notes)
+            page = describe_page(actor, page_path) if page_path else ""
+            self.said = replace(self.said, page=page, meanings=tuple(meaning for _, meaning in remembered.aliases))
             system = self.redactor.mask(system_prompt(
-                actor, blocked=blocked_topics(tools, self.disabled), closed=closed_topics(self.disabled),
-                page=describe_page(actor, page_path) if page_path else ""))
-            specs = tuple(tool.spec for tool in tools.values())
+                actor, blocked=blocked_topics(tools, self.disabled), closed=closed_topics(self.disabled), page=page, recall=remembered,
+                todos="my_todos" in tools))
+            specs, note = tuple(tool.spec for tool in tools.values()), self.redactor.mask(reminder(remembered))
             while True:
                 self._check_stop()
                 elapsed = time.monotonic() - started
                 stop = (result.rounds >= self.limits.rounds or len(result.steps) >= self.limits.tool_calls
                         or elapsed > self.limits.seconds - FINAL_RESERVE)
-                response = self._ask_model(result, system + (LIMIT_NOTE if stop else ""), (*history, *new),
+                response = self._ask_model(result, system + (LIMIT_NOTE if stop else ""), (*history, *new[:-1], _with_note(new[-1], note)),
                                            () if stop else specs, max(self.limits.seconds - elapsed, FINAL_RESERVE), started)
                 new.append(response.message)
                 if stop or not response.message.tool_calls:
@@ -120,13 +141,33 @@ class AgentRunner:
         except LLMError as exc:
             result.stop_reason, result.error = "model_error", exc.code
         result.latency_ms = int((time.monotonic() - started) * 1000)
-        result.messages = tuple(AssistantMessage(item.text, item.tool_calls) if isinstance(item, AssistantMessage) else item
+        result.messages = tuple(AssistantMessage(item.text, item.tool_calls) if isinstance(item, AssistantMessage)
+                                else UserMessage(item.text) if isinstance(item, UserMessage) else item
                                 for item in (*history, *new))
         if result.text:
             seen = [item.text if isinstance(item, UserMessage) else item.output for item in (*history, *new)
                     if isinstance(item, (UserMessage, ToolMessage))]
+            seen += [self.redactor.mask(text) for text in (*remembered.rules, *remembered.habits, *(meaning for _, meaning in remembered.aliases))]
             result.unverified = unverified(self.redactor.mask(result.text), seen)
         return result
+
+    def _said(self, history, question: str) -> Said:
+        words = [item.text.split(files.MARK)[0] for item in history if isinstance(item, UserMessage) and item.text != CUT_NOTE]
+        shown = next((item.text for item in reversed(history) if isinstance(item, AssistantMessage) and item.text), "")
+        return Said(self.redactor.mask, (*words, question.split(files.MARK)[0]), shown, listed=self._listed(history))
+
+    @staticmethod
+    def _listed(history) -> tuple[str, ...]:
+        """上一次回答的待办卡列了哪几条。隔久了工具结果会过期，这里也就没有了。"""
+        listed, todo_calls = (), set()
+        for item in history:
+            if isinstance(item, UserMessage):
+                listed, todo_calls = (), set()  # 只看最近一问的
+            elif isinstance(item, AssistantMessage):
+                todo_calls |= {call.id for call in item.tool_calls if call.name == "my_todos"}
+            elif item.call_id in todo_calls:
+                listed = (*listed, *todos.listed_in(item.output))
+        return listed
 
     def _check_stop(self):
         if self.observer.should_stop():
@@ -163,7 +204,8 @@ class AgentRunner:
             arguments = json.dumps(self.redactor.unmask(json.loads(call.arguments or "{}")), ensure_ascii=False)
         except ValueError:
             arguments = call.arguments  # 不是合法 JSON，由工具层报给模型
-        outcome = execute_tool(self.employee_id, call.name, arguments, tester_id=self.tester_id, disabled=self.disabled)
+        outcome = execute_tool(self.employee_id, call.name, arguments, tester_id=self.tester_id, disabled=self.disabled,
+                               said=self.said, turn_id=self.turn_id, conversation_id=self.conversation_id, files=self.attachments)
         step = Step(call.name, arguments, outcome.result, int((time.monotonic() - started) * 1000),
                     call_id=call.id, round=result.rounds, links=outcome.links, action=outcome.action)
         result.steps.append(step)

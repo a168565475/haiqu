@@ -4,6 +4,12 @@ export interface AssistantStatus {
   enabled: boolean;
   /** 管理员正以某员工的身份测试 */
   testing: boolean;
+  /** 开放了“记住习惯和叫法” */
+  remembers: boolean;
+  /** 可以上传表格、Word 和文本 */
+  reads_files: boolean;
+  /** 可以上传 PDF 和图片（原样发给模型公司） */
+  reads_originals: boolean;
   /** 关着时的说明 */
   reason: string;
 }
@@ -22,6 +28,138 @@ export interface AssistantAction {
   path: string;
   /** 用户明说要打开的，直接打开；其余只给按钮 */
   now: boolean;
+  /** 有这一项的是待办卡，不是按钮 */
+  todos?: AssistantTodoGroup[];
+}
+
+/** 一类待办：条数和菜单角标是同一个数，只列前几条 */
+export interface AssistantTodoGroup {
+  label: string;
+  count: number;
+  /** “去办”打开的页面 */
+  path: string;
+  /** 本人看不到的单据没有地址 */
+  rows: Array<{ number: string; title: string; note: string; path: string }>;
+  /** 接着可以怎么说；本人不能在对话里办的是空的 */
+  hint: string;
+}
+
+export interface AssistantFile {
+  id: string;
+  kind: 'UPLOAD' | 'EXPORT';
+  name: string;
+  size_bytes: number;
+  state: 'NEW' | 'READY' | 'FAILED';
+  /** 读不了的原因 */
+  error: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface AssistantRemembered {
+  id: string;
+  kind: 'HABIT' | 'ALIAS';
+  text: string;
+}
+
+export interface AssistantDraft {
+  id: string;
+  form: 'PURCHASE' | 'ISSUE';
+  title: string;
+  /** OPEN 等他核对保存，SAVED 已保存，EXPIRED 过期了没有保存 */
+  state: 'OPEN' | 'SAVED' | 'EXPIRED';
+  saved_numbers: string[];
+  expires_at: string;
+}
+
+/** 页面要填的几格；没有单价、金额、供应商 */
+export interface AssistantDraftContent {
+  id: string;
+  form: AssistantDraft['form'];
+  task_number: string;
+  /** 这些行在哪张采购需求里；空是还没建 */
+  group_id: string | null;
+  bom_ids: string[];
+  /** 现在应该在哪个页面填 */
+  path: string;
+  lines: Array<{ key: string; name: string; unit: string; quantity: string | null; delivery_date: string | null }>;
+  skipped: Array<{ material: string; why: string }>;
+  notes: string[];
+  /** 整份都没填的原因 */
+  problem: string;
+}
+
+/** 受影响的单据；办完后开着它的页面重新取数 */
+export interface AssistantRecord {
+  type: string;
+  id: string;
+  path: string;
+  title: string;
+}
+
+/** PRICING 是等本人填单价；EXPIRED 是过了 15 分钟没确认 */
+export type AssistantProposalState = 'PRICING' | 'WAITING' | 'EXPIRED' | 'DONE' | 'FAILED' | 'CANCELLED';
+
+export interface AssistantProposalItem {
+  number: number;
+  title: string;
+  /** before 为空表示只写改成什么 */
+  changes: Array<{ name: string; before: string; after: string }>;
+  /** 几条的卡里：FAILED 是办不了或没执行成，CANCELLED 是没选 */
+  status: Exclude<AssistantProposalState, 'EXPIRED'>;
+  error: string;
+  /** 新建的单据执行前还没有编号，id 和 path 是空的 */
+  record: Omit<AssistantRecord, 'title'>;
+  /** 要本人填单价的卡才有 */
+  prices: AssistantPrices | null;
+}
+
+export type AssistantPriceUnit = 'PIECE' | 'SQUARE_METER';
+
+/** 单价和金额只在页面上，不进对话 */
+export interface AssistantPrices {
+  lines: Array<{
+    id: string;
+    name: string;
+    quantity: number;
+    /** 有喷塑面积，能按平方米计价 */
+    by_area: boolean;
+    /** 这个部位一共多少平方米 */
+    area: string | null;
+    price_unit: AssistantPriceUnit;
+    unit_price: string | null;
+    amount: string | null;
+  }>;
+  total: string | null;
+}
+
+export interface AssistantPriceInput {
+  id: string;
+  unit_price: string;
+  price_unit: AssistantPriceUnit;
+}
+
+/** 卡片上的按钮 */
+export type AssistantProposalPress = 'confirm' | 'cancel' | 'refresh' | 'undo';
+
+/** 确认卡：AI 只拟，本人点了才执行 */
+export interface AssistantProposal {
+  id: string;
+  label: string;
+  impact: string;
+  /** 能不能改回，去哪改回 */
+  change_back: string;
+  /** 改不回来，要醒目 */
+  final: boolean;
+  /** 本人明说要办的，几条时默认全选；别处带出来的建议默认不选 */
+  by_request: boolean;
+  state: AssistantProposalState;
+  can_undo: boolean;
+  /** 撤回的是哪张卡 */
+  reverses_id: string | null;
+  expires_at: string;
+  finished_at: string | null;
+  items: AssistantProposalItem[];
 }
 
 export type AssistantTurnStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'STOPPED' | 'FAILED' | 'INTERRUPTED';
@@ -41,6 +179,14 @@ export interface AssistantTurn {
   actions: AssistantAction[];
   warnings: string[];
   steps: AssistantStep[];
+  /** 这一问记下、还没撤销的 */
+  memories: AssistantRemembered[];
+  uploads: AssistantFile[];
+  exports: AssistantFile[];
+  /** 替他备好的表 */
+  drafts: AssistantDraft[];
+  /** 确认卡 */
+  proposals: AssistantProposal[];
   reported: boolean;
   report_note: string;
   created_at: string;
@@ -62,6 +208,7 @@ export interface AssistantAsk {
   question: string;
   conversation_id?: string;
   page?: string;
+  file_ids?: string[];
 }
 
 export interface AssistantSettings {
@@ -69,6 +216,10 @@ export interface AssistantSettings {
   model_name: string;
   reasoning_effort: string;
   disabled_tools: string[];
+  raw_files_enabled: boolean;
+  role_notes_enabled: boolean;
+  /** 能在对话里办的事 */
+  enabled_actions: string[];
   daily_limit_usd: string;
   monthly_limit_usd: string;
 }
@@ -80,6 +231,7 @@ export interface AssistantSettingsPage extends AssistantSettings {
   models: Array<{ value: string; label: string }>;
   efforts: string[];
   tools: Array<{ name: string; label: string }>;
+  actions: Array<{ name: string; label: string; impact: string }>;
 }
 
 export interface AssistantUsage {
@@ -107,4 +259,95 @@ export interface AssistantIssue {
   issue_kind_label: string;
   issue_note: string;
   closed: boolean;
+  /** 提问人现在的岗位 */
+  roles: AssistantRole[];
+}
+
+export interface AssistantRole {
+  id: string;
+  name: string;
+}
+
+export type AssistantRoleNoteKind = 'NOTE' | 'ALIAS';
+export type AssistantRoleNoteStatus = 'PROPOSED' | 'APPROVED' | 'REJECTED' | 'DISABLED';
+
+/** 员工看到的本岗位的约定 */
+export interface AssistantRoleRule {
+  id: string;
+  kind: AssistantRoleNoteKind;
+  /** 只有叫法才有 */
+  phrase: string;
+  text: string;
+}
+
+export interface AssistantRoleNote extends AssistantRoleRule {
+  kind_label: string;
+  roles: AssistantRole[];
+  /** 对所有岗位生效 */
+  everyone: boolean;
+  status: AssistantRoleNoteStatus;
+  status_label: string;
+  proposer: string;
+  reviewer: string;
+  reviewed_at: string | null;
+  created_at: string;
+  /** 像是现在的数时，提醒管理员确认 */
+  hint: string;
+}
+
+export interface AssistantRoleNotes {
+  rows: AssistantRoleNote[];
+  /** 可以选的岗位 */
+  roles: AssistantRole[];
+}
+
+export interface AssistantRoleNoteInput {
+  kind: AssistantRoleNoteKind;
+  phrase: string;
+  text: string;
+  role_ids: string[];
+  everyone: boolean;
+  /** 从哪条错题来的 */
+  issue_id?: string;
+}
+
+export interface AssistantHabit {
+  id: string;
+  text: string;
+  created_at: string;
+  last_used_at: string | null;
+  /** 提议给本岗位后到哪一步了；空是没有提议 */
+  role_status: AssistantRoleNoteStatus | '';
+}
+
+export type AssistantAliasStatus = 'PRIVATE' | 'PROPOSED' | 'APPROVED' | 'REJECTED';
+
+export interface AssistantAlias {
+  id: string;
+  phrase: string;
+  meaning: string;
+  status: AssistantAliasStatus;
+  status_label: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface AssistantOwnAlias extends AssistantAlias {
+  role_status: AssistantRoleNoteStatus | '';
+}
+
+export interface AssistantMine {
+  habits: AssistantHabit[];
+  aliases: AssistantOwnAlias[];
+  /** 习惯加叫法最多多少条 */
+  limit: number;
+  role_notes_enabled: boolean;
+  roles: AssistantRole[];
+  role_notes: AssistantRoleRule[];
+}
+
+export interface AssistantCompanyAlias extends AssistantAlias {
+  proposer: string;
+  reviewer: string;
+  reviewed_at: string | null;
 }

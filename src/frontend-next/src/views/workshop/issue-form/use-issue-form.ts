@@ -1,5 +1,6 @@
 import type { Ref } from 'vue';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { useDraftFill } from './use-draft-fill';
 import { useIssueContext } from './use-issue-context';
 import { useIssueLoading } from './use-issue-loading';
 import type { InitialPicker } from './use-issue-loading';
@@ -10,12 +11,17 @@ import { useSetCounts } from './use-set-counts';
 export function useIssueForm(partitions: Ref<InitialPicker | null>) {
   const context = useIssueContext();
   const sets = useSetCounts(context);
-  const loading = useIssueLoading(context, sets, partitions);
-  const { markSaved } = useUnsavedChanges(
+  const draftFill = useDraftFill(context, partitions);
+  const loading = useIssueLoading(context, sets, draftFill.pickerOrDraft);
+  const { markSaved: markUnchanged } = useUnsavedChanges(
     () => [context.form, context.selected, context.allocations],
     () => !loading.loading.value
   );
-  return { ...context, ...sets, ...loading, ...useIssueSave(context, sets, { ...loading, markSaved }) };
+  function markSaved() {
+    markUnchanged();
+    draftFill.assistantDraft.reportSaved();
+  }
+  return { ...context, ...sets, ...draftFill, ...loading, ...useIssueSave(context, sets, { ...loading, markSaved }) };
 }
 
 export type IssueForm = ReturnType<typeof useIssueForm>;

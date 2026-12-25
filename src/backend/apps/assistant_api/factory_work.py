@@ -72,20 +72,22 @@ def read_work(request, action, args):
     return detail_work(request, serializers.UUIDField().run_validation(args['id']))
 
 
-def perform_work(request, action, args, key):
+def perform_work(request, action, args, key, credential=None):
     from apps.workflow.factory_services import plan_work
 
-    return perform_confirmed(request, action, args, key, SALT, INPUTS[action], plan_work, get_work)
+    return perform_confirmed(request, action, args, key, SALT, INPUTS[action], plan_work, get_work, credential)
 
 
 @transaction.atomic
-def perform_confirmed(request, action, args, key, salt, input_class, plan, check_access):
+def perform_confirmed(request, action, args, key, salt, input_class, plan, check_access, credential=None):
     # 工作安排与异常操作复用签名、重放校验和员工凭据行锁，各自隔离签名用途。
+    # credential 是 ERP 站内确认卡的凭证，不传就是外部连接的令牌。
     pk = serializers.UUIDField().run_validation(args.pop('id')) if 'id' in args else None
     key = serializers.CharField(max_length=128, trim_whitespace=False).run_validation(key)
     form = validated(WriteInput, args)
     data = validated(input_class, form['parameters'])
-    identity = digest([request.employee.pk, request.auth.issued_at.isoformat(), key, action, pk, form['parameters']])
+    issued_at = (credential or request.auth).issued_at
+    identity = digest([request.employee.pk, issued_at.isoformat(), key, action, pk, form['parameters']])
     operation = action.split('-', 1)[1]
     if form['phase'] == 'preview':
         with connection.execute_wrapper(preview_query):
@@ -94,7 +96,9 @@ def perform_confirmed(request, action, args, key, salt, input_class, plan, check
         return {**proposal, 'applied': False, 'confirmation': proof}
 
     # 与同用户其他 MCP 操作共用凭据行锁，按员工和幂等键串行保存回执。
-    if not AssistantToken.objects.select_for_update().filter(
+    if credential:
+        credential.lock()
+    elif not AssistantToken.objects.select_for_update().filter(
             pk=request.auth.pk, digest=request.auth.digest, can_act=True, revoked_at=None).first():
         raise AuthenticationFailed('当前连接已失效。')
     try:

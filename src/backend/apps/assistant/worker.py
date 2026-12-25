@@ -20,7 +20,7 @@ from apps.ai_gateway.services import chat_config, estimate_cost
 
 from .grounding import normalize
 from .history import build_history
-from .models import AssistantSettings, Conversation, Step, Turn, TurnStatus
+from .models import AssistantSettings, Conversation, FileKind, Step, Turn, TurnStatus
 from .prompts import PROMPT_VERSION
 from .redactor import Redactor
 from .runner import AgentRunner, Observer, RunResult
@@ -167,11 +167,13 @@ def answer(turn: Turn, owner: UUID, stopping: threading.Event, *, client=None) -
         redactor = Redactor.from_database(conversation.customer_codes)
         recorder = TurnRecorder(turn, owner, redactor, stopping)
         history = build_history(conversation, turn, redactor)
+        uploads = list(conversation.files.filter(kind=FileKind.UPLOAD, turn__number__lte=turn.number).order_by("number"))
         try:
             runner = AgentRunner(
                 client or get_chat_client(config=llm), conversation.employee_id, redactor=redactor, tester_id=conversation.tested_by_id,
-                disabled_tools=config.disabled_tools, observer=recorder, cost=lambda i, o, c: estimate_cost(llm, i, o, c))
-            result = runner.ask(turn.question, history, page_path=turn.page_path)
+                disabled_tools=config.disabled_tools, observer=recorder, turn_id=turn.pk, conversation_id=conversation.pk,
+                attachments=uploads, role_notes=config.role_notes_enabled, cost=lambda i, o, c: estimate_cost(llm, i, o, c))
+            result = runner.ask(turn.question, history, page_path=turn.page_path, attached=[file for file in uploads if file.turn_id == turn.pk])
         except LLMError as exc:  # 没有可用的 Key 等，还没开始问
             result = RunResult(stop_reason="model_error", error=exc.code)
         _save_result(turn, owner, recorder, result, stopping.is_set())

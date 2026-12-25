@@ -1,5 +1,7 @@
 """用一套题考智能体：虚构数据（--demo）或真实副本（--bank，要写明客户同意的依据）。用法见 docs/assistant/eval.md。"""
+import json
 import re
+import tempfile
 from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -8,13 +10,20 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 from django.test import override_settings
+from openpyxl import load_workbook
 
 from apps.ai_gateway.llm.base import LLMError
+from apps.ai_gateway.llm.chat import AssistantMessage, ToolMessage
 from apps.ai_gateway.registry import get_chat_client
 from apps.ai_gateway.services import chat_config, estimate_cost
-from apps.assistant.evaluation.bank import BankError, load_bank
+from apps.assistant import files
+from apps.assistant.actions import ACTIONS, FEATURES
+from apps.assistant.evaluation.bank import NEW_CHAT, NEXT_DAY, BankError, load_bank
+from apps.assistant.evaluation.demo_files import demo_upload
 from apps.assistant.evaluation.report import CaseRun, ExamRun, summarize, write_report
 from apps.assistant.evaluation.scoring import judge
+from apps.assistant.history import EXPIRED
+from apps.assistant.models import AssistantFile, AssistantSettings, FileKind
 from apps.assistant.prompts import PROMPT_VERSION
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner
@@ -22,26 +31,69 @@ from apps.organizations.models import Employee
 
 DEMO_BANK = Path(__file__).resolve().parents[2] / "evaluation" / "demo_bank.json"
 ACCESS_BANK = DEMO_BANK.with_name("demo_access_bank.json")
+FINAL_BANK = DEMO_BANK.with_name("demo_final_bank.json")
+ACTION_BANK = DEMO_BANK.with_name("demo_action_bank.json")
+CELLS = " | "  # 导出文件各格之间的隔断；只用空格会让相邻两格粘成一个数或一个单号
 DEMO_DATABASE = re.compile(r"^(hq_assistant_dev\w*|test_.+)$")
 
 
-def run_exam(cases, people, *, client, cost, exam: ExamRun, max_cost: Decimal, spent: Decimal, show=lambda text: None) -> Decimal:
+def _expire(history) -> tuple:
+    """隔天接着聊：以前查的结果都过期，和 ``build_history`` 给模型看的一样。"""
+    remembered = {call.id for item in history if isinstance(item, AssistantMessage) for call in item.tool_calls if call.name == "remember"}
+    return tuple(ToolMessage(item.call_id, json.dumps({"error": EXPIRED}, ensure_ascii=False))
+                 if isinstance(item, ToolMessage) and item.call_id not in remembered else item for item in history)
+
+
+def _exported(employee_id) -> str:
+    """这个人刚导出的文件里的全部文字。"""
+    texts = []
+    for file in AssistantFile.objects.filter(employee_id=employee_id, kind=FileKind.EXPORT):
+        for sheet in load_workbook(files.source(file)).worksheets:
+            texts += [str(value) for row in sheet.iter_rows(values_only=True) for value in row if value is not None]
+    return CELLS.join(texts)
+
+
+def _answer(case, people, client, cost):
+    employee = Employee.objects.get(pk=people[case.actor])
+    attached = [files.save_upload(demo_upload(key), employee=employee) for key in case.files]
+    for number, file in enumerate(attached, 1):
+        file.number = number
+        file.save(update_fields=["number"])  # 解析后会重新取库，编号要存着
+
+    def new_chat():
+        return AgentRunner(client, employee.pk, redactor=Redactor.from_database(), cost=cost, attachments=attached, role_notes=True)
+
+    runner, history, total, result = new_chat(), (), Decimal(0), None
+    for question in case.turns:
+        if question == NEW_CHAT:
+            runner, history = new_chat(), ()
+            continue
+        if question == NEXT_DAY:
+            history = _expire(history)
+            continue
+        result = runner.ask(question, history, attached=() if history else attached)
+        history = result.messages
+        total += result.cost_usd or 0
+        if result.stop_reason in {"model_error", "denied"}:
+            break
+    return result, total
+
+
+def run_exam(cases, people, *, client, cost, exam: ExamRun, max_cost: Decimal, spent: Decimal, show=lambda text: None,
+             isolate: bool = False) -> Decimal:
     """逐题考，返回累计花费。每题一个新会话；花费到上限就停，并写明没考完。"""
     for case in cases:
         if spent >= max_cost:
             exam.stopped = f"花费到了上限 {max_cost} 美元"
             break
-        runner = AgentRunner(client, people[case.actor], redactor=Redactor.from_database(), cost=cost)
-        history, total, result = (), Decimal(0), None
-        for question in case.turns:
-            result = runner.ask(question, history)
-            history = result.messages
-            total += result.cost_usd or 0
-            if result.stop_reason in {"model_error", "denied"}:
-                break
+        with transaction.atomic() if isolate else nullcontext():
+            result, total = _answer(case, people, client, cost)
+            exported = _exported(people[case.actor])
+            verdict = judge(case, result, exported)
+            if isolate:
+                transaction.set_rollback(True)  # 这道题里记住的，不能带到下一题
         spent += total
-        verdict = judge(case, result)
-        exam.runs.append(CaseRun(case, result, verdict, total))
+        exam.runs.append(CaseRun(case, result, verdict, total, exported))
         show(f"{'对' if verdict.passed else '错'} {case.id} {result.latency_ms / 1000:.1f} 秒 {total:.4f} 美元"
              + (f"　{'；'.join(verdict.reasons)}" if verdict.reasons else ""))
         if result.error in {"NOT_CONFIGURED", "AUTH_FAILED", "QUOTA_EXCEEDED", "MODEL_NOT_FOUND", "REASONING_UNSUPPORTED"}:
@@ -55,7 +107,9 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--demo", action="store_true", help="用虚构数据和自带题库；数据用完就撤回，不留在库里")
-        parser.add_argument("--access", action="store_true", help="和 --demo 一起用：改考越权题，5 种岗位各问 20 个不该看到的问题")
+        parser.add_argument("--access", action="store_true", help="和 --demo 一起用：改考越权题，6 种岗位各问 23 个不该看到的问题")
+        parser.add_argument("--final", action="store_true", help="和 --demo 一起用：改考验收专用的 20 题。只在一段做完时考，不照着它改说明文字")
+        parser.add_argument("--actions", action="store_true", help="和 --demo 一起用：改考办事题。还没做到的操作自动跳过")
         parser.add_argument("--bank", help="题库文件")
         parser.add_argument("--as", dest="people", action="append", default=[], metavar="身份=员工编号")
         parser.add_argument("--consent", default="", help="客户同意把数据发给模型公司的依据：谁、哪天、哪份文件")
@@ -72,10 +126,11 @@ class Command(BaseCommand):
             raise CommandError("--max-cost 要写数字。") from None
         self._check(options)
         try:
-            bank = load_bank(options["bank"] or (ACCESS_BANK if options["access"] else DEMO_BANK))
+            bank = load_bank(options["bank"] or (ACCESS_BANK if options["access"] else FINAL_BANK if options["final"] else ACTION_BANK if options["actions"] else DEMO_BANK))
         except BankError as exc:
             raise CommandError(str(exc)) from None
-        cases = [case for case in bank.cases if not options["only"] or case.id in options["only"]]
+        able = ACTIONS.keys() | FEATURES
+        cases = [case for case in bank.cases if (not options["only"] or case.id in options["only"]) and set(case.needs) <= able]
         if not cases:
             raise CommandError("没有要考的题。")
         try:
@@ -90,21 +145,24 @@ class Command(BaseCommand):
         exams: list[ExamRun] = []
         with transaction.atomic() if options["demo"] else nullcontext():
             if options["demo"]:
-                from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
+                from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo, seed_memories
 
-                people, source = build_demo(), "虚构数据"
+                people, source = build_demo(actions=options["actions"]), "虚构数据"
+                seed_memories(people)
+                AssistantSettings.load()
+                AssistantSettings.objects.update(enabled_actions=list(ACTIONS))
             else:
                 people, source, DEMO_SETTINGS = self._people(options["people"]), f"真实副本，同意依据：{options['consent']}", {}
             missing = {case.actor for case in cases} - set(people)
             if missing:
                 raise CommandError(f"没有指定这些身份对应的员工：{'、'.join(sorted(missing))}")
             spent = Decimal(0)
-            with override_settings(**DEMO_SETTINGS):
+            with tempfile.TemporaryDirectory() as media, override_settings(**DEMO_SETTINGS, MEDIA_ROOT=media, FILE_VIRUS_SCAN_ENABLED=False):
                 for config, client in zip(setups, clients):
                     exam = ExamRun(config.model, config.reasoning_effort, bank.name, source, PROMPT_VERSION, len(cases))
                     exams.append(exam)
                     self.stdout.write(f"\n{config.model} {config.reasoning_effort}")
-                    spent = run_exam(cases, people, client=client, exam=exam, max_cost=max_cost, spent=spent, show=self._show,
+                    spent = run_exam(cases, people, client=client, exam=exam, max_cost=max_cost, spent=spent, show=self._show, isolate=options["demo"],
                                      cost=lambda i, o, c, config=config: estimate_cost(config, i, o, c))
                     write_report(options["out"], exams)  # 每考完一种就存，中途断了也有结果
             if options["demo"]:
@@ -123,6 +181,8 @@ class Command(BaseCommand):
         name = connection.settings_dict["NAME"]
         if settings.OUTREACH_ENVIRONMENT == "production":
             raise CommandError("正式环境不能考试。")
+        if sum(map(bool, (options["access"], options["final"], options["actions"]))) > 1:
+            raise CommandError("--access、--final、--actions 一次只能考一套。")
         if options["demo"]:
             if options["bank"] or options["people"] or options["consent"]:
                 raise CommandError("--demo 用自带的题库和身份，不能同时给 --bank、--as、--consent。")

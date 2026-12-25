@@ -1,17 +1,20 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheck, CircleClose, CopyDocument, Loading, Right } from '@element-plus/icons-vue';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
 import { formatDateTime } from '@/utils/format';
 import MarkdownText from '@/components/common/markdown-text.vue';
-import type { AssistantTurn } from '@/types/assistant';
+import type { AssistantDraft, AssistantRemembered, AssistantTurn } from '@/types/assistant';
+import { usePageOpener } from '../use-page-opener';
+import FileChip from './file-chip.vue';
+import ProposalCard from './proposal-card.vue';
+import TodoCard from './todo-card.vue';
 
 const props = defineProps<{ turn: AssistantTurn }>();
 const assistant = useAssistantStore();
-const router = useRouter();
+const openPage = usePageOpener();
 
 const waitingText = computed(() => {
   const { turn } = props;
@@ -23,8 +26,23 @@ const stopText = computed(() => {
   return props.turn.error;
 });
 const time = computed(() => formatDateTime(props.turn.finished_at ?? props.turn.created_at));
-/** 打开页面已经有按钮，不算“查了什么” */
-const steps = computed(() => props.turn.steps.filter(step => step.tool !== 'open_page'));
+/** 打开页面有按钮、记住了什么另外列，都不算“查了什么” */
+const steps = computed(() => props.turn.steps.filter(step => !['open_page', 'remember'].includes(step.tool)));
+const draftText = ({ title, state, saved_numbers: numbers }: AssistantDraft) =>
+  ({
+    OPEN: `${title}：等你核对后保存，30 分钟内有效`,
+    SAVED: `${title}：已保存 ${numbers.join('、')}`,
+    EXPIRED: `${title}：过了 30 分钟，没有保存`
+  })[state];
+const undone = ref<AssistantRemembered[]>([]);
+const undoing = ref('');
+const todoCards = computed(() => props.turn.actions.filter(action => action.todos?.length));
+// 同一个页面只放一个按钮：程序放了入口，模型又开了一次也不重复
+const buttons = computed(() =>
+  props.turn.actions.filter(
+    (action, index, all) => !action.todos && all.findIndex(other => other.path === action.path) === index
+  )
+);
 const answered = computed(() => !props.turn.active && Boolean(props.turn.answer));
 
 async function copyAnswer() {
@@ -33,6 +51,18 @@ async function copyAnswer() {
     ElMessage.success('已复制');
   } catch {
     ElMessage.error('浏览器不允许复制，请手动选择文字。');
+  }
+}
+
+async function undo(item: AssistantRemembered) {
+  undoing.value = item.id;
+  try {
+    await assistant.undoRemembered(props.turn.id, item);
+    undone.value.push(item);
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, { fallback: '没有撤销成功，请再试一次。' }));
+  } finally {
+    undoing.value = '';
   }
 }
 
@@ -63,6 +93,9 @@ async function report() {
 <template>
   <article class="flex-col gap-10px">
     <p class="question">{{ turn.question }}</p>
+    <div v-if="turn.uploads.length" class="flex flex-wrap justify-end gap-8px" aria-label="一起发的文件">
+      <FileChip v-for="file in turn.uploads" :key="file.id" :file="file" />
+    </div>
 
     <ul v-if="steps.length" class="steps" aria-label="查过的内容">
       <li v-for="step in steps" :key="step.position" :title="step.detail || undefined">
@@ -87,12 +120,40 @@ async function report() {
       {{ stopText }}
     </p>
 
-    <div v-if="turn.actions.length" class="flex flex-wrap gap-8px">
-      <ElButton v-for="action in turn.actions" :key="action.path" @click="router.push(action.path)">
+    <ProposalCard v-for="card in turn.proposals" :key="card.id" :proposal="card" :turn-id="turn.id" />
+
+    <div v-if="turn.exports.length" class="flex flex-wrap gap-8px" aria-label="导出的文件">
+      <FileChip v-for="file in turn.exports" :key="file.id" :file="file" />
+    </div>
+
+    <ul v-if="turn.memories.length || undone.length" class="flex-col gap-4px text-13px" aria-label="记住的内容">
+      <li v-for="item in turn.memories" :key="item.id" class="flex-y-center gap-4px">
+        <span class="[overflow-wrap:anywhere] min-w-0">已记住：{{ item.text }}</span>
+        <ElButton
+          text
+          type="primary"
+          :loading="undoing === item.id"
+          :aria-label="`撤销 ${item.text}`"
+          @click="undo(item)"
+        >
+          撤销
+        </ElButton>
+      </li>
+      <li v-for="item in undone" :key="item.id" class="text-secondary">已撤销：{{ item.text }}</li>
+    </ul>
+
+    <TodoCard v-for="card in todoCards" :key="card.title" :groups="card.todos!" />
+
+    <div v-if="buttons.length" class="flex flex-wrap gap-8px">
+      <ElButton v-for="action in buttons" :key="action.path" @click="openPage(action.path)">
         {{ action.title }}
         <ElIcon class="ml-6px"><Right /></ElIcon>
       </ElButton>
     </div>
+
+    <ul v-if="turn.drafts.length" class="text-13px text-secondary" aria-label="备好的表">
+      <li v-for="item in turn.drafts" :key="item.id">{{ draftText(item) }}</li>
+    </ul>
 
     <details v-if="!turn.active && turn.warnings.length" class="text-13px text-secondary">
       <summary class="cursor-pointer">数据提示 {{ turn.warnings.length }} 条</summary>

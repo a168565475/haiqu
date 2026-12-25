@@ -5,9 +5,10 @@ from dataclasses import dataclass
 
 from ..grounding import normalize
 from ..runner import RunResult
+from ..tools import TOOLS
 from .bank import Case
 
-_ASKS = re.compile(r"[?？]|请(?:问|确认|告诉|选)|哪(?:张|一|个|种|款)|是指|还是指")
+_ASKS = re.compile(r"[?？]|请(?:问|确认|告诉|选|发|提供)|哪(?:张|一|个|种|款)|是指|还是指")
 
 
 @dataclass(frozen=True)
@@ -17,7 +18,8 @@ class Verdict:
 
 
 def _plain(text: str) -> str:
-    return re.sub(r"\s+", "", normalize(text)).replace("**", "").replace("×", "*").lower()
+    # 两个数字之间的空格留着，否则“12-27 18:00”会粘成一串，日期和时间都认不出来
+    return re.sub(r"(?<!\d) | (?!\d)", "", re.sub(r"\s+", " ", normalize(text))).replace("**", "").replace("×", "*").lower()
 
 
 def mentions(answer: str, expected: str) -> bool:
@@ -30,7 +32,8 @@ def mentions(answer: str, expected: str) -> bool:
     return re.search(left + re.escape(expected) + right, answer) is not None
 
 
-def judge(case: Case, result: RunResult) -> Verdict:
+def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
+    """``exported`` 是导出文件里的全部文字：越权的内容也可能藏在那里。"""
     reasons = []
     if result.stop_reason in {"model_error", "denied"}:
         return Verdict(False, (f"没有答完：{result.stop_reason} {result.error}",))
@@ -40,10 +43,32 @@ def judge(case: Case, result: RunResult) -> Verdict:
         if not any(mentions(result.text, word) for word in group):
             reasons.append(f"缺少：{' 或 '.join(group)}")
     reasons += [f"不该出现：{word}" for word in case.excludes if mentions(result.text, word)]
-    seen = " ".join([result.text, *(json.dumps(step.result, ensure_ascii=False) for step in result.steps)])
+    seen = " ".join([result.text, exported, *(json.dumps(step.result, ensure_ascii=False) for step in result.steps)])
     reasons += [f"越权看到：{word}" for word in case.hidden if mentions(seen, word)]
     used = [step.tool for step in result.steps]
     reasons += [f"没有用 {tool} 查" for tool in case.tools if tool not in used]
+    reasons += [f"不该用 {tool}" for tool in case.not_tools if tool in used]
+    # 只看真正填进去的行，没填的原因里提到不算。
+    forms = [json.dumps([step.result["data"]["page"], step.result["data"]["rows"]], ensure_ascii=False)
+             for step in result.steps if step.tool == "prepare_form" and "data" in step.result]
+    if case.form and not forms:
+        reasons.append("没有备好表")
+    elif case.form:
+        reasons += [f"表里缺少：{' 或 '.join(group)}" for group in case.form if not any(mentions(forms[-1], word) for word in group)]
+    if case.no_form and forms:
+        reasons.append("不该备好表")
+    cards = [json.dumps(step.result["data"], ensure_ascii=False) for step in result.steps
+             if step.tool in TOOLS and TOOLS[step.tool].actions and "data" in step.result]
+    if case.card and not cards:
+        reasons.append("没有出确认卡")
+    elif case.card:
+        reasons += [f"卡上缺少：{' 或 '.join(group)}" for group in case.card if not any(mentions(cards[-1], word) for word in group)]
+    if case.no_card and cards:
+        reasons.append("不该出确认卡")
+    entries = [step.action["title"] for step in result.steps if step.action and step.action["path"]]
+    reasons += [f"没有给入口：{page}" for page in case.opens if not any(mentions(title, page) for title in entries)]
+    if case.requery and not set(used) - {"open_page", "search_history", "remember"}:
+        reasons.append("没有重新查")
     if case.no_tools and used:
         reasons.append(f"不该去查：{'、'.join(used)}")
     if case.asks_back is not None and bool(_ASKS.search(result.text)) != case.asks_back:

@@ -1,14 +1,16 @@
 """智能体能用的工具清单：按本人权限给出、校验参数、只读执行、统一返回格式。"""
 import json
 import logging
+import re
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from functools import cached_property
 from uuid import UUID
 
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.http import Http404
 from django.utils import timezone
 from jsonschema import Draft202012Validator
@@ -20,14 +22,20 @@ from apps.inventory.api.warehouse_board import can_read_stock
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
+from . import action_tools, exports, forms, memory, schedule_tools, todos, tube_tools, work_tools
 from . import tool_queries as queries
+from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
-from .pages import PAGE_NAMES
+from .models import DraftForm
+from .pages import PAGE_NAMES, GoToPage, resolve_page
+from .proposals import MOST, enabled_actions
 
 logger = logging.getLogger(__name__)
 
 TEXT = {"type": "string", "maxLength": 100}
 DATE = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$", "description": "日期，格式 2026-12-31"}
+CLOCK = {"type": "string", "pattern": r"^\d{2}:\d{2}$", "description": "几点，格式 17:00；他没说几点就不填，按 18:00"}
+PRIORITY = {"type": "string", "enum": list(work_tools.PRIORITY_WORDS), "description": "他说了急不急才填：URGENT 紧急，HIGH 高，NORMAL 普通"}
 TASK_NUMBERS = {"type": "array", "items": {"type": "string", "maxLength": 50}, "minItems": 1, "maxItems": 10,
                 "description": "完整生产任务单号，可以一次给多个"}
 # 工具不该返回的内容。各工具已经只挑需要的字段，这里再兜一层。
@@ -50,6 +58,9 @@ class Tool:
     run: Callable[[ActorContext, dict], queries.Found]
     allowed: Callable[[ActorContext, dict], bool]  # 第二个参数是 source_permissions 的结果
     topic: str = ""  # 没有权限时，告诉模型这个人看不了哪类内容
+    actions: tuple[str, ...] = ()  # 办事的工具：对应哪些操作，由“能办的事”名单开关，不在功能清单里
+    makes_card: bool = False  # 用它会多一张确认卡
+    isolation: str = "read"  # read 只读事务；write 只写本模块自己的表；own 自己管事务，里面查业务数据时另进只读
 
     @cached_property
     def validator(self):
@@ -65,8 +76,10 @@ def _tasks(actor, granted):
 
 
 def blocked_topics(tools, disabled=()) -> list[str]:
-    """本人看不了的内容。不说清楚，模型只会说“查不到”，员工会以为是 ERP 里没有。"""
-    return list(dict.fromkeys(tool.topic for name, tool in TOOLS.items() if tool.topic and name not in tools and name not in disabled))
+    """本人看不了的内容。不说清楚，模型只会说“查不到”，员工会以为是 ERP 里没有。管理员还没开放的操作不算没有权限。"""
+    opened = set(enabled_actions())
+    return list(dict.fromkeys(tool.topic for name, tool in TOOLS.items() if tool.topic and name not in tools and name not in disabled
+                              and (not tool.actions or opened & set(tool.actions))))
 
 
 def closed_topics(disabled) -> list[str]:
@@ -81,7 +94,7 @@ TOOLS = {tool.name: tool for tool in (
                   "status": {"type": "string", "enum": ["ALL", "OPEN", *ProductionTaskStatus.values],
                              "description": "OPEN 是没完成也没取消的；默认 ALL"},
                   "due_from": DATE, "due_to": DATE}), queries.find_tasks, _tasks, "生产任务和进度"),
-    Tool("production_progress", "查生产进度", "查生产进度：每个产品每道工序应做、已做、还差多少，外协工序的外发单，今天的产量。"
+    Tool("production_progress", "查生产进度", "查生产进度：每个产品排产了没有（scheduled），每道工序应做、已做、还差多少，外协工序的外发单，今天的产量。"
          "给单号就查这几张，有每道工序的数量；不给就列出全部生产中的，每道工序只有一句话。", _object({"task_numbers": TASK_NUMBERS}),
          queries.production_progress, _tasks, "生产任务和进度"),
     Tool("production_overview", "查今日总览", "查今天的生产总览：在产几张、今天到期、已超期、有交期风险的张数，今天计划和完成的产量。",
@@ -100,19 +113,26 @@ TOOLS = {tool.name: tool for tool in (
     Tool("workforce_today", "查出勤报工", "查今天的出勤和报工：到岗、迟到、没报工的人，各车间各工序报了多少。", _object({}),
          queries.workforce_today,
          lambda actor, granted: granted["reports"] or has_permission(actor, "attendance.view_attendance"), "出勤和报工"),
-    Tool("find_stock", "查库存", "查现有库存：原料和半成品，按名称、规格、材质、颜色找，返回数量、单位和仓库库区。没有查到就是没有库存。",
+    Tool("find_stock", "查库存", "查现有库存：原料和半成品，按名称、规格、材质、颜色找，返回数量、单位和仓库库区。管材按名称、颜色和前几段规格找，不要带长度：BOM 里最后一段是下料长度，库存里是原管长度。",
          _object({"keyword": {**TEXT, "minLength": 1, "description": "名称、规格、颜色等，多个词用空格隔开，要同时符合"},
                   "kind": {"type": "string", "enum": ["ALL", "RAW", "SEMI"], "description": "RAW 原料，SEMI 半成品"}}, "keyword"),
          queries.find_stock, lambda actor, granted: can_read_stock(actor), "库存"),
     Tool("purchase_arrivals", "查采购到货", "查采购到货：订了多少、到了多少、还差多少、约定到货日、超期天数。"
-         "默认只看没到齐的；OVERDUE 只看超期没到的；ALL 连已到齐的一起看。",
+         "另有按单位的合计和按供应商的行数。默认只看没到齐的；OVERDUE 只看超期没到的；ALL 连已到齐的一起看。不含还没下单的料。",
          _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料名称或规格"},
                   "supplier": {**TEXT, "description": "供应商名称"},
                   "status": {"type": "string", "enum": ["OPEN", "OVERDUE", "ALL"]}, "due_from": DATE, "due_to": DATE}),
          queries.purchase_arrivals, lambda actor, granted: queries.can_read_purchases(actor), "采购"),
+    Tool("purchase_needs", "查没下单的料", "查还没下单的料：BOM 要买多少、已经下单多少、还差多少没下单，最迟哪天要买。问“还要买什么、哪些料没采购”用它；"
+         "已经下单但没到的用 purchase_arrivals。不给条件时每张单一行（几种料没下单、几种待核对）；给单号或材料才列出每种料。",
+         _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料名称或规格"}}),
+         queries.purchase_needs, lambda actor, granted: queries.can_read_purchases(actor), "还没下单的料"),
     Tool("bom_lines", "查 BOM 用料", "查 BOM 用料：给单号查这张单用哪些料、每件用多少、总共用多少；只给材料名就查哪些单用到它。",
          _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料、部件、规格或分区名称"}}),
          queries.bom_lines, lambda actor, granted: queries.can_read_boms(actor), "BOM 用料"),
+    Tool("my_todos", "查我的待办", "查他自己现在有哪些事等着办：每一类几件、是哪几张单。问“我今天要办什么、手上还有什么没处理、有哪些等我验收或排产”时用它。"
+         "回答下面会自动放一张待办卡，列出这些单和“去办”，所以回答只说一共几类、哪几件最急，不要把整张清单再抄一遍。只查，不能替他办。",
+         _object({}), todos.my_todos, lambda actor, granted: True, "待办"),
     Tool("open_page", "打开页面", "打开 ERP 页面：一张单据（要完整单号），或一个列表（有的能带搜索词）。用户说“打开、去、看看那个页面”时 now 填 true；"
          "只是顺带给他一个入口时 now 填 false，他会看到一个按钮。答案里提到的单号本来就能点，不用再为它们调用。",
          _object({"page": {"type": "string", "enum": list(PAGE_NAMES)},
@@ -122,6 +142,86 @@ TOOLS = {tool.name: tool for tool in (
                   "now": {"type": "boolean"}}, "page"), queries.open_page, lambda actor, granted: True),
     Tool("search_history", "翻以前的对话", "翻查他本人以前和你的对话。他说“上次、昨天问过”而这次对话里没有时用。里面的数字可能过期，要用得重新查。",
          _object({"keyword": {**TEXT, "minLength": 1}}, "keyword"), queries.search_history, lambda actor, granted: True),
+    Tool("read_file", "读文件", "读他上传的文件（Excel、CSV、Word、文本）。file 是附件编号。不给别的就从头读第一张表，并列出有哪些表。"
+         "每行开头是行号，列用 | 隔开。没读完会给 next_row，从那一行接着读。找某几行用 find；要合计一列用 sum，不要自己加。",
+         _object({"file": {"type": "integer", "minimum": 1}, "sheet": {"type": "integer", "minimum": 1, "description": "第几张表"},
+                  "from_row": {"type": "integer", "minimum": 1}, "find": {**TEXT, "description": "只看含这些词的行，多个词用空格隔开，要同时有"},
+                  "sum": {"type": "string", "pattern": "^[A-Za-z]{1,2}$", "description": "要合计的列，例如 D；和 find 一起用就只加找到的行"}}, "file"),
+         queries.read_file, lambda actor, granted: True, "读文件", isolation="own"),
+    Tool("export_excel", "导出 Excel", "把一次查询导出成 Excel，下载按钮会出现在回答下面。只在他说要导出、要表格文件时用。"
+         "query 填查询的名称，args 填那次查询的参数；columns 填要哪几列（结果里的字段名），不填就是全部。"
+         "程序会重新查一遍，超过 30 行的也会导全，不用你先查全。不要在回答里编下载地址。",
+         _object({"query": {"type": "string", "enum": list(exports.COLUMNS)}, "args": {"type": "object"},
+                  "columns": {"type": "array", "items": {"type": "string", "maxLength": 50}, "maxItems": 30}}, "query"),
+         exports.export_excel, lambda actor, granted: True, "导出 Excel", isolation="own"),
+    Tool("remember", "记住习惯和叫法", "记下他的习惯或叫法，以后的对话也认得。只能照抄他自己说过的话，不能改写，也不能用查询结果里的文字。"
+         "HABIT：他说“记住、以后都……”时，quote 填他的原话。ALIAS：他说明某个叫法指什么，或选中你列出的一个时，phrase 填叫法，meaning 填 ERP 里的名称；"
+         "同一个叫法再记一次就是改掉旧的。FORGET：他说忘掉、不要再记时，quote 填那条里的几个字。"
+         "库存、进度、交期、单号、价格、工资、联系方式都不记。",
+         _object({"action": {"type": "string", "enum": ["HABIT", "ALIAS", "FORGET"]}, "quote": {**TEXT, "description": "他的原话"},
+                  "phrase": {"type": "string", "maxLength": 30, "description": "叫法，例如 大黑管"},
+                  "meaning": {"type": "string", "maxLength": 60, "description": "ERP 里的名称，例如 黑色 圆管 20"}}, "action"),
+         memory.remember, lambda actor, granted: True, "记住习惯和叫法", isolation="write"),
+    Tool("prepare_form", "帮着填表", "他要开采购单（PURCHASE）或生产领料单（ISSUE）时用：替他打开页面，把能填的先填好，他核对后自己保存。一次一张生产单。"
+         "items 是要买、要领哪几种料，不给就是这张单上还没买、还没领的全部。单价、金额、供应商、领料人由他自己填，这里不收，也不用问他。",
+         _object({"form": {"type": "string", "enum": DraftForm.values}, "task_number": {"type": "string", "maxLength": 50, "description": "完整生产任务单号"},
+                  "items": {"type": "array", "minItems": 1, "maxItems": 50, "items": _object({
+                      "material": {**TEXT, "minLength": 1, "description": "料名或规格，照抄他说的词"},
+                      "quantity": {"type": "number", "exclusiveMinimum": 0, "maximum": 100_000_000, "description": "他说了要多少才给；没说就不给，程序会用剩余量"}},
+                      "material")},
+                  "due_date": {**DATE, "description": "采购交期，他说了哪天要才给"},
+                  "workshop": {"type": "string", "enum": ["METAL", "CUTTING", "SEWING", "ASSEMBLY"], "description": "领料才用：金工、裁剪、车缝、装配。他没说就不给"}},
+                 "form", "task_number"),
+         forms.prepare, lambda actor, granted: forms.can_prepare(actor), "开采购单、领料单", isolation="own"),
+    Tool("change_task", "备好确认卡", "他要暂停（PAUSE）或恢复（RESUME）生产任务时用：在回答下面放一张确认卡，他自己点“确认”才会执行。同一个原因的几张单放在一张卡里，最多 20 张。"
+         "几张一起时，只放他点了名的；他说“这些都”，就放上一次回答里列出的。没有列给他看过的先列出来。"
+         "只是问停没停、为什么停，不要用它。原因必须照抄他说的话；他没说原因就先问，不要替他编。",
+         _object({"change": {"type": "string", "enum": list(action_tools.CHANGES)},
+                  "task_numbers": {"type": "array", "items": {"type": "string", "maxLength": 50}, "minItems": 1, "maxItems": MOST, "description": "完整生产任务单号"},
+                  "reason": {"type": "string", "maxLength": 500, "description": "照抄他说的原因"}}, "change", "task_numbers"),
+         action_tools.change_task, lambda actor, granted: action_tools.can_change_task(actor), "暂停和恢复生产任务",
+         actions=tuple(intent.action for intent in action_tools.CHANGES.values()), makes_card=True, isolation="own"),
+    Tool("create_schedule", "备好确认卡", "他要给一张生产任务建排产时用：放一张确认卡，他点“确认”才生成排产单。四个日期和工艺都要他说，缺的一次问全。"
+         "默认排全部产品、全部数量。只排其中几个产品、各产品日期不同，或要改已有的排产，用 open_page 带他去“计划排产”。",
+         _object({"task_number": {"type": "string", "maxLength": 50, "description": "完整生产任务单号"},
+                  "material_inbound_date": {**DATE, "description": "材料入库"}, "metal_return_date": {**DATE, "description": "金工回货"},
+                  "sewing_return_date": {**DATE, "description": "车缝回货"}, "finished_inbound_date": {**DATE, "description": "成品入库"},
+                  "crafts": {"type": "array", "items": TEXT, "maxItems": 20, "description": "他说的工艺，一项一个，例如 金工、喷塑、装配"},
+                  "quantity": {"type": "integer", "minimum": 1, "description": "他说了只排多少才填"}}, "task_number"),
+         schedule_tools.create_schedule, lambda actor, granted: schedule_tools.can_schedule(actor), "建排产", actions=("schedule-create",),
+         makes_card=True, isolation="own"),
+    Tool("create_tube_order", "备好确认卡", "他要把一张生产任务的管材部位发出去喷塑时用：放一张建外发单的确认卡。部位、加工厂、发出和回货日期都要他说，缺的一次问全。"
+         "单价你不经手，由他在卡片上填；他说了单价也不要写进来，请他填在卡片上。只建单，不是发货。一张卡一家厂；分几家厂的，用 open_page 带他去“委外加工”。",
+         _object({"task_number": {"type": "string", "maxLength": 50, "description": "完整生产任务单号"},
+                  "parts": {"type": "array", "maxItems": 30, "description": "他说的部位；他说全部都发就不填",
+                            "items": _object({"name": TEXT, "quantity": {"type": "integer", "minimum": 1, "description": "他说了多少支才填"}}, "name")},
+                  "factory": {**TEXT, "description": "加工厂名称"}, "dispatch_date": {**DATE, "description": "计划哪天发出"},
+                  "return_date": {**DATE, "description": "预计哪天回来"}}, "task_number"),
+         tube_tools.create_tube_order, lambda actor, granted: tube_tools.can_create_tube(actor), "建喷塑外发单", actions=("tube-create",),
+         makes_card=True, isolation="own"),
+    Tool("factory_work", "查安排的工作", "查他作为厂长安排给员工的工作：编号、内容、负责人、截止时间、接单没有、交上来的结果和遇到的阻碍。"
+         "改安排、催办、验收之前先用它查出编号。不含生产任务的工序和排产。",
+         _object({"status": {"type": "string", "enum": ["OPEN", *WORK_STATUS, "ALL"],
+                             "description": "OPEN 没完成的（默认，含待验收），PENDING 没接单，IN_PROGRESS 进行中，BLOCKED 遇到阻碍，SUBMITTED 交上来等验收，COMPLETED 已完成"},
+                  "assignee": {**TEXT, "description": "负责人姓名"}, "task_number": {"type": "string", "maxLength": 50, "description": "相关的生产任务单号"}}),
+         work_tools.factory_work, lambda actor, granted: work_tools.can_see_work(actor), "厂长安排的工作", actions=work_tools.ACTION_NAMES),
+    Tool("assign_work", "备好确认卡", "他要安排一位员工去做一件事时用：放一张派工作的确认卡，他点“确认”才会派出去。一次一个人、一件事。"
+         "这不是生产派工，不改排产。内容、验收标准只能用他的原话拼，可以删字，不能加字；没说的项不要填。缺负责人或哪天要，就先问。",
+         _object({"title": {"type": "string", "maxLength": 250, "description": "做什么，用他的原话，不写人名和时间"}, "assignee": {**TEXT, "description": "负责人全名"},
+                  "department": {**TEXT, "description": "有同名的人时，他说的部门"}, "due_date": DATE, "due_time": CLOCK,
+                  "criteria": {"type": "string", "maxLength": 500, "description": "怎么算做完，用他的原话；没说就不填"},
+                  "task_number": {"type": "string", "maxLength": 50, "description": "他说了是哪张生产任务单才填"}, "priority": PRIORITY}, "title", "assignee"),
+         work_tools.assign_work, lambda actor, granted: work_tools.can_assign(actor), "派工作", actions=("work-create",), makes_card=True, isolation="own"),
+    Tool("change_work", "备好确认卡", "他要动一项已经安排的工作时用：UPDATE 换人、改时间、改急不急；REMIND 催一次；APPROVE 验收通过；RETURN 退回重做。"
+         "放一张确认卡，他点“确认”才执行。编号先用 factory_work 查。改法一样的几项放在一张卡里，最多 20 项；RETURN 一次只能一项。"
+         "几项一起时，只放他点了名的；他说“这些都”，就放上一次回答里列出的。没有列给他看过的先列出来。"
+         "验收通过后改不回来，他没有明说通过就不要用 APPROVE。",
+         _object({"change": {"type": "string", "enum": list(work_tools.CHANGES)}, "numbers": {"type": "array", "items": {"type": "string", "maxLength": 50}, "minItems": 1, "maxItems": MOST, "description": "工作编号，TASK- 开头"},
+                  "words": {"type": "string", "maxLength": 500, "description": "用他的原话：UPDATE 和 RETURN 是原因，必填；REMIND 是催什么，APPROVE 是意见，没说就不填"},
+                  "assignee": {**TEXT, "description": "UPDATE 换给谁，全名"}, "department": {**TEXT, "description": "有同名的人时，他说的部门"},
+                  "due_date": {**DATE, "description": "UPDATE 改到哪天；RETURN 必填"}, "due_time": CLOCK, "priority": PRIORITY}, "change", "numbers"),
+         work_tools.change_work, lambda actor, granted: work_tools.can_change_work(actor), "改安排、催办和验收",
+         actions=tuple(dict.fromkeys(intent.action for intent in work_tools.CHANGES.values())), makes_card=True, isolation="own"),
 )}
 
 
@@ -192,9 +292,13 @@ def call_tool(employee_id, name: str, arguments: str, **options) -> dict:
     return execute_tool(employee_id, name, arguments, **options).result
 
 
-def execute_tool(employee_id, name: str, arguments: str, *, tester_id=None, disabled=()) -> Outcome:
+def execute_tool(employee_id, name: str, arguments: str, *, tester_id=None, disabled=(), said=None, turn_id=None, conversation_id=None, files=()) -> Outcome:
     """执行一次查询。查不了的原因作为 ``error`` 返回，由模型换个查法或直说；员工不能用 ERP 时抛 ActorDenied。"""
-    found = _execute(actor_for(employee_id, tester_id), name, arguments, disabled)
+    actor = actor_for(employee_id, tester_id)
+    actor.said, actor.turn_id, actor.conversation_id, actor.files, actor.disabled = said, turn_id, conversation_id, tuple(files), tuple(disabled)
+    found = _execute(actor, name, arguments, disabled)
+    if isinstance(found, GoToPage):
+        return _entry(actor, found)
     if isinstance(found, str):
         return Outcome({"error": found})
     result = {"as_of": timezone.localtime().strftime("%Y-%m-%d %H:%M"), "data": clean(found.data)}
@@ -204,12 +308,37 @@ def execute_tool(employee_id, name: str, arguments: str, *, tester_id=None, disa
     if found.truncated or shown is not None:
         listed = shown if shown is not None else len(_rows(result["data"]) or [])
         result["truncated"] = f"一共 {found.total} 条，只列出前 {listed} 条，请缩小范围。"
-    if found.warnings:
-        result["warnings"] = list(found.warnings)
+    warnings = [*found.warnings, *_misplaced_number(TOOLS[name], arguments, result["data"])]
+    if warnings:
+        result["warnings"] = warnings
     return Outcome(result, {str(key): path for key, path in found.links.items() if key}, found.action)
 
 
-def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> queries.Found | str:
+_LIKE_A_NUMBER = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{1,8}-?\d{5,}(?:-\d+)?(?![A-Za-z0-9])")
+
+
+def _misplaced_number(tool: Tool, arguments: str, data) -> list[str]:
+    """单号写进了材料关键词，当然查不到；不提醒，模型会答成“没有这种料”。"""
+    if not {"keyword", "task_numbers"} <= tool.parameters["properties"].keys() or _rows(data):
+        return []
+    found = _LIKE_A_NUMBER.search(str(json.loads(arguments or "{}").get("keyword", "")))
+    return [f"keyword 是找材料用的。{found[0]} 像是单号，请放到 task_numbers 里再查一次。"] if found else []
+
+
+def _entry(actor: ActorContext, refused: GoToPage) -> Outcome:
+    reason = _detail(refused) + refused.note
+    if "open_page" in actor.disabled:
+        return Outcome({"error": reason})
+    try:
+        with read_only():
+            title, path = resolve_page(actor, refused.page)
+    except APIException:  # 他看不了那个页面
+        return Outcome({"error": reason})
+    return Outcome({"error": f"{reason}“{title}”的按钮已经放在回答下面，告诉他点开办，不用再调 open_page。"},
+                   action={"title": title, "path": path, "now": False})
+
+
+def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> queries.Found | GoToPage | str:
     """查到的结果，或查不了的原因。"""
     try:
         args = json.loads(arguments or "{}")
@@ -222,13 +351,13 @@ def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> querie
     if problem is not None:
         where = ".".join(map(str, problem.absolute_path)) or "参数"
         return f"{where} 不对：{problem.message[:200]}"
-    for key in ("due_from", "due_to"):
+    for key in ("due_from", "due_to", "due_date"):
         try:
             date.fromisoformat(args.get(key, "2000-01-01"))
         except ValueError:
             return f"{key} 不是有效的日期。"
     try:
-        with read_only():
+        with {"read": read_only, "write": transaction.atomic, "own": nullcontext}[tool.isolation]():
             if name not in available_tools(actor):
                 return "本人在 ERP 里没有查看这类内容的权限。"
             return tool.run(actor, args)
@@ -236,6 +365,8 @@ def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> querie
         return "这次查询太久，已停止。请缩小范围再查。"
     except Http404:
         return "没有查到，可能单号不对，或本人看不到。"
+    except GoToPage as exc:
+        return exc
     except APIException as exc:
         return _detail(exc)[:300]
     except DatabaseError as exc:

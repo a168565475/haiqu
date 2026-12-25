@@ -1,11 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { createPinia, setActivePinia } from 'pinia';
-import ElementPlus from 'element-plus';
+import ElementPlus, { ElMessageBox } from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/assistant';
 import { useAssistantStore } from '@/store/modules/assistant';
-import type { AssistantTurn } from '@/types/assistant';
+import type { AssistantFile, AssistantTurn } from '@/types/assistant';
 import AssistantPanel from './assistant-panel.vue';
 
 vi.mock('@/api/assistant');
@@ -29,10 +29,26 @@ const answered: AssistantTurn = {
   steps: [
     { position: 1, tool: 'outsourcing_status', label: '查外发', detail: 'HT90001', row_count: 1, succeeded: true }
   ],
+  memories: [],
+  uploads: [],
+  exports: [],
+  drafts: [],
+  proposals: [],
   reported: false,
   report_note: '',
   created_at: '2026-12-24T06:00:00Z',
   finished_at: '2026-12-24T06:00:09Z'
+};
+
+const exported: AssistantFile = {
+  id: 'e1',
+  kind: 'EXPORT',
+  name: '库存.xlsx',
+  size_bytes: 2048,
+  state: 'READY',
+  error: '',
+  created_at: '2026-12-24T06:00:00Z',
+  expires_at: '2027-01-23T06:00:00Z'
 };
 
 async function mountPanel(status = {}) {
@@ -43,7 +59,8 @@ async function mountPanel(status = {}) {
       { path: '/', component: page },
       { path: '/production-tasks/:id', component: page },
       { path: '/purchase-tracking', component: page },
-      { path: '/settings/assistant', name: 'settings-assistant', component: page }
+      { path: '/settings/assistant', name: 'settings-assistant', component: page },
+      { path: '/assistant/mine', name: 'assistant-mine', component: page }
     ]
   });
   await router.push('/');
@@ -52,6 +69,9 @@ async function mountPanel(status = {}) {
     can_manage: false,
     enabled: true,
     testing: false,
+    remembers: true,
+    reads_files: true,
+    reads_originals: false,
     reason: '',
     ...status
   });
@@ -83,6 +103,117 @@ describe('对话栏', () => {
       .trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/purchase-tracking');
+  });
+
+  it('同一个页面放了两次入口，只显示一个按钮', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    const entry = { title: '计划排产', path: '/workshop/scheduling', now: false };
+    assistant.turns = [{ ...answered, actions: [entry, ...answered.actions, entry] }];
+    await flushPromises();
+    const titles = wrapper.findAll('button').map(button => button.text());
+    expect(titles.filter(title => title === '计划排产')).toHaveLength(1);
+    expect(titles).toContain('采购跟踪');
+  });
+
+  it('备好的表写明有没有保存，保存后跟着变', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    const draft = {
+      id: 'd1',
+      form: 'ISSUE',
+      title: '生产领料单新建 HT90001',
+      state: 'OPEN',
+      saved_numbers: [],
+      expires_at: '2026-12-24T06:30:00Z'
+    } as const;
+    assistant.conversationId = 'c1';
+    assistant.turns = [{ ...answered, drafts: [{ ...draft, saved_numbers: [] }] }];
+    await flushPromises();
+    expect(wrapper.text()).toContain('生产领料单新建 HT90001：等你核对后保存');
+    assistant.updateDraft({ ...draft, state: 'SAVED', saved_numbers: ['CLSH-1'] });
+    await flushPromises();
+    expect(wrapper.text()).toContain('生产领料单新建 HT90001：已保存 CLSH-1');
+  });
+
+  it('记住了什么可以当场撤销；没撤销成功就还在', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    assistant.conversationId = 'c1';
+    assistant.turns = [
+      {
+        ...answered,
+        memories: [{ id: 'm1', kind: 'ALIAS', text: '大黑管 = 黑色圆管' }],
+        steps: [
+          { position: 1, tool: 'remember', label: '记住习惯和叫法', detail: '', row_count: null, succeeded: true }
+        ]
+      }
+    ];
+    await flushPromises();
+    expect(wrapper.text()).toContain('已记住：大黑管 = 黑色圆管');
+    expect(wrapper.text()).not.toContain('记住习惯和叫法');
+    const undo = () => wrapper.get('button[aria-label="撤销 大黑管 = 黑色圆管"]').trigger('click');
+    mocked.forget.mockRejectedValueOnce(new Error('断网'));
+    await undo();
+    await flushPromises();
+    expect(wrapper.text()).toContain('已记住：大黑管 = 黑色圆管');
+    mocked.forget.mockResolvedValueOnce(undefined);
+    await undo();
+    await flushPromises();
+    expect(mocked.forget).toHaveBeenLastCalledWith('ALIAS', 'm1');
+    expect(wrapper.text()).toContain('已撤销：大黑管 = 黑色圆管');
+    expect(wrapper.text()).not.toContain('已记住');
+  });
+
+  const pick = async (wrapper: Awaited<ReturnType<typeof mountPanel>>['wrapper'], ...files: File[]) => {
+    const input = wrapper.get<HTMLInputElement>('input[type="file"]');
+    Object.defineProperty(input.element, 'files', { value: files, configurable: true });
+    await input.trigger('change');
+    await flushPromises();
+  };
+
+  it('选了文件先上传，发问时带上；不能传的当场说明', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    mocked.uploadFile.mockResolvedValueOnce({ ...exported, id: 'f1', kind: 'UPLOAD', name: '订单.xlsx' });
+    mocked.uploadFile.mockRejectedValueOnce(new Error('断网'));
+    await pick(wrapper, new File(['x'], '订单.xlsx'), new File(['x'], '坏的.csv'), new File(['x'], '合同.pdf'));
+    expect(mocked.uploadFile).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain('没有传上去');
+    expect(document.body.textContent).toContain('合同.pdf：PDF 和图片还没有开放');
+    mocked.askAssistant.mockResolvedValue({ ...answered, conversation_id: 'c1' });
+    await assistant.send('合计多少？', '/');
+    expect(mocked.askAssistant).toHaveBeenCalledWith({
+      question: '合计多少？',
+      conversation_id: undefined,
+      page: '/',
+      file_ids: ['f1']
+    });
+    expect(assistant.attachments).toEqual([]);
+  });
+
+  it('PDF 要本人同意才上传', async () => {
+    const { wrapper } = await mountPanel({ reads_originals: true });
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel');
+    await pick(wrapper, new File(['x'], '合同.pdf'));
+    expect(mocked.uploadFile).not.toHaveBeenCalled();
+    confirm.mockResolvedValueOnce('confirm' as never);
+    mocked.uploadFile.mockResolvedValueOnce(exported);
+    await pick(wrapper, new File(['x'], '合同.pdf'));
+    expect(mocked.uploadFile).toHaveBeenCalledWith(expect.any(File), true);
+  });
+
+  it('导出的文件可以下载', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    assistant.conversationId = 'c1';
+    assistant.turns = [{ ...answered, exports: [exported] }];
+    await flushPromises();
+    await wrapper.get('button[title="下载 库存.xlsx"]').trigger('click');
+    expect(mocked.downloadFile).toHaveBeenCalledWith(exported);
+  });
+
+  it('没开放记忆时不显示入口', async () => {
+    const on = await mountPanel();
+    expect(on.wrapper.find('button[aria-label="我的智能体"]').exists()).toBe(true);
+    on.wrapper.unmount();
+    const off = await mountPanel({ remembers: false, reads_files: false });
+    expect(off.wrapper.find('button[aria-label="我的智能体"]').exists()).toBe(false);
   });
 
   it('回车发送，选字时的回车和 Shift+回车不发送', async () => {

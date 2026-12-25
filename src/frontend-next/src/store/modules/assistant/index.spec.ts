@@ -23,6 +23,11 @@ function turn(values: Partial<AssistantTurn> = {}): AssistantTurn {
     actions: [],
     warnings: [],
     steps: [],
+    memories: [],
+    uploads: [],
+    exports: [],
+    drafts: [],
+    proposals: [],
     reported: false,
     report_note: '',
     created_at: '2026-12-24T06:00:00Z',
@@ -43,10 +48,46 @@ describe('企业智能体对话', () => {
       can_manage: false,
       enabled: true,
       testing: false,
+      remembers: true,
+      reads_files: true,
+      reads_originals: false,
       reason: ''
     });
   });
   afterEach(() => vi.useRealTimers());
+
+  it('去掉的附件从服务器删掉，还在传的传完也删', async () => {
+    const store = useAssistantStore();
+    mocked.deleteFile.mockResolvedValue(undefined);
+    const file = (id: string) =>
+      ({
+        id,
+        kind: 'UPLOAD',
+        name: 'a.csv',
+        size_bytes: 1,
+        state: 'NEW',
+        error: '',
+        created_at: '',
+        expires_at: ''
+      }) as const;
+    mocked.uploadFile.mockResolvedValueOnce(file('f1'));
+    await store.attach(new File(['x'], 'a.csv'), false);
+    store.detach(store.attachments[0].key);
+    expect(mocked.deleteFile).toHaveBeenCalledWith('f1');
+    let finish = (_: ReturnType<typeof file>) => {};
+    mocked.uploadFile.mockReturnValueOnce(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
+    const uploading = store.attach(new File(['x'], 'b.csv'), false);
+    expect(store.uploading).toBe(true);
+    store.detach(store.attachments[0].key);
+    finish(file('f2'));
+    await uploading;
+    expect(mocked.deleteFile).toHaveBeenLastCalledWith('f2');
+    expect(store.attachments).toEqual([]);
+  });
 
   it('发问后一直取到答完，同时只有一个取进度的请求', async () => {
     const store = useAssistantStore();

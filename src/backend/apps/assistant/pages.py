@@ -1,5 +1,6 @@
 """带路：智能体能打开的页面都在这里登记。模型只能按名字选，给不了任意地址；没权限的不下发。"""
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import urlencode
 from uuid import UUID
@@ -7,12 +8,14 @@ from uuid import UUID
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.access_control.module_policy import has_permission
+from apps.core.api.permissions import BusinessActionPermission
 from apps.outsourcing.models import TubeOutsourcingOrder
 from apps.outsourcing.unified_selectors import unified_order_sources
 from apps.procurement.models import PurchaseOrder
 from apps.production_tasks.dashboard import source_context, source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 from apps.production_tasks.selectors import accessible_production_tasks
+from apps.workflow.factory_access import is_manager, manager_work
 
 TASK_VIEW = "production_tasks.view_productiontask"
 
@@ -58,8 +61,24 @@ RECORD_PAGES = ("生产任务单", "外发单", "采购单")
 PAGE_NAMES = (*RECORD_PAGES, *LIST_PAGES)
 
 
+class GoToPage(ValidationError):
+    """对话里办不了，要他到页面上办。入口由程序放在回答下面，不靠模型再去开；``note`` 只说给模型。"""
+
+    def __init__(self, reason: str, page: str, note: str = ""):
+        super().__init__(f"{reason}请到“{page}”页面上办。")
+        self.page, self.note = page, note
+
+
 def task_path(pk) -> str:
     return f"/production-tasks/{pk}"
+
+
+def schedule_path(pk) -> str:
+    return f"/workshop/scheduling/{pk}"
+
+
+def work_path(pk) -> str:
+    return f"/factory-work/{pk}"
 
 
 def outsourcing_path(pk) -> str:
@@ -68,6 +87,16 @@ def outsourcing_path(pk) -> str:
 
 def purchase_path(pk) -> str:
     return f"/purchase-orders/{pk}/details"
+
+
+@contextmanager
+def as_page(actor, view_class, action: str, denied: str):
+    """用页面自己的接口身份查，权限和范围都照它的来。"""
+    with source_context(actor, view_class) as view:
+        view.action = action
+        if not BusinessActionPermission().has_permission(actor, view):
+            raise PermissionDenied(denied)
+        yield view
 
 
 def visible_tasks(actor):
@@ -97,6 +126,8 @@ def _granted(actor, kind: str) -> bool:
         return granted["tasks"]
     if kind == "外发单":
         return granted["outsourcing"]
+    if kind == "工作":
+        return is_manager(actor)
     return has_permission(actor, "procurement.view_purchaseorder")
 
 
@@ -137,6 +168,7 @@ _RECORD_PATHS = (
     (re.compile(r"^/production-tasks/([0-9a-f-]{36})(?:/edit)?$"), "生产任务单", visible_tasks, "task_number"),
     (re.compile(r"^/(?:workshop|warehouse)/outsourcing/tube/([0-9a-f-]{36})$"), "外发单", _visible_outsourcing, "order_number"),
     (re.compile(r"^/purchase-orders/([0-9a-f-]{36})/\w+$"), "采购单", _visible_purchases, "order_number"),
+    (re.compile(r"^/factory-work/([0-9a-f-]{36})$"), "工作", manager_work, "task__task_number"),
     (re.compile(r"^/boms/([0-9a-f-]{36})/\w+$"), "BOM", None, "production_task__task_number"),
 )
 

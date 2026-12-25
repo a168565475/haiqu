@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import DraftNotice from '@/components/assistant/draft-notice.vue';
 import SupplierCreateDrawer from '@/components/procurement/SupplierCreateDrawer.vue';
 import DetailHeader from '@/components/page/detail-header.vue';
 import FormActions from '@/components/page/form-actions.vue';
@@ -59,6 +60,7 @@ const {
   initializePage,
   goToDetails,
   confirmPurchase,
+  assistantDraft,
   back
 } = page;
 
@@ -125,6 +127,8 @@ const sourceSummary = computed(() => {
       <ElAlert v-if="loadError" class="flex-none" type="error" :title="loadError" :closable="false" show-icon>
         <ElButton link type="primary" @click="initializePage">重新加载</ElButton>
       </ElAlert>
+
+      <DraftNotice :draft="assistantDraft" />
 
       <template v-if="!isDetailStep">
         <ElAlert

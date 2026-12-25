@@ -20,6 +20,11 @@ def numbers(text: str) -> set[str]:
     return {value.rstrip("0").rstrip(".") if "." in value else str(int(value)) for value in _NUMBER.findall(normalize(text))}
 
 
+def without_references(text: str) -> str:
+    """去掉单号和日期，剩下的数字才算数量。"""
+    return _DATE.sub(" ", _REFERENCE.sub(" ", normalize(text)))
+
+
 def references(text: str) -> set[str]:
     return {value.upper() for value in _REFERENCE.findall(text)}
 
@@ -45,5 +50,4 @@ def unverified(answer: str, evidence: Iterable) -> list[str]:
     source = " ".join(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False) for item in evidence)
     known_refs, known_numbers = references(source), _worked_out(normalize(answer), numbers(source))
     missing = sorted(ref for ref in references(answer) if ref not in known_refs)
-    rest = _DATE.sub(" ", _REFERENCE.sub(" ", normalize(answer)))
-    return missing + sorted(value for value in numbers(rest) if value not in known_numbers and len(value) > 1)
+    return missing + sorted(value for value in numbers(without_references(answer)) if value not in known_numbers and len(value) > 1)

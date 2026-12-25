@@ -4,21 +4,45 @@ import { isCancel } from 'axios';
 import {
   askAssistant,
   deleteConversation,
+  deleteFile,
   fetchAssistantStatus,
   fetchConversation,
   fetchConversations,
+  forget,
   pollTurn,
   reportTurn,
-  stopTurn
+  pressProposal as sendPress,
+  priceProposal as sendPrices,
+  stopTurn,
+  uploadFile
 } from '@/api/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
-import type { AssistantConversation, AssistantStatus, AssistantTurn } from '@/types/assistant';
+import type {
+  AssistantConversation,
+  AssistantDraft,
+  AssistantPriceInput,
+  AssistantProposal,
+  AssistantProposalPress,
+  AssistantRemembered,
+  AssistantStatus,
+  AssistantTurn
+} from '@/types/assistant';
 
 const FAST_POLL = 700;
 const SLOW_POLL = 1500;
 /** 等了这么久还没答完，就放慢 */
 const SLOW_AFTER = 30_000;
 const MAX_FAILURES = 5;
+
+/** 选好还没发出去的文件 */
+export interface Attachment {
+  key: number;
+  name: string;
+  size: number;
+  /** 传完才有 */
+  id: string;
+  error: string;
+}
 
 /** 企业智能体的对话。放在全局，换页面、切页签都不断。 */
 export const useAssistantStore = defineStore('assistant', () => {
@@ -33,9 +57,13 @@ export const useAssistantStore = defineStore('assistant', () => {
   const sending = ref(false);
   const loading = ref(false);
   const errorText = ref('');
+  /** 记住的内容和文件变过几次；开着的“我的智能体”页面据此重新取 */
+  const memoryChanges = ref(0);
+  const attachments = ref<Attachment[]>([]);
 
   /** 身份变化后，还在路上的旧请求一律作废 */
   let generation = 0;
+  let attachmentKey = 0;
   let owner = '';
   let polling: { turnId: string; controller: AbortController } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -44,6 +72,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   const activeTurn = computed(() => turns.value.find(turn => turn.active) ?? null);
   const visible = computed(() => Boolean(status.value?.can_use));
+  const uploading = computed(() => attachments.value.some(item => !item.id && !item.error));
   const usable = computed(() => Boolean(status.value?.can_use && status.value.enabled));
 
   function stopPolling() {
@@ -86,7 +115,10 @@ export const useAssistantStore = defineStore('assistant', () => {
         putTurn(turn);
         runActions(turn);
         if (turn.active) next();
-        else polling = null;
+        else {
+          polling = null;
+          if (turn.memories.length || turn.exports.length) memoryChanges.value += 1;
+        }
       } catch (error) {
         if (polling !== current || isCancel(error)) return;
         failures += 1;
@@ -119,6 +151,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     openedActions.clear();
     conversations.value = [];
     draft.value = '';
+    attachments.value = [];
     status.value = null;
     if (!key) return;
     try {
@@ -178,14 +211,51 @@ export const useAssistantStore = defineStore('assistant', () => {
     view.value = value;
   }
 
+  async function attach(file: File, consent: boolean) {
+    const current = generation;
+    attachmentKey += 1;
+    const key = attachmentKey;
+    attachments.value.push({ key, name: file.name, size: file.size, id: '', error: '' });
+    let result: Partial<Attachment>;
+    try {
+      result = { id: (await uploadFile(file, consent)).id };
+    } catch (error) {
+      result = { error: apiErrorMessage(error, { fallback: '没有传上去，请再试一次。' }) };
+    }
+    if (current !== generation) return;
+    const item = attachments.value.find(row => row.key === key);
+    if (item) Object.assign(item, result);
+    // 还在传的时候就点了不带：传完也要删掉
+    else if (result.id) discard(result.id);
+  }
+
+  /** 不发了的文件马上从服务器删掉；没删成也没关系，一天后会清理 */
+  function discard(id: string) {
+    deleteFile(id).catch(() => {});
+  }
+
+  function detach(key: number) {
+    const item = attachments.value.find(row => row.key === key);
+    attachments.value = attachments.value.filter(row => row.key !== key);
+    if (item?.id) discard(item.id);
+  }
+
   async function send(question: string, page: string) {
-    if (!question.trim() || sending.value || activeTurn.value) return false;
+    if (!question.trim() || sending.value || activeTurn.value || uploading.value) return false;
     const current = generation;
     const from = conversationId.value;
     sending.value = true;
     errorText.value = '';
     try {
-      const turn = await askAssistant({ question, conversation_id: from || undefined, page });
+      const fileIds = attachments.value.map(item => item.id).filter(Boolean);
+      const turn = await askAssistant({
+        question,
+        conversation_id: from || undefined,
+        page,
+        ...(fileIds.length ? { file_ids: fileIds } : {})
+      });
+      if (current === generation) attachments.value = [];
+      if (fileIds.length) memoryChanges.value += 1;
       if (current !== generation || conversationId.value !== from) return true;
       conversationId.value = turn.conversation_id;
       title.value ||= question.trim().slice(0, 30);
@@ -217,6 +287,52 @@ export const useAssistantStore = defineStore('assistant', () => {
     putTurn(await reportTurn(turnId, wrong, note));
   }
 
+  async function undoRemembered(turnId: string, item: AssistantRemembered) {
+    await forget(item.kind, item.id);
+    const turn = turns.value.find(row => row.id === turnId);
+    if (turn) turn.memories = turn.memories.filter(row => row.id !== item.id);
+    memoryChanges.value += 1;
+  }
+
+  /** 备好的表保存以后，对话里跟着变 */
+  function updateDraft(saved: AssistantDraft) {
+    for (const turn of turns.value) turn.drafts = turn.drafts.map(row => (row.id === saved.id ? saved : row));
+  }
+
+  /** 点了确认卡上的按钮；撤回会多出一张卡，接在后面 */
+  async function pressProposal(
+    turnId: string,
+    id: string,
+    { action, items }: { action: AssistantProposalPress; items?: number[] }
+  ) {
+    return keepProposal(turnId, await sendPress(id, action, items));
+  }
+
+  /** 本人在卡片上填了单价 */
+  async function priceProposal(turnId: string, id: string, prices: AssistantPriceInput[]) {
+    return keepProposal(turnId, await sendPrices(id, prices));
+  }
+
+  async function keepProposal(turnId: string, saved: AssistantProposal) {
+    const turn = turns.value.find(row => row.id === turnId);
+    if (!turn) return saved;
+    const known = turn.proposals.some(row => row.id === saved.id);
+    turn.proposals = known
+      ? turn.proposals.map(row => (row.id === saved.id ? saved : row))
+      : [...turn.proposals, saved];
+    // 撤回执行以后，原来那张就不能再撤回了
+    if (saved.state === 'DONE' && saved.reverses_id) await reloadTurn(turnId);
+    return saved;
+  }
+
+  async function reloadTurn(turnId: string) {
+    try {
+      putTurn(await pollTurn(turnId));
+    } catch {
+      // 取不到就保持现在显示的，下次打开对话会重新取
+    }
+  }
+
   function setPageOpener(opener: (path: string) => void) {
     openPage = opener;
   }
@@ -233,6 +349,9 @@ export const useAssistantStore = defineStore('assistant', () => {
     sending,
     loading,
     errorText,
+    memoryChanges,
+    attachments,
+    uploading,
     activeTurn,
     visible,
     usable,
@@ -242,10 +361,17 @@ export const useAssistantStore = defineStore('assistant', () => {
     loadConversations,
     openConversation,
     removeConversation,
+    attach,
+    detach,
     send,
     stop,
     stopPolling,
     report,
+    undoRemembered,
+    updateDraft,
+    pressProposal,
+    priceProposal,
+    reloadTurn,
     setPageOpener
   };
 });

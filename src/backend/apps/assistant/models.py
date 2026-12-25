@@ -1,9 +1,10 @@
-"""企业智能体的数据表：会话、每一问、每一步查询、设置。库里存真名，发给模型前才换成代号。"""
+"""企业智能体的数据表：会话、每一问、每一步查询、记忆和叫法、设置。库里存真名，发给模型前才换成代号。"""
 from decimal import Decimal
 
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
 
 from apps.core.models import TimeStampedModel
 
@@ -137,9 +138,216 @@ class DailyUsage(TimeStampedModel):
         return f"{self.employee_id} {self.day}"
 
 
+class Memory(TimeStampedModel):
+    """员工让记住的习惯，存的是他的原话。只有本人能看；一直留到本人删除。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.SET_NULL, related_name="memories")  # 哪一问里说的
+    text = models.CharField(max_length=100)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "assistant_memory"
+        ordering = ["created_at", "id"]
+        constraints = [models.UniqueConstraint(fields=["employee", "text"], name="assistant_memory_text_uniq")]
+
+    def __str__(self):
+        return self.text
+
+
+class AliasStatus(models.TextChoices):
+    PRIVATE = "PRIVATE", "只对本人生效"
+    PROPOSED = "PROPOSED", "待审核"
+    APPROVED = "APPROVED", "全厂可用"
+    REJECTED = "REJECTED", "没通过，仍对本人生效"
+
+
+class Alias(TimeStampedModel):
+    """叫法：“大黑管”在 ERP 里是哪种料。只换查询用的词，不带来任何权限。"""
+
+    employee = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")  # 谁提的
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.SET_NULL, related_name="aliases")
+    phrase = models.CharField(max_length=30)
+    meaning = models.CharField(max_length=60)
+    status = models.CharField(max_length=10, choices=AliasStatus.choices, default=AliasStatus.PRIVATE)
+    reviewed_by = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "assistant_alias"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint("employee", Lower("phrase"), condition=~Q(status="APPROVED"), name="assistant_alias_own_uniq"),
+            models.UniqueConstraint(Lower("phrase"), condition=Q(status="APPROVED"), name="assistant_alias_company_uniq"),
+            models.CheckConstraint(condition=Q(status__in=AliasStatus.values), name="assistant_alias_status_valid"),
+        ]
+
+    def __str__(self):
+        return f"{self.phrase} = {self.meaning}"
+
+
+class RoleNoteKind(models.TextChoices):
+    NOTE = "NOTE", "岗位说明"
+    ALIAS = "ALIAS", "岗位叫法"
+
+
+class RoleNoteStatus(models.TextChoices):
+    PROPOSED = "PROPOSED", "待审核"
+    APPROVED = "APPROVED", "生效"
+    REJECTED = "REJECTED", "没通过"
+    DISABLED = "DISABLED", "停用"
+
+
+class RoleNote(TimeStampedModel):
+    """岗位知识：同一个岗位的人都按它来查、来答。管理员通过才生效，见 ``role_notes.py``。"""
+
+    kind = models.CharField(max_length=10, choices=RoleNoteKind.choices)
+    phrase = models.CharField(max_length=30, blank=True)  # 只有叫法才有
+    text = models.CharField(max_length=200)  # 说明的原文，或叫法在 ERP 里的名称
+    roles = models.ManyToManyField("organizations.RoleProfile", blank=True, related_name="+", db_table="assistant_role_note_role")
+    everyone = models.BooleanField(default=False)  # 对所有有岗位的人生效
+    status = models.CharField(max_length=10, choices=RoleNoteStatus.choices, default=RoleNoteStatus.PROPOSED)
+    employee = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")  # 谁写的、谁提的
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")  # 从哪条错题来的
+    memory = models.OneToOneField(Memory, null=True, blank=True, on_delete=models.SET_NULL, related_name="role_note")  # 员工提议的那条习惯
+    alias = models.OneToOneField(Alias, null=True, blank=True, on_delete=models.SET_NULL, related_name="role_note")  # 员工提议的那条叫法
+    reviewed_by = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "assistant_role_note"
+        ordering = ["created_at", "id"]
+        constraints = [models.CheckConstraint(condition=Q(kind__in=RoleNoteKind.values, status__in=RoleNoteStatus.values),
+                                              name="assistant_role_note_valid")]
+
+    def __str__(self):
+        return f"{self.phrase} = {self.text}" if self.phrase else self.text
+
+
+class FileKind(models.TextChoices):
+    UPLOAD = "UPLOAD", "上传"
+    EXPORT = "EXPORT", "导出"
+
+
+class FileState(models.TextChoices):
+    NEW = "NEW", "还没读"
+    READY = "READY", "可用"
+    FAILED = "FAILED", "读不了"
+
+
+class AssistantFile(TimeStampedModel):
+    """上传和导出的文件。只有本人能用，30 天后删除；内容在磁盘上，见 ``files.py``。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    tested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    conversation = models.ForeignKey(Conversation, null=True, blank=True, on_delete=models.CASCADE, related_name="files")
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.CASCADE, related_name="files")
+    kind = models.CharField(max_length=10, choices=FileKind.choices)
+    number = models.PositiveSmallIntegerField(null=True, blank=True)  # 这个对话里的第几个附件，模型用它指是哪个文件
+    name = models.CharField(max_length=255)
+    suffix = models.CharField(max_length=10)
+    size_bytes = models.PositiveIntegerField(default=0)
+    content_hash = models.CharField(max_length=64, blank=True)
+    scan_status = models.CharField(max_length=20, blank=True)
+    state = models.CharField(max_length=10, choices=FileState.choices, default=FileState.NEW)
+    outline = models.JSONField(default=dict, blank=True)  # 有哪几张表、各多少行
+    error = models.CharField(max_length=300, blank=True)
+    send_original = models.BooleanField(default=False)  # PDF 和图片：没法先遮客户名，本人同意后原样发
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "assistant_file"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["conversation", "number"], condition=Q(number__isnull=False), name="assistant_file_number_uniq"),
+            models.CheckConstraint(condition=Q(kind__in=FileKind.values, state__in=FileState.values), name="assistant_file_values_valid"),
+        ]
+        indexes = [models.Index(fields=["employee", "-created_at"], name="assistant_file_employee_idx"),
+                   models.Index(fields=["expires_at"], name="assistant_file_expires_idx")]
+
+    def __str__(self):
+        return self.name
+
+
+class DraftForm(models.TextChoices):
+    PURCHASE = "PURCHASE", "采购单新建"
+    ISSUE = "ISSUE", "生产领料单新建"
+
+
+class Draft(TimeStampedModel):
+    """替他备好的表。30 分钟内有效，只有本人能取；过期后只留保存成了哪张单。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.CASCADE, related_name="drafts")
+    form = models.CharField(max_length=10, choices=DraftForm.choices)
+    task_number = models.CharField(max_length=50)
+    content = models.JSONField(default=dict, blank=True)  # 见 forms.py；不含单价、金额、供应商。过期后清空
+    expires_at = models.DateTimeField()
+    saved_numbers = models.JSONField(default=list, blank=True)  # 他从这里保存成的单据
+
+    class Meta:
+        db_table = "assistant_draft"
+        ordering = ["created_at", "id"]
+        constraints = [models.CheckConstraint(condition=Q(form__in=DraftForm.values), name="assistant_draft_form_valid")]
+        indexes = [models.Index(fields=["expires_at"], name="assistant_draft_expires_idx")]
+
+    def __str__(self):
+        return f"{self.get_form_display()} {self.task_number}"
+
+
+class ProposalStatus(models.TextChoices):
+    PRICING = "PRICING", "等他填单价"
+    WAITING = "WAITING", "等他确认"
+    DONE = "DONE", "已执行"
+    FAILED = "FAILED", "没有执行"
+    CANCELLED = "CANCELLED", "已取消"
+
+
+class Proposal(TimeStampedModel):
+    """一张确认卡：AI 只拟，本人点了才执行，见 ``proposals.py``。过期不另存状态，看 ``expires_at``。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.CASCADE, related_name="proposals")
+    action = models.CharField(max_length=30)  # 见 actions.py
+    by_request = models.BooleanField(default=False)  # 本人明说要办的，卡上默认全选；别处带出来的建议默认不选
+    status = models.CharField(max_length=10, choices=ProposalStatus.choices, default=ProposalStatus.WAITING)
+    prepared_at = models.DateTimeField()  # 签名里用它，拟卡和确认在两个进程里算，必须一字不差
+    expires_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True, blank=True)
+    reverses = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="reversals")  # 撤回的是哪张
+
+    class Meta:
+        db_table = "assistant_proposal"
+        ordering = ["created_at", "id"]
+        constraints = [models.CheckConstraint(condition=Q(status__in=ProposalStatus.values), name="assistant_proposal_status_valid")]
+
+
+class ProposalItem(TimeStampedModel):
+    """卡上的一条。单条的确认卡也存一条，两种卡走同一套代码。"""
+
+    proposal = models.ForeignKey(Proposal, on_delete=models.CASCADE, related_name="items")
+    number = models.PositiveSmallIntegerField()
+    target_id = models.UUIDField(null=True, blank=True)  # 新建的单据，执行后才有
+    title = models.CharField(max_length=100)  # 单号，或工作的标题
+    parameters = models.JSONField(default=dict)  # 拟卡时原样存下，确认时只用这一份
+    prices = models.JSONField(default=list, blank=True)  # 本人在卡片上填的单价。只给页面和执行用，不能给模型；别的字段里不放价格
+    before = models.JSONField(default=dict)
+    after = models.JSONField(default=dict)
+    confirmation = models.TextField(blank=True)  # 现有接口给的签名
+    status = models.CharField(max_length=10, choices=ProposalStatus.choices, default=ProposalStatus.WAITING)
+    receipt = models.JSONField(default=dict, blank=True)  # 不含价格
+    error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "assistant_proposal_item"
+        ordering = ["proposal", "number"]
+        constraints = [models.UniqueConstraint(fields=["proposal", "number"], name="assistant_proposal_item_uniq")]
+
+
 # 方案把库存、采购、BOM 放在第 1b 步上线：工具已经写好，默认关着，管理员可以单独打开。
 def default_disabled_tools() -> list[str]:
-    return ["find_stock", "purchase_arrivals", "bom_lines"]
+    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel", "prepare_form", "my_todos"]
 
 
 class AssistantSettings(TimeStampedModel):
@@ -150,6 +358,9 @@ class AssistantSettings(TimeStampedModel):
     model_name = models.CharField(max_length=100, default="gpt-6.2-sol")
     reasoning_effort = models.CharField(max_length=20, default="low", blank=True)
     disabled_tools = models.JSONField(default=default_disabled_tools, blank=True)
+    raw_files_enabled = models.BooleanField(default=False)  # 允许上传 PDF 和图片，原样发给模型公司
+    enabled_actions = models.JSONField(default=list, blank=True)  # 能在对话里办的事，默认一个都不开
+    role_notes_enabled = models.BooleanField(default=False)  # 提问时带上本岗位的约定和叫法
     # 到了就停并提示，不会自动放宽。
     daily_limit_usd = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("2"))  # 每人每天
     monthly_limit_usd = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("300"))  # 全公司每月

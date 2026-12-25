@@ -35,7 +35,7 @@ def _turn_messages(turn: Turn, redactor: Redactor, now) -> list[ChatMessage]:
             draft = next(drafts, None) if step.tool == "prepare_form" and step.succeeded else None
             if draft is not None:
                 result = {**result, "later": told_later(draft)}
-            card = next(cards, None) if step.succeeded and _is_action(step.tool) else None
+            card = next(cards, None) if step.succeeded and _made_card(step) else None
             if card is not None:
                 result = {**result, "later": "；".join(proposals.told_later(row) for row in [card, *_reversals(turn, card)])}
             messages.append(ToolMessage(step.call_id, json.dumps(redactor.mask(result), ensure_ascii=False, separators=(",", ":"))))
@@ -46,7 +46,12 @@ def _turn_messages(turn: Turn, redactor: Redactor, now) -> list[ChatMessage]:
 def _is_action(name: str) -> bool:
     from .tools import TOOLS
 
-    return name in TOOLS and TOOLS[name].makes_card
+    return name in TOOLS and TOOLS[name].makes_card and bool(TOOLS[name].actions)
+
+
+def _made_card(step) -> bool:
+    """结果原文 30 天后清空，清空以后办事的工具照旧算有卡。"""
+    return proposals.made_card(step.result) if step.result is not None else _is_action(step.tool)
 
 
 def _reversals(turn: Turn, card) -> list:

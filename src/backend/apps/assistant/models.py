@@ -347,7 +347,7 @@ class ProposalItem(TimeStampedModel):
 
 # 方案把库存、采购、BOM 放在第 1b 步上线：工具已经写好，默认关着，管理员可以单独打开。
 def default_disabled_tools() -> list[str]:
-    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel", "prepare_form", "my_todos"]
+    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel", "prepare_form", "my_todos", "run_flow"]
 
 
 class AssistantSettings(TimeStampedModel):

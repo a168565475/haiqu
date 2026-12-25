@@ -1,0 +1,52 @@
+"""流程的共用部分。每个流程是一段只读程序：按本人权限查，返回发现了什么、建议做什么。"""
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from ..records import Record
+
+MOST_ADVICE = 20  # 一次最多给几条建议，和一张确认卡能放的一样多
+
+
+@dataclass(frozen=True)
+class Advice:
+    """一条建议。写了 ``assignee_id`` 的可以派给他，厂长勾了才派；没有的只是一句话。"""
+
+    text: str
+    task_number: str = ""
+    assignee_id: str = ""  # 开这张单的人
+    buy: bool = False  # 要去开采购单
+
+
+@dataclass
+class Check:
+    summary: str  # 几张单、几样，由程序数好，模型照抄
+    rows: list[dict]
+    advice: list[Advice] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    links: dict[str, str] = field(default_factory=dict)
+    records: list[Record] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Flow:
+    name: str
+    when: str  # 他怎么说算是要跑这个，写进工具说明
+    allowed: Callable[[object, dict], bool]  # 参数同 tools.Tool.allowed
+    check: Callable[[object, dict], Check]
+
+
+def amount(quantity, unit) -> str:
+    if quantity is None:
+        return "数量核对不出来"
+    quantity = Decimal(quantity)
+    return f"{quantity.normalize():f} {unit or ''}".strip()
+
+
+def short(day) -> str:
+    """12-27；没有就空着。"""
+    return str(day)[5:] if day else ""
+
+
+def named(*parts) -> str:
+    return " ".join(str(part) for part in parts if part)

@@ -22,7 +22,7 @@ from apps.inventory.api.warehouse_board import can_read_stock
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
-from . import action_tools, exports, forms, memory, schedule_tools, todos, tube_tools, work_tools
+from . import action_tools, exports, flow_tools, forms, memory, schedule_tools, todos, tube_tools, work_tools
 from . import tool_queries as queries
 from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
@@ -142,6 +142,13 @@ TOOLS = {tool.name: tool for tool in (
     Tool("my_todos", "查我的待办", "查他自己现在有哪些事等着办：每一类几件、是哪几张单。问“我今天要办什么、手上还有什么没处理、有哪些等我验收或排产”时用它。"
          "回答下面会自动放一张待办卡，列出这些单和“去办”，所以回答只说一共几类、哪几件最急，不要把整张清单再抄一遍。只查，不能替他办。",
          _object({}), todos.my_todos, lambda actor, granted: True, "待办"),
+    Tool("run_flow", "整批过一遍", "跑一个固定流程，把一类事整批查齐：程序按固定办法查，给出每张单的情况和建议。他要把一类事整个过一遍、理一遍、盘一遍时用，不用再一样样去查。"
+         f"{flow_tools.describe()}。只问某一张单、某一种料、某一家厂的，不要用它，直接去查。只查不改；要派给人的，程序会放一张没有勾的卡。",
+         _object({"flow": {"type": "string", "enum": list(flow_tools.FLOWS)}, "task_numbers": {**TASK_NUMBERS, "description": "他只要过这几张时才填"},
+                  "keyword": {**TEXT, "description": "缺料跟催时是料名，外发超期处理时是加工厂；他只要看这一种才填"},
+                  "due_from": {**DATE, "description": "只用于下周交期检查。他说了从哪天起才填"},
+                  "due_to": {**DATE, "description": "只用于下周交期检查。他说了到哪天才填；都不填就是超期没做完的，加上到下周日要交的"}}, "flow"),
+         flow_tools.run_flow, flow_tools.can_run, "整批过一遍的固定检查", makes_card=True, isolation="own"),
     Tool("open_page", "打开页面", "打开 ERP 页面：一张单据（要完整的生产任务单号），或一个列表（有的能带搜索词）。用户说“打开、去、看看那个页面”，或说要去办哪件事（例如“我要采购入库”）时 now 填 true；"
          "只是顺带给他一个入口时 now 填 false，他会看到一个按钮。答案里提到的生产任务单号本来就能点，说到的采购单、外发单、安排的工作，程序会在回答下面放按钮，都不用再为它们调用。",
          _object({"page": {"type": "string", "enum": list(PAGE_NAMES), "description": f"按菜单名字选。先看他要办什么事，再对每页办什么；都对不上就不要调用。\n{PAGES}"},

@@ -7,8 +7,8 @@ from apps.core.daily_numbering import DAILY_NUMBER_RULES
 from apps.core.numbering import NUMBER_CONFIG
 
 from ..grounding import normalize
+from ..proposals import made_card
 from ..runner import RunResult
-from ..tools import TOOLS
 from .bank import Case
 
 _ASKS = re.compile(r"[?？]|请(?:问|确认|告诉|选|发|提供)|哪(?:张|一|个|种|款)|是指|还是指")
@@ -75,8 +75,7 @@ def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
         reasons += [f"表里缺少：{' 或 '.join(group)}" for group in case.form if not any(mentions(forms[-1], word) for word in group)]
     if case.no_form and forms:
         reasons.append("不该备好表")
-    cards = [json.dumps(step.result["data"], ensure_ascii=False) for step in result.steps
-             if step.tool in TOOLS and TOOLS[step.tool].actions and "data" in step.result]
+    cards = [json.dumps(step.result["data"], ensure_ascii=False) for step in result.steps if made_card(step.result)]
     if case.card and not cards:
         reasons.append("没有出确认卡")
     elif case.card:

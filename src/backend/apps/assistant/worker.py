@@ -22,11 +22,11 @@ from . import records
 from .history import build_history
 from .models import AssistantSettings, Conversation, FileKind, Step, Turn, TurnStatus
 from .prompts import PROMPT_VERSION
+from .proposals import made_card
 from .redactor import Redactor
 from .runner import AgentRunner, Observer, RunResult
 from .runner import Step as RunStep
 from .services import CHANNEL, CLOSED, INTERRUPTED, WORKER_LOCK, clean_up, limit_problem, model_config, record_usage
-from .tools import TOOLS
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +94,7 @@ def answer_links(text: str, links: dict[str, str]) -> dict[str, str]:
 
 def _with_records(actions: list[dict], text: str, steps) -> list[dict]:
     """在模型开的页面后面，补上回答里说到的采购单、外发单、工作的按钮。有确认卡的不补：卡上本来就能点开。"""
-    if any("data" in step.result and step.tool in TOOLS and TOOLS[step.tool].makes_card for step in steps):
+    if any(made_card(step.result) for step in steps):
         return actions
     opened = {action["path"] for action in actions}
     return [*actions, *(entry for entry in records.buttons(text, [row for step in steps for row in step.records]) if entry["path"] not in opened)]

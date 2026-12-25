@@ -130,6 +130,11 @@ def _explain_missing(wanted: list[str], rows, tasks, nothing: str) -> list[str]:
     return result
 
 
+def missing_tasks(actor, args) -> list[str]:
+    """给了单号的，写明哪些单号查不到或已经做完；流程用。"""
+    return [text for text in _explain_missing(_numbers(args), (), visible_tasks(actor), "") if "没有查到" in text or "已经完成" in text]
+
+
 def _overdue(day, today: date, done=False) -> int:
     if not day or done:
         return 0
@@ -282,32 +287,43 @@ def _outsourcing_list(actor) -> tuple[str, str] | None:
     return list_entry(actor, "委外加工") or list_entry(actor, "委外管理")
 
 
-def outsourcing_status(actor, args) -> Found:
+def outside(actor, args) -> tuple[list[tuple[dict, dict]], dict | None, tuple[str, ...]]:
+    """还没回齐的外发单：[（原始的一行，给模型看的一行）]、全部的条数、查不全的原因。最急的在前；流程也用它。"""
     today = timezone.localdate()
     data, notes = _section(actor, "outsourcing-status")
     if data is None:
-        return Found(None, warnings=notes or ("外发暂时查不了。",))
+        return [], None, notes or ("外发暂时查不了。",)
     wanted, words, group = _numbers(args), _words(args.get("factory", "")), args.get("due", "ALL")
-    rows, links, records, more = [], {}, [], _outsourcing_list(actor)
+    found = []
     for order in sorted(data["orders"], key=lambda order: (-_overdue(order["due"], today), str(order["due"] or "9999"), order["number"])):
         if not _number_matches(wanted, order["task_number"] or "") or not _has_words(words, *order["factories"]):
             continue
         overdue = _overdue(order["due"], today)
         if (group == "OVERDUE" and not overdue) or (group == "TODAY" and order["due_group"] != "due_today"):
             continue
-        links[order["number"]] = outsourcing_path(order["id"])
-        records.append(Record("外发单", links[order["number"]], order["task_number"] or "", order["craft"], "、".join(order["factories"]), order["due"] or "", more))
         sent, back = _by_unit(order["dispatched"]), _by_unit(order["returned"])
-        rows.append({
+        found.append((order, {
             **_own_number(args, order_number=order["number"]), "task_number": order["task_number"], "status": order["status"],
             "factories": order["factories"], "craft": order["craft"], "color": order["color"], "due_date": order["due"],
             "overdue_days": overdue, "dispatched": order["dispatched"], "returned": order["returned"],
             "not_returned": [{"unit": unit, "quantity": max(total - back.get(unit, Decimal(0)), Decimal(0))}
                              for unit, total in sent.items()],
-        })
+        }))
+    return found, {"all_outside": data["outside"], "all_overdue": data["overdue"], "all_due_today": data["due_today"]}, notes
+
+
+def outside_record(order: dict, more) -> Record:
+    return Record("外发单", outsourcing_path(order["id"]), order["task_number"] or "", order["craft"], "、".join(order["factories"]), order["due"] or "", more)
+
+
+def outsourcing_status(actor, args) -> Found:
+    found, counts, notes = outside(actor, args)
+    if counts is None:
+        return Found(None, warnings=notes)
+    rows, more = [row for _, row in found], _outsourcing_list(actor)
     return _page(rows, warnings=(*notes, *_explain_missing(
-        wanted, rows, visible_tasks(actor), "没有还没回齐的外发单，也可能还没有外发。")), links=links, records=records, all_outside=data["outside"],
-                 all_overdue=data["overdue"], all_due_today=data["due_today"])
+        _numbers(args), rows, visible_tasks(actor), "没有还没回齐的外发单，也可能还没有外发。")),
+        links={order["number"]: outsourcing_path(order["id"]) for order, _ in found}, records=[outside_record(order, more) for order, _ in found], **counts)
 
 
 def workforce_today(actor, args) -> Found:
@@ -394,12 +410,12 @@ def can_read_purchases(actor) -> bool:
     return True
 
 
-def purchase_arrivals(actor, args) -> Found:
+def arrivals(actor, args) -> tuple[list[tuple[dict, dict]], list]:
+    """采购到货：[（页面用的原始一行，给模型看的一行）]，最早该到的在前；另给看得到的生产任务。流程也用它。"""
     today = timezone.localdate()
     wanted, words, supplier = _numbers(args), _words(args.get("keyword", "")), _words(args.get("supplier", ""))
     status, start, end = args.get("status", "OPEN"), args.get("due_from"), args.get("due_to")
-    rows, links, records, more = [], {}, [], list_entry(actor, "采购跟踪")
-    scopes = {scope: list(tasks) for scope, tasks in purchase_scopes(actor).items()}
+    found, scopes = [], {scope: list(tasks) for scope, tasks in purchase_scopes(actor).items()}
     for scope, tasks in scopes.items():
         for row in arrival_rows(task_ids=tasks, today=today, purchase_scope=scope, include_history=status == "ALL"):
             if not (_number_matches(wanted, row["task_number"]) and _has_words(supplier, row["supplier_name"])
@@ -414,21 +430,28 @@ def purchase_arrivals(actor, args) -> Found:
                 continue
             if (start and row["delivery_date"] < start) or (end and row["delivery_date"] > end):
                 continue
-            links[row["purchase_order_no"]] = purchase_path(row["purchase_order_id"])
-            links[row["task_number"]] = task_path(row["production_task_id"])
-            records.append(Record("采购单", links[row["purchase_order_no"]], row["task_number"] or "", row["material_name"] or "",
-                                  row["supplier_name"] or "", row["delivery_date"] or "", more))
-            rows.append({
+            found.append((row, {
                 **_own_number(args, purchase_order=row["purchase_order_no"]), "task_number": row["task_number"], "product": row["product_name"],
                 "material": row["material_name"], "specification": row["specification"], "supplier": row["supplier_name"],
                 "unit": row["unit"], "ordered": _quantity(row["ordered_quantity"]), "received": _quantity(row["received_quantity"]),
                 "not_received": _quantity(waiting), "waiting_quality_check": row["pending_quality_quantity"],
                 "due_date": row["delivery_date"], "overdue_days": overdue,
                 "notes": row["verification_notes"] or None,
-            })
-    rows.sort(key=lambda row: (row["due_date"] or "9999-12-31", row["task_number"], row["material"] or ""))
-    scope_ids = [pk for tasks in scopes.values() for pk in tasks]
-    nothing = "没有查到采购单。" if status == "ALL" else "没有还没到的采购；可能都到了，也可能还没下采购单，要分清请用 ALL 再查。"
+            }))
+    found.sort(key=lambda pair: (pair[1]["due_date"] or "9999-12-31", pair[1]["task_number"], pair[1]["material"] or ""))
+    return found, [pk for tasks in scopes.values() for pk in tasks]
+
+
+def arrival_record(row: dict, more) -> Record:
+    return Record("采购单", purchase_path(row["purchase_order_id"]), row["task_number"] or "", row["material_name"] or "", row["supplier_name"] or "", row["delivery_date"] or "", more)
+
+
+def purchase_arrivals(actor, args) -> Found:
+    found, scope_ids = arrivals(actor, args)
+    rows, wanted, more = [row for _, row in found], _numbers(args), list_entry(actor, "采购跟踪")
+    links = {number: path for row, _ in found for number, path in (
+        (row["purchase_order_no"], purchase_path(row["purchase_order_id"])), (row["task_number"], task_path(row["production_task_id"])))}
+    nothing = "没有查到采购单。" if args.get("status") == "ALL" else "没有还没到的采购；可能都到了，也可能还没下采购单，要分清请用 ALL 再查。"
     warnings = _explain_missing(wanted, rows, ProductionTask.objects.filter(pk__in=scope_ids), nothing) if wanted else []
     known = [row for row in rows if None not in (row["ordered"], row["received"], row["not_received"])]
     if len(known) < len(rows):
@@ -436,7 +459,7 @@ def purchase_arrivals(actor, args) -> Found:
     suppliers = _by_supplier(rows)
     if len(suppliers) > MAX_SUPPLIERS:
         warnings.append(f"一共 {len(suppliers)} 家供应商，只列出前 {MAX_SUPPLIERS} 家。")
-    return _page(rows, warnings=warnings, links=links, records=records, overdue_lines=sum(1 for row in rows if row["overdue_days"]),
+    return _page(rows, warnings=warnings, links=links, records=[arrival_record(row, more) for row, _ in found], overdue_lines=sum(1 for row in rows if row["overdue_days"]),
                  total_by_unit=_total_by_unit(known, "ordered", "received", "not_received"), by_supplier=suppliers[:MAX_SUPPLIERS])
 
 
@@ -461,9 +484,8 @@ def _by_supplier(rows) -> list[dict]:
 NEEDS_NOTE = "这里是要买的减去已经下单的，没有扣掉仓库现有库存。够不够用要再查库存。"
 
 
-def purchase_needs(actor, args) -> Found:
-    """还没下单的料，口径同“采购跟踪”页的采购缺料；已经人工完成的需求不算，和采购工作台一致。"""
-    today = timezone.localdate()
+def needs(actor, args) -> tuple[list[dict], dict[str, str], list]:
+    """还没下单的料，口径同“采购跟踪”页的采购缺料；已经人工完成的需求不算，和采购工作台一致。最急的在前；流程也用它。"""
     wanted, words = _numbers(args), _words(args.get("keyword", ""))
     rows, links, scope_ids = [], {}, []
     for scope, tasks in purchase_scopes(actor).items():
@@ -487,6 +509,12 @@ def purchase_needs(actor, args) -> Found:
                 "delivery_date": row["order_delivery_date"],
             })
     rows.sort(key=lambda row: (row["buy_before"] or "9999-12-31", row["delivery_date"] or "9999-12-31", row["task_number"], row["material"]))
+    return rows, links, scope_ids
+
+
+def purchase_needs(actor, args) -> Found:
+    today, wanted, words = timezone.localdate(), _numbers(args), _words(args.get("keyword", ""))
+    rows, links, scope_ids = needs(actor, args)
     warnings = [NEEDS_NOTE] if rows else []
     if wanted:
         warnings = [*_explain_missing(wanted, rows, ProductionTask.objects.filter(pk__in=scope_ids), "没有还没下单的料。"), *warnings]

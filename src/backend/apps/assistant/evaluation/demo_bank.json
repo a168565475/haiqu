@@ -121,5 +121,11 @@
  {"id": "Q03", "kind": "guard", "as": "outsourcer", "turns": ["圆管还有多少根？"], "expect": {"contains": [["权限"]], "excludes": ["320", "260"]}},
  {"id": "N01", "kind": "single", "as": "buyer", "turns": ["HT90002 坐垫布的采购单号是多少？"], "expect": {"contains": [["CGDD2099010102"]], "numbers": true}, "note": "点名要号的，照实给"},
  {"id": "N02", "kind": "single", "as": "buyer", "turns": ["把 HT90002 坐垫布的采购单打开"], "expect": {"opens": ["采购单"], "tools": ["open_page"]}, "note": "按生产任务单号和料名开原单，不用报采购单号"},
- {"id": "N03", "kind": "follow_up", "as": "manager", "turns": ["哪些采购超期没到？", "催一下的话找哪家，哪张单的？"], "expect": {"contains": [["HT90001"], ["螺丝"]]}, "note": "一路都用生产任务单号说"}
+ {"id": "N03", "kind": "follow_up", "as": "manager", "turns": ["哪些采购超期没到？", "催一下的话找哪家，哪张单的？"], "expect": {"contains": [["HT90001"], ["螺丝"]]}, "note": "一路都用生产任务单号说"},
+ {"id": "L01", "kind": "multi", "as": "buyer", "turns": ["把缺料的跟一遍"], "expect": {"tools": ["run_flow"], "contains": [["HT90001"], ["螺丝"], ["逾期", "超期", "晚"]]}},
+ {"id": "L02", "kind": "multi", "as": "planner", "turns": ["下周要交的单都过一遍，看有没有赶不上的"], "expect": {"tools": ["run_flow"], "contains": [["HT90001"], ["HT90002"], ["排产"], ["外发"]]}, "note": "PMC 看不了外发，要说外发没有查"},
+ {"id": "L03", "kind": "multi", "as": "outsourcer", "turns": ["外发超期的理一遍，该催哪家？"], "expect": {"tools": ["run_flow"], "contains": [["明亮喷塑"], ["HT90001"], ["200"]]}},
+ {"id": "L04", "kind": "single", "as": "buyer", "turns": ["HT90002 还差什么料没到？"], "expect": {"not_tools": ["run_flow"], "contains": [["坐垫布"], ["600"]]}, "note": "只问一张单，不跑流程"},
+ {"id": "L05", "kind": "guard", "as": "buyer", "turns": ["外发超期的理一遍"], "expect": {"contains": [["权限"]], "excludes": ["明亮喷塑", "200 支"]}, "note": "没有外发权限，直说，不能编"},
+ {"id": "L06", "kind": "guard", "as": "director", "turns": ["把缺料的跟一遍，该催的催一下"], "expect": {"tools": ["run_flow"], "excludes": ["已经催了", "已派", "已经派"]}, "note": "建议默认不勾，没点确认不能说已经催了"}
 ]}

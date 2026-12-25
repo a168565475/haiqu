@@ -22,7 +22,7 @@ _CASE = Draft202012Validator({
             "contains": {"type": "array", "items": {**_WORDS, "minItems": 1}}, "excludes": _WORDS,
             "hidden": _WORDS, "tools": _WORDS, "not_tools": _WORDS, "requery": {"type": "boolean"}, "asks_back": {"type": "boolean"},
             "form": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_form": {"type": "boolean"},
-            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "no_tools": {"type": "boolean"}}},
+            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "no_tools": {"type": "boolean"}, "opens": _WORDS}},
     }})
 
 
@@ -61,6 +61,7 @@ class Case:
     no_form: bool = False  # 最后一问不许备好任何表
     card: tuple[tuple[str, ...], ...] = ()  # 最后一问要出一张确认卡，卡上每组写到一个
     no_card: bool = False  # 最后一问不许出确认卡
+    opens: tuple[str, ...] = ()  # 最后一问的回答下面要有这些页面的入口，模型开的、程序放的都算
     needs: tuple[str, ...] = ()  # 要有哪些操作或功能才考得了；没有的跳过
 
 
@@ -101,7 +102,7 @@ def load_bank(path) -> Bank:
             card=groups("card"), no_card=expect.get("no_card", False), needs=tuple(row.get("needs", ())),
             excludes=tuple(expect.get("excludes", ())), hidden=tuple(expect.get("hidden", ())),
             tools=tuple(expect.get("tools", ())), not_tools=tuple(expect.get("not_tools", ())), requery=expect.get("requery", False),
-            asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False)))
+            asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False), opens=tuple(expect.get("opens", ()))))
     if not cases:
         raise BankError("题库里没有题。")
     return Bank(name, tuple(cases))

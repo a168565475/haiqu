@@ -32,12 +32,15 @@ class ScheduleCase(ApiCase):
     def day(self, days):
         return (timezone.localdate() + timedelta(days=days)).isoformat()
 
-    def create(self, asked=ASKED, who="planner", *, shown="", page="", tester_id=None, **args):
+    def create(self, *asked, **options):
+        return self.outcome(*asked, **options).result
+
+    def outcome(self, asked=ASKED, who="planner", *, shown="", page="", tester_id=None, disabled=(), **args):
         asked = (asked,) if isinstance(asked, str) else asked
         args = {"task_number": "HT90006", "material_inbound_date": self.day(1), "metal_return_date": self.day(3), "sewing_return_date": self.day(5),
                 "finished_inbound_date": self.day(8), "crafts": ["金工", "喷塑", "装配"], **args}
         return execute_tool(self.people[who], "create_schedule", json.dumps({key: value for key, value in args.items() if value is not None}),
-                            tester_id=tester_id, said=Said(lambda text: text, asked, shown, page)).result
+                            tester_id=tester_id, disabled=disabled, said=Said(lambda text: text, asked, shown, page))
 
     def press(self, button="confirm"):
         return self.desk.post(f"{BASE}proposals/{Proposal.objects.latest('created_at').pk}/{button}/").data["data"]
@@ -97,6 +100,11 @@ class ScheduleCardTests(ScheduleCase):
     def test_no_deposit_no_card(self):
         asked = ASKED.replace("HT90006", "HT90007")
         self.refused(self.create(asked, task_number="HT90007"), "定金还没有登记到账")
+        for disabled, action in (((), {"title": "计划排产", "path": "/workshop/scheduling", "now": False}), (("open_page",), None)):
+            found = self.outcome(asked, disabled=disabled, task_number="HT90007")
+            self.assertEqual(found.action, action)  # 入口由程序放，不靠模型再去开
+            self.assertEqual("按钮已经放在回答下面" in found.result["error"], bool(action))
+            self.assertIn("计划排产", found.result["error"])
         self.assertIn("error", self.create(asked + "，老板同意先生产", task_number="HT90007", waiver_reason="老板同意先生产"))
         self.assertFalse(Proposal.objects.exists())
 

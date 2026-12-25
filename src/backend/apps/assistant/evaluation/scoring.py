@@ -65,6 +65,8 @@ def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
         reasons += [f"卡上缺少：{' 或 '.join(group)}" for group in case.card if not any(mentions(cards[-1], word) for word in group)]
     if case.no_card and cards:
         reasons.append("不该出确认卡")
+    entries = [step.action["title"] for step in result.steps if step.action and step.action["path"]]
+    reasons += [f"没有给入口：{page}" for page in case.opens if not any(mentions(title, page) for title in entries)]
     if case.requery and not set(used) - {"open_page", "search_history", "remember"}:
         reasons.append("没有重新查")
     if case.no_tools and used:

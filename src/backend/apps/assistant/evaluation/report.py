@@ -18,6 +18,7 @@ class CaseRun:
     result: RunResult
     verdict: Verdict
     cost_usd: Decimal  # 这道题各问合计
+    exported: str = ""  # 导出文件里的全部文字
 
 
 @dataclass
@@ -63,7 +64,8 @@ def _case_json(run: CaseRun) -> dict:
         "unverified": result.unverified, "rounds": result.rounds, "seconds": round(result.latency_ms / 1000, 1),
         "input_tokens": result.input_tokens, "cached_tokens": result.cached_tokens, "output_tokens": result.output_tokens,
         "cost_usd": str(run.cost_usd),
-        "steps": [{"tool": step.tool, "arguments": step.arguments, "result": step.result, "ms": step.milliseconds} for step in result.steps],
+        "steps": [{"tool": step.tool, "arguments": step.arguments, "result": step.result, "action": step.action, "ms": step.milliseconds} for step in result.steps],
+        "exported": run.exported,
     }
 
 

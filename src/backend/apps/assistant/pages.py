@@ -61,6 +61,14 @@ RECORD_PAGES = ("生产任务单", "外发单", "采购单")
 PAGE_NAMES = (*RECORD_PAGES, *LIST_PAGES)
 
 
+class GoToPage(ValidationError):
+    """对话里办不了，要他到页面上办。入口由程序放在回答下面，不靠模型再去开；``note`` 只说给模型。"""
+
+    def __init__(self, reason: str, page: str, note: str = ""):
+        super().__init__(f"{reason}请到“{page}”页面上办。")
+        self.page, self.note = page, note
+
+
 def task_path(pk) -> str:
     return f"/production-tasks/{pk}"
 

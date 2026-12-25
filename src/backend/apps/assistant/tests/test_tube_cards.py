@@ -164,7 +164,7 @@ class PlaceholderTests(TubeCase):
     def test_the_model_never_hears_about_the_price(self):
         for detail in ({"lines": "每个委外计划部件都须填写加工单价。"}, {"lines": [{"unit_price": ["有效数字不对。"]}]}):
             with self.subTest(str(detail)), patch("apps.assistant.tube_orders.orders.preview", side_effect=ValidationError(detail)):
-                self.refused(self.create(), "请他在页面上办")
+                self.refused(self.create(), "请到“委外加工”页面上办")
         # 他自己填的，原话给他看
         proposal = self.card()
         with patch("apps.assistant.tube_orders.orders.preview", side_effect=ValidationError({"lines": "单价太大。"})):

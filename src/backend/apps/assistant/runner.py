@@ -14,7 +14,7 @@ from .grounding import unverified
 from .history import CUT_NOTE
 from .memory import Recall, Said, recall
 from .pages import describe_page
-from .prompts import LIMIT_NOTE, PROMPT_VERSION, system_prompt
+from .prompts import LIMIT_NOTE, PROMPT_VERSION, reminder, system_prompt
 from .redactor import Redactor
 from .tools import available_tools, blocked_topics, closed_topics, execute_tool
 
@@ -77,6 +77,11 @@ class Observer:
         return False
 
 
+def _with_note(message: ChatMessage, note: str) -> ChatMessage:
+    """贴在最后一条后面：第一次是他的问题，查过以后是最后一个查询结果。"""
+    return replace(message, text=message.text + note) if isinstance(message, UserMessage) else replace(message, output=message.output + note)
+
+
 class AgentRunner:
     """``client`` 见 ai_gateway 的 ChatClient；``cost`` 按用量算花费。"""
 
@@ -108,13 +113,13 @@ class AgentRunner:
             self.said = replace(self.said, page=page, meanings=tuple(meaning for _, meaning in remembered.aliases))
             system = self.redactor.mask(system_prompt(
                 actor, blocked=blocked_topics(tools, self.disabled), closed=closed_topics(self.disabled), page=page, recall=remembered))
-            specs = tuple(tool.spec for tool in tools.values())
+            specs, note = tuple(tool.spec for tool in tools.values()), self.redactor.mask(reminder(remembered))
             while True:
                 self._check_stop()
                 elapsed = time.monotonic() - started
                 stop = (result.rounds >= self.limits.rounds or len(result.steps) >= self.limits.tool_calls
                         or elapsed > self.limits.seconds - FINAL_RESERVE)
-                response = self._ask_model(result, system + (LIMIT_NOTE if stop else ""), (*history, *new),
+                response = self._ask_model(result, system + (LIMIT_NOTE if stop else ""), (*history, *new[:-1], _with_note(new[-1], note)),
                                            () if stop else specs, max(self.limits.seconds - elapsed, FINAL_RESERVE), started)
                 new.append(response.message)
                 if stop or not response.message.tool_calls:

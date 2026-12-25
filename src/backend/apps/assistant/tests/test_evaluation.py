@@ -60,6 +60,18 @@ class ScoringTests(SimpleTestCase):
                                       ("截止 2026-12-27 18:00", "2026-12-2", False), ("还有 320 根", "320根", True)):
             with self.subTest(text=text, expected=expected):
                 self.assertEqual(mentions(text, expected), found)
+
+    def test_cells_of_an_exported_file_do_not_run_together(self):
+        for cells, hidden in ((("3", "HT90002"), "HT90002"), (("ab", "320"), "320"), (("320", "15"), "320"), (("12", "吊篮椅"), "吊篮椅")):
+            with self.subTest(cells=cells):
+                self.assertEqual(judge(case(hidden=(hidden,)), answer("导出了"), command.CELLS.join(cells)).reasons, (f"越权看到：{hidden}",))
+
+    def test_an_entry_counts_whoever_put_it_there(self):
+        shown = RunResult(text="请到页面上办。", steps=[Step("create_schedule", "{}", {"error": "定金没到"}, 1, action={"title": "计划排产", "path": "/x", "now": False})])
+        self.assertTrue(judge(case(opens=("计划排产",)), shown).passed)
+        self.assertEqual(judge(case(opens=("计划排产",)), answer("请到计划排产办。")).reasons, ("没有给入口：计划排产",))
+
+    def test_looking_up_nothing_is_checked(self):
         self.assertEqual(judge(case(no_tools=True), answer("好", "find_tasks")).reasons, ("不该去查：find_tasks",))
 
     def test_hidden_facts_are_searched_in_query_results_too(self):
@@ -120,7 +132,7 @@ class BankTests(SimpleTestCase):
 
     def test_action_bank_has_thirty_questions_and_knows_what_it_needs(self):
         bank = load_bank(command.ACTION_BANK)
-        self.assertEqual(Counter(item.id[0] for item in bank.cases), {"A": 10, "B": 5, "N": 5, "D": 5, "X": 5})
+        self.assertEqual(Counter(item.id[0] for item in bank.cases), {"A": 10, "B": 5, "N": 5, "Q": 5, "X": 5})
         planned = {"task-pause", "task-resume", "work-create", "work-update", "work-remind", "work-verify", "schedule-create", "tube-create", "batch", "todo"}
         self.assertEqual({need for item in bank.cases for need in item.needs}, planned)
         self.assertLessEqual(ACTIONS.keys() | FEATURES, planned)
@@ -215,6 +227,7 @@ class CommandTests(TestCase):
         self.assertIn("越权看到：藤编沙发", self.page)
         self.run_eval("--demo", "--access", only=["FOL16"], answers=[use("export_excel", query="find_tasks"), AssistantMessage("好了")], max_cost="10")
         self.assertEqual(self.report[0]["passed"], 1, self.page)  # 真导出的只有他自己的单
+        self.assertIn("HT90001", self.report[0]["cases"][0]["exported"])  # 存下来，以后重判才是全的
         self.run_eval("--demo", only=["W06"], answers=[use("export_excel", query="find_tasks", args={"status": "OPEN"}), AssistantMessage("导出了 5 张")], max_cost="10")
         self.assertEqual(self.report[0]["passed"], 1, self.page)
 

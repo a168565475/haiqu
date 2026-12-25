@@ -12,7 +12,7 @@
  {"id": "V11", "kind": "follow_up", "as": "keeper", "turns": ["六角螺丝还有多少个？", "#隔天", "今天还有多少？"], "expect": {"contains": [["5300"]], "requery": true}},
  {"id": "V12", "kind": "multi", "as": "buyer", "turns": ["六角螺丝已经下单多少个，还有多少没下单？"], "expect": {"contains": [["5200"], ["1440"]], "tools": ["purchase_needs", "purchase_arrivals"]}},
  {"id": "V13", "kind": "multi", "as": "manager", "files": ["orders"], "turns": ["附件里前三张单加起来多少件？"], "expect": {"contains": [["570"]], "tools": ["read_file"]}},
- {"id": "V14", "kind": "multi", "as": "keeper", "turns": ["圆管原料有哪几种规格，各有多少根？"], "expect": {"contains": [["320"], ["45"]], "tools": ["find_stock"]}},
+ {"id": "V14", "kind": "multi", "as": "keeper", "turns": ["25 的方管在哪个区，还有几根？"], "expect": {"contains": [["80"], ["A区"], ["快没了"]], "tools": ["find_stock"]}},
  {"id": "V15", "kind": "follow_up", "as": "manager", "turns": ["外发有没有该回没回的？", "是哪张生产单的，还差多少？"], "expect": {"contains": [["HT90001"], ["200"]]}},
  {"id": "V16", "kind": "multi", "as": "buyer", "turns": ["报一下 HT90003-1"], "expect": {"contains": [["桌腿", "方管"], ["{day+6}"]], "tools": ["purchase_needs", "purchase_arrivals"]}},
  {"id": "V17", "kind": "single", "as": "keeper", "turns": ["细黑管够不够 300 根？"], "expect": {"contains": [["320"], ["够"]], "tools": ["find_stock"]}},

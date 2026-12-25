@@ -27,7 +27,7 @@ from . import tool_queries as queries
 from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
 from .models import DraftForm
-from .pages import PAGE_NAMES
+from .pages import PAGE_NAMES, GoToPage, resolve_page
 from .proposals import MOST, enabled_actions
 
 logger = logging.getLogger(__name__)
@@ -297,6 +297,8 @@ def execute_tool(employee_id, name: str, arguments: str, *, tester_id=None, disa
     actor = actor_for(employee_id, tester_id)
     actor.said, actor.turn_id, actor.conversation_id, actor.files, actor.disabled = said, turn_id, conversation_id, tuple(files), tuple(disabled)
     found = _execute(actor, name, arguments, disabled)
+    if isinstance(found, GoToPage):
+        return _entry(actor, found)
     if isinstance(found, str):
         return Outcome({"error": found})
     result = {"as_of": timezone.localtime().strftime("%Y-%m-%d %H:%M"), "data": clean(found.data)}
@@ -323,7 +325,20 @@ def _misplaced_number(tool: Tool, arguments: str, data) -> list[str]:
     return [f"keyword 是找材料用的。{found[0]} 像是单号，请放到 task_numbers 里再查一次。"] if found else []
 
 
-def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> queries.Found | str:
+def _entry(actor: ActorContext, refused: GoToPage) -> Outcome:
+    reason = _detail(refused) + refused.note
+    if "open_page" in actor.disabled:
+        return Outcome({"error": reason})
+    try:
+        with read_only():
+            title, path = resolve_page(actor, refused.page)
+    except APIException:  # 他看不了那个页面
+        return Outcome({"error": reason})
+    return Outcome({"error": f"{reason}“{title}”的按钮已经放在回答下面，告诉他点开办，不用再调 open_page。"},
+                   action={"title": title, "path": path, "now": False})
+
+
+def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> queries.Found | GoToPage | str:
     """查到的结果，或查不了的原因。"""
     try:
         args = json.loads(arguments or "{}")
@@ -350,6 +365,8 @@ def _execute(actor: ActorContext, name: str, arguments: str, disabled) -> querie
         return "这次查询太久，已停止。请缩小范围再查。"
     except Http404:
         return "没有查到，可能单号不对，或本人看不到。"
+    except GoToPage as exc:
+        return exc
     except APIException as exc:
         return _detail(exc)[:300]
     except DatabaseError as exc:

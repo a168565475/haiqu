@@ -63,6 +63,18 @@ class NumbersTests(TodoCase):
                     self.assertEqual(len(group["rows"]), min(group["count"], self.kind(group["label"]).show))
         self.assertGreaterEqual(seen, {"purchase-orders", "purchase-tracking", "warehouse-outsourcing", "purchase-receipt-records", "workshop-internal-plan"})
 
+    def test_the_model_is_given_the_totals(self):
+        """总数和每类条数由程序说好，模型不用自己数，也不会漏掉一类。"""
+        for who in EVERYONE:
+            groups, data = list(self.groups(who).values()), self.todos(who).result["data"]
+            with self.subTest(who):
+                if not groups:
+                    self.assertEqual(data["summary"], "现在没有等着他办的事")
+                    continue
+                self.assertTrue(data["summary"].startswith(f"一共 {len(groups)} 类 {sum(group['count'] for group in groups)} 件："), data["summary"])
+                self.assertTrue(all(f"{group['label']} {group['count']} 件" in data["summary"] for group in groups))
+                self.assertIn("不要说他没有权限", data["how"])
+
     def test_every_badge_is_covered(self):
         from apps.core.menu_todos import SOURCES
         self.assertEqual({kind.badge for kind in todos.KINDS if kind.badge}, set(SOURCES))

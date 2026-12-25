@@ -9,12 +9,12 @@ from apps.production_tasks.selectors import accessible_production_tasks
 from .action_tools import Intent, can_any, check, offer
 from .actions import MILESTONES
 from .memory import plain
-from .pages import as_page
+from .pages import GoToPage, as_page
 from .spoken import knows_material, knows_task, said_dates, said_numbers
 from .tool_queries import Found
 
 CREATE = Intent("schedule-create", "建排产", re.compile("排产|排上|排一下|排进|排单|排计划|安排生产|上线生产"), re.compile("(不要|不用|先不|别|不能|暂不)(排|安排)"))
-GO_TO_PAGE = "用 open_page 打开“计划排产”，请他在页面上办。"
+PAGE = "计划排产"
 
 
 def can_schedule(actor) -> bool:
@@ -56,7 +56,7 @@ def _quantity(actor, lines, wanted) -> int | None:
     if wanted is None:
         return None
     if len(lines) != 1:
-        raise ValidationError(f"这张任务有 {len(lines)} 个产品，只排一部分时要在页面上逐个填。{GO_TO_PAGE}")
+        raise GoToPage(f"这张任务有 {len(lines)} 个产品，只排一部分时要在页面上逐个填。", PAGE)
     if wanted not in said_numbers(actor.said.words):
         raise ValidationError(f"他没有说过排 {wanted}，不说就按订单数量全排。")
     return wanted
@@ -81,5 +81,5 @@ def create_schedule(actor, args) -> Found:
         return offer(actor, CREATE, [(task.pk, task.task_number)], {"items": items})
     except ValidationError as exc:
         if isinstance(exc.detail, dict) and "start_waiver_reason" in exc.detail:
-            raise ValidationError(f"{number} 的定金还没有登记到账，不能在这里排产，也不要问他放行原因。{GO_TO_PAGE}") from None
+            raise GoToPage(f"{number} 的定金还没有登记到账，不能在这里排产。", PAGE, "不要问他放行原因。") from None
         raise

@@ -257,6 +257,16 @@ def _link_tasks(actor, groups: list[dict]) -> None:
             row["path"] = row["path"] or paths.get(row["number"], "")
 
 
+# 仓管看不了外发进度，却有该收回的委外单：不说明白，模型会照“没有权限看外发加工”那句，答成他没有权限
+HOW = "这些都是他本人该办、能办的，不要说他没有权限。回答先照 summary 把每一类和条数说全，照抄，不要自己数，也不要漏掉、合并哪一类；再细说最急的几件。"
+
+
+def _summary(groups: list[dict]) -> str:
+    if not groups:
+        return "现在没有等着他办的事"
+    return f"一共 {len(groups)} 类 {sum(group['count'] for group in groups)} 件：{'；'.join(f'{group["label"]} {group["count"]} 件' for group in groups)}"
+
+
 def my_todos(actor, args) -> Found:
     groups, empty, failed = collect(actor)
     if has_permission(actor, "production_tasks.view_productiontask"):
@@ -264,7 +274,7 @@ def my_todos(actor, args) -> Found:
     told = [{"what": group["label"], "count": group["count"], "rows": [
         {"number": row["number"], "title": as_material(row["title"]) if row["title"] else "", "note": row["note"]} for row in group["rows"]],
         **({} if group["rows"] else {"content": "这一类的内容不经手，请他点“去办”看"})} for group in groups]
-    return Found({"todos": told, "nothing_in": empty}, total=sum(group["count"] for group in groups),
+    return Found({"summary": _summary(groups), "todos": told, "nothing_in": empty, **({"how": HOW} if groups else {})}, total=sum(group["count"] for group in groups),
                  warnings=(f"这几类没有算出来，请他到页面上看：{'、'.join(failed)}",) if failed else (),
                  links={row["number"]: row["path"] for group in groups for row in group["rows"] if row["path"]},
                  action={"title": "我的待办", "path": "", "now": False, "todos": groups} if groups else None)

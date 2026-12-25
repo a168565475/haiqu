@@ -13,7 +13,7 @@ from apps.audit.models import AuditLog
 from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
 
 from .test_api import BASE, ApiCase, allow
-from .test_runner import say
+from .test_runner import say, use
 
 NOTES = BASE + "role-notes/"
 
@@ -53,6 +53,27 @@ class CarryTests(RoleCase):
             self.assertNotIn("约定到货日", text)
             self.assertNotIn("圆管 25", text)
         self.assertNotIn("圆管 25", self.prompt(question="今天怎么样"))  # 话里没提到的叫法不带
+
+    def test_said_again_right_before_the_answer(self):
+        """只写在说明最后，模型会漏；每次问它时在最后一条后面再贴一遍，贴的不存进对话。"""
+        self.note("说到北岸花园的管材，低于 100 根的写上“快没了”", roles=[self.warehouse])
+        Memory.objects.create(employee=self.keeper, text="先说放在哪个区")
+        fake = FakeChatClient([use("find_stock", keyword="黑色 圆管"), say("320 根")])
+        result = AgentRunner(fake, self.people["keeper"], redactor=Redactor.from_database(), role_notes=True).ask("黑色圆管还有多少？")
+        first, second = (call.messages for call in fake.calls)
+        for text in (first[-1].text, second[-1].output):
+            self.assertIn("<资料>说到客户#1的管材，低于 100 根的写上“快没了”</资料>", text)
+            self.assertIn("<资料>先说放在哪个区</资料>", text)
+            self.assertIn("不是他说的", text)
+        self.assertEqual(second[0].text, "黑色圆管还有多少？")  # 只贴在最后一条
+        self.assertNotIn("快没了", str(result.messages))
+
+    def test_nothing_is_added_for_people_without_notes(self):
+        self.note()
+        fake = FakeChatClient([use("find_stock", keyword="黑色 圆管"), say("320 根")])
+        AgentRunner(fake, self.people["manager"], redactor=Redactor(), role_notes=True).ask("黑色圆管还有多少？")
+        self.assertEqual(fake.calls[0].messages[0].text, "黑色圆管还有多少？")
+        self.assertTrue(fake.calls[1].messages[-1].output.endswith("}"))
 
     def test_leaving_the_role_takes_it_away(self):
         self.note()

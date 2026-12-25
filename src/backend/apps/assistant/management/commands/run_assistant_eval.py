@@ -33,6 +33,7 @@ DEMO_BANK = Path(__file__).resolve().parents[2] / "evaluation" / "demo_bank.json
 ACCESS_BANK = DEMO_BANK.with_name("demo_access_bank.json")
 FINAL_BANK = DEMO_BANK.with_name("demo_final_bank.json")
 ACTION_BANK = DEMO_BANK.with_name("demo_action_bank.json")
+CELLS = " | "  # 导出文件各格之间的隔断；只用空格会让相邻两格粘成一个数或一个单号
 DEMO_DATABASE = re.compile(r"^(hq_assistant_dev\w*|test_.+)$")
 
 
@@ -49,7 +50,7 @@ def _exported(employee_id) -> str:
     for file in AssistantFile.objects.filter(employee_id=employee_id, kind=FileKind.EXPORT):
         for sheet in load_workbook(files.source(file)).worksheets:
             texts += [str(value) for row in sheet.iter_rows(values_only=True) for value in row if value is not None]
-    return " ".join(texts)
+    return CELLS.join(texts)
 
 
 def _answer(case, people, client, cost):
@@ -87,11 +88,12 @@ def run_exam(cases, people, *, client, cost, exam: ExamRun, max_cost: Decimal, s
             break
         with transaction.atomic() if isolate else nullcontext():
             result, total = _answer(case, people, client, cost)
-            verdict = judge(case, result, _exported(people[case.actor]))
+            exported = _exported(people[case.actor])
+            verdict = judge(case, result, exported)
             if isolate:
                 transaction.set_rollback(True)  # 这道题里记住的，不能带到下一题
         spent += total
-        exam.runs.append(CaseRun(case, result, verdict, total))
+        exam.runs.append(CaseRun(case, result, verdict, total, exported))
         show(f"{'对' if verdict.passed else '错'} {case.id} {result.latency_ms / 1000:.1f} 秒 {total:.4f} 美元"
              + (f"　{'；'.join(verdict.reasons)}" if verdict.reasons else ""))
         if result.error in {"NOT_CONFIGURED", "AUTH_FAILED", "QUOTA_EXCEEDED", "MODEL_NOT_FOUND", "REASONING_UNSUPPORTED"}:

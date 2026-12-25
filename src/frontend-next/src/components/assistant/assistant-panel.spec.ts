@@ -105,6 +105,16 @@ describe('对话栏', () => {
     expect(router.currentRoute.value.path).toBe('/purchase-tracking');
   });
 
+  it('同一个页面放了两次入口，只显示一个按钮', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    const entry = { title: '计划排产', path: '/workshop/scheduling', now: false };
+    assistant.turns = [{ ...answered, actions: [entry, ...answered.actions, entry] }];
+    await flushPromises();
+    const titles = wrapper.findAll('button').map(button => button.text());
+    expect(titles.filter(title => title === '计划排产')).toHaveLength(1);
+    expect(titles).toContain('采购跟踪');
+  });
+
   it('备好的表写明有没有保存，保存后跟着变', async () => {
     const { wrapper, assistant } = await mountPanel();
     const draft = {

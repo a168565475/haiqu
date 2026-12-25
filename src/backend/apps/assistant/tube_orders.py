@@ -16,10 +16,12 @@ from apps.outsourcing.plan_services import plan_source_context
 from apps.outsourcing.tube_prices import line_area_data, line_price_data, planned_amount
 from apps.outsourcing.tube_selectors import source_product
 
+from .pages import GoToPage
+
 SOURCE = "METAL"  # 现有接口只建“厂内已加工件”的喷塑总单
 PRICE_FIELDS = ("unit_price", "price_unit")
 PLACEHOLDER = {"unit_price": "0", "price_unit": PriceUnit.PIECE}  # 只为先校验其他各项；它和算出来的金额不存、不签、不给人看
-NOT_HERE = "这张外发单现在不能在对话里建。用 open_page 打开“委外加工”，请他在页面上办，不要问他价格。"
+PAGE = "委外加工"
 
 
 def may_create_tube(actor) -> bool:
@@ -66,7 +68,7 @@ def _preview(actor, order: dict, key, credential, *, priced: bool) -> dict:
             return {"before": {}, "after": _shown(actor, plan), "confirmation": plan["confirmation"] if priced else ""}
     except ValidationError as exc:
         if not priced and _about_price(exc):  # 占位单价引起的，和他说的话无关；交给模型它会去问单价
-            raise ValidationError(NOT_HERE) from None
+            raise GoToPage("这张外发单现在不能在对话里建。", PAGE, "不要问他价格。") from None
         raise
 
 

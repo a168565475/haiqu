@@ -37,7 +37,12 @@ const draftText = ({ title, state, saved_numbers: numbers }: AssistantDraft) =>
 const undone = ref<AssistantRemembered[]>([]);
 const undoing = ref('');
 const todoCards = computed(() => props.turn.actions.filter(action => action.todos?.length));
-const buttons = computed(() => props.turn.actions.filter(action => !action.todos));
+// 同一个页面只放一个按钮：程序放了入口，模型又开了一次也不重复
+const buttons = computed(() =>
+  props.turn.actions.filter(
+    (action, index, all) => !action.todos && all.findIndex(other => other.path === action.path) === index
+  )
+);
 const answered = computed(() => !props.turn.active && Boolean(props.turn.answer));
 
 async function copyAnswer() {

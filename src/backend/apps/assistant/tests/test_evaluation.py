@@ -162,7 +162,7 @@ class BankTests(SimpleTestCase):
     def test_every_page_is_asked_for_in_three_ways(self):
         data = json.loads(command.NAV_BANK.read_text("utf-8"))
         self.assertEqual(set(data["pages"]), set(LIST_PAGES))
-        says = [say for row in data["pages"].values() for say in (*row["asks"], *row["names"])]
+        says = [say for row in data["pages"].values() for say in (*row["asks"], *row["names"])] + [row["say"] for row in data["fresh"]]
         self.assertEqual(len(says), len(set(says)))
         self.assertEqual([page for page, row in data["pages"].items() if len(row["asks"]) + len(row["names"]) < 3], [])
 
@@ -171,6 +171,7 @@ class BankTests(SimpleTestCase):
 
         # “办事”那一组不许带页面名字，不然几乎不会错，量不出来
         self.assertEqual([(page, say) for page, row in data["pages"].items() for say in row["asks"] if short(page) in short(say)], [])
+        self.assertEqual([row for row in data["fresh"] if short(row["page"]) in short(row["say"])], [])
         self.assertGreaterEqual(sum(len(row["asks"]) for row in data["pages"].values()) + len(data["others"]), 140)
         # 只能看、不能办事的页面，“要办什么事”查出来回答也是对的，算不清对错，只出点名句
         for page in ("采购跟踪", "退货明细", "喷塑收发", "外协收发", "布面跟踪单", "材料跟踪", "生产总览"):
@@ -178,7 +179,7 @@ class BankTests(SimpleTestCase):
         told = {word for page in LIST_PAGES.values() for word in page.says}
         self.assertEqual(told & set(says), set())  # 题目不能照抄给它的说法，不然量不出来
         about = " ".join(short(page.about) for page in LIST_PAGES.values())
-        self.assertEqual([say for row in data["pages"].values() for say in row["asks"] if short(say) in about], [])
+        self.assertEqual([say for say in says if short(say) in about], [])
         cases = load_nav_bank(command.NAV_BANK).cases
         self.assertEqual(len({item.id for item in cases}), len(cases))
         self.assertTrue(all(item.stop_at_page for item in cases if item.opens))
@@ -271,7 +272,7 @@ class CommandTests(TestCase):
             people = build_demo(directors=True)
             actors = {who: actor_for(people[who]) for who in people}
             self.assertEqual([page for page, row in data["pages"].items() if not can_open(actors[row["as"]], LIST_PAGES[page])], [])
-            self.assertEqual([row for row in data["others"] if not can_open(actors[row["as"]], LIST_PAGES[row["page"]])], [])
+            self.assertEqual([row for row in (*data["others"], *data["fresh"]) if not can_open(actors[row["as"]], LIST_PAGES[row["page"]])], [])
             guided = [item for item in load_nav_bank(command.NAV_BANK).cases if item.guide]
             self.assertEqual([item.id for item in guided if guide_for(actors[item.actor], item.opens[0], item.guide) is None], [])
 

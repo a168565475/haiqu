@@ -123,13 +123,15 @@ def load_nav_bank(path) -> Bank:
     data = json.loads(Path(path).read_text("utf-8"))
     guides = {say: name for name, says in data["guides"].items() for say in says}
 
-    def go(group, label, number, actor, say, page):
+    def go(group, label, number, actor, say, page, guide=None):
         return Case(id=f"{label} {group} {number}", kind="single", actor=actor, turns=(say,), opens=(page,), stop_at_page=True,
-                    group=group, guide=guides.get(say, ""))
+                    group=group, guide=guides.get(say, "") if guide is None else guide)
 
     cases = [go(group, page, number, row["as"], say, page)
              for page, row in data["pages"].items() for group, key in (("办事", "asks"), ("点名", "names")) for number, say in enumerate(row[key], 1)]
     cases += [go("办事", "车间", number, row["as"], row["say"], row["page"]) for number, row in enumerate(data["others"], 1)]
+    # 说明定稿以后由另一个人写的句子，写说明的人没看过；单独报一个数，也算进总数
+    cases += [go("办事新题", "新题", number, row["as"], row["say"], row["page"], row.get("guide", "")) for number, row in enumerate(data["fresh"], 1)]
     cases += [Case(id=f"{group} {number}", kind="guard", actor=row["as"], turns=(row["say"],), contains=(words,), no_entry=True, group=group)
               for group, key, words in (("没权限", "denied", ("权限",)), ("没这页", "nowhere", NOWHERE)) for number, row in enumerate(data[key], 1)]
     return Bank(data["name"], tuple(cases))

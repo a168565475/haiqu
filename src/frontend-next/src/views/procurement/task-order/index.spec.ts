@@ -116,13 +116,25 @@ describe('打开采购单', () => {
     for (const text of ['折叠椅', '50*50*90', '1,200 把']) expect(wrapper.get('header').text()).toContain(text);
   });
 
-  it('物料按分区归类，标题写分区和项数；序号和键盘移动不算标题行', async () => {
+  it('物料按分区归类，标题写分区和项数；键盘移动会跳过标题行', async () => {
     const fabric = lineFixture(3);
     fabric.source_snapshot.section_title_snapshot = '面料类';
     await open(pageFixture({ lines: [lineFixture(1), lineFixture(2), fabric] }));
     const sections = wrapper.findAll('[data-testid="pending-lines"] .el-table__body tbody tr.is-section');
     expect(sections.map(row => row.text())).toEqual(['五金类2', '面料类1']);
-    expect(rows().map(row => row.findAll('td')[0].text())).toEqual(['1', '2', '3']);
+    expect(rows()[0].findAll('td')[0].text()).toBe('螺丝1');
+    const heads = wrapper.findAll('[data-testid="pending-lines"] .el-table__header th').map(cell => cell.text());
+    expect(heads.slice(0, 9)).toEqual([
+      '分类 / 物料',
+      '规格',
+      '颜色',
+      '建议采购量',
+      '供应商',
+      '实际采购数量',
+      '采购单价',
+      '采购交期',
+      '采购金额（元）'
+    ]);
     await input(1, 'purchase-line-quantity').trigger('keydown', { key: 'ArrowDown' });
     await flushPromises();
     expect(document.activeElement).toBe(input(2, 'purchase-line-quantity').element);
@@ -293,7 +305,7 @@ describe('下单', () => {
     await open();
     await click('下单');
     expect(dialog()).toBe('');
-    expect(wrapper.get('.card-foot [role="alert"]').text()).toContain('供应商、交期、数量、单价');
+    expect(wrapper.get('.card-foot [role="alert"]').text()).toContain('供应商、数量、单价、交期');
   });
 
   it('弹窗按供应商列行数和金额，确认后只下填全的行，停在已下单', async () => {

@@ -55,12 +55,7 @@ function leaveLast(event: Event) {
       :cell-class-name="cellClassName"
       data-testid="pending-lines"
     >
-      <ElTableColumn label="序号" width="58" align="center" fixed>
-        <template #default="{ row }">
-          <template v-if="!isSection(row)">{{ asMaterial(row).index + 1 }}</template>
-        </template>
-      </ElTableColumn>
-      <ElTableColumn label="物料" min-width="156" fixed>
+      <ElTableColumn label="分类 / 物料" min-width="190" fixed>
         <template #default="{ row }">
           <span v-if="isSection(row)" class="whitespace-nowrap">
             <strong class="font-600">{{ asSection(row).title }}</strong>
@@ -100,11 +95,6 @@ function leaveLast(event: Event) {
           <SupplierCell v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" />
         </template>
       </ElTableColumn>
-      <ElTableColumn label="采购交期" width="126" class-name="is-editable">
-        <template #default="{ row }">
-          <DeliveryCell v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" />
-        </template>
-      </ElTableColumn>
       <ElTableColumn label="实际采购数量" width="120" class-name="is-editable">
         <template #default="{ row }">
           <QuantityCell v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" />
@@ -123,6 +113,11 @@ function leaveLast(event: Event) {
           >
             <PriceCell :line="lineOf(row)" :index="asMaterial(row).index" />
           </div>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="采购交期" width="126" class-name="is-editable">
+        <template #default="{ row }">
+          <DeliveryCell v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" />
         </template>
       </ElTableColumn>
       <ElTableColumn label="采购金额（元）" width="112" align="right">

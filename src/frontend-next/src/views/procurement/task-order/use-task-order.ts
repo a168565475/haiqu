@@ -25,6 +25,9 @@ import { useLineQuantity } from '../order-form/use-line-quantity';
 import { editable, formatError, isPending, lineInput, missingTerms, taskDraft } from './task-lines';
 import type { TaskLineDraft } from './task-lines';
 
+/** 表格从左到右的填写顺序 */
+const gridColumns = { supplier: 0, quantity: 1, price: 2, delivery: 3 };
+
 /** 采购单页面：一张生产任务单要买的全部物料，填好按一次“下单” */
 export function useTaskOrder(taskId: string) {
   const router = useRouter();
@@ -46,7 +49,7 @@ export function useTaskOrder(taskId: string) {
   };
   const quantity = useLineQuantity(state);
   const terms = useBulkTerms(state);
-  const grid = useGridNavigation(state, terms);
+  const grid = useGridNavigation(state, terms, gridColumns);
 
   const etag = ref('');
   const loadError = ref('');

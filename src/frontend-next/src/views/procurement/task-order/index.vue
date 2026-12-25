@@ -40,6 +40,7 @@ const {
   canEdit,
   canPlace,
   canWriteLines,
+  canCreateSupplier,
   canReadSupplierSheets,
   taskLines,
   skippedLines,
@@ -141,7 +142,19 @@ function confirmBuyMore(ids: string[]) {
             </span>
           </template>
           <div class="ml-auto flex gap-8px">
-            <ElButton v-if="canPlace && taskLines.length" :disabled="busy" @click="order.setOffline(true)">
+            <ElButton
+              v-if="canEdit && canCreateSupplier"
+              :disabled="!canWriteLines"
+              @click="supplierCreateVisible = true"
+            >
+              新建供应商
+            </ElButton>
+            <ElButton
+              v-if="canPlace && taskLines.length"
+              class="ml-0!"
+              :disabled="busy"
+              @click="order.setOffline(true)"
+            >
               标为已采购
             </ElButton>
             <ElButton
@@ -170,7 +183,7 @@ function confirmBuyMore(ids: string[]) {
         <header class="card-head">
           <h2>采购明细</h2>
           <span class="text-secondary">{{ taskLines.length }} 项</span>
-          <BulkFill v-if="canEdit" class="ml-auto" @create="supplierCreateVisible = true" />
+          <BulkFill v-if="canEdit" class="ml-auto" />
         </header>
         <PendingTable :cell-class="draftCellClass" @skip="skipping = $event" />
         <p v-if="closedText" class="px-16px py-10px text-secondary">{{ closedText }}</p>
@@ -187,7 +200,7 @@ function confirmBuyMore(ids: string[]) {
               项没填全，留着下次再下
             </template>
           </span>
-          <span v-else-if="taskLines.length" class="mr-auto">供应商、交期、数量、单价都填了才能下单。</span>
+          <span v-else-if="taskLines.length" class="mr-auto">供应商、数量、单价、交期都填了才能下单。</span>
           <span v-else class="mr-auto text-secondary">没有要下单的物料了。</span>
           <ElButton :disabled="!taskLines.length || !canWriteLines" @click="order.save">保存</ElButton>
           <ElButton

@@ -62,11 +62,11 @@ def complete_purchase_group(*, group_id, remark, allowed_task_ids, actor_employe
         pk=group_id, production_task_id__in=allowed_task_ids, archived_at__isnull=True,
     ).values_list("production_task_id", flat=True).first()
     if task_id is None:
-        raise NotFound("采购需求不存在或不在当前账号的数据范围内。")
+        raise NotFound("采购单不存在或不在当前账号的数据范围内。")
     task = ProductionTask.objects.select_for_update().get(pk=task_id)
     group = PurchaseGroup.objects.select_for_update().filter(pk=group_id, archived_at__isnull=True).first()
     if task.archived_at or group is None:
-        raise NotFound("采购需求不存在、已删除或生产订单已归档。")
+        raise NotFound("采购单不存在、已删除或生产订单已归档。")
     require_matching_etag(request, group)
     # 入库先锁采购单；锁完当前所有批次后重新读取流程，不能依赖页面预取或总单版本代替重核。
     list(PurchaseOrder.objects.select_for_update().filter(
@@ -100,14 +100,14 @@ def delete_purchase_group(*, group_id, allowed_task_ids, actor_employee, request
         pk=group_id, production_task_id__in=allowed_task_ids, archived_at__isnull=True,
     ).values_list("production_task_id", flat=True).first()
     if task_id is None:
-        raise NotFound("采购需求不存在或不在当前账号的数据范围内。")
+        raise NotFound("采购单不存在或不在当前账号的数据范围内。")
     # 与新建总单、批次及确认采购统一锁顺序；等待期间对象可能已被删除。
     task = ProductionTask.objects.select_for_update().get(pk=task_id)
     group = PurchaseGroup.objects.select_for_update().filter(
         pk=group_id, production_task_id__in=allowed_task_ids, archived_at__isnull=True,
     ).first()
     if group is None or task.archived_at:
-        raise NotFound("采购需求不存在或不在当前账号的数据范围内。")
+        raise NotFound("采购单不存在或不在当前账号的数据范围内。")
     require_matching_etag(request, group)
     batches = list(PurchaseOrder.objects.select_for_update().filter(purchase_group=group).order_by("id"))
     batch_ids = [batch.pk for batch in batches]
@@ -125,7 +125,7 @@ def delete_purchase_group(*, group_id, allowed_task_ids, actor_employee, request
         PurchaseGroupLine.objects.filter(purchase_group=group).delete()
         group.delete()
     except ProtectedError as error:
-        raise Conflict("采购需求已有其他业务记录引用，不能删除；请刷新后核对。") from error
+        raise Conflict("采购单已有其他业务记录引用，不能删除；请刷新后核对。") from error
     write_audit_log(
         object_type="PURCHASE_GROUP", object_id=group_id, action="DELETED",
         context_type="PRODUCTION_TASK", context_id=task_id, actor_employee=actor_employee,
@@ -216,15 +216,15 @@ def attach_purchase_order_group(order, *, source_lines, locked_bom_lines, reques
     if existing is not None:
         if (issues or existing.compatibility_issues or existing.batches.exists()
                 or existing.source_bom_id_snapshot not in bom_ids or existing.source_revision != order.source_revision):
-            raise Conflict("该产品已有采购需求，不能重建不同来源的采购单。")
+            raise Conflict("该产品已有采购单，不能重建不同来源的采购单。")
         saved_lines = {line.source_bom_line_id_snapshot: line for line in existing.lines.all()}
         if set(saved_lines) != {line.source_bom_line_id_snapshot for line in lines}:
-            raise Conflict("原采购需求材料范围已变化，请沿用采购需求快照新增批次。")
+            raise Conflict("原采购单材料范围已变化，请沿用采购单快照新增批次。")
         for line in lines:
             saved = saved_lines[line.source_bom_line_id_snapshot]
             snapshot = _json_value({field: getattr(line, field) for field in SOURCE_FIELDS})
             if saved.compatibility_issues or any(snapshot.get(key) != saved.source_snapshot.get(key) for key in SOURCE_FIELDS):
-                raise Conflict("原采购需求来源快照已变化，请沿用采购需求快照新增批次。")
+                raise Conflict("原采购单来源快照已变化，请沿用采购单快照新增批次。")
             line.purchase_group_line = saved
             line.save(update_fields=["purchase_group_line"])
         order.purchase_group = existing
@@ -298,7 +298,7 @@ def _selected_group_sources(task, revisions, purchase_scope):
         for member in _group_members(group):
             pk = member.product_line_id_snapshot
             if pk in existing:
-                raise Conflict("同一产品存在多份采购需求，请先核对原需求归属。")
+                raise Conflict("同一产品存在多份采购单，请先核对原需求归属。")
             product_for_bom[str(member.bom_id_snapshot)] = pk
             existing[pk] = (group, member)
     if revisions.keys() - product_for_bom.keys():
@@ -309,7 +309,7 @@ def _selected_group_sources(task, revisions, purchase_scope):
     covered = requested.keys() & existing.keys()
     for pk in covered:
         if requested[pk][1] != existing[pk][1].source_revision:
-            raise Conflict("该产品已保存采购需求，请重新读取原需求。")
+            raise Conflict("该产品已保存采购单，请重新读取原需求。")
     targets = {existing[pk][0] for pk in covered}
     if len(targets) <= 1:
         # 重试、重复选择或部分重叠时，仅把尚未建需求的产品计入增量。
@@ -320,7 +320,7 @@ def _selected_group_sources(task, revisions, purchase_scope):
 
     # 兼容旧版显式选中多张独立单品需求的合并，原单继续承载已有批次。
     if any(not group.product_line_id_snapshot for group in targets):
-        raise Conflict("所选产品已在不同的合并采购需求中，请核对原需求。")
+        raise Conflict("所选产品已在不同的合并采购单中，请核对原需求。")
     selected = []
     for product in task.purchase_source_products:
         if product.pk not in requested:
@@ -330,11 +330,11 @@ def _selected_group_sources(task, revisions, purchase_scope):
         if product.pk in covered:
             previous, member = existing[product.pk]
             if not product.purchase_source_boms or product.purchase_source_boms[0].status != BomStatus.VERIFIED:
-                raise Conflict("请先确认所选产品的最新 BOM，再合并采购需求。")
+                raise Conflict("请先确认所选产品的最新 BOM，再合并采购单。")
             bom_id = str(member.bom_id_snapshot)
         selected.append((product, bom_id, revision, previous))
     if len(selected) != len(requested):
-        raise Conflict("采购来源的产品已不存在，请核对原采购需求。")
+        raise Conflict("采购来源的产品已不存在，请核对原采购单。")
     return None, selected
 
 
@@ -346,7 +346,7 @@ def _append_group_sources(group, selected, snapshots, task, components, actor_em
     """只追加新产品。原批次、入库及套价继续引用同一需求行，旧用量取冻结快照。"""
     members = _group_members(group)
     if not members or group.compatibility_issues:
-        raise Conflict("原采购需求的产品来源待核对，无法追加产品。")
+        raise Conflict("原采购单的产品来源待核对，无法追加产品。")
     colors = {str(p.pk): p.color_name_snapshot for p in task.purchase_source_products}
     additions = defaultdict(list)
     for snapshot in snapshots:
@@ -357,7 +357,7 @@ def _append_group_sources(group, selected, snapshots, task, components, actor_em
         next_number = line.line_number
         saved = line.source_snapshot
         if line.compatibility_issues or not isinstance(saved, dict):
-            raise Conflict(f"原采购需求第{line.line_number}行的来源待核对，无法追加产品。")
+            raise Conflict(f"原采购单第{line.line_number}行的来源待核对，无法追加产品。")
         if saved.get("packaging_origin") == "MANUAL":
             continue
         # 人工保留的定量、跳过采购及外供行不能吸收后续产品的新需求。
@@ -375,7 +375,7 @@ def _append_group_sources(group, selected, snapshots, task, components, actor_em
             original.setdefault("product_color", colors.get(str(line.product_line_id_snapshot), ""))
             original["bom_line_id"] = str(line.source_bom_line_id_snapshot)
             if not original.get("bom_id") or not line.source_bom_line_id_snapshot or not original.get("component_identity"):
-                raise Conflict(f"原采购需求第{line.line_number}行缺少可核实的 BOM 来源。")
+                raise Conflict(f"原采购单第{line.line_number}行缺少可核实的 BOM 来源。")
             originals = [original]
         if saved.get("purchase_required") is False:
             # 外供状态由所在列表表达，恢复采购时要能直接使用原始采购来源。
@@ -411,13 +411,13 @@ def _previous_group_snapshots(group, product, components):
     group = purchase_groups_with_context().get(pk=group.pk)
     progress = purchase_group_progress(group)
     if group.manual_completed_at or progress["status"] == "UNKNOWN" or not progress["lines"]:
-        raise Conflict(f"采购需求 {group.group_number} 已手动完成或缺少可核实的采购明细。")
+        raise Conflict(f"采购单 {group.group_number} 已手动完成或缺少可核实的采购明细。")
     snapshots = []
     for row in progress["lines"]:
         snapshot = dict(row["source_snapshot"])
         if (not snapshot.get("bom_id") or not row["source_bom_line_id_snapshot"]
                 or row["product_line_id_snapshot"] != product.pk or source_issues(snapshot)):
-            raise Conflict(f"采购需求 {group.group_number} 第 {row['line_number']} 行的原 BOM 或物料身份待核对，无法合并。")
+            raise Conflict(f"采购单 {group.group_number} 第 {row['line_number']} 行的原 BOM 或物料身份待核对，无法合并。")
         snapshot.update(bom_line_id=str(row["source_bom_line_id_snapshot"]),
                         previous_group_line_id=str(row["id"]), required_quantity=format(row["required_quantity"], "f"))
         snapshot.setdefault("material_selection_snapshot", {})
@@ -425,9 +425,9 @@ def _previous_group_snapshots(group, product, components):
         snapshot.setdefault("component_identity", components.get(row["source_bom_line_id_snapshot"]))
         snapshot.setdefault("product_color", product.color_name_snapshot)
         if not (snapshot.get("material_attributes_snapshot") or {}).get("fields") and not snapshot["material_selection_snapshot"]:
-            raise Conflict(f"采购需求 {group.group_number} 第 {row['line_number']} 行缺少冻结的物料属性，无法核对合并。")
+            raise Conflict(f"采购单 {group.group_number} 第 {row['line_number']} 行缺少冻结的物料属性，无法核对合并。")
         if snapshot["section_type_snapshot"] == "PROFILE" and snapshot["source_unit_text"] != "KG":
-            raise Conflict(f"采购需求 {group.group_number} 仍是旧米制管材，请核对重量采购来源。")
+            raise Conflict(f"采购单 {group.group_number} 仍是旧米制管材，请核对重量采购来源。")
         snapshots.append(snapshot)
     return snapshots
 
@@ -450,7 +450,7 @@ def create_purchase_group(*, validated_data, allowed_task_ids, actor_employee, r
     if existing and not selected:
         return existing
     if all(previous for _, _, _, previous in selected) and task.status not in purchasable_task_statuses():
-        raise Conflict("生产任务当前状态不允许新建采购需求。")
+        raise Conflict("生产任务当前状态不允许新建采购单。")
     snapshots = []
     components = {line.pk: str(line.component_identity) for line in bom_lines}
     for product, bom_id, revision, previous in selected:
@@ -536,22 +536,22 @@ def validate_group_line_source(line):
     """分批采用已保存的总单身份；BOM版本变化不能改写历史采购来源。"""
     source = line.purchase_group_line
     if source.purchase_group_id != line.purchase_order.purchase_group_id:
-        raise Conflict("采购批次明细不属于当前采购需求。")
+        raise Conflict("采购批次明细不属于当前采购单。")
     if source.compatibility_issues:
-        raise Conflict("采购需求来源存在待核对项，不能沿用未知来源。")
+        raise Conflict("采购单来源存在待核对项，不能沿用未知来源。")
     combined = bool(line.calculation_snapshot.get("group_source_contributions"))
     if combined:
         if not matches_combined_source(line, source):
             raise Conflict("合并采购的物料、单位或建议量与保存的来源不一致。")
     elif not matches_combined_source(line, source):
         if line.source_unit_text != source.source_unit_text or line.required_quantity != source.required_quantity:
-            raise Conflict("采购批次单位或建议量与保存的采购需求快照不一致。")
+            raise Conflict("采购批次单位或建议量与保存的采购单快照不一致。")
         if material_calculation_snapshot(line.calculation_snapshot) != source.source_snapshot.get("calculation_snapshot", {}):
-            raise Conflict("采购批次材料身份或计算参数与采购需求快照不一致。")
+            raise Conflict("采购批次材料身份或计算参数与采购单快照不一致。")
     if line.material_catalog_id:
         purchase_catalog_selection(line)
         if not combined and (str(line.material_catalog_id) != str(source.source_snapshot.get("material_catalog_id")) or line.material_selection_snapshot != source.source_snapshot.get("material_selection_snapshot")):
-            raise Conflict("采购批次材料与采购需求保存内容不一致。")
+            raise Conflict("采购批次材料与采购单保存内容不一致。")
         return
     material = resolve_purchase_material(line)
     if line.section_type_snapshot == "PROFILE" and (
@@ -569,14 +569,14 @@ def _lock_group_for_batch(group_id, allowed_task_ids):
     task_id = PurchaseGroup.objects.filter(pk=group_id, production_task_id__in=allowed_task_ids,
                                            archived_at__isnull=True).values_list("production_task_id", flat=True).first()
     if task_id is None:
-        raise NotFound("采购需求不存在或不在当前账号的数据范围内。")
+        raise NotFound("采购单不存在或不在当前账号的数据范围内。")
     # 与原采购编辑保持任务→总单→明细的锁顺序；批次序号和幂等键在同一事务产生。
     task = ProductionTask.objects.select_for_update().get(pk=task_id)
     if task.archived_at:
         raise NotFound("生产订单已归档。")
     group = PurchaseGroup.objects.select_for_update().filter(pk=group_id, archived_at__isnull=True).first()
     if group is None:
-        raise NotFound("采购需求不存在或已删除，请重新选择。")
+        raise NotFound("采购单不存在或已删除，请重新选择。")
     return task, group
 
 
@@ -605,18 +605,18 @@ def create_purchase_batch(*, group_id, validated_data, allowed_task_ids, actor_e
         raise Conflict("该请求创建的采购批次已删除，请使用新的请求编号。")
     destination = group.combined_into_sources.filter(purchase_group__archived_at__isnull=True).select_related("purchase_group").first()
     if destination:
-        raise Conflict(f"该产品已合并采购，请在采购需求 {destination.purchase_group.group_number} 中新增批次。")
+        raise Conflict(f"该产品已合并采购，请在采购单 {destination.purchase_group.group_number} 中新增批次。")
     if task.status not in purchasable_task_statuses():
         raise Conflict("生产任务当前状态不允许新增采购批次。")
     if group.compatibility_issues:
-        raise Conflict("采购需求来源归属存在待核对项，不能新增批次。")
+        raise Conflict("采购单来源归属存在待核对项，不能新增批次。")
     if not group_version_checked:
         require_matching_etag(request, group)
     source_lines = {str(line.pk): line for line in group.lines.select_for_update().order_by("id")}
     inputs = validated_data["lines"]
     ids = [str(item["purchase_group_line_id"]) for item in inputs]
     if len(ids) != len(set(ids)) or not set(ids).issubset(source_lines):
-        raise ValidationError({"lines": "批次材料必须属于当前采购需求，且不能重复。"})
+        raise ValidationError({"lines": "批次材料必须属于当前采购单，且不能重复。"})
     inputs = [item for item in inputs if item.get("set_pricing")
               or (item.get("actual_purchase_quantity") != 0 and item.get("unit_price") != 0)]
     ids = [str(item["purchase_group_line_id"]) for item in inputs]
@@ -640,7 +640,7 @@ def create_purchase_batch(*, group_id, validated_data, allowed_task_ids, actor_e
         if not isinstance(snapshot, dict) or not isinstance(snapshot.get("calculation_snapshot", {}), dict):
             raise Conflict(f"第{source.line_number}项历史来源待核对，不能创建批次。")
         if snapshot.get("purchase_required") is False:
-            raise ValidationError({"lines": "所选材料已改为外供，请重新读取采购需求。"})
+            raise ValidationError({"lines": "所选材料已改为外供，请重新读取采购单。"})
         validate_source_scope(is_packaging_snapshot(snapshot), group.purchase_scope, source.line_number)
         if task.status == ProductionTaskStatus.PENDING_VALIDATION:
             # 同一需求可分次追加产品。独用料只核对所属产品，共用料须核对全部参与产品。
@@ -650,14 +650,14 @@ def create_purchase_batch(*, group_id, validated_data, allowed_task_ids, actor_e
             continue
         calculation = snapshot.get("calculation_snapshot") or {}
         if source.source_unit_text != "KG" or not isinstance(calculation, dict) or calculation.get("measurement_unit") != "kg":
-            raise Conflict("旧米制管材采购需求不能新建采购批次，请先补齐 BOM 长料单重并建立重量采购来源。")
+            raise Conflict("旧米制管材采购单不能新建采购批次，请先补齐 BOM 长料单重并建立重量采购来源。")
         try:
             weight = decimal_quantity(snapshot.get("raw_bar_weight_kg"), "raw_bar_weight_kg")
             saved_weight = decimal_quantity(calculation.get("raw_bar_weight_kg"), "raw_bar_weight_kg")
         except MaterialFlowValueError as error:
-            raise Conflict("管材采购需求缺少有效长料单重，不能新建采购批次。") from error
+            raise Conflict("管材采购单缺少有效长料单重，不能新建采购批次。") from error
         if weight != saved_weight:
-            raise Conflict("管材采购需求长料单重与保存的计算依据不一致，请先核对来源。")
+            raise Conflict("管材采购单长料单重与保存的计算依据不一致，请先核对来源。")
     if task.status == ProductionTaskStatus.PENDING_VALIDATION and (
         None in product_ids or not latest_purchase_boms_ready(task.pk, product_ids)
     ):

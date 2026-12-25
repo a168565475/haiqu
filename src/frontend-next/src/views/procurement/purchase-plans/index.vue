@@ -69,7 +69,7 @@ onMounted(load);
       @update:page="list.changePage"
       @update:page-size="list.changePageSize"
     >
-      <ElTableColumn type="expand" label="批次" width="56" fixed="left">
+      <ElTableColumn type="expand" label="明细" width="56" fixed="left">
         <template #default="{ row }">
           <PlanDetail
             :detail="detail?.id === row.id ? detail : null"
@@ -130,7 +130,7 @@ onMounted(load);
         </template>
       </ElTableColumn>
       <ElTableColumn prop="progress" label="采购到货" min-width="92" show-overflow-tooltip />
-      <template #empty><span class="text-secondary">暂无符合条件的采购需求</span></template>
+      <template #empty><span class="text-secondary">暂无符合条件的采购单</span></template>
     </ListTable>
   </ListPage>
 </template>

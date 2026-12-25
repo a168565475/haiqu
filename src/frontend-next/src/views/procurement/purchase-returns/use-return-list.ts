@@ -8,7 +8,7 @@ import type { PurchaseReturn, ReturnOptions, ReturnOrderStatus, ReturnQuery } fr
 
 const emptyFilters = () => ({ q: '', supplier: '', status: '' });
 
-/** 退货清单和供应商选项；从采购订单或入库单进来时只看那一张采购订单 */
+/** 退货清单和供应商选项；从采购单或入库单进来时只看那一张采购单 */
 export function useReturnList(purchaseScope: Ref<ReturnQuery['purchase_scope']>, canView: Ref<boolean>) {
   const route = useRoute();
   const purchaseOrderId = computed(() =>
@@ -60,7 +60,7 @@ export function useReturnList(purchaseScope: Ref<ReturnQuery['purchase_scope']>,
     if (canView.value) await list.load();
   }
 
-  // 同一个页签里换了采购订单或范围，按新打开处理，不沿用上一张单的筛选。
+  // 同一个页签里换了采购单或范围，按新打开处理，不沿用上一张单的筛选。
   // 必须同步执行：useListPage 也监听地址栏，等它先执行会把旧筛选写回新地址
   watch(
     [purchaseOrderId, purchaseScope],

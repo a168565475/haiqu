@@ -147,5 +147,5 @@ class PurchasePlanViewSet(viewsets.GenericViewSet):
         rows, _ = purchase_plan(task_ids=tasks, category=query.validated_data["category"], line_id=identifier,
                                 by_task=query.validated_data["by_task"])
         if not rows:
-            raise NotFound("未找到该采购需求。")
+            raise NotFound("未找到该采购单。")
         return Response({"data": PurchasePlanDetail(rows[0]).data})

@@ -326,10 +326,11 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
             purchase_group=None, status="PURCHASING", batch_number=None, batch_request_id=None, batch_request_fingerprint="")
         PurchaseGroupLine.objects.all().delete()
         PurchaseGroup.objects.all().delete()
-        self.assertIsNone(self.row())
-        response = self.client.post(f"{self.url}open/")
-        self.assertEqual(response.status_code, 409)
-        self.assertIn("以前已经在采购单", str(response.data))
+        # 旧单只认得出买的是红款，蓝款照常可以下单，红款不能再下一遍。
+        self.assertIsNotNone(self.row())
+        page = self.open()
+        self.assertIn("以前已经在采购单", page["products"][0]["blocked_reason"])
+        self.assertEqual([Decimal(line["required_quantity"]) for line in page["lines"]], [400])
 
     # ---- 带出上次 ----
     def test_last_supplier_and_price_prefer_same_specification(self):

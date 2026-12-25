@@ -33,7 +33,8 @@ export function useDraftFill(order: TaskOrder) {
     const quantities = items.flatMap(item => (item.quantity ? [Number(item.quantity)] : []));
     if (quantities.length && (!line.raw_bar_length_m || isWeightLine(line))) {
       const quantity = String(Number(quantities.reduce((sum, value) => sum + value, 0).toFixed(4)));
-      if (line.actual_purchase_quantity === untouched.actual_purchase_quantity) line.actual_purchase_quantity = quantity;
+      if (line.actual_purchase_quantity === untouched.actual_purchase_quantity)
+        line.actual_purchase_quantity = quantity;
       mark(id, 'quantity', quantity);
     }
     const day = items.find(item => item.delivery_date)?.delivery_date;

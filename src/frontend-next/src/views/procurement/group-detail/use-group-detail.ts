@@ -8,25 +8,18 @@ import { usePurchaseAccess } from '../order-list/use-purchase-access';
 import { useGroupCompletion } from './use-group-completion';
 import { useGroupDeletion } from './use-group-deletion';
 
-/** 采购需求（purchase-group-detail）和包材采购需求（packaging-purchase-detail）共用，按路由名区分 */
+/** 包材采购详情 */
 export function useGroupDetail() {
   const route = useRoute();
   const router = useRouter();
   const auth = useAuthStore();
 
-  const packaging = computed(() => route.name === 'packaging-purchase-detail');
-  const { canView, canAdd, canDelete } = usePurchaseAccess(packaging);
-  const canComplete = computed(() => {
-    if (auth.user?.is_superuser === true) return true;
-    if (packaging.value) return auth.hasPermission('procurement.manage_packagingpurchase');
-    return auth.moduleCan('access_control.complete_purchaseorder', 'procurement.submit_purchaseorder');
-  });
+  const { canView, canAdd, canDelete } = usePurchaseAccess(true);
+  const canComplete = computed(
+    () => auth.user?.is_superuser === true || auth.hasPermission('procurement.manage_packagingpurchase')
+  );
 
-  function returnToList() {
-    router.push(
-      packaging.value ? { name: 'packaging-purchases' } : { name: 'purchase-orders', query: { view: 'groups' } }
-    );
-  }
+  const returnToList = () => router.push({ name: 'packaging-purchases' });
 
   const group = ref<PurchaseGroup | null>(null);
   const groupEtag = ref('');
@@ -38,9 +31,7 @@ export function useGroupDetail() {
   const context = {
     group,
     groupEtag,
-    packaging,
-    fetchGroup: (id: string) =>
-      packaging.value ? fetchVersionedPurchaseGroup(id, undefined, true) : fetchVersionedPurchaseGroup(id),
+    fetchGroup: (id: string) => fetchVersionedPurchaseGroup(id, undefined, true),
     startRequest() {
       version += 1;
       return version;
@@ -76,7 +67,7 @@ export function useGroupDetail() {
       groupEtag.value = result.etag;
     } catch (error) {
       if (request === version) {
-        errorMessage.value = apiErrorMessage(error, { fallback: '采购需求加载失败，请重试。' });
+        errorMessage.value = apiErrorMessage(error, { fallback: '包材采购加载失败，请重试。' });
       }
     } finally {
       if (request === version) loading.value = false;
@@ -84,7 +75,7 @@ export function useGroupDetail() {
   }
 
   watch(
-    [() => route.params.id, packaging],
+    () => route.params.id,
     () => {
       deletion.resetDeletion();
       completion.resetCompletion();
@@ -97,7 +88,6 @@ export function useGroupDetail() {
   });
 
   return {
-    packaging,
     canView,
     canAdd,
     canComplete,

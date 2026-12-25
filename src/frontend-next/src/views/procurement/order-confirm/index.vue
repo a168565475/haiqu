@@ -51,7 +51,7 @@ const status = computed(() =>
   order.value ? { label: order.value.status_display, tone: statusTone[order.value.status] } : undefined
 );
 const suppliers = computed(() => options.value?.suppliers || []);
-const backText = computed(() => (canReturnToGroup.value ? '返回采购需求' : '返回列表'));
+const backText = computed(() => (canReturnToGroup.value ? '返回采购单' : '返回列表'));
 
 const lineNote = computed(() => {
   if (!order.value) return '';
@@ -81,10 +81,10 @@ const facts = computed(() => {
 </script>
 
 <template>
-  <PageState :loading="loading" :error="loadError" error-title="采购订单加载失败" @retry="load">
-    <section v-if="order" class="h-full flex-col" aria-label="确认采购订单">
+  <PageState :loading="loading" :error="loadError" error-title="采购单加载失败" @retry="load">
+    <section v-if="order" class="h-full flex-col" aria-label="确认采购单">
       <div class="min-h-0 flex-col flex-1 gap-12px overflow-auto pb-12px">
-        <DetailHeader :title="`确认采购订单 ${order.order_number}`" :status="status" :facts="facts">
+        <DetailHeader :title="`确认采购单 ${order.order_number}`" :status="status" :facts="facts">
           <template #actions>
             <ElButton @click="backToList">{{ backText }}</ElButton>
           </template>

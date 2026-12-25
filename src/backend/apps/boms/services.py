@@ -1761,7 +1761,7 @@ def delete_locked_boms(*, task, boms, actor_employee, request):
         Q(source_bom_id_snapshot__in=bom_ids) | Q(bom_sources__bom_id_snapshot__in=bom_ids)
         | Q(lines__source_bom_line_id_snapshot__in=line_ids)
     ).exists():
-        raise Conflict("该 BOM 已被采购需求引用，无法删除。")
+        raise Conflict("该 BOM 已被采购单引用，无法删除。")
     if PurchaseOrderLine.objects.filter(source_bom_line_id_snapshot__in=line_ids).exists():
         raise Conflict("该 BOM 已被采购明细引用，无法删除。")
 

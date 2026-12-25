@@ -1,8 +1,7 @@
 import { flushPromises } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createPurchaseOrder, fetchPurchaseOrderOptions, fetchPurchaseOrderSource } from '@/api/purchaseOrders';
-import { createPurchaseBatch, createPurchaseGroup } from '@/api/purchaseGroups';
+import { createPurchaseOrder, fetchPurchaseOrderOptions } from '@/api/purchaseOrders';
 import type { PurchaseOrderSource } from '@/types/purchaseOrder';
 import { mountForm } from './spec-support';
 import type { FormPage } from './spec-support';
@@ -17,11 +16,6 @@ vi.mock('@/api/purchaseOrders', () => ({
   fetchPurchaseOrderSource: vi.fn(),
   fetchSamplePurchaseOrderSource: vi.fn(),
   createPurchaseOrder: vi.fn()
-}));
-vi.mock('@/api/purchaseGroups', () => ({
-  createPurchaseBatch: vi.fn(),
-  createPurchaseGroup: vi.fn(),
-  fetchVersionedPurchaseGroup: vi.fn()
 }));
 
 let wrapper: VueWrapper;
@@ -343,7 +337,6 @@ describe('采购行内回车下填', () => {
     await press(0, column);
     expect(page.lines.map(row => row[key])).toEqual([value, value, value]);
     expect(document.activeElement).toBe(field(1, column).get('input').element);
-    expect(createPurchaseBatch).not.toHaveBeenCalled();
     expect(createPurchaseOrder).not.toHaveBeenCalled();
   });
 
@@ -404,9 +397,6 @@ describe('采购行内回车下填', () => {
     expect(page.lines.map(row => row.supplier_id)).toEqual(['supplier-c', 'supplier-c', 'supplier-c']);
     expect(document.activeElement).toBe(field(2, 0).get('input').element);
     expect(createPurchaseOrder).not.toHaveBeenCalled();
-    expect(createPurchaseBatch).not.toHaveBeenCalled();
-    expect(createPurchaseGroup).not.toHaveBeenCalled();
-    expect(fetchPurchaseOrderSource).not.toHaveBeenCalled();
   });
 
   it('交期回车只同步下一行，不覆盖更后面的日期或提交采购', async () => {
@@ -418,8 +408,6 @@ describe('采购行内回车下填', () => {
     expect(page.lines.map(row => row.delivery_date)).toEqual(['2099-11-10', '2099-11-10', '2099-11-10']);
     expect(page.bulkDeliveryDate).toBe('2099-11-10');
     expect(createPurchaseOrder).not.toHaveBeenCalled();
-    expect(createPurchaseBatch).not.toHaveBeenCalled();
-    expect(createPurchaseGroup).not.toHaveBeenCalled();
   });
 
   it.each([0, 1])('第 %i 列 Shift+Enter 只向上移动，不覆盖后续值', async column => {
@@ -457,8 +445,6 @@ describe('采购行内回车下填', () => {
     const event = await press(2, 0);
     expect(page.lines.map(row => row.supplier_id)).toEqual(['supplier-c', 'supplier-a', 'supplier-b']);
     expect(createPurchaseOrder).not.toHaveBeenCalled();
-    expect(createPurchaseBatch).not.toHaveBeenCalled();
-    expect(createPurchaseGroup).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(true);
   });
 
@@ -505,7 +491,5 @@ describe('大量明细时的下填', () => {
       await flushPromises();
     }
     expect(createPurchaseOrder).not.toHaveBeenCalled();
-    expect(createPurchaseBatch).not.toHaveBeenCalled();
-    expect(createPurchaseGroup).not.toHaveBeenCalled();
   });
 });

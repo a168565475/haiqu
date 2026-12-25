@@ -194,7 +194,7 @@ export function usePackagingForm() {
       submission.error = submission.uncertain
         ? '提交结果尚未确认。请重试本次提交。'
         : apiErrorMessage(cause, { fallback: '包材采购提交失败。' });
-      if (status === 412) error.value = '采购需求已变化。请关闭核对窗口后刷新。';
+      if (status === 412) error.value = '采购单已变化。请关闭核对窗口后刷新。';
     } finally {
       if (version === requestVersion()) busy.value = false;
     }

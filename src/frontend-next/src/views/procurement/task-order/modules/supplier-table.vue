@@ -3,10 +3,10 @@ import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { downloadSupplierPurchaseSheetXlsx } from '@/api/purchaseOrders';
-import StatusTag from '@/components/list/status-tag.vue';
-import type { TaskOrderSupplier } from '@/types/taskOrder';
 import { downloadBlob } from '@/utils/download';
 import { formatDate } from '@/utils/format';
+import StatusTag from '@/components/list/status-tag.vue';
+import type { TaskOrderSupplier } from '@/types/taskOrder';
 import { formatScaled, scaledProduct } from '../../purchaseAmounts';
 import { apiErrorMessage } from '../../order-form/order-form-error';
 
@@ -37,7 +37,10 @@ const openSheet = (row: TaskOrderSupplier) =>
 async function download(row: TaskOrderSupplier) {
   downloading.value = row.sheet_id!;
   try {
-    downloadBlob(await downloadSupplierPurchaseSheetXlsx(row.sheet_id!), `${row.supplier_name}_${row.order_number}.xlsx`);
+    downloadBlob(
+      await downloadSupplierPurchaseSheetXlsx(row.sheet_id!),
+      `${row.supplier_name}_${row.order_number}.xlsx`
+    );
   } catch (error) {
     ElMessage.error(apiErrorMessage(error, '导出失败，请重试。'));
   } finally {
@@ -49,11 +52,15 @@ async function download(row: TaskOrderSupplier) {
 <template>
   <ElTable :data="rows" :row-key="row => `${row.purchase_order_id}:${row.supplier_id}`" data-testid="ordered-suppliers">
     <ElTableColumn label="供应商" min-width="180" show-overflow-tooltip>
-      <template #default="{ row }"><strong class="font-600">{{ row.supplier_name || '—' }}</strong></template>
+      <template #default="{ row }">
+        <strong class="font-600">{{ row.supplier_name || '—' }}</strong>
+      </template>
     </ElTableColumn>
     <ElTableColumn prop="line_count" label="行数" width="80" align="right" />
     <ElTableColumn label="金额" width="136" align="right">
-      <template #default="{ row }"><span class="tabular-nums">{{ amount(asRow(row)) }}</span></template>
+      <template #default="{ row }">
+        <span class="tabular-nums">{{ amount(asRow(row)) }}</span>
+      </template>
     </ElTableColumn>
     <ElTableColumn label="下单" width="116">
       <template #default="{ row }">{{ formatDate(row.ordered_at) }}</template>

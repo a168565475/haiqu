@@ -182,9 +182,9 @@ onMounted(load);
       <ElTableColumn label="任务/打样单号" min-width="112" show-overflow-tooltip>
         <template #default="{ row }">{{ sheetSource(asSheet(row)) }}</template>
       </ElTableColumn>
-      <ElTableColumn label="采购批次" width="80">
+      <ElTableColumn label="第几次下单" width="80">
         <template #default="{ row }">
-          {{ row.purchase_batch_number == null ? '—' : `第 ${row.purchase_batch_number} 批` }}
+          {{ row.purchase_batch_number == null ? '—' : `第 ${row.purchase_batch_number} 次` }}
         </template>
       </ElTableColumn>
       <ElTableColumn prop="supplier_name_snapshot" label="供应商" min-width="142" show-overflow-tooltip />
@@ -214,7 +214,7 @@ onMounted(load);
       </ElTableColumn>
       <template #empty>
         <strong class="text-ink font-600">暂无供应商采购表</strong>
-        <p class="text-secondary">确认采购订单后自动生成采购表</p>
+        <p class="text-secondary">确认采购单后自动生成采购表</p>
       </template>
     </ListTable>
 

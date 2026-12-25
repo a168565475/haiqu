@@ -1,15 +1,12 @@
 import { computed } from 'vue';
 import { pipeMeters, pipeRootsFromMeters, samplePipeSuggestedWeight } from '@/utils/pipeQuantities';
 import { formatScaled, scaledProduct } from '../purchaseAmounts';
-import { isExplicitZeroPrice } from '../purchaseSetPricing';
-import { isWeightGroupLine } from './group-lines';
 import {
   formatSuggestedQuantity,
   isNonNegativeDecimal,
   isPositiveDecimal,
   isWeightLine,
   isWeightPipeLine,
-  remainingForBatch,
   setPipePurchaseMeters
 } from './line-quantity';
 import type { PurchaseLineDraft } from './types';
@@ -17,11 +14,11 @@ import type { FormState } from './use-form-state';
 
 /** 单行的采购数量、单价单位和金额 */
 export function useLineQuantity(state: FormState) {
-  const { isSampleSource, isBatchMode, lines, group } = state;
+  const { inTaskOrder, lines } = state;
 
   /** 样品管材来源保留米需求；新采购按手填的单根参数预算 KG，旧米单保留原输入。 */
   function isPipePurchaseLine(line: PurchaseLineDraft): boolean {
-    return isSampleSource.value && line.section_type === 'PROFILE';
+    return !inTaskOrder.value && line.section_type === 'PROFILE';
   }
 
   const isMeterLine = (line: PurchaseLineDraft) => isPipePurchaseLine(line) || Boolean(line.raw_bar_length_m);
@@ -69,7 +66,7 @@ export function useLineQuantity(state: FormState) {
     const filled = line.actual_purchase_quantity.trim();
     if (isWeightLine(line)) return filled;
     if (isMeterLine(line)) return filled || pipeMeters(line.actual_bar_count, line.raw_bar_length_m || '');
-    return filled || (isBatchMode.value ? '' : defaultPurchaseQuantity(line));
+    return filled || (inTaskOrder.value ? '' : defaultPurchaseQuantity(line));
   }
 
   function pipeQuantitySummary(line: PurchaseLineDraft): string {
@@ -104,13 +101,6 @@ export function useLineQuantity(state: FormState) {
   }
 
   function lineAmount(line: PurchaseLineDraft): string {
-    if (
-      isBatchMode.value &&
-      !line.set_pricing &&
-      (isExplicitZeroPrice(line.unit_price) || isExplicitZeroPrice(effectivePurchaseQuantity(line)))
-    ) {
-      return '本批不买';
-    }
     if (line.set_pricing && line.set_pricing.anchor_id !== line.purchase_group_line_id) return '—';
     const amount = pricedAmount(line);
     return amount === null ? '—' : formatScaled(amount);
@@ -136,27 +126,6 @@ export function useLineQuantity(state: FormState) {
     );
   }
 
-  const batchRemainingQuantities = computed(
-    () =>
-      new Map(
-        (group.value?.progress.lines || []).map((line): [string, { primary: string; detail: string }] => {
-          const snapshot = line.source_snapshot;
-          const isWeight = isWeightGroupLine(line);
-          const isPipe = snapshot.section_type_snapshot === 'PROFILE';
-          const plainUnit = line.source_unit_text || '单位未识别';
-          if (isWeight) {
-            const weight = remainingForBatch(line, snapshot.suggested_purchase_weight_kg || line.required_quantity);
-            return [line.id, { primary: weight === null ? '重量待核对' : `${weight} kg`, detail: '' }];
-          }
-          if (isPipe) {
-            const meters = remainingForBatch(line, snapshot.suggested_purchase_meters);
-            return [line.id, { primary: meters === null ? '米数待核对' : `${meters} 米`, detail: '' }];
-          }
-          return [line.id, { primary: remainingForBatch(line, line.required_quantity) ?? '待核对', detail: plainUnit }];
-        })
-      )
-  );
-
   return {
     isPipePurchaseLine,
     weightSuggestedQuantity,
@@ -169,8 +138,7 @@ export function useLineQuantity(state: FormState) {
     pipeMeterError,
     pricedAmount,
     lineAmount,
-    isLineComplete,
-    batchRemainingQuantities
+    isLineComplete
   };
 }
 

@@ -43,7 +43,7 @@ const list = useListPage<PurchaseOrderListItem, OrderFilterValues>({
   filters: newOrderFilters,
   ordering: '-updated_at',
   fetch: state => fetchPurchaseOrders(buildOrderQuery(state)),
-  errorMessage: error => orderErrorMessage(error, '采购订单列表加载失败，请稍后重试。')
+  errorMessage: error => orderErrorMessage(error, '采购单列表加载失败，请稍后重试。')
 });
 const { rows, total, loading, error: listError, draft, state, hasFilters } = list;
 
@@ -76,7 +76,7 @@ function rowActions(row: PurchaseOrderListItem): Array<RowAction<OrderAction>> {
   actions.push({ key: 'details', label: '查看' });
   if (returnLabel) actions.push({ key: 'returns', label: returnLabel });
   if (canAdd.value && canSubmit.value && row.status === 'DRAFT') actions.push({ key: 'confirm', label: '确认' });
-  if (canEdit.value && row.status === 'SUBMITTED') actions.push({ key: 'confirm', label: '编辑采购订单' });
+  if (canEdit.value && row.status === 'SUBMITTED') actions.push({ key: 'confirm', label: '编辑采购单' });
   if (row.status !== 'DRAFT') actions.push({ key: 'sheets', label: '采购表' });
   if (canComplete.value && isPurchasing(row)) {
     actions.push({
@@ -107,9 +107,9 @@ onMounted(reloadAll);
 </script>
 
 <template>
-  <ListPage title="采购订单">
+  <ListPage title="打样采购">
     <template #actions>
-      <ElButton v-if="canAdd" type="primary" :icon="Plus" @click="openCreate">新建采购订单</ElButton>
+      <ElButton v-if="canAdd" type="primary" :icon="Plus" @click="openCreate">新建打样采购</ElButton>
     </template>
 
     <template v-if="optionsError" #notice>
@@ -135,7 +135,7 @@ onMounted(reloadAll);
       :page-size="state.pageSize"
       :loading="loading"
       :error="listError"
-      error-title="采购订单加载失败"
+      error-title="采购单加载失败"
       @retry="reloadAll"
       @update:page="list.changePage"
       @update:page-size="list.changePageSize"
@@ -158,7 +158,7 @@ onMounted(reloadAll);
       </ElTableColumn>
       <ElTableColumn label="产品" min-width="140">
         <template #default="{ row }">
-          <template v-if="row.source_type === 'SAMPLE'">样品采购需求 {{ row.line_count }}项</template>
+          <template v-if="row.source_type === 'SAMPLE'">{{ row.line_count }} 项料</template>
           <ProductCell v-else-if="row.product_summary.length" :products="orderProducts(asOrder(row))" />
           <template v-else>—</template>
         </template>
@@ -218,9 +218,8 @@ onMounted(reloadAll);
         </template>
       </ElTableColumn>
       <template #empty>
-        <strong class="text-ink font-600">{{ hasFilters ? '没有符合当前条件的采购订单' : '暂无采购订单' }}</strong>
-        <p class="text-secondary">调整筛选条件，或选择生产订单、打样单新建采购订单。</p>
-        <ElButton v-if="canAdd" type="primary" :icon="Plus" @click="openCreate">新建采购订单</ElButton>
+        <strong class="text-ink font-600">{{ hasFilters ? '没有符合当前条件的打样采购' : '暂无打样采购' }}</strong>
+        <ElButton v-if="canAdd" type="primary" :icon="Plus" @click="openCreate">新建打样采购</ElButton>
       </template>
     </ListTable>
 

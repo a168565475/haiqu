@@ -11,7 +11,7 @@ const props = defineProps<{ line: PurchaseLineDraft; index: number }>();
 const {
   gridColumns,
   canWriteLines,
-  isBatchMode,
+  inTaskOrder,
   isPipePurchaseLine,
   effectivePurchaseQuantity,
   defaultPurchaseQuantity,
@@ -25,7 +25,7 @@ const byWeight = computed(() => isWeightLine(props.line));
 const samplePipe = computed(() => isPipePurchaseLine(props.line));
 const plainUnit = computed(() => (byWeight.value ? 'kg' : props.line.source_unit_text || '单位未识别'));
 const quantityPlaceholder = computed(() =>
-  isBatchMode.value ? '本批采购数量' : defaultPurchaseQuantity(props.line) || '请输入'
+  inTaskOrder.value ? '数量' : defaultPurchaseQuantity(props.line) || '请输入'
 );
 </script>
 

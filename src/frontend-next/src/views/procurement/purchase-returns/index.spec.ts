@@ -167,7 +167,7 @@ describe('退货明细加载与搜索', () => {
     });
   });
 
-  it('同一页签换到另一张采购订单时，按新单重新读取', async () => {
+  it('同一页签换到另一张采购单时，按新单重新读取', async () => {
     await open('/purchase-return-records?purchase_order_id=order-1&from=orders&q=TH&page=2');
     await router.push('/purchase-return-records?purchase_order_id=order-2&from=orders');
     await flushPromises();
@@ -253,7 +253,7 @@ describe('退货推进', () => {
 describe('范围与返回', () => {
   it.each([
     { query: 'from=inbound', scope: undefined, label: '返回采购入库', target: 'purchase-inbounds' },
-    { query: 'from=orders', scope: 'STANDARD', label: '返回采购需求', target: 'purchase-orders' },
+    { query: 'from=orders', scope: 'STANDARD', label: '返回采购单', target: 'purchase-orders' },
     {
       query: 'from=orders&purchase_scope=PACKAGING',
       scope: 'PACKAGING',

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { formatDate } from '@/utils/format';
 import DraftNotice from '@/components/assistant/draft-notice.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import SupplierCreateDrawer from '@/components/procurement/SupplierCreateDrawer.vue';
 import { canOpenPage } from '@/router/pageAccess';
 import { useAuthStore } from '@/stores/auth';
 import type { PurchaseSkipReason } from '@/types/taskOrder';
-import { formatDate } from '@/utils/format';
 import PurchaseSetPricingDialog from '../PurchaseSetPricingDialog.vue';
 import { purchaseMaterialName } from '../purchaseMaterialDisplay';
 import { disablePastDeliveryDate } from '../order-form/use-bulk-terms';
@@ -75,7 +75,9 @@ const skipping = ref<TaskLineDraft | null>(null);
 const buyingMore = ref(false);
 const supplierCreateVisible = ref(false);
 
-const canEditBom = computed(() => canOpenPage('bom-edit', auth) && (auth.user?.is_superuser || auth.hasPermission('boms.change_bom')));
+const canEditBom = computed(
+  () => canOpenPage('bom-edit', auth) && (auth.user?.is_superuser || auth.hasPermission('boms.change_bom'))
+);
 /** BOM 有问题的行，加上因为 BOM 在改先不能下的行 */
 const problems = computed(() => [
   ...(page.value?.problem_lines ?? []).map(line => ({
@@ -129,12 +131,20 @@ function confirmBuyMore(ids: string[]) {
       <header class="task-card shrink-0 px-20px py-14px">
         <div class="min-h-32px flex flex-wrap items-center gap-12px">
           <h1 class="text-18px font-600 leading-26px">采购单 · {{ page?.task_number ?? '' }}</h1>
-          <StatusTag v-if="page?.closed" tone="neutral" :label="page.closed === 'OFFLINE' ? '不在系统里下单' : '已完成'" />
+          <StatusTag
+            v-if="page?.closed"
+            tone="neutral"
+            :label="page.closed === 'OFFLINE' ? '不在系统里下单' : '已完成'"
+          />
           <div class="ml-auto flex gap-8px">
             <ElButton v-if="canPlace" link type="primary" :disabled="busy" @click="order.setOffline(true)">
               这张不在系统里下单
             </ElButton>
-            <ElButton v-if="page?.closed === 'OFFLINE' && order.canAdd.value" :loading="busy" @click="order.setOffline(false)">
+            <ElButton
+              v-if="page?.closed === 'OFFLINE' && order.canAdd.value"
+              :loading="busy"
+              @click="order.setOffline(false)"
+            >
               撤销，改回在系统里下单
             </ElButton>
             <ElButton @click="router.push({ name: 'purchase-orders' })">返回</ElButton>
@@ -147,7 +157,9 @@ function confirmBuyMore(ids: string[]) {
         </p>
         <p v-if="waitingProducts.length && !page?.closed" class="mt-4px text-warning" data-testid="waiting-products">
           <template v-for="(item, index) in waitingProducts" :key="item.product_line_id">
-            {{ index ? '；' : '' }}{{ [item.product_name, item.color_name].filter(Boolean).join(' ') }}：{{ item.blocked_reason }}
+            {{ index ? '；' : '' }}{{ [item.product_name, item.color_name].filter(Boolean).join(' ') }}：{{
+              item.blocked_reason
+            }}
           </template>
           ，确认后自动加进来
         </p>
@@ -194,7 +206,13 @@ function confirmBuyMore(ids: string[]) {
           </span>
           <span v-else class="mr-auto text-secondary">这张任务单没有待下单的行了。</span>
           <ElButton :disabled="!taskLines.length || !canWriteLines" @click="order.save">保存</ElButton>
-          <ElButton v-if="canPlace" class="ml-0!" type="primary" :disabled="!taskLines.length || !canWriteLines" @click="openReview">
+          <ElButton
+            v-if="canPlace"
+            class="ml-0!"
+            type="primary"
+            :disabled="!taskLines.length || !canWriteLines"
+            @click="openReview"
+          >
             下单
           </ElButton>
         </footer>
@@ -224,7 +242,11 @@ function confirmBuyMore(ids: string[]) {
               >
                 去 BOM 改这一行 →
               </RouterLink>
-              <RouterLink v-else-if="row.bomId" class="text-primary" :to="{ name: 'bom-preview', params: { bomId: row.bomId } }">
+              <RouterLink
+                v-else-if="row.bomId"
+                class="text-primary"
+                :to="{ name: 'bom-preview', params: { bomId: row.bomId } }"
+              >
                 看 BOM →
               </RouterLink>
             </template>

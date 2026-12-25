@@ -3,7 +3,7 @@ import { fetchPurchasePlanDetail } from '@/api/purchasePlans';
 import { workbenchErrorMessage } from '@/utils/workbench';
 import type { PurchasePlanCategory, PurchasePlanDetail, PurchasePlanRow } from '@/types/purchasePlans';
 
-/** 采购批次明细：一次只展开一行，展开时才读取 */
+/** 下单记录明细：一次只展开一行，展开时才读取 */
 export function usePlanDetail() {
   const expanded = ref('');
   const expandedKeys = computed(() => (expanded.value ? [expanded.value] : []));
@@ -29,7 +29,7 @@ export function usePlanDetail() {
       const result = await fetchPurchasePlanDetail(row.id, row.task_id, category, signal);
       if (!signal.aborted) detail.value = result;
     } catch (error) {
-      if (!signal.aborted) detailError.value = workbenchErrorMessage(error, '读取采购批次');
+      if (!signal.aborted) detailError.value = workbenchErrorMessage(error, '读取下单记录');
     }
   }
 

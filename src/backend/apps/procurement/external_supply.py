@@ -196,7 +196,7 @@ def sync_external_supply(bom, bom_lines, *, actor_employee, request):
                 next_number += 1
                 save_bom_group_line(group, next_number, _source_line(bom, line.section, line, bom.product_line))
             elif not isinstance(source.source_snapshot, dict):
-                raise Conflict(f"采购需求第{source.line_number}行的历史来源待核对，无法同步外供设置。")
+                raise Conflict(f"采购单第{source.line_number}行的历史来源待核对，无法同步外供设置。")
             elif source.source_snapshot.get("purchase_required", True) == line.purchase_required:
                 continue
             else:

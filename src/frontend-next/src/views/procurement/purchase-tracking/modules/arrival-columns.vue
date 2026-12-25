@@ -8,7 +8,7 @@ import { arrivalTag, hasReturn, isDanger } from '../tracking-display';
 import type { TrackingItem } from '../tracking-display';
 import MaterialCell from './material-cell.vue';
 
-/** 采购跟踪：未到齐批次 */
+/** 采购跟踪：没到齐的料 */
 defineProps<{ showColors: boolean }>();
 const emit = defineEmits<{ showMaterial: [row: TrackingItem, cell: HTMLElement]; hideMaterial: [] }>();
 
@@ -26,10 +26,10 @@ const asArrival = (row: unknown) => row as PurchaseTrackingArrival;
       </div>
     </template>
   </ElTableColumn>
-  <ElTableColumn prop="supplier_name" label="供应商 / 批次" min-width="116">
+  <ElTableColumn prop="supplier_name" label="供应商 / 第几次下单" min-width="116">
     <template #default="{ row }">
       <div class="ellipsis-text" :title="row.supplier_name">{{ row.supplier_name || '供应商待核对' }}</div>
-      <div class="text-secondary">{{ row.batch_number === null ? '批次待核对' : `第${row.batch_number}批` }}</div>
+      <div class="text-secondary">{{ row.batch_number === null ? '次数待核对' : `第 ${row.batch_number} 次` }}</div>
     </template>
   </ElTableColumn>
   <ElTableColumn label="材料 / 规格" min-width="114" class-name="material-cell">

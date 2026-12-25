@@ -4,8 +4,15 @@ import type { PurchaseLineDraft } from '../../types';
 import { disablePastDeliveryDate } from '../../use-bulk-terms';
 
 const props = defineProps<{ line: PurchaseLineDraft; index: number }>();
-const { gridColumns, canWriteLines, editLine, onLineDeliveryChange, copyGridTerm, pasteGridTerm, handleGridNavigation } =
-  useOrderFormContext();
+const {
+  gridColumns,
+  canWriteLines,
+  editLine,
+  onLineDeliveryChange,
+  copyGridTerm,
+  pasteGridTerm,
+  handleGridNavigation
+} = useOrderFormContext();
 
 const change = (value: string | null) => editLine(props.line, { delivery_date: value ?? '' });
 </script>

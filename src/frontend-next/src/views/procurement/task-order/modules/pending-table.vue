@@ -29,18 +29,30 @@ function subtotal(line: TaskLineDraft) {
 const colorText = (line: TaskLineDraft) => (line.material_color === '—' ? '' : (line.material_color ?? ''));
 const status = (line: TaskLineDraft) => {
   const missing = missingOf(line);
-  return missing.length ? ({ tone: 'waiting', label: `还差 ${missing.join('、')}` } as const) : ({ tone: 'done', label: '可以下单' } as const);
+  return missing.length
+    ? ({ tone: 'waiting', label: `还差 ${missing.join('、')}` } as const)
+    : ({ tone: 'done', label: '可以下单' } as const);
 };
 </script>
 
 <template>
-  <ElTable v-loading="loading" :data="rows" row-key="purchase_group_line_id" class="pending-table" data-testid="pending-lines">
+  <ElTable
+    v-loading="loading"
+    :data="rows"
+    row-key="purchase_group_line_id"
+    class="pending-table"
+    data-testid="pending-lines"
+  >
     <ElTableColumn label="物料" min-width="176" fixed>
       <template #default="{ row }">
-        <strong class="block truncate font-600" :title="purchaseMaterialName(row)">{{ purchaseMaterialName(row) }}</strong>
+        <strong class="block truncate font-600" :title="purchaseMaterialName(row)">
+          {{ purchaseMaterialName(row) }}
+        </strong>
         <div class="flex gap-4px text-12px text-secondary leading-18px">
-          <SpecificationCell class="min-w-0 shrink-0 max-w-full" :line="asLine(row)" />
-          <span v-if="colorText(asLine(row))" class="truncate" :title="colorText(asLine(row))">· {{ colorText(asLine(row)) }}</span>
+          <SpecificationCell class="max-w-full min-w-0 shrink-0" :line="asLine(row)" />
+          <span v-if="colorText(asLine(row))" class="truncate" :title="colorText(asLine(row))">
+            · {{ colorText(asLine(row)) }}
+          </span>
         </div>
       </template>
     </ElTableColumn>

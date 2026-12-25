@@ -22,7 +22,7 @@ function loadErrorMessage(error: unknown, subject: string): string {
 }
 
 /**
- * 采购订单明细（只读）：读取、权限、所属采购需求和返回位置。
+ * 采购单明细（只读）：读取、权限、所属采购单和返回位置。
  * 从「采购入库」进来时是仓库视角：先看入库记录、不带价格；任务直接收过料的，按整个生产任务读取。
  */
 export function useOrderDetail() {
@@ -65,7 +65,7 @@ export function useOrderDetail() {
   const canReadGroup = computed(() =>
     can(packaging.value ? 'procurement.manage_packagingpurchase' : 'procurement.view_purchaseorder')
   );
-  /** 从采购需求来的批次返回需求；需求读不到时退回订单列表 */
+  /** 从采购单来的批次返回需求；需求读不到时退回订单列表 */
   const returnsToGroup = computed(
     () => Boolean(order.value?.purchase_group_id) && canReadGroup.value && !groupError.value
   );
@@ -84,7 +84,7 @@ export function useOrderDetail() {
         : fetchVersionedPurchaseGroup(id));
       if (request === latest) groupNumber.value = result.data.group_number;
     } catch {
-      if (request === latest) groupError.value = '采购需求信息暂不可读，批次明细仍可查看。';
+      if (request === latest) groupError.value = '采购单信息暂不可读，这次下单的明细仍可查看。';
     }
   }
 
@@ -109,7 +109,7 @@ export function useOrderDetail() {
       }
     } catch (error) {
       if (request === latest) {
-        errorMessage.value = loadErrorMessage(error, taskReceipts.value ? '任务入库记录' : '采购订单');
+        errorMessage.value = loadErrorMessage(error, taskReceipts.value ? '任务入库记录' : '采购单');
       }
     } finally {
       if (request === latest) loading.value = false;

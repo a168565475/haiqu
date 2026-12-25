@@ -59,7 +59,7 @@ def purchase_orders_by_product(orders):
     for order in orders:
         lines = list(order.lines.all())
         if not lines:
-            # 外供调整可能清空草稿。原产品仍由采购需求占用，不能因此拦住同任务的新产品。
+            # 外供调整可能清空草稿。原产品仍由采购单占用，不能因此拦住同任务的新产品。
             if order.status == PurchaseOrderStatus.DRAFT and order.purchase_group_id and PurchaseGroup.objects.filter(
                 Q(product_line_id_snapshot__isnull=False, source_bom_id_snapshot__isnull=False) | Q(bom_sources__isnull=False),
                 pk=order.purchase_group_id, production_task_id=order.production_task_id,

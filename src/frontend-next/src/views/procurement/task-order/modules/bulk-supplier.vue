@@ -55,7 +55,9 @@ const emit = defineEmits<{ create: [] }>();
           :value="supplier.id"
         />
       </ElSelect>
-      <ElButton v-if="canCreateSupplier" class="self-start" link type="primary" @click="emit('create')">新建供应商</ElButton>
+      <ElButton v-if="canCreateSupplier" class="self-start" link type="primary" @click="emit('create')">
+        新建供应商
+      </ElButton>
     </div>
   </ElPopover>
 </template>

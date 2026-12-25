@@ -28,13 +28,13 @@ const emit = defineEmits<{ close: []; submit: [] }>();
   >
     <div class="flex-col gap-12px" data-testid="completion-dialog">
       <p>
-        确认完成采购需求
+        确认完成采购单
         <strong>{{ groupNumber }}</strong>
         ？
       </p>
       <p class="text-secondary">
         已有到货且已发起的质检、退货均处理完毕后，即使未全部到货或未达到 BOM
-        建议量，也可以完成采购。全部入库自动完成后，也可在此记录完成人、时间和备注。材料进度保留实际入库情况，完成后仍可新增采购批次。
+        建议量，也可以完成采购。全部入库自动完成后，也可在此记录完成人、时间和备注。材料进度保留实际入库情况，完成后仍可再下单。
       </p>
       <ElAlert v-if="error" :title="error" type="warning" :closable="false" />
       <ElForm label-position="top" @submit.prevent>

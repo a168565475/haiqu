@@ -60,7 +60,7 @@ function openEdit(row: PurchaseContractTemplate): void {
   createVisible.value = true;
 }
 
-/** 直接打开本页时没有可返回的页面，回到采购需求 */
+/** 直接打开本页时没有可返回的页面，回到采购单 */
 function back(): void {
   const previous = router.options.history.state.back;
   if (typeof previous === 'string' && previous.startsWith('/') && previous !== router.currentRoute.value.fullPath) {

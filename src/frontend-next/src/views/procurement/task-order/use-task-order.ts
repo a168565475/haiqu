@@ -6,10 +6,10 @@ import { fetchPurchaseOrderOptions } from '@/api/purchaseOrders';
 import { fetchTaskOrder, openTaskOrder, saveTaskOrder, setTaskOffline, skipTaskOrderLine } from '@/api/taskOrders';
 import { onPageReturn } from '@/composables/usePageActive';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { compactDecimal } from '@/utils/compactDecimal';
 import { useAuthStore } from '@/stores/auth';
 import { usePageTabsStore } from '@/stores/pageTabs';
 import type { PurchaseSkipReason, TaskOrderLine, TaskOrderPage, VersionedTaskOrder } from '@/types/taskOrder';
-import { compactDecimal } from '@/utils/compactDecimal';
 import { formatScaled } from '../purchaseAmounts';
 import { applySetPricing } from '../purchaseSetPricing';
 import type { SetPricingChange } from '../purchaseSetPricing';
@@ -39,7 +39,7 @@ export function useTaskOrder(taskId: string) {
   const canEdit = computed(() => base.canAdd.value && Boolean(page.value?.group_id && !page.value.closed));
   const state: FormState = {
     ...base,
-    isBatchMode: computed(() => true),
+    inTaskOrder: computed(() => true),
     canCreateSupplier: computed(
       () =>
         auth.user?.is_superuser === true ||
@@ -56,7 +56,7 @@ export function useTaskOrder(taskId: string) {
   const actionError = ref('');
   const loading = ref(true);
   const busy = state.saving;
-  const lines = state.allLines as Ref<TaskLineDraft[]>;
+  const lines = state.lines as Ref<TaskLineDraft[]>;
 
   const canPlace = computed(
     () =>
@@ -69,7 +69,9 @@ export function useTaskOrder(taskId: string) {
   );
   const rows = computed(() => page.value?.lines ?? []);
   const skippedLines = computed(() => rows.value.filter(line => line.skip_reason));
-  const blockedLines = computed(() => rows.value.filter(line => line.blocked_reason && !line.is_ordered && !line.skip_reason));
+  const blockedLines = computed(() =>
+    rows.value.filter(line => line.blocked_reason && !line.is_ordered && !line.skip_reason)
+  );
   const orderedLines = computed(() =>
     rows.value.filter(line => line.is_ordered && !lines.value.some(draft => draft.purchase_group_line_id === line.id))
   );
@@ -109,7 +111,7 @@ export function useTaskOrder(taskId: string) {
         state.canAdd.value ? openTaskOrder(taskId) : fetchTaskOrder(taskId)
       ]);
       if (options) {
-        state.options.value = { ...options, production_tasks: [], sample_requests: [] };
+        state.options.value = options;
         state.form.currencyId = options.default_currency_id ?? '';
       }
       apply(result, keep);
@@ -166,12 +168,16 @@ export function useTaskOrder(taskId: string) {
   async function save() {
     actionError.value = firstFormatError();
     if (actionError.value) return;
-    const saved = await run(() => saveTaskOrder(taskId, lines.value.map(lineInput), etag.value), '保存失败，请重试。', false);
+    const saved = await run(
+      () => saveTaskOrder(taskId, lines.value.map(lineInput), etag.value),
+      '保存失败，请重试。',
+      false
+    );
     if (saved) ElMessage.success('已保存，没填完的下次打开还在。');
   }
 
   const skip = (line: TaskOrderLine, reason: PurchaseSkipReason | '') =>
-    run(() => skipTaskOrderLine(taskId, line.id, reason, etag.value), '操作失败，请重试。', true);
+    run(() => skipTaskOrderLine(taskId, { line_id: line.id, reason }, etag.value), '操作失败，请重试。', true);
 
   async function setOffline(offline: boolean) {
     if (offline) {
@@ -188,7 +194,10 @@ export function useTaskOrder(taskId: string) {
   /** 买够了又要再买：把这些行放回待下单，数量自己填 */
   function buyMore(ids: string[]) {
     const added = rows.value.filter(line => ids.includes(line.id)).map(line => reactive(taskDraft(line, true)));
-    lines.value = sortedBatchLines([...lines.value, ...added], (page.value?.products.length ?? 0) > 1) as TaskLineDraft[];
+    lines.value = sortedBatchLines(
+      [...lines.value, ...added],
+      (page.value?.products.length ?? 0) > 1
+    ) as TaskLineDraft[];
   }
 
   function removeExtra(line: TaskLineDraft) {
@@ -204,7 +213,9 @@ export function useTaskOrder(taskId: string) {
         })
       : []
   );
-  const setSource = computed(() => setCandidates.value.find(line => line.purchase_group_line_id === editingSetId.value));
+  const setSource = computed(() =>
+    setCandidates.value.find(line => line.purchase_group_line_id === editingSetId.value)
+  );
   const defaultSetQuantity = computed(() => {
     const total = (page.value?.products ?? []).reduce((sum, item) => sum + Number(item.quantity), 0);
     return Number.isSafeInteger(total) && total > 0 ? String(total) : '';

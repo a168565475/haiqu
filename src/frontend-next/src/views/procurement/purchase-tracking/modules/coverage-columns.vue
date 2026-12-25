@@ -98,7 +98,7 @@ const asCoverage = (row: unknown) => row as PurchaseTrackingCoverage;
       </span>
     </template>
   </ElTableColumn>
-  <ElTableColumn label="采购需求" min-width="80" show-overflow-tooltip>
+  <ElTableColumn label="采购单" min-width="80" show-overflow-tooltip>
     <template #default="{ row }">{{ row.group_status || '来源待核对' }}</template>
   </ElTableColumn>
   <ElTableColumn label="提醒" width="146" fixed="right">

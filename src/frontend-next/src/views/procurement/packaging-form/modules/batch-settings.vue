@@ -64,7 +64,7 @@ useGuidedFields(
     </label>
     <label>
       <span class="mb-4px block text-secondary">批次类型</span>
-      <ElSelect v-model="batchType" aria-label="采购批次类型" :disabled="!editable">
+      <ElSelect v-model="batchType" aria-label="下单记录类型" :disabled="!editable">
         <ElOption value="NORMAL" label="正常采购" />
         <ElOption value="SUPPLEMENT" label="补料" />
       </ElSelect>

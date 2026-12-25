@@ -3,7 +3,6 @@ import type { VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchPurchaseGroups } from '@/api/purchaseGroups';
 import * as api from '@/api/purchaseOrders';
 import type { RowAction } from '@/components/list/row-action';
 import RowActions from '@/components/list/row-actions.vue';
@@ -25,8 +24,13 @@ vi.mock('@/api/purchaseOrders', () => ({
   deletePurchaseOrder: vi.fn(),
   completePurchaseOrder: vi.fn()
 }));
+vi.mock('@/api/taskOrders', () => ({
+  fetchTaskOrders: vi.fn(async () => ({
+    data: [],
+    meta: { total: 0, total_pages: 0, tabs: { todo: 0, ordered: 0, done: 0 } }
+  }))
+}));
 vi.mock('@/api/purchaseGroups', () => ({
-  fetchPurchaseGroups: vi.fn(async () => ({ data: [], meta: { total: 0, total_pages: 0 } })),
   fetchPurchaseGroupFilterOptions: vi.fn(async () => ({ production_tasks: [] }))
 }));
 vi.mock('@/components/procurement/PurchaseOrderCompleteDialog.vue', () => ({
@@ -117,20 +121,18 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('采购订单视图：切换与权限', () => {
-  it('默认显示采购需求，?view=orders 才列出采购订单；切换后不带走页码', async () => {
+describe('采购单视图：切换与权限', () => {
+  it('默认是采购单，?view=orders 才是打样采购；切换后不带走页码', async () => {
     const { router } = await open({}, '/purchase-orders');
-    expect(wrapper.get('h1').text()).toBe('采购需求');
+    expect(wrapper.get('h1').text()).toBe('采购单');
     expect(api.fetchPurchaseOrders).not.toHaveBeenCalled();
     await router.push('/purchase-orders?view=orders&page=2');
     await flushPromises();
-    expect(wrapper.get('h1').text()).toBe('采购订单');
-    expect(lastQuery()).toMatchObject({ page: 2 });
-    vi.mocked(fetchPurchaseGroups).mockClear();
+    expect(wrapper.get('h1').text()).toBe('打样采购');
+    expect(lastQuery()).toMatchObject({ page: 2, source_type: 'SAMPLE' });
     await router.push('/purchase-orders');
     await flushPromises();
-    expect(wrapper.get('h1').text()).toBe('采购需求');
-    expect(fetchPurchaseGroups).toHaveBeenCalledExactlyOnceWith({ page: 1, page_size: 50 });
+    expect(wrapper.get('h1').text()).toBe('采购单');
     expect(router.currentRoute.value.fullPath).toBe('/purchase-orders');
   });
 
@@ -144,13 +146,13 @@ describe('采购订单视图：切换与权限', () => {
     auth.user.is_superuser = superuser;
     await open();
     auth.user.is_superuser = false;
-    expect(wrapper.text().includes('无权查看采购订单')).toBe(!allowed);
+    expect(wrapper.text().includes('无权查看采购单')).toBe(!allowed);
     expect(api.fetchPurchaseOrders).toHaveBeenCalledTimes(allowed ? 1 : 0);
     expect(api.fetchPurchaseOrderFilterOptions).toHaveBeenCalledTimes(allowed ? 1 : 0);
   });
 });
 
-describe('采购订单视图：显示', () => {
+describe('采购单视图：显示', () => {
   it('来源、交期、金额、供应商进度和入库情况', async () => {
     await open();
     const text = wrapper.get('tbody tr').text();
@@ -161,10 +163,10 @@ describe('采购订单视图：显示', () => {
     expect(wrapper.text()).not.toContain('退货情况');
   });
 
-  it('打样单显示样品采购需求；没有币种或金额时待计算', async () => {
+  it('打样单显示样品采购单；没有币种或金额时待计算', async () => {
     await open({ source_type: 'SAMPLE', source_number: 'DY-1', total_amount: null } as never);
     const text = wrapper.get('tbody tr').text();
-    for (const value of ['DY-1', '打样单', '样品采购需求 3项', '待计算']) expect(text).toContain(value);
+    for (const value of ['DY-1', '打样单', '3 项料', '待计算']) expect(text).toContain(value);
   });
 
   it('只显示首款产品，悬停展开其余各款', async () => {
@@ -199,10 +201,11 @@ describe('采购订单视图：显示', () => {
   });
 });
 
-describe('采购订单视图：查询', () => {
-  it('首次查询的参数与旧页一致', async () => {
+describe('采购单视图：查询', () => {
+  it('首次只查打样采购', async () => {
     await open();
     expect(lastQuery()).toEqual({
+      source_type: 'SAMPLE',
       page: 1,
       page_size: 50,
       q: undefined,
@@ -251,7 +254,7 @@ describe('采购订单视图：查询', () => {
   it('筛选选项慢或失败都不影响列表，搜索只刷新列表', async () => {
     vi.mocked(api.fetchPurchaseOrderFilterOptions).mockRejectedValueOnce(apiError(500));
     await open();
-    expect(wrapper.text()).toContain('采购订单筛选项加载失败，请稍后重试。');
+    expect(wrapper.text()).toContain('采购单筛选项加载失败，请稍后重试。');
     expect(wrapper.text()).toContain('CGDD2026091701');
     await button(wrapper, '查询').trigger('submit');
     await flushPromises();
@@ -266,14 +269,14 @@ describe('采购订单视图：查询', () => {
         response: { status: 400, data: { error: { message: '参数错误', field_errors: { q: ['关键字过长'] } } } }
       });
     await open();
-    expect(wrapper.text()).toContain('当前账号没有查看采购订单的权限。');
+    expect(wrapper.text()).toContain('当前账号没有查看采购单的权限。');
     await button(wrapper, '重试选项').trigger('click');
     await flushPromises();
     expect(wrapper.text()).toContain('关键字过长');
   });
 });
 
-describe('采购订单视图：操作', () => {
+describe('采购单视图：操作', () => {
   it.each([
     ['草稿', { status: 'DRAFT' }, ['details', 'confirm', 'delete']],
     ['已确认', { status: 'SUBMITTED' }, ['details', 'confirm', 'sheets', 'complete', 'delete']],
@@ -293,7 +296,7 @@ describe('采购订单视图：操作', () => {
     auth.permissions = new Set([all.view]);
     await open({ status: 'SUBMITTED' });
     expect(rowActionKeys(wrapper)).toEqual(['details', 'sheets']);
-    expect(() => button(wrapper, '新建采购订单')).toThrow();
+    expect(() => button(wrapper, '新建打样采购')).toThrow();
   });
 
   it('确认草稿要同时有新增和提交权限', async () => {
@@ -347,17 +350,17 @@ describe('采购订单视图：操作', () => {
     expect(dialog().props('visible')).toBe(false);
   });
 
-  it('删除：批次先读最新版本，单独的采购订单直接删除', async () => {
+  it('删除：批次先读最新版本，单独的采购单直接删除', async () => {
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never);
     await open({ purchase_group_id: 'group-1' });
     await choose('delete');
-    expect(confirm.mock.lastCall![0]).toContain('确定删除采购批次');
+    expect(confirm.mock.lastCall![0]).toContain('确定删除下单记录');
     expect(api.deletePurchaseOrder).toHaveBeenLastCalledWith('order-1', 'v1');
     wrapper.unmount();
     vi.mocked(api.fetchVersionedPurchaseOrder).mockClear();
     await open();
     await choose('delete');
-    expect(confirm.mock.lastCall![0]).toContain('确定删除采购订单');
+    expect(confirm.mock.lastCall![0]).toContain('确定删除采购单');
     expect(api.fetchVersionedPurchaseOrder).not.toHaveBeenCalled();
     expect(api.deletePurchaseOrder).toHaveBeenLastCalledWith('order-1', undefined);
   });

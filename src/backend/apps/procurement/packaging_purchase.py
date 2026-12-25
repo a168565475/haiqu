@@ -117,7 +117,7 @@ def prepare_packaging_page(*, allowed_groups, allowed_tasks, data, request):
     group_ids.extend(_prepare_packaging_ids(data["sources"], allowed_tasks, request))
     group_ids = list(dict.fromkeys(group_ids))
     if len(group_ids) > 100:
-        raise ValidationError({"group_ids": "单次填写最多选择 100 个采购需求。"})
+        raise ValidationError({"group_ids": "单次填写最多选择 100 个采购单。"})
     return get_packaging_page(allowed_groups, group_ids, data["batch_session_id"])
 
 
@@ -136,9 +136,9 @@ def get_packaging_page(allowed_groups, group_ids, batch_session_id):
         "production_task_number_snapshot", "pk",
     ))
     if len(groups) != len(group_ids):
-        raise NotFound("所选包材采购需求不存在或不在当前账号的跟进范围内。")
+        raise NotFound("所选包材采购单不存在或不在当前账号的跟进范围内。")
     if session.exclude(purchase_group_id__in=group_ids).exists():
-        raise Conflict("本批包含其他采购需求，请返回原填写页面继续办理。")
+        raise Conflict("本批包含其他采购单，请返回原填写页面继续办理。")
     return groups
 
 
@@ -158,10 +158,10 @@ def _write_packaging_page(allowed_groups, allowed_task_ids, data, request, confi
     list(ProductionTask.objects.filter(pk__in=task_ids).order_by("pk").select_for_update())
     groups = list(allowed_groups.filter(pk__in=group_ids).order_by("pk").select_for_update())
     if len(groups) != len(group_ids):
-        raise NotFound("所选包材采购需求不存在或不在当前账号的跟进范围内。")
+        raise NotFound("所选包材采购单不存在或不在当前账号的跟进范围内。")
     session = PurchaseOrder.objects.filter(batch_session_id=session_id)
     if session.exclude(purchase_group_id__in=group_ids).exists():
-        raise Conflict("本批包含其他采购需求，请返回原填写页面继续办理。")
+        raise Conflict("本批包含其他采购单，请返回原填写页面继续办理。")
     orders = session.filter(archived_at__isnull=True)
     drafts = orders.filter(status=PurchaseOrderStatus.DRAFT)
     already_confirmed = orders.exclude(status=PurchaseOrderStatus.DRAFT).exists()
@@ -175,7 +175,7 @@ def _write_packaging_page(allowed_groups, allowed_task_ids, data, request, confi
         for row in rows:
             group_id = line_groups.get(row["purchase_group_line_id"])
             if group_id is None:
-                raise ValidationError({"lines": "采购明细必须属于本页选中的包材采购需求。"})
+                raise ValidationError({"lines": "采购明细必须属于本页选中的包材采购单。"})
             rows_by_group[group_id].append(row)
     repeated = bool(batch) and set(rows_by_group) == set(orders.filter(
         batch_request_id=batch["request_id"],
@@ -187,7 +187,7 @@ def _write_packaging_page(allowed_groups, allowed_task_ids, data, request, confi
         if expected != packaging_page_etag(groups):
             raise PreconditionFailed()
         if already_confirmed:
-            raise Conflict("本批已确认，请从采购需求重新新增批次。")
+            raise Conflict("本批已确认，请从采购单重新新增批次。")
     confirmed_tasks = []
     for group in groups:
         rows = rows_by_group[group.pk]

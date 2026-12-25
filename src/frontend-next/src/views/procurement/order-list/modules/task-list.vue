@@ -5,6 +5,8 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { Refresh } from '@element-plus/icons-vue';
 import { fetchTaskOrders, setTaskOffline } from '@/api/taskOrders';
 import { useListPage } from '@/hooks/use-list-page';
+import { compactDecimal } from '@/utils/compactDecimal';
+import { formatDate } from '@/utils/format';
 import UnderlineTabs from '@/components/common/UnderlineTabs.vue';
 import CellLink from '@/components/list/cell-link.vue';
 import ListFilters from '@/components/list/list-filters.vue';
@@ -13,8 +15,6 @@ import ListSearch from '@/components/list/list-search.vue';
 import ListTable from '@/components/list/list-table.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { TaskOrderRow, TaskOrderTab } from '@/types/taskOrder';
-import { compactDecimal } from '@/utils/compactDecimal';
-import { formatDate } from '@/utils/format';
 import { orderErrorMessage } from '../order-error';
 import { usePurchaseAccess } from '../use-purchase-access';
 
@@ -62,8 +62,8 @@ const taskRoute = (row: TaskOrderRow) => ({ name: 'purchase-task-order', params:
 /** 一眼看出做什么、做多少；各款的颜色和数量停留时再看 */
 function productText(row: TaskOrderRow) {
   const names = [...new Set(row.products.map(item => item.product_name))].join('、');
-  const total = row.products.reduce((sum, item) => sum + Number(item.quantity), 0).toLocaleString('zh-CN');
-  return `${names} ${total}${row.products.length > 1 ? ` · ${row.products.length} 款` : ''}`;
+  const quantity = row.products.reduce((sum, item) => sum + Number(item.quantity), 0).toLocaleString('zh-CN');
+  return `${names} ${quantity}${row.products.length > 1 ? ` · ${row.products.length} 款` : ''}`;
 }
 const productDetail = (row: TaskOrderRow) =>
   row.products
@@ -103,7 +103,9 @@ onMounted(load);
   <ListPage title="采购单">
     <template #actions>
       <ElButton :icon="Refresh" @click="load">刷新</ElButton>
-      <ElButton class="ml-0!" @click="router.push({ name: 'purchase-orders', query: { view: 'orders' } })">打样采购</ElButton>
+      <ElButton class="ml-0!" @click="router.push({ name: 'purchase-orders', query: { view: 'orders' } })">
+        打样采购
+      </ElButton>
       <ElButton class="ml-0!" data-testid="purchase-tracking-entry" @click="router.push({ name: 'purchase-tracking' })">
         采购跟踪
       </ElButton>
@@ -151,7 +153,12 @@ onMounted(load);
         <ElTableColumn key="pending" label="待下单" min-width="170">
           <template #default="{ row }">
             {{ row.pending_line_count }} 行
-            <StatusTag v-if="row.problem_line_count" class="ml-6px" tone="waiting" :label="`${row.problem_line_count} 行有问题`" />
+            <StatusTag
+              v-if="row.problem_line_count"
+              class="ml-6px"
+              tone="waiting"
+              :label="`${row.problem_line_count} 行有问题`"
+            />
           </template>
         </ElTableColumn>
         <ElTableColumn key="ordered" label="已下单" width="120">

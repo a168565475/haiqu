@@ -1,7 +1,7 @@
-import type { PurchaseSetPricing } from '@/types/purchaseOrder';
-import type { PurchaseSkipReason, TaskOrderLine, TaskOrderLineInput } from '@/types/taskOrder';
 import { compactDecimal } from '@/utils/compactDecimal';
 import { pipeMeters } from '@/utils/pipeQuantities';
+import type { PurchaseSetPricing } from '@/types/purchaseOrder';
+import type { PurchaseSkipReason, TaskOrderLine, TaskOrderLineInput } from '@/types/taskOrder';
 import { groupDraft } from '../order-form/group-lines';
 import { isPositiveDecimal, isWeightLine } from '../order-form/line-quantity';
 import type { PurchaseLineDraft } from '../order-form/types';

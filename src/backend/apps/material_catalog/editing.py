@@ -239,7 +239,7 @@ def save_catalog(*, catalog_id, data, request):
 def delete_catalog(*, catalog_id, request):
     catalog = _locked_catalog(catalog_id, request)
     if frozen_purchase_sources(catalog).exists():
-        raise ValidationError({"name": "该品名已用于采购需求，不能删除。"})
+        raise ValidationError({"name": "该品名已用于采购单，不能删除。"})
     before = {"category_key": catalog.category_key, "name": catalog.name,
               "value_count": catalog.attribute_values.count(), "unit_option_count": catalog.allowed_units.count()}
     try:

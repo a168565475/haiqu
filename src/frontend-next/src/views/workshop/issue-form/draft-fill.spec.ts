@@ -15,8 +15,6 @@ const draft = (values: Partial<AssistantDraftContent> = {}): AssistantDraftConte
   id: 'd1',
   form: 'ISSUE',
   task_number: '生产001',
-  group_id: null,
-  bom_ids: [],
   path: '',
   lines: [{ key: 'pipe', name: '方管', unit: '根', quantity: '8', delivery_date: null }],
   skipped: [],

@@ -65,7 +65,7 @@ export function useSheetEditor() {
   const editable = computed(() => sheet.value?.status === 'DRAFT' && Boolean(canEdit.value));
   const autoSeal = computed(() => Boolean(sheet.value && hasAutoSeal(sheet.value)));
 
-  /** 返回列表时保留来源：包材按本批或采购需求筛选，其他按采购订单 */
+  /** 返回列表时保留来源：包材按本批或采购单筛选，其他按采购单 */
   const sheetsQuery = computed(() => {
     const orderQuery = { purchase_order_id: sheet.value?.purchase_order_id || undefined };
     if (!packaging.value) return orderQuery;

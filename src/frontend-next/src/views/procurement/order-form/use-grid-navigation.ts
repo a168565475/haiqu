@@ -167,5 +167,13 @@ export function useGridNavigation(state: FormState, terms: BulkTerms, gridColumn
     focusGridField(targetRow, targetColumn);
   }
 
-  return { gridColumns, setFormPage, copyGridTerm, pasteGridTerm, fillNextGridRow, focusGridField, handleGridNavigation };
+  return {
+    gridColumns,
+    setFormPage,
+    copyGridTerm,
+    pasteGridTerm,
+    fillNextGridRow,
+    focusGridField,
+    handleGridNavigation
+  };
 }

@@ -668,7 +668,7 @@ class MaterialCatalogApiTests(APITestCase):
         self.assertTrue(ProductionUnit.all_objects.filter(pk=option["unit_id"]).exists())
         blocked = self.write(catalog, "delete")
         self.assertEqual(blocked.status_code, 400)
-        self.assertIn("采购需求", str(blocked.data))
+        self.assertIn("采购单", str(blocked.data))
         self.assertEqual(self.client.get(f"{ROOT}{pk}/").data, catalog.data)
         self.assertTrue(PurchaseGroupLine.objects.filter(pk=frozen.pk).exists())
 

@@ -552,7 +552,7 @@ def _combined_coverage_rows(task, group, products, boms, purchases_by_source, pr
                 frozen_components[_uuid(item['product_line_id'])].add(item['component_identity'])
     for pk in members:
         if set(current.get(pk, {})) != frozen_components[pk]:
-            product_notes[pk].append('当前BOM行集合与冻结采购需求不同，需核对增补或跨版本来源')
+            product_notes[pk].append('当前BOM行集合与冻结采购单不同，需核对增补或跨版本来源')
     rows = []
     history = bool(task.archived_at or task.status in TERMINAL_TASK_STATUSES)
     for source in source_lines:
@@ -574,7 +574,7 @@ def _combined_coverage_rows(task, group, products, boms, purchases_by_source, pr
         if group.compatibility_issues or source.compatibility_issues or (not items and not manual_product and not shared_products):
             notes.append('冻结来源行待核对')
         if required is None or required <= 0:
-            notes.append('采购需求数量待核对')
+            notes.append('采购单数量待核对')
         if task.status == 'PAUSED' and not task.accepted_by_employee_id and not task.started_at:
             notes.append('历史暂停任务的已接单来源待核对')
         origins = {source.pk: (group.pk, identity)}
@@ -619,7 +619,7 @@ def _combined_coverage_rows(task, group, products, boms, purchases_by_source, pr
                 notes.extend(old_notes)
                 origins[old.pk] = (old.purchase_group_id, old_identity)
             else:
-                notes.append('原采购需求行待核对')
+                notes.append('原采购单行待核对')
         candidates = [boms[products[pk].tracking_bom_id] for pk in product_names
                       if pk in products and products[pk].tracking_bom_id in boms]
         # 共用料按涉及产品中最早的已知需求日期检查，缺失的确认时间仍须显示待核对。
@@ -736,7 +736,7 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
             bom = boms.get(product.tracking_bom_id)
             product_notes = []
             if task.pk in unresolved_product_tasks:
-                product_notes.append('历史采购需求或采购明细的产品归属无法核实，不能当作未采购')
+                product_notes.append('历史采购单或采购明细的产品归属无法核实，不能当作未采购')
             if task.status == 'PAUSED' and not task.accepted_by_employee_id and not task.started_at:
                 product_notes.append('历史暂停任务的已接单来源待核对')
             if bom is None:
@@ -748,9 +748,9 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
             associated = group_map.get((task.pk, product.pk), [])
             group = associated[0] if len(associated) == 1 else None
             if len(associated) > 1 or group_map.get((task.pk, None)):
-                product_notes.append('采购需求产品归属不唯一')
+                product_notes.append('采购单产品归属不唯一')
             if group and group.compatibility_issues:
-                product_notes.append('采购需求来源存在历史待核对项')
+                product_notes.append('采购单来源存在历史待核对项')
             current = {}
             external_ids = set()
             if bom:
@@ -772,7 +772,7 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
             manual_ids = {line.pk for line in source_lines if packaging
                           and line.source_snapshot.get('packaging_origin') == 'MANUAL'}
             if not current and not manual_ids:
-                product_notes.append('没有可核实的采购需求行')
+                product_notes.append('没有可核实的采购单行')
             known_sources = ({str(line.source_bom_line_id_snapshot) for line in group.lines.all()}
                              if group else set(current) | external_ids)
             if any(str(line.source_bom_line_id_snapshot) not in known_sources
@@ -781,7 +781,7 @@ def coverage_rows(*, task_ids=None, today=None, now=None, include_history=False,
             if group and set(current) != {str(line.source_bom_line_id_snapshot) for line in source_lines
                                           if line.pk not in manual_ids}:
                 rows.append(_unknown_product_row(task, product, group, bom, scheduled, schedules, history,
-                    product_notes + ['当前BOM行集合与冻结采购需求不同，需核对增补或跨版本来源'], evaluated_at,
+                    product_notes + ['当前BOM行集合与冻结采购单不同，需核对增补或跨版本来源'], evaluated_at,
                     changed=bool(bom and bom.status == 'VERIFIED')))
                 continue
             if not group and product_notes:

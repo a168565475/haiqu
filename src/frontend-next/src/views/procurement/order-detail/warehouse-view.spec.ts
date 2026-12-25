@@ -385,7 +385,7 @@ describe('按采购单查看入库', () => {
     const wrapper = await open({ ...order, purchase_group_id: 'group-1', batch_number: 1, batch_type: 'NORMAL' });
     expect(fetchOrder).toHaveBeenCalled();
     expect(groupApi.fetchVersionedPurchaseGroup).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('已关联采购需求');
+    expect(wrapper.text()).toContain('次下单');
     expect(state.setTabTitle).toHaveBeenLastCalledWith(state.route, '采购入库明细');
     await button(wrapper, '返回采购入库').trigger('click');
     expect(state.push).toHaveBeenLastCalledWith({ name: 'purchase-inbounds' });

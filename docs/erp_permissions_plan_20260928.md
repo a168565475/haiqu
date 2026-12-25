@@ -4,19 +4,19 @@
 状态：阶段 1—5 均已获用户确认；阶段 6 回归及管理启用范围已确认，正式库迁移和 20 个空角色初始化已完成，权限管理已开放；销售与其他业务权限开关仍关闭，待人员配置后开启。客户及销售单据统一按客户当前主负责人判断本人或团队范围，不修改历史归属。  
 推进方式：每完成一个阶段，提交证据并等待用户确认，之后才进入下一阶段。
 
-阶段 1 入口：[模块操作矩阵与旧规则差异](permissions_stage1_20260928/module_matrix_and_gaps.md)、[页面与模型/API 草案](permissions_stage1_20260928/design_contract.md)、[可点击管理预览](permissions_stage1_20260928/management_preview.html)。
+阶段 1 入口：[模块操作矩阵与旧规则差异](permissions_stage1_20260928/module_matrix_and_gaps.md)、[页面与模型/API 草案](历史文档索引.md)、[可点击管理预览](历史文档索引.md)。
 
-阶段 2 入口：[后端交付、验证证据与迁移审阅](permissions_stage2_20260928.md)。
+阶段 2 入口：[后端交付、验证证据与迁移审阅](历史文档索引.md)。
 
-阶段 3 入口：[管理页面、账号与团队接口、真实联调验收](permissions_stage3_20260928.md)。
+阶段 3 入口：[管理页面、账号与团队接口、真实联调验收](历史文档索引.md)。
 
-阶段 4 入口：[销售接入与客户统一归属](permissions_stage4_20260928.md)。
+阶段 4 入口：[销售接入与客户统一归属](历史文档索引.md)。
 
-阶段 5 入口：[其他模块、审批接入与回归证据](permissions_stage5_20260928.md)。
+阶段 5 入口：[其他模块、审批接入与回归证据](历史文档索引.md)。
 
-阶段 6 入口：[联合回归报告](permissions_stage6_20260928.md)、[权限使用说明](permissions_user_guide.md)、[正式库启用审阅](permissions_stage6_activation_review.md)。
+阶段 6 入口：[联合回归报告](历史文档索引.md)、[权限使用说明](permissions_user_guide.md)、[正式库启用审阅](历史文档索引.md)。
 
-正式执行结果：[权限管理启用记录](permissions_management_activation_20260928.md)。仅管理开放，不等于整体业务权限已启用。
+正式执行结果：[权限管理启用记录](历史文档索引.md)。仅管理开放，不等于整体业务权限已启用。
 
 ## 1. 目标与边界
 

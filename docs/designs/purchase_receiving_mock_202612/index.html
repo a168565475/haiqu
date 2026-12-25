@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>采购和收货样稿</title>
+<meta name="claude:search" content="一份可以点着试的界面样稿，演示采购员怎样在一页里把一张生产任务单的物料下单给各家供应商，以及仓管怎样按送货的供应商用一张表收货。页面仿照工厂管理系统的后台，左边是菜单，中间是表格和按钮。数据都是编的示例，不会保存到任何系统。也可以叫采购单原型、采购入库原型。">
+<style>
+:root{
+  /* 布局：左侧菜单 + 顶栏 + 白色内容面，仿 ERP 新界面；表格是主角，控件 32px，行 40px */
+  --brand:#3975ab; --brand-strong:#2c5f8f; --brand-soft:#e8f0f8;
+  --bg:#f3f5f7; --surface:#ffffff; --surface-2:#f7f9fb;
+  --line:#e2e6eb; --line-strong:#c9d1da;
+  --text:#1b2430; --text-2:#566273;
+  --ok:#1b6e45; --ok-soft:#e4f3ea;
+  --warn:#7a5200; --warn-soft:#fff3d6;
+  --bad:#a8261f; --bad-soft:#fdeceb;
+  --font:"PingFang SC","Microsoft YaHei","Noto Sans SC","Hiragino Sans GB",system-ui,sans-serif;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/20px var(--font);-webkit-text-size-adjust:100%}
+h1,h2,p,ol{margin:0}
+ol{padding:0;list-style:none}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+
+.app{display:flex;min-height:100%}
+.side{width:188px;flex:none;background:var(--surface);border-right:1px solid var(--line);padding:12px 8px;display:flex;flex-direction:column;gap:4px}
+.logo{font-weight:600;font-size:15px;padding:6px 10px 12px}
+.grp{font-size:12px;color:var(--text-2);padding:10px 10px 2px}
+.nav{display:flex;align-items:center;gap:8px;width:100%;height:36px;padding:0 10px;border:0;border-radius:6px;background:none;text-align:left;cursor:pointer}
+.nav:hover{background:var(--surface-2)}
+.nav.on{background:var(--brand-soft);color:var(--brand-strong);font-weight:600}
+.nav .badge{margin-left:auto;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--bad);color:#fff;font-size:12px;line-height:18px;text-align:center;font-weight:500}
+.nav .badge:empty{display:none}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{height:48px;flex:none;display:flex;align-items:center;gap:10px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--line)}
+.top .crumb{color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .note{color:var(--text-2);white-space:nowrap}
+.grow{flex:1}
+#view{padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+
+.btn{height:32px;padding:0 12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--brand);color:var(--brand-strong)}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+.btn.primary:hover{background:var(--brand-strong);border-color:var(--brand-strong);color:#fff}
+.btn.link{border-color:transparent;background:none;color:var(--brand-strong);padding:0 6px}
+.btn.link:hover{background:var(--brand-soft)}
+.btn.sm{height:28px;padding:0 8px}
+input,select{height:32px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);padding:0 8px}
+input:hover,select:hover{border-color:var(--brand)}
+
+.chip{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:4px;font-size:12px;white-space:nowrap;background:var(--surface-2);color:var(--text-2);border:1px solid var(--line)}
+.chip.ok{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.chip.warn{background:var(--warn-soft);color:var(--warn);border-color:transparent}
+.chip.bad{background:var(--bad-soft);color:var(--bad);border-color:transparent}
+.chip.brand{background:var(--brand-soft);color:var(--brand-strong);border-color:transparent}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+
+.try{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:8px 12px;border:1px dashed var(--line-strong);border-radius:8px;background:var(--surface)}
+.try-h{font-weight:600;color:var(--brand-strong)}
+.try ol{display:flex;flex-wrap:wrap;gap:6px 18px;counter-reset:s}
+.try li{counter-increment:s;display:flex;align-items:center;gap:6px;color:var(--text-2)}
+.try li::before{content:counter(s);display:inline-grid;place-items:center;width:18px;height:18px;border-radius:9px;border:1px solid var(--line-strong);font-size:12px}
+.try li.done{color:var(--ok)}
+.try li.done::before{content:"✓";background:var(--ok);border-color:var(--ok);color:#fff}
+
+.page-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.page-h h1{font-size:20px;line-height:28px;font-weight:600}
+.page-h .sub{color:var(--text-2)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;min-width:0}
+.card-h,.card-f{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 16px}
+.card-h{border-bottom:1px solid var(--line)}
+.card-f{border-top:1px solid var(--line)}
+.card-h h2{font-size:15px;line-height:22px;font-weight:600}
+.card-h .count{font-weight:400;color:var(--text-2);font-size:13px;margin-left:4px}
+.card-h label{color:var(--text-2)}
+.tabs{display:flex;gap:4px}
+.tab{height:32px;padding:0 12px;border:0;border-radius:6px;background:none;cursor:pointer;color:var(--text-2)}
+.tab:hover{background:var(--surface-2)}
+.tab.on{background:var(--brand-soft);color:var(--brand-strong);font-weight:600}
+.check{display:flex;align-items:center;gap:6px;color:var(--text-2);cursor:pointer}
+.check input{height:auto}
+
+.tbl-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{padding:6px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+th{height:36px;background:var(--surface-2);color:var(--text-2);font-weight:500;white-space:nowrap}
+td{height:44px}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:#f5f9fd}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.m-name{font-weight:500;white-space:nowrap}
+.m-note,.hint{font-size:12px;line-height:18px;color:var(--text-2);white-space:nowrap}
+.hint.warn{color:var(--warn)}
+.cell{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.cell .unit{color:var(--text-2);font-size:12px}
+td input.q{width:92px;text-align:right;font-variant-numeric:tabular-nums}
+td input.p{width:78px;text-align:right;font-variant-numeric:tabular-nums}
+td input[type=date]{width:136px}
+td select{width:124px}
+.acts{display:flex;gap:4px;justify-content:flex-end;white-space:nowrap}
+.empty{padding:28px 16px;text-align:center;color:var(--text-2)}
+.msg{padding:10px 16px;border-top:1px solid var(--line);color:var(--bad);background:var(--bad-soft)}
+.sum b{font-variant-numeric:tabular-nums}
+
+.result{padding:20px 16px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.result h2{font-size:18px;line-height:26px;font-weight:600;display:flex;align-items:center;gap:10px}
+.result ul{margin:0;padding-left:18px;color:var(--text-2)}
+
+#dialog-root{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:16px}
+.mask{position:absolute;inset:0;background:rgba(20,28,38,.45)}
+.dialog{position:relative;width:min(560px,100%);max-height:100%;overflow:auto;background:var(--surface);border-radius:8px;border:1px solid var(--line)}
+.dialog h2{font-size:16px;line-height:24px;font-weight:600;padding:14px 16px;border-bottom:1px solid var(--line)}
+.dialog .body{padding:12px 16px;display:flex;flex-direction:column;gap:10px}
+.dialog .foot{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--line)}
+.radio{display:flex;align-items:center;gap:8px;height:32px;cursor:pointer}
+.radio input{height:auto}
+.left-note{padding:8px 10px;border-radius:6px;background:var(--warn-soft);color:var(--warn)}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:30;max-width:calc(100% - 32px);padding:10px 14px;border-radius:6px;background:#1b2430;color:#fff}
+
+@media (max-width:760px){
+  .app{flex-direction:column}
+  .side{width:auto;flex-direction:row;align-items:center;border-right:0;border-bottom:1px solid var(--line);padding:8px 16px;overflow-x:auto}
+  .logo,.grp{display:none}
+  .nav{width:auto;flex:none}
+  .top .note{display:none}
+}
+@media (prefers-reduced-motion:no-preference){
+  .btn,.nav,.tab,input,select{transition:background-color .12s,border-color .12s,color .12s}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="菜单">
+    <div class="logo">ERP</div>
+    <div class="grp">采购</div>
+    <button class="nav" type="button" data-nav="purchase">采购单<span class="badge" id="badge-purchase"></span></button>
+    <div class="grp">仓库</div>
+    <button class="nav" type="button" data-nav="receiving">采购入库<span class="badge" id="badge-receiving"></span></button>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <span class="chip warn">样稿</span>
+      <span class="crumb" id="crumb"></span>
+      <span class="grow"></span>
+      <span class="note">数据是编的，不会存进 ERP</span>
+      <button class="btn sm" type="button" data-act="reset">重新开始</button>
+    </header>
+    <main id="view"></main>
+  </div>
+</div>
+<div id="dialog-root" hidden></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var SUP = { s1: '甲五金厂', s2: '乙塑料厂', s3: '丙钢管厂', s4: '丁布行' };
+  var WH = { '管材': '管材仓', '五金': '五金仓', '塑料件': '塑料仓', '面料': '面料仓', '辅料': '辅料仓' };
+  var ZONES = ['A 区', 'B 区'];
+  var SKIP = ['有库存', '客供或外供', '线下已买', '其他'];
+  var S;
+
+  function byId(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function num(v) { var n = parseFloat(String(v).replace(/,/g, '')); return isFinite(n) ? n : 0; }
+  function fmt(n, d) { return Number(n).toLocaleString('zh-CN', { minimumFractionDigits: d || 0, maximumFractionDigits: d == null ? 2 : d }); }
+  function money(n) { return '¥' + fmt(n, 2); }
+  function md(d) { return d ? d.slice(5) : ''; }
+
+  /* ---------- 示例数据 ---------- */
+  function line(o) {
+    var base = { note: '', qty: String(o.buy), supplier: '', price: '', date: '', last: '', skip: '', order: '' };
+    for (var k in o) base[k] = o[k];
+    return base;
+  }
+  function seed() {
+    return {
+      v: 1, seq: 1, view: 'purchase', tab: 'todo', older: false, openTask: '', topDate: '',
+      recvTask: '', recvSupplier: '', recvReal: '', recvDraft: {}, recvDone: null, recvErr: '', recvSearch: '',
+      tried: {},
+      tasks: [
+        { id: 'RW-2601', product: '折叠椅 1,200 把', styles: 2, bom: '12-23',
+          problems: [{ name: '杯圈 ∅68', reason: 'BOM 没填用量' }],
+          lines: [
+            line({ id: 'a1', name: '方管 25*25 厚0.6', note: '床头管 · 整根 5.44 米', cat: '管材', needText: '172 根，约 1,032 kg', buy: 1032, unit: 'kg', recvQty: 172, recvUnit: '根', supplier: 's3', price: '4.85', last: '12-03' }),
+            line({ id: 'a2', name: '圆管 ∅16 厚0.5', note: '交叉管 · 整根 5.99 米', cat: '管材', needText: '240 根，约 610 kg', buy: 610, unit: 'kg', recvQty: 240, recvUnit: '根', supplier: 's3', price: '4.90', last: '12-03' }),
+            line({ id: 'a3', name: '铆钉 4*25 碳钢', cat: '五金', needText: '36,000 个', buy: 36000, unit: '个', supplier: 's1', price: '0.012', last: '12-10' }),
+            line({ id: 'a4', name: '垫片 ∅10', cat: '五金', needText: '12,000 个', buy: 12000, unit: '个', supplier: 's1', price: '0.008', last: '12-10' }),
+            line({ id: 'a5', name: '塑料脚垫 ∅19 黑', cat: '塑料件', needText: '4,800 个', buy: 4800, unit: '个' }),
+            line({ id: 'a6', name: '600D 牛津布 黑', cat: '面料', needText: '1,450 米', buy: 1450, unit: '米', supplier: 's4', price: '6.20', last: '11-28' })
+          ] },
+        { id: 'RW-2602', product: '沙滩垫 800 张', styles: 1, bom: '12-24', problems: [],
+          lines: [
+            line({ id: 'b1', name: '600D 牛津布 蓝', cat: '面料', needText: '1,900 米', buy: 1900, unit: '米', supplier: 's4', price: '6.20', last: '11-28' }),
+            line({ id: 'b2', name: '珍珠棉 5mm', cat: '辅料', needText: '820 米', buy: 820, unit: '米' }),
+            line({ id: 'b3', name: '织带 25mm 黑', cat: '辅料', needText: '1,600 米', buy: 1600, unit: '米', supplier: 's4', price: '0.45', last: '12-05' }),
+            line({ id: 'b4', name: '塑料扣 25mm', cat: '塑料件', needText: '1,600 个', buy: 1600, unit: '个', supplier: 's2', price: '0.06', last: '12-05' })
+          ] },
+        { id: 'RW-2603', product: '购物车 500 台', styles: 1, bom: '12-24', problems: [],
+          lines: [
+            line({ id: 'c1', name: '圆管 ∅19 厚0.8', note: '车架管 · 整根 5.80 米', cat: '管材', needText: '210 根，约 780 kg', buy: 780, unit: 'kg', recvQty: 210, recvUnit: '根', supplier: 's3', price: '4.90', last: '12-03' }),
+            line({ id: 'c2', name: '万向轮 2 寸', cat: '五金', needText: '2,000 个', buy: 2000, unit: '个' }),
+            line({ id: 'c3', name: '螺丝 M5*33', cat: '五金', needText: '4,000 个', buy: 4000, unit: '个', supplier: 's1', price: '0.03', last: '12-10' }),
+            line({ id: 'c4', name: '塑料把手套 ∅19', cat: '塑料件', needText: '1,000 个', buy: 1000, unit: '个', supplier: 's2', price: '0.11', last: '12-05' })
+          ] },
+        { id: 'RW-2598', product: '沙滩椅 600 把', styles: 1, bom: '12-16', problems: [], lines: [],
+          extra: [{ name: '拉链 5# 黑', note: '', cat: '辅料', unit: '条' }, { name: '橡筋 8mm', note: '', cat: '辅料', unit: '米' }] },
+        { id: 'RW-2590', product: '钓鱼凳 300 把', styles: 1, bom: '12-06', problems: [], lines: [] },
+        { id: 'RW-2574', product: '月亮椅 400 把', styles: 1, bom: '11-27', older: true, problems: [],
+          lines: [
+            line({ id: 'd1', name: '圆管 ∅19 厚0.8', note: '整根 5.60 米', cat: '管材', needText: '150 根，约 560 kg', buy: 560, unit: 'kg', recvQty: 150, recvUnit: '根', supplier: 's3', price: '4.90', last: '12-03' }),
+            line({ id: 'd2', name: '600D 牛津布 灰', cat: '面料', needText: '900 米', buy: 900, unit: '米', supplier: 's4', price: '6.20', last: '11-28' })
+          ] },
+        { id: 'RW-2571', product: '野餐桌 200 张', styles: 1, bom: '11-24', older: true, problems: [],
+          lines: [
+            line({ id: 'e1', name: '方管 25*25 厚0.6', note: '整根 5.54 米', cat: '管材', needText: '90 根，约 550 kg', buy: 550, unit: 'kg', recvQty: 90, recvUnit: '根', supplier: 's3', price: '4.85', last: '12-03' })
+          ] }
+      ],
+      orders: [
+        { id: 'o1', task: 'RW-2598', supplier: 's1', when: '12-18', items: [
+          { name: '铆钉 4*25 碳钢', note: '', cat: '五金', unit: '个', qty: 30000, got: 0, price: 0.012, buyQty: 30000, buyUnit: '个', due: '2026-12-26' },
+          { name: '垫片 ∅10', note: '', cat: '五金', unit: '个', qty: 10000, got: 0, price: 0.008, buyQty: 10000, buyUnit: '个', due: '2026-12-26' },
+          { name: '魔术贴 25mm', note: '', cat: '辅料', unit: '米', qty: 600, got: 0, price: 0.35, buyQty: 600, buyUnit: '米', due: '2026-12-26' }] },
+        { id: 'o2', task: 'RW-2598', supplier: 's2', when: '12-18', items: [
+          { name: '塑料脚垫 ∅19 黑', note: '', cat: '塑料件', unit: '个', qty: 4000, got: 0, price: 0.05, buyQty: 4000, buyUnit: '个', due: '2026-12-27' },
+          { name: '杯圈 ∅68', note: '', cat: '塑料件', unit: '个', qty: 2000, got: 0, price: 0.18, buyQty: 2000, buyUnit: '个', due: '2026-12-27' }] },
+        { id: 'o3', task: 'RW-2598', supplier: 's3', when: '12-18', items: [
+          { name: '方管 25*25 厚0.6', note: '整根 5.44 米', cat: '管材', unit: '根', qty: 160, got: 160, price: 4.85, buyQty: 960, buyUnit: 'kg', due: '2026-12-24' }] },
+        { id: 'o4', task: 'RW-2590', supplier: 's1', when: '12-08', items: [
+          { name: '螺丝 M5*33', note: '', cat: '五金', unit: '个', qty: 3000, got: 3000, price: 0.03, buyQty: 3000, buyUnit: '个', due: '2026-12-15' }] }
+      ]
+    };
+  }
+
+  /* ---------- 取数 ---------- */
+  function task(id) { return S.tasks.filter(function (t) { return t.id === id; })[0]; }
+  function findLine(id) {
+    for (var i = 0; i < S.tasks.length; i++) for (var j = 0; j < S.tasks[i].lines.length; j++) if (S.tasks[i].lines[j].id === id) return S.tasks[i].lines[j];
+  }
+  function taskOrders(id) { return S.orders.filter(function (o) { return o.task === id; }); }
+  function todoLines(t) { return t.lines.filter(function (l) { return !l.order && !l.skip; }); }
+  function skipped(t) { return t.lines.filter(function (l) { return l.skip; }); }
+  function outstanding(o) { return o.items.filter(function (i) { return i.got < i.qty; }); }
+  function isTodo(t) { return !t.offline && todoLines(t).length > 0; }
+  function isOrdered(t) { return taskOrders(t.id).some(function (o) { return outstanding(o).length; }); }
+  function isDone(t) { return !isTodo(t) && !isOrdered(t) && (taskOrders(t.id).length > 0 || t.offline); }
+  function listTodo() { return S.tasks.filter(function (t) { return isTodo(t) && (!t.older || S.older); }); }
+  function recvTasks() { return S.tasks.filter(isOrdered); }
+  function missing(l) {
+    var m = [];
+    if (!l.supplier) m.push('供应商');
+    if (!(num(l.qty) > 0)) m.push('数量');
+    if (!(num(l.price) > 0)) m.push('单价');
+    if (!l.date) m.push('交期');
+    return m;
+  }
+  function orderAmount(o) { return o.items.reduce(function (a, i) { return a + i.buyQty * i.price; }, 0); }
+  function pendingSuppliers(t) {
+    var seen = {}, out = [];
+    taskOrders(t.id).forEach(function (o) { if (outstanding(o).length && !seen[o.supplier]) { seen[o.supplier] = 1; out.push(o.supplier); } });
+    return out;
+  }
+
+  /* ---------- 试一试 ---------- */
+  function tryBar() {
+    var list = S.view === 'purchase'
+      ? [['open', '打开任务单 RW-2601'], ['date', '在表头填交期，点“套用到全部”'], ['order', '按“下单”并确认']]
+      : [['recvOpen', '点“收货”，选是谁送的货'], ['recvEdit', '把一行的实到数量改掉'], ['recvSubmit', '提交收货']];
+    return '<section class="try" id="try" aria-label="试一试"><span class="try-h">试一试</span><ol>' +
+      list.map(function (x) { return '<li class="' + (S.tried[x[0]] ? 'done' : '') + '">' + esc(x[1]) + '</li>'; }).join('') + '</ol></section>';
+  }
+  function mark(k) {
+    if (S.tried[k]) return;
+    S.tried[k] = true;
+    var el = byId('try');
+    if (el) el.outerHTML = tryBar();
+  }
+
+  /* ---------- 采购单列表 ---------- */
+  function vList() {
+    var tabs = [['todo', '待下单', listTodo()], ['ordered', '已下单', S.tasks.filter(isOrdered)], ['done', '已到齐', S.tasks.filter(isDone)]];
+    var cur = tabs.filter(function (t) { return t[0] === S.tab; })[0] || tabs[0];
+    var head, rows;
+    if (cur[0] === 'todo') {
+      head = '<th>任务单号</th><th>产品</th><th class="num">待下单</th><th>已下单</th><th>BOM 确认</th><th></th>';
+      rows = cur[2].map(function (t) {
+        var n = taskOrders(t.id).length;
+        return '<tr><td><span class="m-name">' + esc(t.id) + '</span>' + (t.older ? ' <span class="chip">上线前的</span>' : '') + '</td><td>' + esc(t.product) + ' · ' + t.styles + ' 款</td>' +
+          '<td class="num">' + todoLines(t).length + ' 行' + (t.problems.length ? ' <span class="chip warn">' + t.problems.length + ' 行有问题</span>' : '') + '</td>' +
+          '<td>' + (n ? n + ' 家供应商' : '<span class="m-note">还没下过</span>') + '</td><td>' + esc(t.bom) + '</td>' +
+          '<td><div class="acts"><button class="btn link" type="button" data-act="offline" data-id="' + t.id + '">这张不在系统里下单</button>' +
+          '<button class="btn primary sm" type="button" data-act="open-task" data-id="' + t.id + '">去下单</button></div></td></tr>';
+      });
+    } else if (cur[0] === 'ordered') {
+      head = '<th>任务单号</th><th>产品</th><th>还没到齐的供应商</th><th></th>';
+      rows = cur[2].map(function (t) {
+        return '<tr><td><span class="m-name">' + esc(t.id) + '</span></td><td>' + esc(t.product) + '</td><td><div class="chips">' +
+          pendingSuppliers(t).map(function (s) { return '<span class="chip brand">' + esc(SUP[s]) + '</span>'; }).join('') + '</div></td>' +
+          '<td><div class="acts"><button class="btn sm" type="button" data-act="open-task" data-id="' + t.id + '">打开</button></div></td></tr>';
+      });
+    } else {
+      head = '<th>任务单号</th><th>产品</th><th>情况</th><th></th>';
+      rows = cur[2].map(function (t) {
+        return '<tr><td><span class="m-name">' + esc(t.id) + '</span></td><td>' + esc(t.product) + '</td><td>' +
+          (t.offline ? '<span class="chip">不在系统里下单</span>' : '<span class="chip ok">已到齐</span>') + '</td><td><div class="acts">' +
+          (t.offline ? '<button class="btn link" type="button" data-act="undo-offline" data-id="' + t.id + '">撤销</button>' : '<button class="btn sm" type="button" data-act="open-task" data-id="' + t.id + '">打开</button>') +
+          '</div></td></tr>';
+      });
+    }
+    return '<div class="page-h"><h1>采购单</h1><p class="sub">一行是一张生产任务单。BOM 确认后自动出现在“待下单”，不用新建。</p></div>' +
+      '<section class="card"><div class="card-h"><div class="tabs" role="tablist">' +
+      tabs.map(function (t) { return '<button class="tab' + (t[0] === cur[0] ? ' on' : '') + '" type="button" role="tab" aria-selected="' + (t[0] === cur[0]) + '" data-act="tab" data-id="' + t[0] + '">' + t[1] + ' ' + t[2].length + '</button>'; }).join('') +
+      '</div><span class="grow"></span>' +
+      (cur[0] === 'todo' ? '<label class="check" for="older"><input type="checkbox" id="older" data-f="older"' + (S.older ? ' checked' : '') + '>显示更早的</label>' : '') +
+      '</div><div class="tbl-wrap"><table><thead><tr>' + head + '</tr></thead><tbody>' +
+      (rows.length ? rows.join('') : '<tr><td colspan="6" class="empty">这里没有任务单。</td></tr>') + '</tbody></table></div></section>';
+  }
+
+  /* ---------- 采购单页面 ---------- */
+  function supplierOptions(sel, first) {
+    return '<option value="">' + (first || '选供应商') + '</option>' + Object.keys(SUP).map(function (k) {
+      return '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' + esc(SUP[k]) + '</option>';
+    }).join('');
+  }
+  function lineStatus(l) {
+    var m = missing(l);
+    return m.length ? '<span class="chip warn">还差 ' + m.join('、') + '</span>' : '<span class="chip ok">可以下单</span>';
+  }
+  function lineSub(l) { var v = num(l.qty) * num(l.price); return v > 0 ? money(v) : ''; }
+  function orderSummary(t) {
+    var ls = todoLines(t), ok = ls.filter(function (l) { return !missing(l).length; });
+    var total = ok.reduce(function (a, l) { return a + num(l.qty) * num(l.price); }, 0);
+    if (!ls.length) return '这张任务单没有待下单的行了。';
+    return '<span class="sum">可以下单 <b>' + ok.length + '</b> 行，合计 <b>' + money(total) + '</b>' +
+      (ls.length - ok.length ? '；还有 <b>' + (ls.length - ok.length) + '</b> 行没填全，会留在待下单' : '') + '</span>';
+  }
+  function vOrder() {
+    var t = task(S.openTask), ls = todoLines(t), sk = skipped(t), os = taskOrders(t.id);
+    var h = '<div class="page-h"><button class="btn link" type="button" data-act="back-list">← 返回采购单</button><h1>采购单 · ' + esc(t.id) + '</h1><p class="sub">' + esc(t.product) + ' · ' + t.styles + ' 款 · BOM ' + esc(t.bom) + ' 确认</p></div>';
+
+    h += '<section class="card"><div class="card-h"><h2>待下单<span class="count">' + ls.length + ' 行</span></h2><span class="grow"></span>' +
+      '<label for="top-date">交期</label><input type="date" id="top-date" data-f="top-date" value="' + esc(S.topDate) + '">' +
+      '<button class="btn" type="button" data-act="apply-date">套用到全部</button></div>';
+    if (ls.length) {
+      h += '<div class="tbl-wrap"><table style="min-width:1040px"><thead><tr><th>物料</th><th class="num">需求</th><th>本次数量</th><th>供应商</th><th>单价</th><th>交期</th><th class="num">小计</th><th>状态</th><th></th></tr></thead><tbody>' +
+        ls.map(function (l) {
+          return '<tr data-line="' + l.id + '"><td><div class="m-name">' + esc(l.name) + '</div>' + (l.note ? '<div class="m-note">' + esc(l.note) + '</div>' : '') + '</td>' +
+            '<td class="num">' + esc(l.needText) + '</td>' +
+            '<td><div class="cell"><input class="q" id="q-' + l.id + '" data-f="qty" inputmode="decimal" aria-label="' + esc(l.name) + ' 本次数量" value="' + esc(l.qty) + '"><span class="unit">' + esc(l.unit) + '</span></div></td>' +
+            '<td><select id="s-' + l.id + '" data-f="supplier" aria-label="' + esc(l.name) + ' 供应商">' + supplierOptions(l.supplier) + '</select>' +
+            '<div class="hint">' + (l.last ? '带出的是 ' + esc(l.last) + ' 那次的' : '没买过，要自己选') + '</div></td>' +
+            '<td><div class="cell"><input class="p" id="p-' + l.id + '" data-f="price" inputmode="decimal" aria-label="' + esc(l.name) + ' 单价" value="' + esc(l.price) + '"><span class="unit">元/' + esc(l.unit) + '</span></div></td>' +
+            '<td><input type="date" id="d-' + l.id + '" data-f="date" aria-label="' + esc(l.name) + ' 交期" value="' + esc(l.date) + '"></td>' +
+            '<td class="num" data-sub>' + lineSub(l) + '</td><td data-st>' + lineStatus(l) + '</td>' +
+            '<td><div class="acts"><button class="btn link" type="button" data-act="skip" data-id="' + l.id + '">这行不买</button></div></td></tr>';
+        }).join('') + '</tbody></table></div>';
+    } else {
+      h += '<div class="empty">没有待下单的行了。</div>';
+    }
+    if (S.orderErr) h += '<div class="msg" role="alert">' + esc(S.orderErr) + '</div>';
+    h += '<div class="card-f"><span id="order-sum">' + orderSummary(t) + '</span><span class="grow"></span>' +
+      '<button class="btn" type="button" data-act="save">保存</button><button class="btn primary" type="button" data-act="order">下单</button></div></section>';
+
+    if (t.problems.length) {
+      h += '<section class="card"><div class="card-h"><h2>有问题的行<span class="count">' + t.problems.length + ' 行，不影响其他行下单</span></h2></div><div class="tbl-wrap"><table><tbody>' +
+        t.problems.map(function (p) {
+          return '<tr><td><span class="m-name">' + esc(p.name) + '</span></td><td><span class="chip bad">' + esc(p.reason) + '</span></td><td><div class="acts"><button class="btn link" type="button" data-act="goto-bom">去 BOM 改这一行 →</button></div></td></tr>';
+        }).join('') + '</tbody></table></div></section>';
+    }
+    if (sk.length) {
+      h += '<section class="card"><div class="card-h"><h2>不买的行<span class="count">' + sk.length + ' 行</span></h2></div><div class="tbl-wrap"><table><tbody>' +
+        sk.map(function (l) {
+          return '<tr><td><span class="m-name">' + esc(l.name) + '</span></td><td class="num">' + esc(l.needText) + '</td><td><span class="chip">' + esc(l.skip) + '</span></td><td><div class="acts"><button class="btn link" type="button" data-act="unskip" data-id="' + l.id + '">撤销</button></div></td></tr>';
+        }).join('') + '</tbody></table></div></section>';
+    }
+    h += '<section class="card"><div class="card-h"><h2>已下单<span class="count">' + os.length + ' 家供应商</span></h2></div>';
+    if (os.length) {
+      h += '<div class="tbl-wrap"><table><thead><tr><th>供应商</th><th class="num">行数</th><th class="num">金额</th><th>下单</th><th>到货</th><th></th></tr></thead><tbody>' +
+        os.map(function (o) {
+          var left = outstanding(o).length;
+          return '<tr><td><span class="m-name">' + esc(SUP[o.supplier]) + '</span></td><td class="num">' + o.items.length + '</td><td class="num">' + money(orderAmount(o)) + '</td><td>' + esc(o.when) + '</td>' +
+            '<td>' + (left ? '<span class="chip brand">还有 ' + left + ' 行没到</span>' : '<span class="chip ok">已到齐</span>') + '</td>' +
+            '<td><div class="acts"><button class="btn link" type="button" data-act="sheet" data-id="' + o.id + '">供应商采购表</button><button class="btn link" type="button" data-act="export">导出</button></div></td></tr>';
+        }).join('') + '</tbody></table></div>';
+    } else {
+      h += '<div class="empty">还没下过单。上面填好后按“下单”，这里会按供应商列出来。</div>';
+    }
+    return h + '</section>';
+  }
+  function refreshOrderRow(tr, l) {
+    tr.querySelector('[data-sub]').textContent = lineSub(l);
+    tr.querySelector('[data-st]').innerHTML = lineStatus(l);
+    var s = byId('order-sum');
+    if (s) s.innerHTML = orderSummary(task(S.openTask));
+  }
+
+  /* ---------- 下单 ---------- */
+  function orderDialog() {
+    var t = task(S.openTask), ls = todoLines(t);
+    var ok = ls.filter(function (l) { return !missing(l).length; });
+    var rest = ls.filter(function (l) { return missing(l).length; });
+    if (!ok.length) {
+      S.orderErr = '还没有填全的行。每一行要有供应商、数量、单价、交期，四样都有才能下单。';
+      render();
+      return;
+    }
+    S.orderErr = '';
+    var groups = {};
+    ok.forEach(function (l) { (groups[l.supplier] = groups[l.supplier] || []).push(l); });
+    var total = 0;
+    var rows = Object.keys(groups).map(function (k) {
+      var amt = groups[k].reduce(function (a, l) { return a + num(l.qty) * num(l.price); }, 0);
+      total += amt;
+      return '<tr><td>' + esc(SUP[k]) + '</td><td class="num">' + groups[k].length + ' 行</td><td class="num">' + money(amt) + '</td></tr>';
+    }).join('');
+    openDialog('<h2 id="dlg-title">下单给 ' + Object.keys(groups).length + ' 家供应商</h2><div class="body">' +
+      '<div class="tbl-wrap"><table><thead><tr><th>供应商</th><th class="num">行数</th><th class="num">金额</th></tr></thead><tbody>' + rows +
+      '<tr><td><b>合计</b></td><td class="num">' + ok.length + ' 行</td><td class="num"><b>' + money(total) + '</b></td></tr></tbody></table></div>' +
+      (rest.length ? '<div class="left-note">还有 ' + rest.length + ' 行没填全，留在待下单：' + rest.map(function (l) { return esc(l.name); }).join('、') + '</div>' : '') +
+      '<p class="m-note">确认后，每家供应商各生成一张供应商采购表，可以直接导出发给对方。</p></div>' +
+      '<div class="foot"><button class="btn" type="button" data-act="close-dialog">取消</button><button class="btn" type="button" data-act="preview-first">先看采购表再下单</button><button class="btn primary" type="button" data-act="confirm-order">确认下单</button></div>');
+  }
+  function confirmOrder() {
+    var t = task(S.openTask);
+    var ok = todoLines(t).filter(function (l) { return !missing(l).length; });
+    var groups = {};
+    ok.forEach(function (l) { (groups[l.supplier] = groups[l.supplier] || []).push(l); });
+    Object.keys(groups).forEach(function (k) {
+      var o = { id: 'n' + (S.seq++), task: t.id, supplier: k, when: '今天', items: groups[k].map(function (l) {
+        var q = num(l.qty);
+        return { name: l.name, note: l.note ? l.note.replace(/^.*· /, '') : '', cat: l.cat, unit: l.recvUnit || l.unit,
+          qty: l.recvUnit ? Math.max(1, Math.round(l.recvQty * q / l.buy)) : q, got: 0, price: num(l.price), buyQty: q, buyUnit: l.unit, due: l.date };
+      }) };
+      S.orders.push(o);
+      groups[k].forEach(function (l) { l.order = o.id; });
+    });
+    var left = todoLines(t).length;
+    closeDialog();
+    S.tried.order = true;
+    render();
+    toast('已下单给 ' + Object.keys(groups).length + ' 家供应商。' + (left ? '还有 ' + left + ' 行留在待下单。' : '这张任务单都下完了。'));
+  }
+  function sheetDialog(id) {
+    var o = S.orders.filter(function (x) { return x.id === id; })[0], t = task(o.task);
+    openDialog('<h2 id="dlg-title">供应商采购表 · ' + esc(SUP[o.supplier]) + '</h2><div class="body"><p class="m-note">任务单 ' + esc(t.id) + ' · 下单 ' + esc(o.when) + '</p>' +
+      '<div class="tbl-wrap"><table><thead><tr><th>物料</th><th class="num">数量</th><th class="num">单价</th><th class="num">金额</th><th>交期</th></tr></thead><tbody>' +
+      o.items.map(function (i) {
+        return '<tr><td>' + esc(i.name) + (i.note ? '<div class="m-note">' + esc(i.note) + '</div>' : '') + '</td><td class="num">' + fmt(i.buyQty) + ' ' + esc(i.buyUnit) + '</td><td class="num">' + fmt(i.price, 3).replace(/0$/, '') + '</td><td class="num">' + money(i.buyQty * i.price) + '</td><td>' + esc(md(i.due)) + '</td></tr>';
+      }).join('') + '<tr><td><b>合计</b></td><td></td><td></td><td class="num"><b>' + money(orderAmount(o)) + '</b></td><td></td></tr></tbody></table></div></div>' +
+      '<div class="foot"><button class="btn" type="button" data-act="export">导出</button><button class="btn primary" type="button" data-act="close-dialog">关闭</button></div>');
+  }
+  function skipDialog(id) {
+    var l = findLine(id);
+    openDialog('<h2 id="dlg-title">这行不买：' + esc(l.name) + '</h2><div class="body"><p>选一个原因，这一行就不再算在待下单里。之后可以撤销。</p>' +
+      SKIP.map(function (r, i) { return '<label class="radio" for="skip-' + i + '"><input type="radio" name="skip" id="skip-' + i + '" value="' + esc(r) + '"' + (i === 0 ? ' checked' : '') + '>' + esc(r) + '</label>'; }).join('') +
+      '</div><div class="foot"><button class="btn" type="button" data-act="close-dialog">取消</button><button class="btn primary" type="button" data-act="confirm-skip" data-id="' + id + '">确定不买</button></div>');
+  }
+
+  /* ---------- 采购入库列表 ---------- */
+  function recvRows() {
+    var kw = S.recvSearch.trim();
+    var list = recvTasks().filter(function (t) {
+      if (!kw) return true;
+      return t.id.indexOf(kw.toUpperCase()) >= 0 || t.product.indexOf(kw) >= 0 || pendingSuppliers(t).some(function (s) { return SUP[s].indexOf(kw) >= 0; });
+    });
+    if (!list.length) return '<tr><td colspan="5" class="empty">' + (kw ? '没有找到。换个任务单号或供应商名试试。' : '没有等着收的货。') + '</td></tr>';
+    return list.map(function (t) {
+      var n = 0;
+      taskOrders(t.id).forEach(function (o) { n += outstanding(o).length; });
+      return '<tr><td><span class="m-name">' + esc(t.id) + '</span></td><td>' + esc(t.product) + '</td><td><div class="chips">' +
+        pendingSuppliers(t).map(function (s) { return '<span class="chip brand">' + esc(SUP[s]) + '</span>'; }).join('') + '</div></td>' +
+        '<td class="num">' + n + ' 行没到</td><td><div class="acts"><button class="btn primary sm" type="button" data-act="open-recv" data-id="' + t.id + '">收货</button></div></td></tr>';
+    }).join('');
+  }
+  function vRecvList() {
+    return '<div class="page-h"><h1>采购入库</h1><p class="sub">下过单、还没到齐的任务单都在这里。</p></div>' +
+      '<section class="card"><div class="card-h"><label for="recv-search">查找</label><input id="recv-search" data-f="recv-search" placeholder="任务单号或供应商" value="' + esc(S.recvSearch) + '" style="width:220px"></div>' +
+      '<div class="tbl-wrap"><table><thead><tr><th>任务单号</th><th>产品</th><th>还没到齐的供应商</th><th class="num">未到</th><th></th></tr></thead><tbody id="recv-tbody">' + recvRows() + '</tbody></table></div></section>';
+  }
+
+  /* ---------- 收货表 ---------- */
+  function recvItems() {
+    var t = task(S.recvTask), out = [];
+    if (!S.recvSupplier) return out;
+    if (S.recvSupplier === 'none') {
+      todoLines(t).map(function (l) { return { name: l.name, note: l.note, cat: l.cat, unit: l.recvUnit || l.unit }; }).concat(t.extra || []).forEach(function (it, i) {
+        out.push({ key: 'x:' + i, it: it, remain: null });
+      });
+      return out;
+    }
+    taskOrders(t.id).forEach(function (o) {
+      if (o.supplier !== S.recvSupplier) return;
+      o.items.forEach(function (it, i) { if (it.got < it.qty) out.push({ key: o.id + ':' + i, it: it, remain: it.qty - it.got }); });
+    });
+    return out;
+  }
+  function draft(r) {
+    if (!S.recvDraft[r.key]) S.recvDraft[r.key] = { qty: r.remain == null ? '' : String(r.remain), wh: WH[r.it.cat] || '材料仓', zone: ZONES[0] };
+    return S.recvDraft[r.key];
+  }
+  function recvHint(r, d) {
+    if (r.remain == null || d.qty === '') return '';
+    var q = num(d.qty);
+    if (q > r.remain) return '<div class="hint warn">比订单多 ' + fmt(q - r.remain) + '，多的记成没下采购单的到货</div>';
+    if (q < r.remain) return '<div class="hint">还差 ' + fmt(r.remain - q) + ' 没到</div>';
+    return '';
+  }
+  function vRecvForm() {
+    var t = task(S.recvTask);
+    var h = '<div class="page-h"><button class="btn link" type="button" data-act="back-recv">← 返回采购入库</button><h1>收货 · ' + esc(t.id) + '</h1><p class="sub">' + esc(t.product) + '</p></div>';
+    if (S.recvDone) {
+      var d = S.recvDone, cats = Object.keys(d.byCat);
+      return h + '<section class="card"><div class="result"><h2><span class="chip ok">已入库 · 待质检</span>' + esc(d.supplier) + ' 的 ' + d.lines + ' 行货收好了</h2><ul>' +
+        '<li>库存已经加上了，你这一步做完了。</li>' +
+        '<li>系统按类别生成了 ' + cats.length + ' 张入库单：' + cats.map(function (c) { return esc(c) + ' ' + d.byCat[c] + ' 行'; }).join('，') + '。</li>' +
+        '<li>品质会在“品质检验”里另外确认，不用你点。</li>' +
+        (d.over ? '<li>有 ' + d.over + ' 行比订单多，多出来的记成了没下采购单的到货。</li>' : '') + '</ul>' +
+        '<div class="acts"><button class="btn" type="button" data-act="recv-more">继续收这张任务单的货</button><button class="btn primary" type="button" data-act="back-recv">回采购入库</button></div></div></section>';
+    }
+    var sups = pendingSuppliers(t), items = recvItems();
+    h += '<section class="card"><div class="card-h"><label for="recv-sup">谁送的货</label><select id="recv-sup" data-f="recv-sup" style="width:190px"><option value="">请选择</option>' +
+      sups.map(function (s) { return '<option value="' + s + '"' + (s === S.recvSupplier ? ' selected' : '') + '>' + esc(SUP[s]) + '</option>'; }).join('') +
+      '<option value="none"' + (S.recvSupplier === 'none' ? ' selected' : '') + '>没下采购单的到货</option></select>';
+    if (S.recvSupplier === 'none') h += '<label for="recv-real">实际供应商</label><select id="recv-real" data-f="recv-real" style="width:150px">' + supplierOptions(S.recvReal, '请选择') + '</select>';
+    h += '<span class="grow"></span>';
+    if (S.recvSupplier && S.recvSupplier !== 'none') h += '<button class="btn" type="button" data-act="recv-all">全部到齐</button>';
+    if (S.recvSupplier) h += '<button class="btn" type="button" data-act="recv-clear">清空</button>';
+    h += '</div>';
+    if (!S.recvSupplier) {
+      h += '<div class="empty">先选是谁送的货，下面会列出这家还没到的全部物料。</div>';
+    } else if (!items.length) {
+      h += '<div class="empty">这家的货已经到齐了。</div>';
+    } else {
+      var direct = S.recvSupplier === 'none';
+      h += '<div class="tbl-wrap"><table style="min-width:820px"><thead><tr><th>物料</th><th>类别</th>' + (direct ? '' : '<th class="num">未到</th>') + '<th>实到</th><th>仓库</th><th>库区</th></tr></thead><tbody>' +
+        items.map(function (r) {
+          var d = draft(r);
+          return '<tr data-item="' + esc(r.key) + '"><td><div class="m-name">' + esc(r.it.name) + '</div>' + (r.it.note ? '<div class="m-note">' + esc(r.it.note) + '</div>' : '') + '</td>' +
+            '<td><span class="chip">' + esc(r.it.cat) + '</span></td>' + (direct ? '' : '<td class="num">' + fmt(r.remain) + ' ' + esc(r.it.unit) + '</td>') +
+            '<td><div class="cell"><input class="q" id="rq-' + esc(r.key.replace(':', '-')) + '" data-f="rqty" inputmode="decimal" aria-label="' + esc(r.it.name) + ' 实到数量" value="' + esc(d.qty) + '"><span class="unit">' + esc(r.it.unit) + '</span></div><div data-hint>' + recvHint(r, d) + '</div></td>' +
+            '<td><select id="rw-' + esc(r.key.replace(':', '-')) + '" data-f="rwh" aria-label="' + esc(r.it.name) + ' 仓库">' + Object.keys(WH).map(function (c) { return '<option' + (WH[c] === d.wh ? ' selected' : '') + '>' + esc(WH[c]) + '</option>'; }).join('') + '</select></td>' +
+            '<td><select id="rz-' + esc(r.key.replace(':', '-')) + '" data-f="rzone" aria-label="' + esc(r.it.name) + ' 库区" style="width:90px">' + ZONES.map(function (z) { return '<option' + (z === d.zone ? ' selected' : '') + '>' + esc(z) + '</option>'; }).join('') + '</select></td></tr>';
+        }).join('') + '</tbody></table></div>';
+      if (direct) h += '<div class="card-f"><span class="m-note">没下采购单的货，物料来自 BOM，数量要自己填。</span></div>';
+    }
+    if (S.recvErr) h += '<div class="msg" role="alert">' + esc(S.recvErr) + '</div>';
+    if (S.recvSupplier && items.length) h += '<div class="card-f"><span class="m-note">' + (S.recvSupplier === 'none' ? '仓库已经按物料类别带出来了。' : '数量和仓库已经按订单带出来了，只改和订单不一样的。') + '</span><span class="grow"></span><button class="btn primary" type="button" data-act="recv-submit">提交收货</button></div>';
+    return h + '</section>';
+  }
+  function openRecv(id) {
+    var t = task(id), sups = pendingSuppliers(t), kw = S.recvSearch.trim();
+    var hit = kw ? sups.filter(function (s) { return SUP[s].indexOf(kw) >= 0; }) : [];
+    S.recvTask = id; S.recvDraft = {}; S.recvDone = null; S.recvErr = ''; S.recvReal = '';
+    S.recvSupplier = sups.length === 1 ? sups[0] : hit.length === 1 ? hit[0] : '';
+    if (S.recvSupplier) S.tried.recvOpen = true;
+    render();
+  }
+  function submitRecv() {
+    var rows = recvItems().map(function (r) { return { r: r, q: num(draft(r).qty) }; }).filter(function (x) { return x.q > 0; });
+    if (S.recvSupplier === 'none' && !S.recvReal) { S.recvErr = '请选实际送货的供应商。'; render(); return; }
+    if (!rows.length) { S.recvErr = '还没有填实到数量。'; render(); return; }
+    var byCat = {}, over = 0;
+    rows.forEach(function (x) {
+      byCat[x.r.it.cat] = (byCat[x.r.it.cat] || 0) + 1;
+      if (x.r.remain != null) { x.r.it.got += Math.min(x.q, x.r.remain); if (x.q > x.r.remain) over++; }
+    });
+    S.recvDone = { supplier: S.recvSupplier === 'none' ? SUP[S.recvReal] : SUP[S.recvSupplier], lines: rows.length, byCat: byCat, over: over };
+    S.recvDraft = {}; S.recvErr = ''; S.tried.recvSubmit = true;
+    render();
+  }
+
+  /* ---------- 弹窗和提示 ---------- */
+  function openDialog(html) {
+    var root = byId('dialog-root');
+    root.innerHTML = '<div class="mask" data-act="close-dialog"></div><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">' + html + '</div>';
+    root.hidden = false;
+    var f = root.querySelector('.foot .primary') || root.querySelector('button');
+    if (f) f.focus();
+  }
+  function closeDialog() { var root = byId('dialog-root'); root.hidden = true; root.innerHTML = ''; }
+  var toastTimer;
+  function toast(text) {
+    var el = byId('toast');
+    el.textContent = text; el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 4000);
+  }
+
+  /* ---------- 总渲染 ---------- */
+  function render() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-nav]'), function (b) {
+      var on = b.dataset.nav === S.view;
+      b.classList.toggle('on', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    byId('badge-purchase').textContent = listTodo().length || '';
+    byId('badge-receiving').textContent = recvTasks().length || '';
+    byId('crumb').textContent = S.view === 'purchase' ? '采购 / 采购单' + (S.openTask ? ' / ' + S.openTask : '') : '仓库 / 采购入库' + (S.recvTask ? ' / ' + S.recvTask : '');
+    byId('view').innerHTML = tryBar() + (S.view === 'purchase' ? (S.openTask ? vOrder() : vList()) : (S.recvTask ? vRecvForm() : vRecvList()));
+  }
+  function go(view) {
+    S.view = view; S.openTask = ''; S.recvTask = ''; S.recvDone = null; S.orderErr = ''; S.recvErr = '';
+    if (location.hash !== '#' + view) { try { location.hash = view; } catch (e) {} }
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- 事件 ---------- */
+  document.addEventListener('click', function (e) {
+    var nav = e.target.closest('[data-nav]');
+    if (nav) { go(nav.dataset.nav); return; }
+    var el = e.target.closest('[data-act]');
+    if (!el) return;
+    var id = el.dataset.id, t;
+    switch (el.dataset.act) {
+      case 'reset': S = seed(); S.view = location.hash === '#receiving' ? 'receiving' : 'purchase'; closeDialog(); render(); toast('已经回到最开始的样子。'); break;
+      case 'tab': S.tab = id; render(); break;
+      case 'open-task': S.openTask = id; S.orderErr = ''; S.topDate = ''; if (id === 'RW-2601') S.tried.open = true; render(); window.scrollTo(0, 0); break;
+      case 'back-list': S.openTask = ''; render(); break;
+      case 'offline': task(id).offline = true; render(); toast(id + ' 已移出待下单，在“已到齐”页签里可以撤销。'); break;
+      case 'undo-offline': task(id).offline = false; render(); break;
+      case 'apply-date':
+        if (!S.topDate) { toast('先在左边选一个交期。'); break; }
+        todoLines(task(S.openTask)).forEach(function (l) { l.date = S.topDate; });
+        S.tried.date = true; S.orderErr = ''; render(); break;
+      case 'save': toast('已保存。没填完的下次打开还在。'); break;
+      case 'order': orderDialog(); break;
+      case 'confirm-order': confirmOrder(); break;
+      case 'preview-first': toast('样稿里没做这一步。正式版会先打开各家采购表，改好版面再下单。'); break;
+      case 'sheet': sheetDialog(id); break;
+      case 'export': toast('样稿里不导出。正式版会导出这家供应商的采购表。'); break;
+      case 'goto-bom': toast('样稿里不跳转。正式版会打开 BOM，并停在这一行。'); break;
+      case 'skip': skipDialog(id); break;
+      case 'confirm-skip':
+        var r = document.querySelector('input[name="skip"]:checked');
+        findLine(id).skip = r ? r.value : SKIP[0]; closeDialog(); render(); break;
+      case 'unskip': findLine(id).skip = ''; render(); break;
+      case 'close-dialog': closeDialog(); break;
+      case 'open-recv': openRecv(id); window.scrollTo(0, 0); break;
+      case 'back-recv': S.recvTask = ''; S.recvDone = null; S.recvErr = ''; render(); break;
+      case 'recv-all': recvItems().forEach(function (x) { if (x.remain != null) draft(x).qty = String(x.remain); }); S.recvErr = ''; render(); break;
+      case 'recv-clear': recvItems().forEach(function (x) { draft(x).qty = ''; }); render(); break;
+      case 'recv-submit': submitRecv(); break;
+      case 'recv-more':
+        t = task(S.recvTask);
+        if (!isOrdered(t)) { S.recvTask = ''; S.recvDone = null; render(); toast(t.id + ' 的货都到齐了。'); break; }
+        openRecv(S.recvTask); break;
+    }
+  });
+  function onField(e) {
+    var el = e.target, f = el.dataset ? el.dataset.f : '';
+    if (!f) return;
+    if (f === 'top-date') { S.topDate = el.value; return; }
+    if (f === 'older') { S.older = el.checked; render(); return; }
+    if (f === 'recv-search') { S.recvSearch = el.value; byId('recv-tbody').innerHTML = recvRows(); return; }
+    if (f === 'recv-sup') { if (S.recvSupplier === el.value) return; S.recvSupplier = el.value; S.recvDraft = {}; S.recvErr = ''; S.recvReal = ''; if (el.value) S.tried.recvOpen = true; render(); return; }
+    if (f === 'recv-real') { S.recvReal = el.value; return; }
+    var tr = el.closest('tr');
+    if (!tr) return;
+    if (tr.dataset.line) {
+      var l = findLine(tr.dataset.line);
+      l[f] = el.value;
+      refreshOrderRow(tr, l);
+      return;
+    }
+    if (tr.dataset.item) {
+      var key = tr.dataset.item, row = recvItems().filter(function (x) { return x.key === key; })[0];
+      if (!row) return;
+      var d = draft(row);
+      if (f === 'rqty') { d.qty = el.value; tr.querySelector('[data-hint]').innerHTML = recvHint(row, d); if (row.remain != null && num(d.qty) !== row.remain) mark('recvEdit'); }
+      if (f === 'rwh') d.wh = el.value;
+      if (f === 'rzone') d.zone = el.value;
+    }
+  }
+  document.addEventListener('input', onField);
+  document.addEventListener('change', onField);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !byId('dialog-root').hidden) closeDialog(); });
+  window.addEventListener('hashchange', function () {
+    var v = location.hash.slice(1);
+    if ((v === 'purchase' || v === 'receiving') && v !== S.view) go(v);
+  });
+
+  /* ---------- 启动 ---------- */
+  function start(data) {
+    S = data && data.v === 1 && data.tasks ? data : seed();
+    var v = location.hash.slice(1);
+    if (v === 'purchase' || v === 'receiving') S.view = v;
+    render();
+    var hot = window.claude && window.claude.hot;
+    if (hot && hot.snapshot) hot.snapshot(function () { return S; });
+  }
+  var hot = window.claude && window.claude.hot;
+  if (hot && hot.ready) hot.ready(start); else start(hot && hot.data ? hot.data : {});
+})();
+</script>
+</body>
+</html>

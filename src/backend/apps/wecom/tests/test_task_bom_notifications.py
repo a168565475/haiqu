@@ -21,6 +21,9 @@ from apps.boms.notification_events import (
 from apps.boms.services import confirm_bom_product, create_bom, delete_bom, update_bom_lines, verify_bom
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.exceptions import Conflict
+from apps.material_catalog.models import MaterialCatalog
+from apps.material_catalog.snapshots import build_material_snapshot
+from apps.reference_data.models import ProductionUnit
 from apps.wecom.credentials import encrypt_secret
 from apps.wecom.models import (
     NotificationDelivery, NotificationEvent, NotificationRule, WeComBinding, WeComConfig,
@@ -38,11 +41,23 @@ def request_for(fixture, bom):
     return request
 
 
+def add_purchasable_line(section, name, *, category="HARDWARE", template="HARDWARE", **fields):
+    """确认 BOM 要求每一行采购都能用：关联到物料，填了单位和用量。"""
+    unit = ProductionUnit.objects.filter(unit_name="PCS").first() or ProductionUnit.objects.create(unit_code="NOTICE-PCS", unit_name="PCS")
+    catalog, _ = MaterialCatalog.objects.get_or_create(category_key=category, template_key=template, name=name)
+    catalog.allowed_units.get_or_create(scope="BASE", unit=unit)
+    catalog.attribute_values.get_or_create(scope="BASE", field_key="specification", value="通知规格")
+    selected = build_material_snapshot(catalog=catalog, scope="BASE", processing_state="RAW",
+        attributes={"specification": "通知规格"}, unit_id=unit.pk, required_fields=["specification"])
+    return BomLine.objects.create(section=section, line_number=1, part_name=name, specification="通知规格", unit="PCS",
+                                  budget_quantity="100", material_catalog=catalog, material_selection_snapshot=selected, **fields)
+
+
 def prepare_bom(fixture, bom):
     bom.status, bom.line_count, bom.section_count = "PENDING_CONFIRMATION", 1, 1
     bom.save()
-    section = BomSection.objects.create(bom=bom, line_number=1, section_type="ACCESSORY", title="配件类")
-    BomLine.objects.create(section=section, line_number=1, part_name="通知配件", specification="通知规格", unit="PCS")
+    section = BomSection.objects.create(bom=bom, line_number=1, section_type="ACCESSORY", title="五金件")
+    add_purchasable_line(section, "通知配件")
     review_bom(fixture, bom)
     bom.refresh_from_db()
     return bom
@@ -183,8 +198,8 @@ class TaskBomAggregationTests(APITestCase):
         original.refresh_from_db()
         self.assertEqual(original.status, "STALE")
         # 为重新确认准备有效用料夹具；草稿转换及确认均调用真实服务。
-        section = BomSection.objects.create(bom=f.bom, line_number=1, section_type="ACCESSORY", title="配件类")
-        BomLine.objects.create(section=section, line_number=1, part_name="重新确认配件", unit="PCS")
+        section = BomSection.objects.create(bom=f.bom, line_number=1, section_type="ACCESSORY", title="五金件")
+        add_purchasable_line(section, "重新确认配件")
         Bom.objects.filter(pk=f.bom.pk).update(line_count=1)
         verify(f, f.bom)
         current = task_events().exclude(pk=original.pk).get()
@@ -196,7 +211,8 @@ class TaskBomAggregationTests(APITestCase):
         section = f.bom.sections.get()
         line = section.lines.get()
         sections = [{"id": section.pk, "section_type": "ACCESSORY", "title": section.title,
-                     "lines": [{"id": line.pk, "part_name": line.part_name,
+                     "lines": [{"id": line.pk, "part_name": line.part_name, "category": "五金件",
+                                "budget_quantity": line.budget_quantity,
                                 "specification": line.specification, "unit": "PCS"}]}]
         result = update_bom_lines(bom=f.bom, sections=sections, intent="verify",
             actor_employee=f.employee, request=request_for(f, f.bom))
@@ -310,8 +326,8 @@ class TaskBomMergeTests(TransactionTestCase):
         f = self.f
         f.bom.refresh_from_db()
         update_bom_lines(bom=f.bom, sections=[], actor_employee=f.employee, request=request_for(f, f.bom))
-        section = BomSection.objects.create(bom=f.bom, line_number=1, section_type="ACCESSORY", title="配件类")
-        BomLine.objects.create(section=section, line_number=1, part_name="重新确认配件", unit="PCS")
+        section = BomSection.objects.create(bom=f.bom, line_number=1, section_type="ACCESSORY", title="五金件")
+        add_purchasable_line(section, "重新确认配件")
         Bom.objects.filter(pk=f.bom.pk).update(line_count=1)
         verify(f, f.bom)
 

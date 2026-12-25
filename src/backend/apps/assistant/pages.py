@@ -22,7 +22,7 @@ TASK_VIEW = "production_tasks.view_productiontask"
 
 
 RECORD_PAGES = ("生产任务单", "外发单", "采购单")
-PAGE_NAMES = (*RECORD_PAGES, *LIST_PAGES)
+PAGE_NAMES = tuple(dict.fromkeys((*RECORD_PAGES, *LIST_PAGES)))  # “采购单”既是列表，也能按单号打开一张
 
 
 class GoToPage(ValidationError):
@@ -51,6 +51,10 @@ def outsourcing_path(pk) -> str:
 
 def purchase_path(pk) -> str:
     return f"/purchase-orders/{pk}/details"
+
+
+def task_purchase_path(pk) -> str:
+    return f"/purchase-orders/tasks/{pk}"
 
 
 @contextmanager
@@ -97,8 +101,8 @@ def _granted(actor, kind: str) -> bool:
 
 def resolve_page(actor, name: str, *, number: str = "", search: str = "", status: str = "") -> tuple[str, str]:
     """返回（按钮上的字，页面地址）。单据要本人看得到才给。"""
-    if name in RECORD_PAGES:
-        number = number.strip().upper()
+    number = number.strip().upper()
+    if name in RECORD_PAGES and (number or name not in LIST_PAGES):
         if not number:
             raise ValidationError({"number": f"打开{name}要给完整单号。"})
         if not _granted(actor, name):
@@ -109,6 +113,8 @@ def resolve_page(actor, name: str, *, number: str = "", search: str = "", status
             "采购单": (_visible_purchases, "order_number", purchase_path),
         }[name]
         pk = queryset(actor).filter(**{field: number}).values_list("pk", flat=True).first()
+        if pk is None and name == "采购单":  # 员工说的多半是生产任务单号，一张任务就是一张采购单
+            pk, path = visible_tasks(actor).filter(task_number=number).values_list("pk", flat=True).first(), task_purchase_path
         if pk is None:
             raise ValidationError({"number": f"没有查到{name} {number}，可能单号不对，或本人看不到。"})
         return f"{name} {number}", path(pk)
@@ -132,6 +138,7 @@ _RECORD_PATHS = (
     (re.compile(r"^/production-tasks/([0-9a-f-]{36})(?:/edit)?$"), "生产任务单", visible_tasks, "task_number"),
     (re.compile(r"^/(?:workshop|warehouse)/outsourcing/tube/([0-9a-f-]{36})$"), "外发单", _visible_outsourcing, "order_number"),
     (re.compile(r"^/purchase-orders/([0-9a-f-]{36})/\w+$"), "采购单", _visible_purchases, "order_number"),
+    (re.compile(r"^/purchase-orders/tasks/([0-9a-f-]{36})$"), "任务采购单", visible_tasks, "task_number"),
     (re.compile(r"^/factory-work/([0-9a-f-]{36})$"), "工作", manager_work, "task__task_number"),
     (re.compile(r"^/boms/([0-9a-f-]{36})/\w+$"), "BOM", None, "production_task__task_number"),
 )
@@ -156,5 +163,6 @@ def describe_page(actor, path: str) -> str:
             number = None
         if not number:
             return ""
-        return f"生产任务单 {number} 的 BOM" if kind == "BOM" else f"{kind} {number}"
+        of_task = {"BOM": " BOM", "任务采购单": "采购单"}.get(kind)
+        return f"生产任务单 {number} 的{of_task}" if of_task else f"{kind} {number}"
     return next((f"“{name}”列表" for name, page in LIST_PAGES.items() if page.path == path), "")

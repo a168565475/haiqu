@@ -18,7 +18,7 @@ from apps.assistant.actor import actor_for
 from apps.assistant.history import CUT_NOTE, EXPIRED, build_history
 from apps.assistant.menu_pages import LIST_PAGES, can_open
 from apps.assistant.models import AssistantSettings, Conversation, Step, Turn, TurnStatus
-from apps.assistant.pages import describe_page, resolve_page
+from apps.assistant.pages import PAGE_NAMES, describe_page, resolve_page
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner, Stopped
 from apps.assistant.tool_queries import open_page
@@ -288,6 +288,26 @@ class PageTests(LiveCase):
                                            (manager, "生产任务单", "", ValidationError)):
             with self.subTest(number=number), self.assertRaises(error):
                 resolve_page(actor, name, number=number)
+
+    def test_purchase_page_opens_as_list_or_by_task_number(self):
+        """“采购单”既是列表也是一张单：没给单号开列表，给生产任务单号开那张任务的采购页。"""
+        manager, task = actor_for(self.manager.pk), ProductionTask.objects.get(task_number="HT90003-1")
+        self.assertEqual(resolve_page(manager, "采购单"), ("采购单", "/purchase-orders"))
+        self.assertEqual(resolve_page(manager, "采购单", search="HT90003-1")[1], "/purchase-orders?search=HT90003-1")
+        path = f"/purchase-orders/tasks/{task.pk}"
+        self.assertEqual(resolve_page(manager, "采购单", number="ht90003-1"), ("采购单 HT90003-1", path))
+        self.assertEqual(describe_page(manager, path), "生产任务单 HT90003-1 的采购单")
+        self.assertEqual(describe_page(actor_for(self.follower.pk), path), "")
+        with self.assertRaises(ValidationError):
+            resolve_page(manager, "采购单", number="HT99999")
+
+    def test_every_menu_page_opens_without_a_number(self):
+        manager = actor_for(self.manager.pk)
+        for name, page in LIST_PAGES.items():
+            if can_open(manager, page):
+                with self.subTest(name):
+                    self.assertTrue(resolve_page(manager, name)[1].startswith(page.path))
+        self.assertEqual(len(PAGE_NAMES), len(set(PAGE_NAMES)))
 
     def test_lists_carry_only_supported_filters(self):
         manager = actor_for(self.manager.pk)

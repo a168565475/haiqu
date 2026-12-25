@@ -73,7 +73,20 @@ class NumbersTests(TodoCase):
                     continue
                 self.assertTrue(data["summary"].startswith(f"一共 {len(groups)} 类 {sum(group['count'] for group in groups)} 件："), data["summary"])
                 self.assertTrue(all(f"{group['label']} {group['count']} 件" in data["summary"] for group in groups))
-                self.assertIn("不要说他没有权限", data["how"])
+
+    def test_what_he_may_not_look_up_does_not_hide_his_own_todos(self):
+        """采购查不了“厂长安排的工作”，却有派给他的；仓管查不了“外发加工”，却有该收回的。说明里不能两句打架。"""
+        def line(who, disabled=()):
+            fake = FakeChatClient([say("好")])
+            AgentRunner(fake, self.people[who], redactor=Redactor(), disabled_tools=disabled).ask("我要办什么？")
+            return next((row for row in fake.calls[0].system.splitlines() if "他没有权限看或做" in row), "")
+
+        for who, topic in (("buyer", "厂长安排的工作"), ("keeper", "外发加工")):
+            with self.subTest(who):
+                self.assertIn(topic, line(who))
+                self.assertIn("待办里列出来的不算", line(who))
+                self.assertNotIn("待办里列出来的不算", line(who, ["my_todos"]))
+        self.assertEqual(line("director"), "")
 
     def test_every_badge_is_covered(self):
         from apps.core.menu_todos import SOURCES

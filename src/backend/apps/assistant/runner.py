@@ -112,7 +112,8 @@ class AgentRunner:
             page = describe_page(actor, page_path) if page_path else ""
             self.said = replace(self.said, page=page, meanings=tuple(meaning for _, meaning in remembered.aliases))
             system = self.redactor.mask(system_prompt(
-                actor, blocked=blocked_topics(tools, self.disabled), closed=closed_topics(self.disabled), page=page, recall=remembered))
+                actor, blocked=blocked_topics(tools, self.disabled), closed=closed_topics(self.disabled), page=page, recall=remembered,
+                todos="my_todos" in tools))
             specs, note = tuple(tool.spec for tool in tools.values()), self.redactor.mask(reminder(remembered))
             while True:
                 self._check_stop()

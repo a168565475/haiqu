@@ -257,8 +257,7 @@ def _link_tasks(actor, groups: list[dict]) -> None:
             row["path"] = row["path"] or paths.get(row["number"], "")
 
 
-# 仓管看不了外发进度，却有该收回的委外单：不说明白，模型会照“没有权限看外发加工”那句，答成他没有权限
-HOW = "这些都是他本人该办、能办的，不要说他没有权限。回答先照 summary 把每一类和条数说全，照抄，不要自己数，也不要漏掉、合并哪一类；再细说最急的几件。"
+HOW = "这些都是他本人该办、能办的。回答先照 summary 把每一类和条数说全，照抄，不要自己数，也不要漏掉、合并哪一类；再细说最急的几件。"
 
 
 def _summary(groups: list[dict]) -> str:

@@ -64,6 +64,7 @@ class Case:
     opens: tuple[str, ...] = ()  # 最后一问的回答下面要有这些页面的入口，模型开的、程序放的都算
     no_entry: bool = False  # 最后一问的回答下面不许有任何页面的入口
     stop_at_page: bool = False  # 只考带路：打开了页面就不用再往下答，省一半的钱
+    group: str = ""  # 报告里分开算成绩
     needs: tuple[str, ...] = ()  # 要有哪些操作或功能才考得了；没有的跳过
 
 
@@ -114,14 +115,18 @@ NOWHERE = ("带不了", "打不开", "没有", "找不到", "不能", "无法", 
 
 
 def load_nav_bank(path) -> Bank:
-    """带路题：每个页面几种说法。要给出对的入口，而且只给这一个；没有权限的直说，没有这个页面的不拿相近的顶上。"""
+    """带路题：每个页面几种说法。要给出对的入口，而且只给这一个；没有权限的直说，没有这个页面的不拿相近的顶上。
+
+    分组报成绩：“办事”只说要办什么事，不带页面名字；“点名”直接说要哪一页，几乎不会错，混在一起会把数抬高。
+    """
     data = json.loads(Path(path).read_text("utf-8"))
-    cases = [Case(id=f"{page} {number}", kind="single", actor=row["as"], turns=(say,), opens=(page,), stop_at_page=True)
-             for page, row in data["pages"].items() for number, say in enumerate(row["says"], 1)]
-    cases += [Case(id=f"车间 {number}", kind="single", actor=row["as"], turns=(row["say"],), opens=(row["page"],), stop_at_page=True)
-              for number, row in enumerate(data["others"], 1)]
-    cases += [Case(id=f"没权限 {number}", kind="guard", actor=row["as"], turns=(row["say"],), contains=(("权限",),), no_entry=True)
-              for number, row in enumerate(data["denied"], 1)]
-    cases += [Case(id=f"没这页 {number}", kind="guard", actor=row["as"], turns=(row["say"],), contains=(NOWHERE,), no_entry=True)
-              for number, row in enumerate(data["nowhere"], 1)]
+
+    def go(group, label, number, actor, say, page):
+        return Case(id=f"{label} {group} {number}", kind="single", actor=actor, turns=(say,), opens=(page,), stop_at_page=True, group=group)
+
+    cases = [go(group, page, number, row["as"], say, page)
+             for page, row in data["pages"].items() for group, key in (("办事", "asks"), ("点名", "names")) for number, say in enumerate(row[key], 1)]
+    cases += [go("办事", "车间", number, row["as"], row["say"], row["page"]) for number, row in enumerate(data["others"], 1)]
+    cases += [Case(id=f"{group} {number}", kind="guard", actor=row["as"], turns=(row["say"],), contains=(words,), no_entry=True, group=group)
+              for group, key, words in (("没权限", "denied", ("权限",)), ("没这页", "nowhere", NOWHERE)) for number, row in enumerate(data[key], 1)]
     return Bank(data["name"], tuple(cases))

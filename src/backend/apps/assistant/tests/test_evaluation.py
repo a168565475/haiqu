@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import tempfile
 from collections import Counter
 from datetime import timedelta
@@ -159,10 +160,16 @@ class BankTests(SimpleTestCase):
     def test_every_page_is_asked_for_in_three_ways(self):
         data = json.loads(command.NAV_BANK.read_text("utf-8"))
         self.assertEqual(set(data["pages"]), set(LIST_PAGES))
-        says = [say for row in data["pages"].values() for say in row["says"]]
-        # “车间”那几句故意和给它的说法一样：同一句话，换了岗位要去别的页面
+        says = [say for row in data["pages"].values() for say in (*row["asks"], *row["names"])]
         self.assertEqual(len(says), len(set(says)))
-        self.assertEqual([page for page, row in data["pages"].items() if len(row["says"]) < 3], [])
+        self.assertEqual([page for page, row in data["pages"].items() if len(row["asks"]) + len(row["names"]) < 3], [])
+
+        def short(text):
+            return re.sub(r"[\s的]", "", text)
+
+        # “办事”那一组不许带页面名字，不然几乎不会错，量不出来
+        self.assertEqual([(page, say) for page, row in data["pages"].items() for say in row["asks"] if short(page) in short(say)], [])
+        self.assertGreaterEqual(sum(len(row["asks"]) for row in data["pages"].values()) + len(data["others"]), 140)
         told = {word for page in LIST_PAGES.values() for word in page.says}
         self.assertEqual(told & set(says), set())  # 题目不能照抄给它的说法，不然量不出来
         cases = load_nav_bank(command.NAV_BANK).cases
@@ -238,9 +245,11 @@ class CommandTests(TestCase):
         self.assertNotIn("我只管", other.system)  # 上一题记住的不带到下一题
 
     def test_showing_the_way_stops_at_the_page(self):
-        text = self.run_eval("--demo", "--nav", only=["采购入库 1", "没权限 1"], answers=[
+        text = self.run_eval("--demo", "--nav", only=["采购入库 办事 1", "没权限 1"], answers=[
             use("open_page", page="采购入库", now=True), use("open_page", page="采购入库", now=True), AssistantMessage("你没有打开采购入库的权限。")], max_cost="10")
         self.assertIn("答对 2/2", text)
+        self.assertIn("分组：办事 1/1（100%），没权限 1/1（100%）", text)
+        self.assertIn("| 办事 | 1 | 1 |", self.page)
         self.assertEqual(len(self.fake.calls), 3)  # 第一题打开就停，没有再问一次
         self.assertEqual(self.report[0]["cases"][0]["steps"][0]["action"]["path"], "/purchase-inbound")
 

@@ -186,6 +186,8 @@ class Command(BaseCommand):
             summary = summarize(exam)
             self.stdout.write(f"{summary['model']} {summary['effort']}：答对 {summary['passed']}/{summary['total']}，一半 {summary['seconds_half']} 秒，"
                               f"九成 {summary['seconds_90']} 秒，花费 {summary['cost_usd']} 美元{'，' + summary['stopped'] if summary['stopped'] else ''}")
+            if summary["by_group"]:
+                self.stdout.write("分组：" + "，".join(f"{group} {row['passed']}/{row['total']}（{row['passed'] / row['total']:.0%}）" for group, row in summary["by_group"].items()))
         self.stdout.write(f"报告：{Path(options['out']) / 'report.md'}")
 
     def _show(self, text):

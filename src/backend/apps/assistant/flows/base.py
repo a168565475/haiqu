@@ -23,6 +23,7 @@ class Check:
     summary: str  # 几张单、几样，由程序数好，模型照抄
     rows: list[dict]
     advice: list[Advice] = field(default_factory=list)
+    extra: dict = field(default_factory=dict)  # 另外归好的数，例如每家供应商晚了几笔
     warnings: list[str] = field(default_factory=list)
     links: dict[str, str] = field(default_factory=dict)
     records: list[Record] = field(default_factory=list)
@@ -50,3 +51,9 @@ def short(day) -> str:
 
 def named(*parts) -> str:
     return " ".join(str(part) for part in parts if part)
+
+
+def numbers_of(numbers) -> str:
+    """HT1、HT2、HT3 等 5 张单。"""
+    numbers = list(dict.fromkeys(numbers))
+    return "、".join(numbers[:3]) + (f" 等 {len(numbers)} 张单" if len(numbers) > 3 else "")

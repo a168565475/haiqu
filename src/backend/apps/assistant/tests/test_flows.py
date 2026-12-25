@@ -3,13 +3,14 @@ import json
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
+from django.test import SimpleTestCase
 from django.utils import timezone
 
 from apps.assistant import flow_tools
 from apps.assistant.actions import ACTIONS
 from apps.assistant.actor import actor_for
 from apps.assistant.evaluation.scoring import own_numbers
-from apps.assistant.flows import FLOWS, delivery, materials
+from apps.assistant.flows import FLOWS, delivery, materials, outsourcing
 from apps.assistant.history import build_history
 from apps.assistant.models import AssistantSettings, Proposal, Turn, default_disabled_tools
 from apps.assistant.redactor import Redactor
@@ -56,11 +57,13 @@ class SameAsThePagesTests(FlowCase):
     def test_materials_are_the_arrivals_plus_what_is_not_ordered(self):
         for who in ("manager", "buyer"):
             with self.subTest(who):
-                expected = {(row["task_number"], row["material"]) for row in self.rows("purchase_arrivals", who)}
-                for number in ("HT90001", "HT90002", "HT90003-1", "HT90003-2", "HT90006", "HT90007", "HT90008"):
-                    expected |= {(number, row["material"]) for row in self.rows("purchase_needs", who, task_numbers=[number])}
+                numbers = ("HT90001", "HT90002", "HT90003-1", "HT90003-2", "HT90006", "HT90007", "HT90008")
+                for number in numbers:
+                    expected = sorted([row["material"] for name in ("purchase_arrivals", "purchase_needs") for row in self.rows(name, who, task_numbers=[number])])
+                    task, = self.data(who, BUY, task_numbers=[number])["rows"]
+                    self.assertEqual(sorted(row["material"] for row in task["materials"]), expected, number)
                 result = self.run_flow(who, BUY).result
-                self.assertEqual({(task["task_number"], row["material"]) for task in result["data"]["rows"] for row in task["materials"]}, expected)
+                self.assertEqual({row["task_number"] for row in result["data"]["rows"]}, set(numbers))
                 self.assertTrue(any("暂停的单没有算进来：HT90004" in text for text in result["warnings"]))  # 暂停的不用催
         first = self.data("manager", BUY)["rows"][0]
         self.assertEqual((first["task_number"], first["materials"][0]["state"], first["materials"][0]["material"]), ("HT90001", "逾期没到", "六角螺丝"))
@@ -139,6 +142,38 @@ class WhoMaySeeTests(FlowCase):
         self.assertIn("run_flow", default_disabled_tools())
         self.assertNotIn("run_flow", available_tools(actor_for(self.people["manager"]), default_disabled_tools()))
         self.assertTrue(TOOLS["run_flow"].topic)  # 设置页的功能清单里有它
+
+
+class ManyLinesTests(SimpleTestCase):
+    """真实的厂里几十张单缺上千笔料：每张单只列最急的，要催的按供应商、按单归在一起。"""
+
+    def lines(self, state, count, **values):
+        return [{"state": state, "material": f"料{index}", "specification": "", "quantity": "5 个", "supplier": "甲厂", "due_date": "2099-01-02", "buy_before": "2099-01-02",
+                 "days_late": count - index, "opener": "p1", **values} for index in range(count)]
+
+    def test_each_order_shows_only_the_most_urgent(self):
+        rows = [*self.lines(materials.LATE, 2), *self.lines(materials.BUY_NOW, 30)]
+        many, few = materials.listed("HT1", rows, 30), materials.listed("HT1", rows, 1)
+        self.assertEqual((len(many["materials"]), many["more"][:9], many["counts"]), (3, "还有 29 种没列", "逾期没到 2 笔，该买还没买 30 笔"))
+        self.assertEqual(len(few["materials"]), 12)
+        self.assertNotIn("more", materials.listed("HT1", rows[:3], 30))
+
+    def test_one_call_per_supplier_and_one_line_per_order(self):
+        tasks = {f"HT{number}": [*self.lines(materials.LATE, 3), *self.lines(materials.BUY_NOW, 20), *self.lines(materials.UNSURE, 2, why="没确认")] for number in range(1, 6)}
+        tasks["HT9"] = self.lines(materials.LATE, 1, supplier="乙厂", opener="p2", days_late=40)
+        texts = [item.text for item in materials.advise(tasks)]
+        self.assertEqual(texts[0], "催乙厂到货：HT9 的料0，还差 5 个，约定 01-02，已晚 40 天")  # 晚得最久的在前
+        self.assertEqual(texts[1], "催甲厂到货：HT1、HT2、HT3 等 5 张单，一共 15 笔，最久的已晚 3 天")
+        self.assertEqual(texts[2], "给 HT1 买 20 种料，最急的是 料0，最迟 01-02 要买，已晚 20 天")
+        self.assertEqual(len(texts), 2 + 5 + 5)
+        self.assertEqual([(row["supplier"], row["lines"], row["worst_days_late"]) for row in materials.by_supplier(tasks)], [("乙厂", 1, 40), ("甲厂", 15, 3)])
+
+    def test_overdue_outsourcing_is_one_call_per_factory(self):
+        def row(number, days, factory="丙厂"):
+            return {"id": "x"}, {"factories": [factory], "task_number": number, "craft": "喷", "overdue_days": days, "not_returned": [{"unit": "支", "quantity": 5}]}, "p1"
+
+        texts = [item.text for item in outsourcing.chase([row("HT1", 9), row("HT2", 3), row("HT3", 1, "丁厂")])]
+        self.assertEqual(texts, ["催丙厂回货：HT1、HT2，一共 2 笔，最久的已晚 9 天", "催丁厂回货：HT3 喷，还差 5 支，已晚 1 天"])
 
 
 class AdviceTests(FlowCase):

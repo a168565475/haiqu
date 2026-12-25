@@ -19,6 +19,7 @@ PAUSED, LATE, BEHIND, UNPLANNED, MATERIAL, OUTSIDE, WAITING, FINE = (
     "暂停中", "已超期", "赶不上", "还没排够产", "料没齐", "外发超期没回", "料还在路上", "暂时没看出问题")
 ORDER = (LATE, BEHIND, UNPLANNED, MATERIAL, OUTSIDE, PAUSED, WAITING, FINE)
 URGENT = {materials.LATE, materials.BUY_NOW, materials.NO_DATE}
+MOST_MATERIAL_ADVICE = 2  # 料的事一张单最多提两条，要细看就跑“缺料跟催”
 MOST_DAYS = 60  # 交期风险最多往后看这么多天
 
 
@@ -76,7 +77,7 @@ def _advise(task, verdict: str, risk, lines, orders, today: date) -> list[Advice
     elif verdict in (LATE, BEHIND):
         late = f"已超期 {(today - task.delivery_date).days} 天" if verdict == LATE else f"{short(task.delivery_date)} 交"
         found.append(Advice(f"核对 {task.task_number} 哪天能交：{late}{'，' + _missing(risk) if _missing(risk) else ''}", task.task_number, planner))
-    found += [item for line in lines if line["state"] in URGENT and (item := materials.advise(task.task_number, line))]
+    found += materials.advise({task.task_number: [line for line in lines if line["state"] in URGENT]})[:MOST_MATERIAL_ADVICE]
     return found + [outsourcing.advise(order, row, person) for order, row, person in orders]
 
 
@@ -111,12 +112,12 @@ def check(actor, args) -> Check:
             "task_number": number, "products": [_product(line) for line in task.products.all()], "delivery_date": task.delivery_date,
             "days_left": (task.delivery_date - today).days if task.delivery_date else None, "verdict": verdict,
             "completed": amount(risk["completed"], risk["unit"]) if risk else None, "why": _missing(risk) or None,
-            **{key: value for key, value in materials.listed(number, mine).items() if key != "task_number"}, "outside_overdue": [f"{row['craft']} {'、'.join(row['factories'])} 还差 {outsourcing.left(row)}，晚 {row['overdue_days']} 天" for _, row, _ in out]})
-        advice += _advise(task, verdict, risk, mine, out, today)
-    rows.sort(key=lambda row: (ORDER.index(row["verdict"]), row["delivery_date"]))
+            **{key: value for key, value in materials.listed(number, mine, len(tasks)).items() if key != "task_number"}, "outside_overdue": [f"{row['craft']} {'、'.join(row['factories'])} 还差 {outsourcing.left(row)}，晚 {row['overdue_days']} 天" for _, row, _ in out]})
+        advice.append(((ORDER.index(verdict), task.delivery_date or date.max), _advise(task, verdict, risk, mine, out, today)))
+    rows.sort(key=lambda row: (ORDER.index(row["verdict"]), row["delivery_date"] or date.max))
     verdicts = [row["verdict"] for row in rows]
     counted = "，".join(f"{verdict} {verdicts.count(verdict)} 张" for verdict in ORDER if verdict in verdicts)
-    return Check(f"{span}，一共 {len(rows)} 张：{counted}", rows, advice[:MOST_ADVICE], [*dict.fromkeys([*notes, *warnings])],
+    return Check(f"{span}，一共 {len(rows)} 张：{counted}", rows, [item for _, items in sorted(advice, key=lambda pair: pair[0]) for item in items][:MOST_ADVICE], {}, [*dict.fromkeys([*notes, *warnings])],
                  {task.task_number: task_path(task.pk) for task in tasks}, records)
 
 

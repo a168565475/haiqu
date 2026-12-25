@@ -5,7 +5,7 @@ from apps.outsourcing.models import TubeOutsourcingOrder
 
 from .. import tool_queries as queries
 from ..pages import task_path, visible_tasks
-from .base import MOST_ADVICE, Advice, Check, Flow, amount, named
+from .base import MOST_ADVICE, Advice, Check, Flow, amount, named, numbers_of
 
 
 def left(row: dict) -> str:
@@ -14,6 +14,16 @@ def left(row: dict) -> str:
 
 def advise(order: dict, row: dict, person: str) -> Advice:
     return Advice(f"催{'、'.join(row['factories']) or '加工厂'}回货：{named(row['task_number'], row['craft'])}，还差 {left(row)}，已晚 {row['overdue_days']} 天", row["task_number"] or "", person)
+
+
+def chase(found: list[tuple[dict, dict, str]]) -> list[Advice]:
+    """同一家加工厂、同一个人开的合成一条，一个电话问完。"""
+    groups = defaultdict(list)
+    for order, row, person in found:
+        groups["、".join(row["factories"]) or "加工厂", person].append((order, row, person))
+    return [advise(*items[0]) if len(items) == 1 else Advice(
+        f"催{factory}回货：{numbers_of(row['task_number'] for _, row, _ in items if row['task_number'])}，一共 {len(items)} 笔，最久的已晚 {max(row['overdue_days'] for _, row, _ in items)} 天",
+        "", person) for (factory, person), items in groups.items()]
 
 
 def overdue(actor, args) -> list[tuple[dict, dict, str]]:
@@ -35,7 +45,7 @@ def check(actor, args) -> Check:
         {"task_number": row["task_number"], "craft": row["craft"], "color": row["color"], "not_returned": left(row), "due_date": row["due_date"], "overdue_days": row["overdue_days"]}
         for row in orders]} for factory, orders in groups.items()]  # 晚得最久的那家在前
     numbers, more = {row["task_number"] for _, row, _ in found if row["task_number"]}, queries._outsourcing_list(actor)
-    return Check(f"超期没回的外发一共 {len(found)} 笔，涉及 {len(numbers)} 张生产任务单、{len(groups)} 家加工厂", rows, [advise(*item) for item in found][:MOST_ADVICE], warnings,
+    return Check(f"超期没回的外发一共 {len(found)} 笔，涉及 {len(numbers)} 张生产任务单、{len(groups)} 家加工厂", rows, chase(found)[:MOST_ADVICE], {}, warnings,
                  {number: task_path(pk) for number, pk in visible_tasks(actor).filter(task_number__in=numbers).values_list("task_number", "pk")},
                  [queries.outside_record(order, more) for order, _, _ in found])
 

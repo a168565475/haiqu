@@ -59,7 +59,7 @@ def run_flow(actor, args) -> Found:
         targets = _to_assign(actor, check)
         buys = any(item.buy for item in check.advice) and has_permission(actor, ADD[DraftForm.PURCHASE])  # 自己能开采购单的人才给入口
         entry = list_entry(actor, "采购需求") if buys else None
-    data = {"summary": check.summary, "rows": check.rows[:MAX_ROWS], "advice": [item.text for item in check.advice], "how": HOW}
+    data = {"summary": check.summary, **check.extra, "rows": check.rows[:MAX_ROWS], "advice": [item.text for item in check.advice], "how": HOW}
     if targets:
         try:
             offered = card(proposals.propose(actor, ASSIGN.action, targets, turn_id=actor.turn_id)).data

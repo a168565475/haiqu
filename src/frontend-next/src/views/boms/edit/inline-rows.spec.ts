@@ -77,6 +77,7 @@ interface Editor {
   lineDrawerVisible: boolean;
   hasUnsavedLines: () => boolean;
   persistDraft: () => Promise<boolean>;
+  submitVerification: () => Promise<void>;
 }
 const elementPlus = createRequire(import.meta.url)('element-plus').default as typeof ElementPlus;
 let wrapper: VueWrapper;
@@ -171,9 +172,10 @@ describe('五金等分类在表格里直接编辑', () => {
     await input('单个用量').trigger('blur');
     expect(errors()).toEqual(['填数字']);
     await input('单个用量').setValue('12');
-    expect(await vm.persistDraft()).toBe(false);
+    await vm.submitVerification();
     await flushPromises();
     expect(errors()).toEqual(['请选择品名']);
+    expect(await vm.persistDraft()).toBe(true);
   });
 
   it('表格不放备注和图片，没有回车新增的提示', async () => {

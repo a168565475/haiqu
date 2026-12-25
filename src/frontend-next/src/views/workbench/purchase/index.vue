@@ -17,7 +17,7 @@ import { supplierLabel } from './purchase-flow';
 const titles: Record<PurchaseTodoKey, string> = {
   overdue: '逾期未到齐',
   due_today: '今天应到',
-  unstarted: 'BOM 已确认未下单',
+  unstarted: '采购单待下单',
   shortage: '待采购物料',
   near_due: '临期未到齐'
 };

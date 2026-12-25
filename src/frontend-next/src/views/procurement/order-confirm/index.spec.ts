@@ -267,7 +267,7 @@ describe('采购订单确认校验', () => {
   it('非人民币订单和空明细不能确认', () => {
     expect(confirmationErrors(makeOrder([], { currency_code: 'USD' }))).toEqual([
       '采购明细为空，请返回补充明细。',
-      '采购金额单位固定为元，当前采购订单不是人民币。'
+      '采购金额单位固定为元，当前采购单不是人民币。'
     ]);
   });
 

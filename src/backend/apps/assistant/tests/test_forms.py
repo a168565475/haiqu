@@ -72,12 +72,12 @@ class PurchaseDraftTests(FormCase):
         self.assertEqual((data["filled"], data["not_filled"], data["he_fills"]), (1, [], "供应商、单价"))
         self.assertIn("没有保存", data["saved"])
         self.assertEqual(outcome.action, {"title": "采购单新建 HT90002", "now": True,
-                                          "path": f"/purchase-groups/{group.pk}/batches/new?assistant_draft={draft.pk}"})
+                                          "path": f"/purchase-orders/tasks/{group.production_task_id}?assistant_draft={draft.pk}"})
         page = self.opened()
         line, = page["lines"]
         self.assertEqual((line["name"], line["quantity"], line["delivery_date"]), ("六角螺丝 M6*20", None, str(self.day)))
         self.assertEqual(line["key"], str(PurchaseGroupLine.objects.get(source_snapshot__part_name_snapshot="六角螺丝").pk))
-        self.assertEqual((page["group_id"], page["problem"]), (str(group.pk), ""))
+        self.assertEqual(page["problem"], "")
         self.assertEqual((PurchaseOrder.objects.count(), PurchaseGroup.objects.count()), before)
 
     def test_price_amount_and_supplier_have_no_way_in(self):
@@ -146,23 +146,24 @@ class PurchaseDraftTests(FormCase):
         result = self.screws("好", shown=shown, items=[{"material": "六角螺丝", "quantity": 1440}]).result["data"]
         self.assertEqual((result["rows"][0]["quantity"], result["not_filled"]), ("页面带出的剩余量 1440", []))
 
-    def test_a_new_need_keeps_the_lines_after_he_clicks_next(self):
+    def test_a_task_nobody_opened_yet_keeps_the_lines_after_the_page_opens(self):
         ProductionTask.objects.filter(task_number="HT90004").update(status="IN_PRODUCTION")
         client = self.client_for(self.buyer)
         outcome = self.fill("HT90004 的配件01和配件02开采购单", form="PURCHASE", task_number="HT90004",
                             items=[{"material": "配件01"}, {"material": "配件02"}])
-        self.assertIn("下一步", outcome.result["data"]["first_step"])
-        self.assertTrue(outcome.action["path"].startswith("/purchase-orders/new?production_task_id="))
+        task_id = Draft.objects.get().content["task_id"]
+        self.assertTrue(outcome.action["path"].startswith(f"/purchase-orders/tasks/{task_id}?assistant_draft="))
+        before = self.opened()["lines"]
+        self.assertEqual(len(before), 2)
+        opened = client.post(f"/api/v1/purchase-task-orders/{task_id}/open/")
+        self.assertEqual(opened.status_code, 200, opened.data)
+        rows = opened.data["data"]["lines"]
+        # 页面打开前备好的是 BOM 行，打开后要能在采购单里认出来。
+        bom_lines = {item["bom_line_id"] for row in rows for item in row["source_snapshot"]["source_contributions"]}
+        self.assertLessEqual({line["key"] for line in before}, bom_lines)
         page = self.opened()
-        self.assertEqual((page["group_id"], len(page["bom_ids"]), len(page["lines"])), (None, 1, 2))
-        source = client.get("/api/v1/purchase-orders/source/", {"production_task_id": Draft.objects.get().content["task_id"]}).data["data"]
-        created = client.post("/api/v1/purchase-groups/", {"production_task_id": source["production_task"]["id"], "bom_id": source["selected_bom_id"],
-                                                           "source_revision": source["source_revision"]}, format="json")
-        self.assertEqual(created.status_code, 201, created.data)
-        page, group = self.opened(), created.data["data"]
-        self.assertEqual((page["group_id"], [line["name"] for line in page["lines"]]), (group["id"], ["示例配件01 PJ-01", "示例配件02 PJ-02"]))
-        self.assertLessEqual({line["key"] for line in page["lines"]}, {line["id"] for line in group["progress"]["lines"]})
-        self.assertIn(f"/purchase-groups/{group['id']}/batches/new", page["path"])
+        self.assertEqual([line["name"] for line in page["lines"]], ["示例配件01 PJ-01", "示例配件02 PJ-02"])
+        self.assertLessEqual({line["key"] for line in page["lines"]}, {row["id"] for row in rows})
 
 
 class IssueDraftTests(FormCase):
@@ -250,7 +251,7 @@ class DraftAccessTests(FormCase):
         self.assertIsNone(self.opened()["lines"][0]["delivery_date"])
         PurchaseGroup.objects.update(manual_completed_at=timezone.now())
         page = self.opened()
-        self.assertEqual((page["lines"], page["skipped"]), ([], [{"material": "六角螺丝 M6*20", "why": "这张采购需求已经人工完成"}]))
+        self.assertEqual((page["lines"], page["skipped"]), ([], [{"material": "六角螺丝 M6*20", "why": "这张采购单已经完成"}]))
         ProductionTask.objects.filter(task_number="HT90002").update(status="PAUSED")
         self.assertIn("当前状态不允许新建采购", self.opened()["problem"])
 

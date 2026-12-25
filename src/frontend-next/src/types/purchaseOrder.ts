@@ -360,6 +360,7 @@ export interface PurchaseOrderDetail extends PurchaseOrderListItem {
 }
 
 export interface PurchaseOrderQuery {
+  source_type?: PurchaseOrderSourceType
   return_status?: PurchaseReturnStatus | ''
   page?: number
   page_size?: number

@@ -3,7 +3,7 @@ import PurchasePlanBatchDetails from '@/components/procurement/PurchasePlanBatch
 import type { PurchasePlanDetail } from '@/types/purchasePlans';
 import { formatAmount } from '../plan-display';
 
-/** 展开行：来源 BOM、备注和采购批次 */
+/** 展开行：来源 BOM、备注和下单记录 */
 defineProps<{ detail: PurchasePlanDetail | null; error: string }>();
 const emit = defineEmits<{ retry: [] }>();
 </script>
@@ -26,6 +26,6 @@ const emit = defineEmits<{ retry: [] }>();
     <ElAlert v-else-if="error" :title="error" type="error" :closable="false">
       <ElButton link @click="emit('retry')">重试</ElButton>
     </ElAlert>
-    <p v-else class="text-secondary" role="status">正在读取采购批次</p>
+    <p v-else class="text-secondary" role="status">正在读取下单记录</p>
   </div>
 </template>

@@ -4,6 +4,7 @@ import { pipePlan } from '@/utils/materialFlow';
 import type { BomLineInput, BomSectionInput } from '@/types/bom';
 import { decimalFraction } from '../bomEditorHelpers';
 import type { BomDocument } from './use-bom-document';
+import type { MissingSpecification } from './missing-specification';
 import type { LineValidation } from './use-line-validation';
 import type { TubeRows } from './use-tube-rows';
 
@@ -31,13 +32,6 @@ const isAmount = (value: unknown) => {
   return Boolean(amount && amount.numerator >= 0n);
 };
 
-function nameError(line: BomLineInput) {
-  if (!trimmed(line.part_name)) return '请选择品名';
-  const selection = line.material_selection;
-  if (!selection || line.component_kind) return '';
-  return Object.keys(selection.attributes ?? {}).length && line.unit ? '' : '请选规格和单位';
-}
-
 /** 部位和裁片：与保存时的检查同口径，分到各个格子里提示 */
 function componentErrors(section: BomSectionInput, line: BomLineInput, sources: BomLineInput[]): LineErrors {
   const errors: LineErrors = {};
@@ -54,7 +48,15 @@ function componentErrors(section: BomSectionInput, line: BomLineInput, sources: 
 }
 
 /** 表格里每一格的检查。离开填过的格子就提示；点了保存没通过，再把没填的也标出来 */
-export function useLineErrors({ bom, sections }: BomDocument, validation: LineValidation, tubes: TubeRows) {
+export function useLineErrors(parts: {
+  document: BomDocument;
+  validation: LineValidation;
+  tubes: TubeRows;
+  specification: MissingSpecification;
+}) {
+  const { validation, tubes } = parts;
+  const { bom, sections } = parts.document;
+  const { missingSpecification } = parts.specification;
   const touched = reactive(new Map<BomLineInput, Set<LineField>>());
   const checkAll = ref(false);
 
@@ -63,6 +65,15 @@ export function useLineErrors({ bom, sections }: BomDocument, validation: LineVa
     checkAll.value = false;
     touched.clear();
   });
+
+  function nameError(section: BomSectionInput, line: BomLineInput) {
+    if (!trimmed(line.part_name)) return '请选择品名';
+    const selection = line.material_selection;
+    if (!selection || line.component_kind) return '';
+    if (!Object.keys(selection.attributes ?? {}).length || !line.unit) return '请选规格和单位';
+    const missing = missingSpecification(section.title, line);
+    return missing && `还缺${missing}`;
+  }
 
   /** 去掉“第几行”的前缀，提示就显示在这一行里 */
   function remainingMessage(section: BomSectionInput, line: BomLineInput) {
@@ -84,14 +95,14 @@ export function useLineErrors({ bom, sections }: BomDocument, validation: LineVa
       const valid = /^\d+(?:\.\d{1,3})?$/.test(rawLength);
       return { source_raw_bar_length_m: valid ? `不够切 ${cuts} 支` : '最多 3 位小数' };
     }
-    const message = nameError(line) ? '' : remainingMessage(section, line) || tubes.tubeFormulaError(line);
+    const message = nameError(section, line) ? '' : remainingMessage(section, line) || tubes.tubeFormulaError(line);
     return message ? { dialog: message } : {};
   }
 
   function materialErrors(section: BomSectionInput, line: BomLineInput): LineErrors {
     const errors: LineErrors = {};
     if (section.title === '包材类') {
-      if (!nameError(line) && remainingMessage(section, line)) errors.units_per_box = '填正数，最多 4 位小数';
+      if (!nameError(section, line) && remainingMessage(section, line)) errors.units_per_box = '填正数，最多 4 位小数';
       return errors;
     }
     if (trimmed(line.unit_consumption) && !isAmount(line.unit_consumption)) errors.unit_consumption = '填数字';
@@ -108,16 +119,19 @@ export function useLineErrors({ bom, sections }: BomDocument, validation: LineVa
   const sourceLines = () =>
     sections.value.filter(item => ['面料类', '辅料类'].includes(item.title)).flatMap(item => item.lines);
 
-  function allErrors(line: BomLineInput): LineErrors {
-    const section = sections.value.find(item => item.lines.includes(line));
-    if (!section) return {};
+  function sectionErrors(section: BomSectionInput, line: BomLineInput): LineErrors {
     let errors: LineErrors;
     if (section.section_type === 'PROFILE') errors = tubeErrors(section, line);
     else if (section.title !== '裁剪明细') errors = materialErrors(section, line);
     // 旧口径的裁片仍在品名上提示
     else errors = line.component_kind ? componentErrors(section, line, sourceLines()) : {};
-    const name = nameError(line);
+    const name = nameError(section, line);
     return name ? { part_name: name, ...errors } : errors;
+  }
+
+  function allErrors(line: BomLineInput): LineErrors {
+    const section = sections.value.find(item => item.lines.includes(line));
+    return section ? sectionErrors(section, line) : {};
   }
 
   function lineErrors(line: BomLineInput): LineErrors {
@@ -138,6 +152,8 @@ export function useLineErrors({ bom, sections }: BomDocument, validation: LineVa
   return {
     lineErrors,
     touchLine,
+    isTouched: (line: BomLineInput) => checkAll.value || touched.has(line),
+    countErrors: (section: BomSectionInput, line: BomLineInput) => Object.keys(sectionErrors(section, line)).length,
     showLineErrors: () => {
       checkAll.value = true;
     }

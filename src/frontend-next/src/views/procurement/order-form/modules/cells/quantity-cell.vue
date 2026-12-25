@@ -9,8 +9,9 @@ import { focusPipeQuantity } from '../../use-grid-navigation';
 /** 样品米制管材在弹出框里填米数和每根长度；重量行填公斤；其他直接填数量 */
 const props = defineProps<{ line: PurchaseLineDraft; index: number }>();
 const {
+  gridColumns,
   canWriteLines,
-  isBatchMode,
+  inTaskOrder,
   isPipePurchaseLine,
   effectivePurchaseQuantity,
   defaultPurchaseQuantity,
@@ -24,7 +25,7 @@ const byWeight = computed(() => isWeightLine(props.line));
 const samplePipe = computed(() => isPipePurchaseLine(props.line));
 const plainUnit = computed(() => (byWeight.value ? 'kg' : props.line.source_unit_text || '单位未识别'));
 const quantityPlaceholder = computed(() =>
-  isBatchMode.value ? '本批采购数量' : defaultPurchaseQuantity(props.line) || '请输入'
+  inTaskOrder.value ? '数量' : defaultPurchaseQuantity(props.line) || '请输入'
 );
 </script>
 
@@ -32,9 +33,9 @@ const quantityPlaceholder = computed(() =>
   <div
     data-grid-field
     :data-grid-row="index"
-    data-grid-column="2"
+    :data-grid-column="gridColumns.quantity"
     data-testid="purchase-line-quantity"
-    @keydown.capture="handleGridNavigation($event, index, 2)"
+    @keydown.capture="handleGridNavigation($event, index, gridColumns.quantity)"
   >
     <ElPopover
       v-if="samplePipe && !byWeight"

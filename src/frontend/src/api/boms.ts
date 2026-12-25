@@ -63,6 +63,13 @@ export async function fetchBoms(query: BomQuery): Promise<PaginatedBoms> {
   return data
 }
 
+/** 已确认的 BOM 里采购用不了的行，按 BOM 编号列出原因；没有问题的不返回 */
+export async function fetchBomPurchaseProblems(ids: string[]): Promise<Record<string, string[]>> {
+  if (!ids.length) return {}
+  const { data } = await apiClient.get<DataResponse<Record<string, string[]>>>(`${basePath}purchase-problems/`, { params: { ids: ids.join(',') } })
+  return data.data
+}
+
 export async function exportBoms(query: BomQuery, ids: string[] = []): Promise<{ blob: Blob; count: number | null }> {
   const config = {
     params: { ...query, page: undefined, page_size: undefined },
@@ -174,7 +181,7 @@ function writableBomSections(sections: BomSectionInput[]) {
   return sections.map((section) => ({
     ...section,
     lines: section.lines.map((line) => {
-      const { images, material_catalog_archived: archived, draft_images: draftImages, draft_key: draftKey, tube_calculation_preview: tubePreview,
+      const { images, material_catalog_archived: archived, draft_images: draftImages, draft_key: draftKey, tube_calculation_preview: tubePreview, never_finished: neverFinished,
         hardware_weight_snapshot: hardwareSnapshot, hardware_weight_preview: hardwarePreview,
         hardware_weight_saved: hardwareSaved, purchase_allowance_user_selected: allowanceSelected, ...writableLine } = line
       if (allowanceSelected === false) {
@@ -183,6 +190,7 @@ function writableBomSections(sections: BomSectionInput[]) {
         delete writableLine.purchase_allowance_custom_bar_count
       }
       void archived
+      void neverFinished
       void hardwareSnapshot
       void hardwarePreview
       void hardwareSaved

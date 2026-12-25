@@ -309,7 +309,7 @@ class PageTests(LiveCase):
                 with self.assertRaisesMessage(PermissionDenied, "权限"):
                     resolve_page(nobody, name)
         self.assertEqual(resolve_page(keeper, "采购入库", search="HT90001")[1], "/purchase-inbound?q=HT90001")
-        for name in ("采购跟踪", "采购需求", "仓库工作台"):  # 采购的页面仓管打不开；仓库工作台只给仓管
+        for name in ("采购跟踪", "采购单", "仓库工作台"):  # 采购的页面仓管打不开；仓库工作台只给仓管
             self.assertEqual(can_open(keeper, LIST_PAGES[name]), name == "仓库工作台")
             self.assertEqual(can_open(planner, LIST_PAGES[name]), name != "仓库工作台")
 
@@ -330,7 +330,7 @@ class PageTests(LiveCase):
         told = TOOLS["open_page"].parameters["properties"]["page"]["description"]
         self.assertEqual([name for name, page in LIST_PAGES.items() if f"\n{name}：{page.about}" not in told], [])
         self.assertEqual(len({page.about for page in LIST_PAGES.values()}), len(LIST_PAGES))
-        for name, other in (("开发信审核", "模板"), ("采购跟踪", "采购批次"), ("员工管理", "生产配置"), ("采购入库", "耗材管理"), ("退货明细", "品质检验"), ("委外加工", "委外管理"), ("车间入库", "委外管理")):
+        for name, other in (("开发信审核", "模板"), ("采购跟踪", "采购单"), ("员工管理", "生产配置"), ("采购入库", "耗材管理"), ("退货明细", "品质检验"), ("委外加工", "委外管理"), ("车间入库", "委外管理")):
             self.assertIn(other, LIST_PAGES[name].about)  # 名字相近的写清去哪办
 
     def test_asking_how_counts_as_doing_it(self):

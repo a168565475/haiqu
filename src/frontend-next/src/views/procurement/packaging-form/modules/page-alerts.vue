@@ -10,7 +10,7 @@ defineProps<{
 }>();
 
 function blockedReason(group: PurchaseGroup) {
-  if (group.combined_into_group_id) return '采购需求已合并';
+  if (group.combined_into_group_id) return '采购单已合并';
   return group.manual_completed_at ? '包材采购已完成' : '包材采购来源待核对';
 }
 </script>

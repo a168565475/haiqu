@@ -106,7 +106,7 @@ export function useOrderConfirm() {
       updateOrder(result);
     } catch (error) {
       if (currentRequestId !== orderRequestId) return;
-      loadError.value = orderErrorMessage(error, '采购订单加载失败，请稍后重试。');
+      loadError.value = orderErrorMessage(error, '采购单加载失败，请稍后重试。');
     } finally {
       if (currentRequestId === orderRequestId) loading.value = false;
     }
@@ -150,13 +150,11 @@ export function useOrderConfirm() {
       updateOrder(await updatePurchaseOrder(order.value.id, updatePayload(order.value), etag.value));
       markSaved();
       if (showSuccess) {
-        ElMessage.success(
-          skippedCount ? `采购订单已保存，${skippedCount} 项不买的材料已移出本单。` : '采购订单已保存。'
-        );
+        ElMessage.success(skippedCount ? `采购单已保存，${skippedCount} 项不买的材料已移出本单。` : '采购单已保存。');
       }
       return true;
     } catch (error) {
-      ElMessage.error(orderErrorMessage(error, '采购订单保存失败。'));
+      ElMessage.error(orderErrorMessage(error, '采购单保存失败。'));
       return false;
     } finally {
       saving.value = false;
@@ -168,8 +166,8 @@ export function useOrderConfirm() {
     const skippedMessage = skippedCount ? `本批将跳过 ${skippedCount} 项材料。` : '';
     try {
       await ElMessageBox.confirm(
-        `${skippedMessage}确认采购订单 ${draft.order_number} 后，将按默认模板生成供应商采购表草稿并直接打开。采购表发布仍需单独确认。`,
-        '确认采购订单',
+        `${skippedMessage}确认采购单 ${draft.order_number} 后，将按默认模板生成供应商采购表草稿并直接打开。采购表发布仍需单独确认。`,
+        '确认采购单',
         { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' }
       );
       return true;
@@ -182,10 +180,10 @@ export function useOrderConfirm() {
     try {
       updateOrder(await confirmVersionedPurchaseOrder(draft.id));
       markSaved();
-      ElMessage.success('采购订单已确认。');
+      ElMessage.success('采购单已确认。');
       return true;
     } catch (error) {
-      ElMessage.error(orderErrorMessage(error, '采购订单确认失败。'));
+      ElMessage.error(orderErrorMessage(error, '采购单确认失败。'));
       return false;
     }
   }

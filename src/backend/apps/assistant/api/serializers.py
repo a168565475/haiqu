@@ -91,8 +91,6 @@ class DraftContentSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     form = serializers.CharField()
     task_number = serializers.CharField()
-    group_id = serializers.UUIDField(allow_null=True, help_text="这些行在哪张采购需求里；空是还没建")
-    bom_ids = serializers.ListField(child=serializers.UUIDField())
     path = serializers.CharField(allow_blank=True, help_text="现在应该在哪个页面填")
     lines = DraftLineSerializer(many=True)
     skipped = DraftSkippedSerializer(many=True)

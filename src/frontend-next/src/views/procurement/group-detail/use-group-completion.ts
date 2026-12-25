@@ -10,7 +10,7 @@ const REMARK_LIMIT = 2000;
 
 /** 手动完成采购：打开前重读条件和版本，冲突时保留备注，由用户核对后再次确认 */
 export function useGroupCompletion(context: GroupContext, canComplete: Ref<boolean>, deleting: Ref<boolean>) {
-  const { group, groupEtag, packaging, fetchGroup, startRequest, currentRequest } = context;
+  const { group, groupEtag, fetchGroup, startRequest, currentRequest } = context;
 
   const completionVisible = ref(false);
   const completionLoading = ref(false);
@@ -70,10 +70,10 @@ export function useGroupCompletion(context: GroupContext, canComplete: Ref<boole
       const latest = await fetchGroup(id);
       if (request !== currentRequest()) return;
       applyGroup(context, latest);
-      completionError.value = completionBlockedReason.value || '采购需求已更新，请核对最新信息后再次确认；备注已保留。';
+      completionError.value = completionBlockedReason.value || '采购单已更新，请核对最新信息后再次确认；备注已保留。';
     } catch {
       if (request === currentRequest()) {
-        completionError.value = '采购需求已更新，但最新信息读取失败。请关闭弹窗并刷新后重试，备注已保留。';
+        completionError.value = '采购单已更新，但最新信息读取失败。请关闭弹窗并刷新后重试，备注已保留。';
       }
     }
   }
@@ -87,14 +87,12 @@ export function useGroupCompletion(context: GroupContext, canComplete: Ref<boole
     completionSubmitting.value = true;
     completionError.value = '';
     try {
-      const result = await (packaging.value
-        ? completePurchaseGroup(id, remark, groupEtag.value, true)
-        : completePurchaseGroup(id, remark, groupEtag.value));
+      const result = await completePurchaseGroup(id, remark, groupEtag.value, true);
       if (request !== currentRequest()) return;
       applyGroup(context, result);
       completionVisible.value = false;
       completionRemark.value = '';
-      completionSuccess.value = '采购需求已完成，材料进度保留实际入库情况，仍可新增采购批次。';
+      completionSuccess.value = '采购单已完成，材料进度保留实际入库情况，仍可再下单。';
     } catch (error) {
       if (request !== currentRequest()) return;
       // 版本作废后不能再用旧版本重试

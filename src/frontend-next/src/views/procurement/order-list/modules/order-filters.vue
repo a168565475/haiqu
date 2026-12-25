@@ -17,10 +17,10 @@ const moreCount = computed(
 </script>
 
 <template>
-  <ListFilters label="采购订单筛选" :more-count="moreCount" @search="emit('search')" @reset="emit('reset')">
+  <ListFilters label="采购单筛选" :more-count="moreCount" @search="emit('search')" @reset="emit('reset')">
     <ListSearch
       v-model="filters.q"
-      label="搜索采购订单"
+      label="搜索采购单"
       placeholder="搜索采购单、来源单等"
       title="支持采购单、生产单、销售单、打样单、客户、供应商或物料名称"
       @search="emit('search')"

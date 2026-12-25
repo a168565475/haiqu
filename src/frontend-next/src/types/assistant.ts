@@ -87,9 +87,6 @@ export interface AssistantDraftContent {
   id: string;
   form: AssistantDraft['form'];
   task_number: string;
-  /** 这些行在哪张采购需求里；空是还没建 */
-  group_id: string | null;
-  bom_ids: string[];
   /** 现在应该在哪个页面填 */
   path: string;
   lines: Array<{ key: string; name: string; unit: string; quantity: string | null; delivery_date: string | null }>;

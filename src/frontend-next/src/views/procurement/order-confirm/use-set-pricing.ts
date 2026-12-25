@@ -12,7 +12,7 @@ import type { OrderLine } from './order-line';
 /** 按套计价窗口。currentRequest 用来丢弃换单后才返回的旧结果 */
 export function useSetPricing(order: Ref<PurchaseOrderDetail | null>, currentRequest: () => number) {
   const editingSetId = ref('');
-  /** 新套餐默认的套数，取采购需求的产品订单数量；同一张单只读一次 */
+  /** 新套餐默认的套数，取采购单的产品订单数量；同一张单只读一次 */
   const defaultSetQuantity = ref<string | null>(null);
 
   const setCandidates = computed(() => {

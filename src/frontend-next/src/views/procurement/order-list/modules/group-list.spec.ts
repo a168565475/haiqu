@@ -4,7 +4,6 @@ import { createPinia, setActivePinia } from 'pinia';
 import { ElMessageBox } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as groupsApi from '@/api/purchaseGroups';
-import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import RowActions from '@/components/list/row-actions.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import { button, mountListPage, rowActionKeys } from '@/test/list-page';
@@ -39,14 +38,7 @@ const confirmed = {
   status: 'PURCHASING'
 } as Batch;
 
-const names = [
-  'purchase-orders',
-  'packaging-purchases',
-  'purchase-group-detail',
-  'packaging-purchase-detail',
-  'purchase-order-create',
-  'packaging-purchase-create'
-];
+const names = ['purchase-orders', 'packaging-purchases', 'packaging-purchase-detail', 'packaging-purchase-create'];
 const permissions = {
   view: 'procurement.view_purchaseorder',
   add: 'procurement.add_purchaseorder',
@@ -61,7 +53,7 @@ function mockGroups(...groups: PurchaseGroup[]) {
     meta: { total: groups.length, total_pages: 1 }
   } as never);
 }
-async function open(url = '/purchase-orders') {
+async function open(url = '/packaging-purchases') {
   const page = await mountListPage(OrderListPage, url, names);
   wrapper = page.wrapper;
   return { ...page, push: vi.spyOn(page.router, 'push').mockResolvedValue(undefined) };
@@ -93,11 +85,11 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('采购需求列表：显示', () => {
+describe('包材采购列表：显示', () => {
   it('只显示订单产品，不从材料行猜产品，也不显示客户和销售单', async () => {
     await open();
     expect(cells()).toEqual({
-      采购需求单号: 'CGZD-1',
+      采购单号: 'CGZD-1',
       生产任务单号: 'SC-1',
       产品: '订单产品',
       规格: '180×80',
@@ -110,7 +102,7 @@ describe('采购需求列表：显示', () => {
       状态: '采购中',
       操作: '填写采购更多'
     });
-    for (const hidden of ['XS-1', '测试客户', '材料行里的产品名', '材料材质', '已并入合并需求']) {
+    for (const hidden of ['XS-1', '测试客户', '材料行里的产品名', '材料材质', '已并入合并的单']) {
       expect(wrapper.text()).not.toContain(hidden);
     }
   });
@@ -171,30 +163,29 @@ describe('采购需求列表：显示', () => {
     expect(cells().批次).toBe('2');
   });
 
-  it('没有数据时说明暂无采购需求', async () => {
+  it('没有数据时说明暂无采购单', async () => {
     mockGroups();
     await open();
-    expect(wrapper.text()).toContain('暂无采购需求');
+    expect(wrapper.text()).toContain('暂无包材采购');
   });
 });
 
-describe('采购需求列表：查询', () => {
+describe('包材采购列表：查询', () => {
   it('只发送任务和分页；加载失败不保留旧结果，可以重新加载', async () => {
     await open();
-    expect(groupsApi.fetchPurchaseGroups).toHaveBeenLastCalledWith({ page: 1, page_size: 50 });
+    expect(groupsApi.fetchPurchaseGroups).toHaveBeenLastCalledWith({ page: 1, page_size: 50 }, true);
     const select = wrapper.findComponent({ name: 'ElSelect' });
     select.vm.$emit('update:modelValue', 'task-2');
     select.vm.$emit('change', 'task-2');
     await flushPromises();
-    expect(groupsApi.fetchPurchaseGroups).toHaveBeenLastCalledWith({
-      production_task_id: 'task-2',
-      page: 1,
-      page_size: 50
-    });
+    expect(groupsApi.fetchPurchaseGroups).toHaveBeenLastCalledWith(
+      { production_task_id: 'task-2', page: 1, page_size: 50 },
+      true
+    );
     vi.mocked(groupsApi.fetchPurchaseGroups).mockRejectedValueOnce(new Error('网络异常'));
     await button(wrapper, '刷新').trigger('click');
     await flushPromises();
-    expect(wrapper.text()).toContain('采购需求加载失败，请重试。');
+    expect(wrapper.text()).toContain('包材采购加载失败，请重试。');
     expect(wrapper.text()).not.toContain('CGZD-1');
     await button(wrapper, '重新加载').trigger('click');
     await flushPromises();
@@ -228,38 +219,20 @@ describe('采购需求列表：查询', () => {
   });
 });
 
-describe('采购需求列表：操作', () => {
-  it.each([
-    ['/purchase-orders', { name: 'purchase-batch-create', params: { groupId: 'group-1' } }],
-    ['/packaging-purchases', { name: 'packaging-purchase-batch', query: { group_ids: ['group-1'] } }]
-  ])('有新增权限时可填写第一批采购：%s', async (url, target) => {
-    const { push } = await open(url);
+describe('包材采购列表：操作', () => {
+  it('还没下过单时可以直接去填写', async () => {
+    const { push } = await open();
     await choose('fill');
-    expect(push).toHaveBeenCalledExactlyOnceWith(target);
-  });
-
-  it('只有查看权限时不能填写和删除', async () => {
-    auth.permissions = new Set([permissions.view]);
-    await open();
-    expect(rowActionKeys(wrapper)).toEqual(['view', 'sheets']);
+    expect(push).toHaveBeenCalledExactlyOnceWith({
+      name: 'packaging-purchase-batch',
+      query: { group_ids: ['group-1'] }
+    });
   });
 
   it('已有批次后不再填写第一批；可查看需求和采购表格', async () => {
     mockGroups(groupFixture({ batches: [draft, confirmed] }));
     const { push } = await open();
     expect(rowActionKeys(wrapper)).toEqual(['view', 'sheets', 'remove']);
-    await choose('view');
-    expect(push).toHaveBeenLastCalledWith({ name: 'purchase-group-detail', params: { id: 'group-1' } });
-    await choose('sheets');
-    expect(push).toHaveBeenLastCalledWith({
-      name: 'supplier-purchase-sheets',
-      query: { purchase_group_id: 'group-1' }
-    });
-  });
-
-  it('包材需求的查看和采购表格进入包材页面', async () => {
-    mockGroups(groupFixture({ batches: [confirmed] }));
-    const { push } = await open('/packaging-purchases');
     await choose('view');
     expect(push).toHaveBeenLastCalledWith({ name: 'packaging-purchase-detail', params: { id: 'group-1' } });
     await choose('sheets');
@@ -269,7 +242,7 @@ describe('采购需求列表：操作', () => {
     });
   });
 
-  it('草稿没有采购表；不能删除时说明原因；没有删除权限时不显示删除', async () => {
+  it('草稿没有采购表；不能删除时说明原因', async () => {
     const reason = '本需求已并入合并采购，需保留原单据供追溯。';
     mockGroups(
       groupFixture({
@@ -279,15 +252,11 @@ describe('采购需求列表：操作', () => {
       })
     );
     await open();
-    expect(wrapper.text()).toContain('已并入合并需求');
-    expect(action('sheets')).toMatchObject({ disabled: true, title: '确认采购批次后可查看采购表格' });
+    expect(wrapper.text()).toContain('已并入合并的单');
+    expect(action('sheets')).toMatchObject({ disabled: true, title: '确认下单记录后可查看采购表格' });
     expect(action('remove')).toMatchObject({ disabled: true, title: reason });
     await choose('remove');
     expect(groupsApi.fetchVersionedPurchaseGroup).not.toHaveBeenCalled();
-    wrapper.unmount();
-    auth.permissions.delete(permissions.delete);
-    await open();
-    expect(rowActionKeys(wrapper)).toEqual(['view', 'sheets']);
   });
 
   it('取消不删除；确认用最新版本提交并刷新当前列表', async () => {
@@ -300,7 +269,7 @@ describe('采购需求列表：操作', () => {
     expect(groupsApi.deletePurchaseGroup).not.toHaveBeenCalled();
     await choose('remove');
     expect(confirm).toHaveBeenCalledTimes(2);
-    expect(groupsApi.deletePurchaseGroup).toHaveBeenCalledExactlyOnceWith('group-1', 'group-v2');
+    expect(groupsApi.deletePurchaseGroup).toHaveBeenCalledExactlyOnceWith('group-1', 'group-v2', true);
     expect(groupsApi.fetchPurchaseGroups).toHaveBeenCalledTimes(2);
   });
 
@@ -310,9 +279,9 @@ describe('采购需求列表：操作', () => {
       meta: { total: 51, total_pages: 2 }
     } as never);
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never);
-    await open('/purchase-orders?page=2');
+    await open('/packaging-purchases?page=2');
     await choose('remove');
-    expect(groupsApi.fetchPurchaseGroups).toHaveBeenLastCalledWith({ page: 1, page_size: 50 });
+    expect(groupsApi.fetchPurchaseGroups).toHaveBeenLastCalledWith({ page: 1, page_size: 50 }, true);
   });
 
   it('确认期间列表重新查询过，放弃这次删除', async () => {
@@ -335,32 +304,21 @@ describe('采购需求列表：操作', () => {
     [500, 1]
   ])('删除失败 %s 时保留原因，版本过期才刷新列表', async (status, loads) => {
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never);
-    vi.mocked(groupsApi.deletePurchaseGroup).mockRejectedValueOnce(apiError(status, '采购需求已变化。'));
+    vi.mocked(groupsApi.deletePurchaseGroup).mockRejectedValueOnce(apiError(status, '采购单已变化。'));
     await open();
     await choose('remove');
-    expect(wrapper.text()).toContain('采购需求已变化。');
+    expect(wrapper.text()).toContain('采购单已变化。');
     expect(groupsApi.fetchPurchaseGroups).toHaveBeenCalledTimes(loads);
   });
 });
 
-describe('采购需求和包材采购的入口', () => {
-  it('采购需求：有采购跟踪，没有包材退货', async () => {
-    auth.permissions = new Set([permissions.view]);
-    const { push } = await open();
-    expect(wrapper.get('h1').text()).toBe('采购需求');
-    expect(() => button(wrapper, '新建')).toThrow();
-    expect(() => button(wrapper, '包材退货')).toThrow();
-    await button(wrapper, '采购跟踪').trigger('click');
-    expect(push).toHaveBeenLastCalledWith({ name: 'purchase-tracking' });
-  });
-
+describe('包材采购的入口', () => {
   it('包材采购只看包材权限，忽略 view=orders', async () => {
     auth.permissions = new Set([permissions.packaging]);
     const { push } = await open('/packaging-purchases?view=orders');
     expect(wrapper.findComponent(GroupList).props()).toMatchObject({
       canAdd: true,
-      canDelete: true,
-      packaging: true
+      canDelete: true
     });
     expect(wrapper.get('h1').text()).toBe('包材采购');
     await button(wrapper, '包材退货').trigger('click');
@@ -375,16 +333,7 @@ describe('采购需求和包材采购的入口', () => {
   it('只有普通采购权限不能看包材采购', async () => {
     auth.permissions = new Set([permissions.view]);
     await open('/packaging-purchases');
-    expect(wrapper.text()).toContain('无权查看采购订单');
+    expect(wrapper.text()).toContain('无权查看采购单');
     expect(groupsApi.fetchPurchaseGroups).not.toHaveBeenCalled();
   });
-});
-
-it('还没下单的任务不在列表里，顶上提示几张，点开单独列出；包材采购不提示', async () => {
-  useMenuTodoStore().counts = { 'purchase-orders': 22 };
-  await open('/packaging-purchases');
-  expect(wrapper.find('.todo-notice').exists()).toBe(false);
-  wrapper.unmount();
-  await open();
-  expect(wrapper.get('.todo-notice').text()).toContain('22 张任务的 BOM 已确认，还没下单');
 });

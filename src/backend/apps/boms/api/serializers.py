@@ -35,6 +35,7 @@ from ..material_flow_bom import validate_cutting_specification
 from ..material_flow_calculations import PIPE_PURCHASE_ALLOWANCE_MODES, PIPE_PURCHASE_ALLOWANCE_RULES
 from ..models import Bom, BomCreationMethod, BomLine, BomSection, BomSectionType
 from ..selectors import pipe_dimension_numbers
+from ..unfinished_lines import finished_sections, is_unfinished, mark_dependents, parse_unfinished, unfinished_representation
 from .image_serializers import BomLineImageSerializer
 
 
@@ -50,6 +51,7 @@ FIXED_BOM_SECTIONS = (
 
 
 class BomLineSerializer(serializers.ModelSerializer):
+    unfinished = serializers.SerializerMethodField(help_text="草稿里没填完的行；内容是上次填的原样，确认前要补全。")
     ai_created = serializers.ListField(child=serializers.CharField(), read_only=True, default=list)
     specification = serializers.SerializerMethodField()
     purchase_required = serializers.BooleanField(read_only=True)
@@ -432,10 +434,17 @@ class BomLineSerializer(serializers.ModelSerializer):
             return None
         return obj.material
 
+    def get_unfinished(self, obj) -> bool:
+        return is_unfinished(obj)
+
+    def to_representation(self, instance):
+        versions = self.context.setdefault("_unfinished_catalog_versions", {})
+        return unfinished_representation(super().to_representation(instance), instance, versions)
+
     class Meta:
         model = BomLine
         fields = [
-            "id",
+            "id", "unfinished",
             "material_catalog_id", "material_catalog_archived", "material_selection_snapshot", "material_quantity", "ai_created",
             "component_identity", "cutting_length_mm", "pieces_per_product", "pieces_per_bar",
             "component_kind", "parent_part_id", "pieces_per_part", "parts_per_product", "purchase_required",
@@ -1189,6 +1198,7 @@ def _validate_custom_purchase_allowance(attrs):
 
 
 class BomLineWriteSerializer(serializers.Serializer):
+    save_unfinished = serializers.BooleanField(required=False, write_only=True, help_text="这一行还没填完：原样存进草稿，不检查。")
     purchase_required = serializers.BooleanField(required=False)
     component_kind = serializers.ChoiceField(choices=("", "CUT_PIECE", "SEWN_PART"), required=False, allow_blank=True)
     parent_part_id = serializers.UUIDField(required=False, allow_null=True)
@@ -1289,7 +1299,15 @@ class BomLineWriteSerializer(serializers.Serializer):
         write_only=True,
     )
 
+    def to_internal_value(self, data):
+        # 没填完的行整行原样存下，不做下面的任何检查。
+        if isinstance(data, dict) and data.get("save_unfinished") is True:
+            return parse_unfinished(data, self.fields)
+        return super().to_internal_value(data)
+
     def validate(self, attrs):
+        if is_unfinished(attrs):
+            return attrs
         # 旧行详情中的空计算元数据往返提交时等同于未提供，不改变原有重量模式。
         for field in ("hardware_weight_mode", "hardware_weight_input"):
             if attrs.get(field) is None:
@@ -1425,6 +1443,15 @@ class BomUpdateInputSerializer(serializers.Serializer):
     confirmation_token = serializers.CharField(required=False, allow_blank=True, max_length=100000)
     quantity_confirmation_reason = serializers.CharField(required=False, allow_blank=True, max_length=500)
     defer_import_material_matching = serializers.BooleanField(required=False, default=False)
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and isinstance(data.get("sections"), list):
+            data = {**data, "sections": [
+                {**section, "lines": [dict(line) if isinstance(line, dict) else line for line in section["lines"]]}
+                if isinstance(section, dict) and isinstance(section.get("lines"), list) else section
+                for section in data["sections"]]}
+            mark_dependents(data["sections"])
+        return super().to_internal_value(data)
 
     def validate(self, attrs):
         from ..material_save_plan import validate_deferred_import_matching
@@ -1857,7 +1884,7 @@ class BomUpdateInputSerializer(serializers.Serializer):
 
         from ..catalog_selection import uses_catalog, validate_catalog_input
         original_sections = sections
-        for section in sections:
+        for section in finished_sections(sections):
             for line in section["lines"]:
                 old = existing_lines.get(line.get("id"))
                 if line.get("material_quantity") is not None and not uses_catalog(line, old):
@@ -1866,6 +1893,7 @@ class BomUpdateInputSerializer(serializers.Serializer):
                     validate_catalog_input(line, old)
         # 旧来源校验只处理旧身份；新身份由保存服务校验目录、版本、权限、属性及工艺。
         # 重复行/图片和固定分区校验已对完整请求执行，行归属仍在保存服务验证。
+        sections = finished_sections(sections)
         sections = [{**section, "lines": [line for line in section["lines"]
                     if not uses_catalog(line, existing_lines.get(line.get("id")))
                     and not line.get("component_kind", getattr(existing_lines.get(line.get("id")), "component_kind", ""))]}

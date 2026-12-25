@@ -47,7 +47,7 @@ def _packaging_sources(task_ids):
             quantity = saved.get("packaging_required_quantity", saved.get("required_quantity", line.required_quantity))
             if quantity is None or Decimal(str(quantity)) <= 0:
                 continue
-            # 人工新增或替换包材可以没有 BOM 行，保留采购需求行号及实际关联的产品。
+            # 人工新增或替换包材可以没有 BOM 行，保留采购单行号及实际关联的产品。
             snapshot = {**saved, "required_quantity": str(quantity), "purchase_group_line_id": str(line.pk)}
             snapshot.setdefault("component_identity", None)
             sources.append((group.production_task_id, snapshot))

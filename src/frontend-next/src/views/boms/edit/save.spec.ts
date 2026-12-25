@@ -8,6 +8,7 @@ import type { BomLineInput, BomSectionInput } from '@/types/bom';
 import { editorOf, editorParts } from '@/test/bom-editor';
 import BomPendingCatalogDialog from '../BomPendingCatalogDialog.vue';
 import { blankLine } from '../bomEditorHelpers';
+import type { LineProblem } from './use-line-problems';
 import BomEditorView from './index.vue';
 
 vi.mock('vue-router', () => ({
@@ -27,6 +28,7 @@ vi.mock('@/api/boms', async original => ({
   previewBomMaterialSave: vi.fn(),
   saveBomDraft: vi.fn(),
   verifyBom: vi.fn(),
+  fetchBomPurchaseProblems: vi.fn().mockResolvedValue({}),
   fetchBomEditorReferenceOptions: vi.fn(),
   fetchBomHardwareMaterials: vi.fn(),
   fetchBomHardwareMaterialGroups: vi.fn(),
@@ -83,7 +85,12 @@ interface Editor {
   blankLine: (unit?: string) => BomLineInput;
   persistDraft: () => Promise<boolean>;
   submitVerification: () => Promise<void>;
+  problems: LineProblem[];
+  problemsOpen: boolean;
+  selectedLineIndex: number;
+  missingCounts: number[];
 }
+const savedSections = () => vi.mocked(api.saveBomDraft).mock.calls[0]![1];
 let wrapper: VueWrapper | undefined;
 async function open(prepareAuxiliary = true) {
   wrapper = shallowMount(BomEditorView, {
@@ -387,7 +394,7 @@ describe('导入草稿集中选档', () => {
     ['胶带', true, true],
     ['纸箱', true, false],
     ['胶带', false, false]
-  ] as const)('仅新版按单耗导入的普通包材允许无每箱件数 %s %s', async (part_name, perUnit, savable) => {
+  ] as const)('仅新版按单耗导入的普通包材允许无每箱件数，其余算没填完 %s %s', async (part_name, perUnit, complete) => {
     const raw_values = {
       import_plan: { pending_new: true },
       workbook_quantity: perUnit ? { purchase_basis: 'per_unit_v1' } : {}
@@ -401,8 +408,81 @@ describe('导入草稿集中选档', () => {
     ];
     vi.mocked(api.fetchBomForEdit).mockResolvedValue({ ...versioned, data: { ...versioned.data, sections } } as never);
     const { vm } = await open(false);
-    expect(await vm.persistDraft()).toBe(savable);
-    expect(api.saveBomDraft).toHaveBeenCalledTimes(savable ? 1 : 0);
+    expect(await vm.persistDraft()).toBe(true);
+    const packaging = savedSections().find(section => section.title === '包材类')!;
+    expect(Boolean(packaging.lines[0]!.save_unfinished)).toBe(!complete);
+  });
+});
+
+describe('填一半也能存', () => {
+  const half = {
+    ...blankLine('米'),
+    id: 'half',
+    unfinished: true,
+    raw_values: {},
+    part_name: '织带',
+    material_catalog_id: 'webbing',
+    material_selection: {
+      catalog_version: 'v2',
+      template_key: 'TAPE',
+      scope: 'BASE',
+      processing_state: 'RAW',
+      attributes: { color: '黑色' },
+      unit_name: '米'
+    }
+  };
+  const openLines = (lines: object[], status = 'PENDING_CONFIRMATION') => {
+    const sections = [{ id: 's1', title: '辅料类', section_type: 'FABRIC', calculation_rows: [], lines }];
+    vi.mocked(api.fetchBomForEdit).mockResolvedValue({
+      ...versioned,
+      data: { ...versioned.data, status, sections }
+    } as never);
+    return open(false);
+  };
+
+  it('重新打开接着填：规格没选全算没填完，补全后照常保存', async () => {
+    const { vm, auxiliary } = await openLines([half]);
+    const line = auxiliary.lines[0]!;
+    expect(line).toMatchObject({ never_finished: true, material_selection: { attributes: { color: '黑色' } } });
+    expect(vm.missingCounts[vm.sections.indexOf(auxiliary)]).toBe(1);
+    await vm.submitVerification();
+    expect(vm.problems).toMatchObject([{ place: '辅料类第 1 行「织带」', message: '还缺规格' }]);
+    expect(vm.problemsOpen).toBe(true);
+    expect(vm.selectedLineIndex).toBe(0);
+    expect(api.saveBomDraft).not.toHaveBeenCalled();
+    line.material_selection!.attributes.specification = '25mm';
+    expect(vm.missingCounts[vm.sections.indexOf(auxiliary)]).toBe(0);
+    expect(await vm.persistDraft()).toBe(true);
+    const saved = savedSections().find(section => section.title === '辅料类')!.lines[0]!;
+    expect(saved.save_unfinished).toBeUndefined();
+  });
+
+  it('后端说采购用不了时逐行列出，并跳到第一处', async () => {
+    const { vm, auxiliary } = await open();
+    const texts = ['辅料类第 1 行「织带」：单位和物料档案的单位不一致', '其他原因'];
+    const failure = new AxiosError('bad', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 400,
+      data: { error: { message: texts[0], field_errors: { purchase_lines: texts } } }
+    } as never);
+    vi.mocked(api.saveBomDraft).mockRejectedValueOnce(failure);
+    await vm.submitVerification();
+    expect(vm.problems).toEqual([
+      {
+        sectionIndex: vm.sections.indexOf(auxiliary),
+        lineIndex: 0,
+        place: '辅料类第 1 行「织带」',
+        message: '单位和物料档案的单位不一致'
+      },
+      { sectionIndex: -1, lineIndex: -1, place: '', message: '其他原因' }
+    ]);
+    expect(vm.activeSectionIndex).toBe(vm.sections.indexOf(auxiliary));
+  });
+
+  it('早先确认的 BOM 有采购用不了的行，打开时在顶部提示，不追着补旧行', async () => {
+    vi.mocked(api.fetchBomPurchaseProblems).mockResolvedValue({ b1: ['辅料类第 1 行「织带」：没填用量'] });
+    const { vm, wrapper: page, auxiliary } = await openLines([{ ...half, unfinished: false }], 'VERIFIED');
+    expect(page.get('[data-testid="purchase-problem-notice"]').attributes('title')).toContain('有 1 行采购用不了');
+    expect(vm.missingCounts[vm.sections.indexOf(auxiliary)]).toBe(0);
   });
 });
 
@@ -520,18 +600,13 @@ describe('整份 BOM 原料自动保存', () => {
     const { vm } = await open(false);
     const line = vm.sections.find(section => section.title === '裁剪明细')!.lines[0]!;
     Object.assign(line, { component_kind: 'SEWN_PART', parts_per_product: 1, unit: '个' });
-    const notify = vi.spyOn(ElMessage, 'warning');
-    try {
-      expect(await vm.persistDraft()).toBe(false);
-      expect(notify).toHaveBeenCalledWith(expect.stringContaining('请选择已有的部位或裁片档案'));
-      expect(api.saveBomDraft).not.toHaveBeenCalled();
-    } finally {
-      notify.mockRestore();
-    }
+    await vm.submitVerification();
+    expect(vm.problems.map(item => item.message)).toEqual(['请选择已有的部位或裁片档案。']);
+    expect(api.saveBomDraft).not.toHaveBeenCalled();
   });
 
-  it('空管材分区主动新增时仍默认根与自动余量，有输入但缺少名称仍阻止保存', async () => {
-    const notify = vi.spyOn(ElMessage, 'warning');
+  it('空管材分区主动新增时仍默认根与自动余量；还没选品名也能存草稿，填的内容一起存下', async () => {
+    const notify = vi.spyOn(ElMessage, 'success');
     try {
       const { vm } = await open(false);
       vm.activeSectionIndex = vm.sections.findIndex(section => section.title === '管材类');
@@ -539,11 +614,10 @@ describe('整份 BOM 原料自动保存', () => {
       const line = vm.sections[vm.activeSectionIndex]!.lines[0]!;
       expect(line).toMatchObject({ unit: '根', purchase_allowance_mode: 'AUTO' });
       line.length_value = '500';
-      expect(await vm.persistDraft()).toBe(false);
-      expect(notify).toHaveBeenCalledWith(expect.stringContaining('名称不能为空'));
-      expect(api.previewBomMaterialSave).not.toHaveBeenCalled();
-      expect(api.saveBomDraft).not.toHaveBeenCalled();
-      expect(line.length_value).toBe('500');
+      expect(await vm.persistDraft()).toBe(true);
+      expect(notify).toHaveBeenCalledWith('BOM 草稿已保存，还有 1 行没填完，确认前补上就行。');
+      expect(savedSections()[0]!.lines[0]).toMatchObject({ length_value: '500', save_unfinished: true });
+      expect(line.save_unfinished).toBeUndefined();
     } finally {
       notify.mockRestore();
     }
@@ -766,7 +840,8 @@ describe('整份 BOM 原料自动保存', () => {
 
       await vm.submitVerification();
 
-      expect(notify).toHaveBeenCalledWith(expect.stringContaining('请选择当前 BOM 中的来源面料'));
+      expect(vm.problems.map(item => item.message)).toEqual(['请选择当前 BOM 中的来源面料。']);
+      expect(notify).not.toHaveBeenCalled();
       expect(api.previewBomMaterialSave).not.toHaveBeenCalled();
       expect(api.saveBomDraft).not.toHaveBeenCalled();
       expect(api.verifyBom).not.toHaveBeenCalled();
@@ -805,7 +880,8 @@ describe('整份 BOM 原料自动保存', () => {
 
       await vm.submitVerification();
 
-      expect(notify).toHaveBeenCalledWith('请选择具体属性和本次数量单位。');
+      expect(vm.problems.map(item => item.message)).toEqual(['请选择具体属性和本次数量单位。']);
+      expect(notify).not.toHaveBeenCalled();
       expect(cutting.lines[0]!.material_selection?.attributes).toBeUndefined();
       expect(api.previewBomMaterialSave).not.toHaveBeenCalled();
       expect(api.saveBomDraft).not.toHaveBeenCalled();

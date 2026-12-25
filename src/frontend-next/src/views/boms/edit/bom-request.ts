@@ -19,6 +19,14 @@ export function apiError(error: unknown, fallback = 'BOM 请求失败，请稍�
   return message || fallback;
 }
 
+/** 后端逐行列出的采购用不了的原因；不是这类错误时为空 */
+export function lineProblemTexts(error: unknown): string[] {
+  const data =
+    error instanceof AxiosError ? (error.response?.data as { error?: { field_errors?: unknown } }) : undefined;
+  const lines = (data?.error?.field_errors as { purchase_lines?: unknown } | undefined)?.purchase_lines;
+  return Array.isArray(lines) ? lines.map(String) : [];
+}
+
 /** 断网或服务端临时故障：不能确定写入是否成功 */
 export function isTemporaryBomRequestError(error: unknown) {
   if (!(error instanceof AxiosError)) return false;

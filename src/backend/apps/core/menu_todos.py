@@ -63,11 +63,13 @@ def _purchase_tasks(request):
     return accessible_tracking_task_ids(request) if has_permission(request, VIEW_PERMISSION) else None
 
 
-def _unstarted_purchases(request, today):
-    from apps.procurement.workbench import coverage_queues
+def _purchases_to_order(request, today):
+    from apps.procurement.task_order_selectors import task_order_states, todo_task_ids
+    from apps.production_tasks.selectors import accessible_production_tasks
 
-    tasks = _purchase_tasks(request)
-    return None if tasks is None else len(coverage_queues(tasks)[0]['unstarted'])
+    if has_permission(request, 'procurement.view_purchaseorder'):
+        return len(todo_task_ids(task_order_states(accessible_production_tasks(request).filter(
+            archived_at__isnull=True).order_by().values_list('pk', flat=True))))
 
 
 def _overdue_purchases(request, today):
@@ -106,7 +108,7 @@ SOURCES = {
     'warehouse-outsourcing': _warehouse_outsourcing,
     'material-issues': _material_issues,
     'semi-receipt-records': _semi_receipts,
-    'purchase-orders': _unstarted_purchases,
+    'purchase-orders': _purchases_to_order,
     'purchase-tracking': _overdue_purchases,
     'workshop-internal-plan': _late_plans,
     'workshop-outsourcing': _unordered_sewing,

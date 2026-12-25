@@ -91,9 +91,9 @@ class PurchaseGroupRecordViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixi
         responses={
             204: None,
             403: OpenApiResponse(description="无删除权限、员工无效或 CSRF 校验失败。"),
-            404: OpenApiResponse(description="采购需求不存在或不在当前账号的数据范围内。"),
+            404: OpenApiResponse(description="采购单不存在或不在当前账号的数据范围内。"),
             409: OpenApiResponse(description="已有确认采购或后续业务记录，不能删除。"),
-            412: OpenApiResponse(description="采购需求版本已变化，请重新读取并确认。"),
+            412: OpenApiResponse(description="采购单版本已变化，请重新读取并确认。"),
             428: OpenApiResponse(description="缺少 If-Match 版本标识。"),
         },
     )
@@ -161,14 +161,14 @@ class PurchaseGroupViewSet(PurchaseGroupRecordViewSet):
         request=PurchaseSupplierBatchSubmitSerializer,
         parameters=[
             OpenApiParameter("If-Match", str, OpenApiParameter.HEADER, required=True),
-            OpenApiParameter("ETag", str, OpenApiParameter.HEADER, response=[200, 201], description="采购需求当前版本"),
+            OpenApiParameter("ETag", str, OpenApiParameter.HEADER, response=[200, 201], description="采购单当前版本"),
         ],
         responses={
             200: supplier_batch_response, 201: supplier_batch_response,
             400: OpenApiResponse(description="采购明细或默认采购模板无效。"),
             403: OpenApiResponse(description="缺少采购权限、员工无效或 CSRF 校验失败。"),
             409: OpenApiResponse(description="采购来源、当前状态或请求编号冲突。"),
-            412: OpenApiResponse(description="采购需求版本已变化。"),
+            412: OpenApiResponse(description="采购单版本已变化。"),
             428: OpenApiResponse(description="缺少 If-Match 版本标识。"),
         },
     )

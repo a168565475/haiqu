@@ -102,13 +102,15 @@ class HardwareWeightApiTests(TestCase):
             section["id"] = ids[section["title"]]
         body = {"intent": "verify", "sections": sections, "quantity_confirmation_reason": "测试批次差异"}
         url = f"/api/v1/boms/{self.bom.pk}/"
-        for request, endpoint in ((self.client.post, url + "material-save-preview/"), (self.client.patch, url)):
-            response = request(endpoint, body, format="json", HTTP_IF_MATCH=current["ETag"])
-            self.assertEqual(response.status_code, 400, response.data)
-            self.assertIn("五金件第 1 行", response.data["error"]["message"])
-            self.assertIn(self.catalog.name, response.data["error"]["message"])
-            self.assertEqual(self.get()["ETag"], current["ETag"])
-            self.assertEqual(self.line().notes, line.notes)
+        # 预检只看要不要新建原料；缺重量和其他采购用不了的行在确认时一次列全，整笔不写入。
+        preview = self.client.post(url + "material-save-preview/", body, format="json", HTTP_IF_MATCH=current["ETag"])
+        self.assertEqual(preview.status_code, 200, preview.data)
+        response = self.client.patch(url, body, format="json", HTTP_IF_MATCH=current["ETag"])
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(response.data["error"]["field_errors"]["purchase_lines"],
+                         [f"五金件第 1 行「{self.catalog.name}」：按公斤买，还缺单个材料重量（kg）"])
+        self.assertEqual(self.get()["ETag"], current["ETag"])
+        self.assertEqual(self.line().notes, line.notes)
         self.assertEqual(self.get().data["data"]["status"], "PENDING_CONFIRMATION")
         payload["unit_material_weight_kg"] = "0.00467"
         verified = self.client.patch(url, body, format="json", HTTP_IF_MATCH=current["ETag"])

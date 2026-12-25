@@ -7,7 +7,7 @@ export function statusTone(status: string): StatusTone {
   return ['DRAFT', 'PENDING_QUALITY', 'QUALITY_GENERATED'].includes(status) ? 'waiting' : 'active';
 }
 
-/** 采购批次以后端算出的履约状态为准（入库齐了就是完成），其余订单用采购状态 */
+/** 从采购单下的单以后端算出的履约状态为准（入库齐了就是完成），其余订单用采购状态 */
 export function headerStatus(order: PurchaseOrderReadDetail): { label: string; tone: StatusTone } {
   const batch = Boolean(order.purchase_group_id);
   const status = batch ? (order.display_status ?? order.status) : order.status;
@@ -23,8 +23,8 @@ export function sourceFact(order: PurchaseOrderReadDetail): { label: string; val
 export function batchFacts(order: PurchaseOrderReadDetail, groupNumber: string) {
   if (!order.purchase_group_id) return [];
   const batchType = order.batch_type === 'SUPPLEMENT' ? '补料' : '正常采购';
-  const value = `${groupNumber || '已关联采购需求'} · 第 ${order.batch_number} 批 · ${batchType}`;
-  return [{ label: '采购需求 / 批次', value }];
+  const value = `${groupNumber || '—'} · 第 ${order.batch_number} 次下单 · ${batchType}`;
+  return [{ label: '下单记录', value }];
 }
 
 export function productLabel(order: PurchaseOrderReadDetail): string {

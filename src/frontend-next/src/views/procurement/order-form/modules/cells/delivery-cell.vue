@@ -4,8 +4,15 @@ import type { PurchaseLineDraft } from '../../types';
 import { disablePastDeliveryDate } from '../../use-bulk-terms';
 
 const props = defineProps<{ line: PurchaseLineDraft; index: number }>();
-const { canWriteLines, editLine, onLineDeliveryChange, copyGridTerm, pasteGridTerm, handleGridNavigation } =
-  useOrderFormContext();
+const {
+  gridColumns,
+  canWriteLines,
+  editLine,
+  onLineDeliveryChange,
+  copyGridTerm,
+  pasteGridTerm,
+  handleGridNavigation
+} = useOrderFormContext();
 
 const change = (value: string | null) => editLine(props.line, { delivery_date: value ?? '' });
 </script>
@@ -14,11 +21,11 @@ const change = (value: string | null) => editLine(props.line, { delivery_date: v
   <div
     data-grid-field
     :data-grid-row="index"
-    data-grid-column="1"
+    :data-grid-column="gridColumns.delivery"
     data-testid="purchase-line-delivery-date"
     @copy.capture="copyGridTerm($event, line, 'delivery_date')"
     @paste.capture="pasteGridTerm($event, line, 'delivery_date')"
-    @keydown.capture="handleGridNavigation($event, index, 1)"
+    @keydown.capture="handleGridNavigation($event, index, gridColumns.delivery)"
   >
     <ElDatePicker
       class="delivery-date"

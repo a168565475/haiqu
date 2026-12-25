@@ -175,11 +175,11 @@ describe('采购计划表', () => {
   it('没有数据时说明', async () => {
     list.mockResolvedValue({ data: [], total: 0 });
     await open();
-    expect(wrapper.text()).toContain('暂无符合条件的采购需求');
+    expect(wrapper.text()).toContain('暂无符合条件的采购单');
   });
 });
 
-describe('采购批次明细', () => {
+describe('下单记录明细', () => {
   it('展开时才读取，多个来源 BOM 逐个列出需购数量', async () => {
     detail.mockResolvedValue(
       planDetail({
@@ -198,7 +198,7 @@ describe('采购批次明细', () => {
     expect(text()).toContain('需购 60 米');
     expect(text()).toContain('BOM-2');
     expect(text()).toContain('含损耗');
-    expect(text()).toContain('暂无采购批次');
+    expect(text()).toContain('还没下过单');
   });
 
   it('一次只展开一行，迟到的前一行结果不覆盖当前行', async () => {
@@ -213,7 +213,7 @@ describe('采购批次明细', () => {
       .mockResolvedValueOnce(planDetail({ id: 'row-2', bom_number: 'BOM-第二行' }));
     await open();
     await expand();
-    expect(text()).toContain('正在读取采购批次');
+    expect(text()).toContain('正在读取下单记录');
     await expand(1);
     resolve(planDetail({ bom_number: 'BOM-第一行' }));
     await flushPromises();
@@ -226,7 +226,7 @@ describe('采购批次明细', () => {
     detail.mockRejectedValueOnce(new Error('offline'));
     await open();
     await expand();
-    expect(text()).toContain('读取采购批次失败，请稍后重试。');
+    expect(text()).toContain('读取下单记录失败，请稍后重试。');
     await button(wrapper, '重试').trigger('click');
     await flushPromises();
     expect(text()).toContain('BOM-1');

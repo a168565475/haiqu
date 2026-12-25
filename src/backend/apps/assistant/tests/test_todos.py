@@ -153,7 +153,7 @@ class WhatHeSeesTests(TodoCase):
     def test_hints_only_when_he_can(self):
         self.assertIn("都验收通过", self.groups("director")["等我验收的工作"]["hint"])
         self.assertIn("排产", self.groups("planner")["等着排产的任务"]["hint"])
-        self.assertEqual(self.groups("buyer")["该采购、还没开单的任务"]["hint"], "")
+        self.assertEqual(self.groups("buyer")["还没下完单的采购单"]["hint"], "")
         AssistantSettings.objects.update(enabled_actions=["task-pause"])
         self.assertEqual({group["hint"] for who in ("director", "planner") for group in self.groups(who).values()}, {""})
         AssistantSettings.objects.update(enabled_actions=list(ACTIONS))
@@ -172,7 +172,7 @@ class WhatHeSeesTests(TodoCase):
 
         with patch.dict("apps.assistant.todos.SOURCES", {"purchase-orders": broken}), self.assertLogs("apps.assistant.todos", level="ERROR"):
             found = self.todos("buyer")
-        self.assertIn("该采购、还没开单的任务", str(found.result["warnings"]))
+        self.assertIn("还没下完单的采购单", str(found.result["warnings"]))
         self.assertEqual([group["label"] for group in found.action["todos"] if group["label"].startswith("逾期没到")], ["逾期没到的采购"])
 
     def test_running_out_of_time_says_so(self):

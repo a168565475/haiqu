@@ -160,9 +160,14 @@ class BomApiTests(APITestCase):
             line.raw_values = {**line.raw_values, "source_inventory_material_id": str(source.pk), "tube_cut_piece_count": "10"}
             line.specification = source.specification
             line.save()
-        # 铆钉现按五金分区导入，确认前须有单重。这里只给合成用料表的铆钉补人工称重值。
+        # 铆钉现按五金分区导入，确认前须关联物料并有单重。这里给合成用料表的铆钉补上档案和人工称重值。
+        piece, _ = ProductionUnit.objects.get_or_create(unit_name="个", defaults={"unit_code": "S4LEGPIECE"})
+        rivet, _ = RawMaterialInformation.objects.get_or_create(material_name="S4LEGRIVET", defaults={
+            "unit": piece, "item_type": "MATERIAL",
+            "category": ProductCategory.objects.get(category_name="五金", item_type="MATERIAL")})
         for line in BomLine.objects.filter(section__bom_id=bom_id, section__title="五金件", part_name="铆钉"):
-            line.raw_values = {**line.raw_values, "hardware_weight_mode": "MANUAL", "unit_material_weight_kg": "0.0042"}
+            line.raw_values = {**line.raw_values, "source_raw_material_id": str(rivet.pk),
+                               "hardware_weight_mode": "MANUAL", "unit_material_weight_kg": "0.0042"}
             line.save(update_fields=["raw_values"])
         meter, _ = ProductionUnit.objects.get_or_create(unit_name="米", defaults={"unit_code": "S4LEGMETER"})
         fabric, _ = RawMaterialInformation.objects.get_or_create(material_name="S4LEGFABRIC", defaults={
@@ -171,6 +176,7 @@ class BomApiTests(APITestCase):
         for line in BomLine.objects.filter(section__bom_id=bom_id, section__section_type="FABRIC"):
             if "面" in line.section.title:
                 line.raw_values = {**line.raw_values, "source_inventory_material_id": str(fabric.pk)}
+                line.unit = "米"
                 line.unit_consumption = line.unit_consumption or line.purchase_consumption
                 line.save()
         return source

@@ -47,9 +47,9 @@ const {
 const tooltip = ref<InstanceType<typeof MaterialTooltip>>();
 const returnLabel = computed(() => {
   if (fromInbound.value) return '返回采购入库';
-  return returnsToGroup.value ? '返回采购需求' : '返回采购订单';
+  return returnsToGroup.value ? '返回采购单' : '返回打样采购';
 });
-const title = computed(() => (fromInbound.value ? '采购入库详情' : `采购订单 ${order.value?.order_number || '—'}`));
+const title = computed(() => (fromInbound.value ? '采购入库详情' : `采购单 ${order.value?.order_number || '—'}`));
 const status = computed(() => {
   const current = order.value;
   if (!current) return undefined;

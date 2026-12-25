@@ -386,7 +386,7 @@ class RawMaterialInformationSerializer(serializers.ModelSerializer):
                 continue
             text = re.sub(r"\s*(?:mm|毫米)$", "", value, flags=re.I).strip() if pipe_measure else value
             if key == "diameter":
-                text = text.lstrip("ΦφØøФ")
+                text = text.lstrip("ΦφØøФф∅⌀")
             parts = re.split(r"\s*[×xX*]\s*", text) if key == "diameter" else [text]
             if len(parts) > 2 or any(not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", n) or Decimal(n) <= 0 for n in parts):
                 raise serializers.ValidationError({key: "请输入有效的正数尺寸，管材按毫米、面料门幅按米填写。"})

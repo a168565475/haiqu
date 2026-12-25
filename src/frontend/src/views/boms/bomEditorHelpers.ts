@@ -77,8 +77,14 @@ export function blankLine(defaultUnit = ''): BomLineInput {
   }
 }
 
+/** 新加后只填了一半就保存的行；旧单和导入的行带有原表内容，不算 */
+export function neverFinished(line: BomLine) {
+  return Boolean(line.unfinished) && !Object.keys(line.raw_values ?? {}).length
+}
+
 export function editableLine(line: BomLine): BomLineInput {
   return {
+    ...(line.unfinished ? { material_selection: line.material_selection, never_finished: neverFinished(line) } : {}),
     purchase_required: line.purchase_required ?? true,
     component_kind: line.component_kind || '',
     parent_part_id: line.parent_part_id || null,
@@ -246,7 +252,7 @@ export function withFixedSections(sourceSections: BomSection[]) {
     sectionByTitle.set(fixedTitle, canonicalSection)
     for (const [index, line] of section.lines.entries()) {
       // 归档待核、选档快照或导入计划已明确分区。不能凭颜色、门幅把带色织带改成面料。
-      const knownSection = line.material_catalog_archived || sourceSection.lines[index]?.raw_values?.import_plan
+      const knownSection = sourceSection.lines[index]?.unfinished || line.material_catalog_archived || sourceSection.lines[index]?.raw_values?.import_plan
         || line.material_selection_snapshot?.category_key === bomCatalogCategories[fixedTitle]
       const lineTitle = knownSection ? fixedTitle : fixedTitleFromLine(line, fixedTitle)
       const target = sectionByTitle.get(lineTitle)

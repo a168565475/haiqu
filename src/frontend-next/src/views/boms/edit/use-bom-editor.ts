@@ -5,10 +5,12 @@ import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { legacyPipeCuttingValues } from '@/utils/bomCuttingQuantities';
 import { blankLine } from '../bomEditorHelpers';
 import { componentStructureMessage } from './component-structure';
+import { useMissingSpecification } from './missing-specification';
 import { isPipeCuttingLine, normalizeTubeCutPieceCount } from './cutting-lines';
 import { useBomDocument } from './use-bom-document';
 import { useBomLoading } from './use-bom-loading';
 import { useBomSave } from './use-bom-save';
+import { useConfirmedProblems } from './use-confirmed-problems';
 import { useEditingLine } from './use-editing-line';
 import { useFabricSources } from './use-fabric-sources';
 import { useLegacyLineOptions } from './use-legacy-line-options';
@@ -16,6 +18,7 @@ import { useHardwareRows } from './use-hardware-rows';
 import { useLineCopy } from './use-line-copy';
 import { useLineDrawer } from './use-line-drawer';
 import { useLineErrors } from './use-line-errors';
+import { useLineProblems } from './use-line-problems';
 import { displayLineImages, useLineImages } from './use-line-images';
 import { useLineValidation } from './use-line-validation';
 import { usePendingCatalog } from './use-pending-catalog';
@@ -45,7 +48,9 @@ export function useBomEditor() {
   onPageReturn(() => {
     catalogRefreshKey.value += 1;
   });
-  const errors = useLineErrors(document, validation, tubes);
+  const specification = useMissingSpecification();
+  const errors = useLineErrors({ document, validation, tubes, specification });
+  const problems = useLineProblems({ document, validation, specification, errors });
   useUnsavedChanges(
     () => document.hasUnsavedLines(),
     () => document.bom.value !== null
@@ -67,9 +72,12 @@ export function useBomEditor() {
     ...tubes,
     ...hardware,
     ...errors,
+    ...problems,
+    ...useConfirmedProblems(document, problems),
+    rememberTemplate: specification.rememberTemplate,
     ...useLineCopy(document, tubes, hardware),
     ...useSectionLines({ document, editing, images, references }),
-    ...useBomSave({ document, sources, validation, catalog, retired, product, tubes, errors }),
+    ...useBomSave({ document, sources, catalog, retired, product, tubes, problems }),
     structureMessage: computed(() => componentStructureMessage(document.bom.value, document.sections.value)),
     catalogRefreshKey,
     blankLine,

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
-import { createClientUuid } from '@/utils/clientUuid';
 import { formatDateTime } from '@/utils/format';
 import DetailHeader from '@/components/page/detail-header.vue';
 import FactList from '@/components/page/fact-list.vue';
@@ -13,11 +12,9 @@ import BatchTable from './modules/batch-table.vue';
 import CompletionDialog from './modules/completion-dialog.vue';
 import ProgressTable from './modules/progress-table.vue';
 import { useGroupDetail } from './use-group-detail';
-import { useUnfinishedDraft } from './use-unfinished-draft';
 
 const router = useRouter();
 const {
-  packaging,
   canView,
   canAdd,
   canComplete,
@@ -45,12 +42,10 @@ const {
   deletionBlockedReason,
   removeGroup
 } = useGroupDetail();
-const { unfinishedSession, refreshUnfinishedSession } = useUnfinishedDraft(group, packaging);
 
-const returnLabel = computed(() => (packaging.value ? '返回包材采购' : '返回采购需求列表'));
 const products = computed(() => (group.value ? groupProductRows(group.value) : []));
 const batchCount = computed(() => (group.value ? purchaseGroupBatchCount(group.value) : 0));
-/** 没有材料或来源对不上时不能开新批次 */
+/** 没有材料或来源对不上时不能再下单 */
 const addDisabled = computed(
   () => !group.value?.progress.line_count || group.value.progress.status === 'UNKNOWN' || deleting.value
 );
@@ -64,7 +59,7 @@ const headline = computed(() => {
     { label: '销售订单', value: current.sales_order_number_snapshot || '—' },
     { label: '客户', value: current.customer_name_snapshot || '—' },
     { label: '订单交期', value: current.order_delivery_date || '—' },
-    { label: '采购批次', value: `${batchCount.value} 批` },
+    { label: '下单', value: `${batchCount.value} 次` },
     { label: '材料达标', value: `${progress.satisfied_line_count}/${progress.line_count} 项` }
   ];
 });
@@ -74,30 +69,24 @@ const completionFacts = computed(() => [
   { label: '备注', value: group.value?.manual_completion_remark }
 ]);
 
-function startBatch(groupId: string, sessionId?: string) {
-  if (packaging.value) {
-    router.push({ name: 'packaging-purchase-batch', query: { group_ids: [groupId] } });
-    return;
-  }
-  const query = sessionId ? { batch_session_id: sessionId } : undefined;
-  router.push({ name: 'purchase-batch-create', params: { groupId }, query });
-}
+const startBatch = (groupId: string) =>
+  router.push({ name: 'packaging-purchase-batch', query: { group_ids: [groupId] } });
 
 function openCombinedGroup(id: string) {
-  router.push({ name: packaging.value ? 'packaging-purchase-detail' : 'purchase-group-detail', params: { id } });
+  router.push({ name: 'packaging-purchase-detail', params: { id } });
 }
 </script>
 
 <template>
   <div v-if="!canView" class="h-full flex-col-center gap-12px">
-    <h1 class="text-15px font-600">当前账号无权查看采购需求。</h1>
-    <ElButton @click="returnToList">{{ returnLabel }}</ElButton>
+    <h1 class="text-15px font-600">当前账号无权查看包材采购。</h1>
+    <ElButton @click="returnToList">返回包材采购</ElButton>
   </div>
-  <PageState v-else :loading="loading" :error="errorMessage" error-title="采购需求加载失败" @retry="load">
+  <PageState v-else :loading="loading" :error="errorMessage" error-title="包材采购加载失败" @retry="load">
     <section v-if="group" class="h-full flex-col gap-12px overflow-auto" data-testid="purchase-group-detail">
-      <DetailHeader :title="`采购需求 ${group.group_number}`" :status="groupStatusTag(group)" :facts="headline">
+      <DetailHeader :title="`包材采购 ${group.group_number}`" :status="groupStatusTag(group)" :facts="headline">
         <template #actions>
-          <ElButton @click="returnToList">{{ returnLabel }}</ElButton>
+          <ElButton @click="returnToList">返回包材采购</ElButton>
           <ElButton :disabled="completionLoading || completionSubmitting || deleting" @click="load">刷新进度</ElButton>
           <ElTooltip v-if="canDelete" :content="deletionBlockedReason" :disabled="!deletionBlockedReason">
             <span>
@@ -109,7 +98,7 @@ function openCombinedGroup(id: string) {
                 :disabled="Boolean(deletionBlockedReason) || completing()"
                 @click="removeGroup"
               >
-                删除采购需求
+                删除包材采购
               </ElButton>
             </span>
           </ElTooltip>
@@ -135,25 +124,17 @@ function openCombinedGroup(id: string) {
             type="primary"
             @click="openCombinedGroup(group.combined_into_group_id)"
           >
-            打开合并采购需求
+            打开合并后的单
           </ElButton>
-          <template v-else-if="canAdd">
-            <ElButton
-              v-if="unfinishedSession"
-              :disabled="addDisabled"
-              @click="startBatch(group.id, createClientUuid())"
-            >
-              另开新批次
-            </ElButton>
-            <ElButton
-              data-testid="purchase-group-add-batch"
-              type="primary"
-              :disabled="addDisabled"
-              @click="startBatch(group.id, refreshUnfinishedSession())"
-            >
-              {{ unfinishedSession ? '继续填写采购批次' : '新增采购批次' }}
-            </ElButton>
-          </template>
+          <ElButton
+            v-else-if="canAdd"
+            data-testid="purchase-group-add-batch"
+            type="primary"
+            :disabled="addDisabled"
+            @click="startBatch(group.id)"
+          >
+            再下一次单
+          </ElButton>
         </template>
       </DetailHeader>
 
@@ -176,7 +157,7 @@ function openCombinedGroup(id: string) {
       <ElAlert
         v-if="group.progress.status === 'UNKNOWN'"
         class="shrink-0"
-        title="历史来源或数量存在缺口，进度待核对，暂不能追加批次。"
+        title="历史来源或数量存在缺口，进度待核对，暂时不能再下单。"
         type="warning"
         :closable="false"
       />
@@ -195,13 +176,8 @@ function openCombinedGroup(id: string) {
         <ProgressTable :progress="group.progress" />
       </PagePanel>
 
-      <PagePanel title="采购批次" :note="`${batchCount} 批`" flush>
-        <BatchTable
-          :batches="group.batches"
-          :packaging="packaging"
-          :can-add="canAdd"
-          @resume="startBatch(group.id, $event)"
-        />
+      <PagePanel title="下单记录" :note="`${batchCount} 次`" flush>
+        <BatchTable :batches="group.batches" />
       </PagePanel>
 
       <PagePanel v-if="group.manual_completed_at" title="完成记录">
@@ -221,7 +197,7 @@ function openCombinedGroup(id: string) {
       @submit="submitCompletion"
     />
     <template #actions>
-      <ElButton @click="returnToList">{{ returnLabel }}</ElButton>
+      <ElButton @click="returnToList">返回包材采购</ElButton>
     </template>
   </PageState>
 </template>

@@ -622,6 +622,7 @@
     "src/utils/materialAttributes.ts",
     "src/utils/materialFlow.ts",
     "src/utils/materialIssueQuantities.ts",
+    "src/utils/materialWriting.ts",
     "src/utils/metalReceipt.ts",
     "src/utils/notificationTarget.ts",
     "src/utils/outsourcingPrices.ts",

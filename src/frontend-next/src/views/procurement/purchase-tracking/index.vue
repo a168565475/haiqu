@@ -44,7 +44,7 @@ const showColors = computed(() => rows.value.some(row => row.products?.length));
 const emptyMessage = computed(() => {
   if (rowKey.value) return '当前定位记录不可见、已结束或状态已变化，请清除定位后查看当前清单。';
   if (hasFilter.value) return '当前筛选下暂无未完成记录';
-  return mode.value === 'arrival' ? '暂无未到齐批次' : '暂无待采购物料';
+  return mode.value === 'arrival' ? '暂无没到齐的料' : '暂无待采购物料';
 });
 
 /** ElTableColumn 的 row 没有类型，在模板里传给业务函数前标明 */
@@ -93,7 +93,7 @@ watch([mode, canView, canManagePolicy], () => {
 <template>
   <div v-if="!canView" class="h-full flex-col-center gap-8px">
     <h1 class="text-15px font-600">无权查看{{ pageTitle }}</h1>
-    <p class="text-secondary">需要采购订单查看权限及对应任务的数据范围。</p>
+    <p class="text-secondary">需要采购单查看权限及对应任务的数据范围。</p>
   </div>
   <ListPage v-else :title="pageTitle">
     <template #actions>
@@ -173,7 +173,7 @@ watch([mode, canView, canManagePolicy], () => {
       </ListFilters>
       <p class="px-20px pb-14px text-secondary">
         <template v-if="mode === 'arrival'">
-          只列未到齐批次。管材提前5天、其他材料提前3天提醒。实收包含待检。按根收的管材，待检的根数先从未到数量里扣除，退货后再加回。
+          只列没到齐的料。管材提前5天、其他材料提前3天提醒。实收包含待检。按根收的管材，待检的根数先从未到数量里扣除，退货后再加回。
         </template>
         <template v-else>
           只列未采购或未买足的材料，紧急订单优先。BOM确认后超时未买足提醒；已排产按最晚采购日判断紧急程度，缺日期单独提示。已确认采购不代表到货或齐料。
@@ -222,7 +222,7 @@ watch([mode, canView, canManagePolicy], () => {
         </ElTableColumn>
         <template #empty>
           <strong class="text-ink font-600">{{ emptyMessage }}</strong>
-          <span>{{ mode === 'arrival' ? '已到齐批次不会显示在这里。' : '已采购足量的物料不会显示在这里。' }}</span>
+          <span>{{ mode === 'arrival' ? '已到齐的料不会显示在这里。' : '已采购足量的物料不会显示在这里。' }}</span>
         </template>
       </ListTable>
     </div>

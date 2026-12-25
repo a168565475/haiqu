@@ -44,7 +44,7 @@ const common = (): PurchaseTrackingRow => ({
   verification_notes: [],
   is_history: false,
   risks: [{ code: 'OVERDUE', label: '逾期2天', level: 'danger', rank: 30 }],
-  actions: [{ kind: 'view_order', label: '查看批次', path: '/purchase-orders/order-1/details' }],
+  actions: [{ kind: 'view_order', label: '查看到货', path: '/purchase-orders/order-1/details' }],
   action_blocked_reason: '',
   evaluated_at: '2026-11-05T01:00:00Z'
 });
@@ -155,11 +155,11 @@ beforeEach(() => {
 afterEach(() => wrapper.unmount());
 
 describe('采购跟踪', () => {
-  it('列出未到齐批次的产品、供应商、批次、数量和交期', async () => {
+  it('列出没到齐的料的产品、供应商、批次、数量和交期', async () => {
     await open();
     expect(wrapper.get('h1').text()).toBe('采购跟踪');
     expect(wrapper.get('[data-testid="tracking-order"]').text()).toBe('SC-1测试产品');
-    expect(cellUnder('供应商 / 批次').text()).toBe('测试供应商第1批');
+    expect(cellUnder('供应商 / 第几次下单').text()).toBe('测试供应商第 1 次');
     expect(cellUnder('材料 / 规格').text()).toBe('管材20×20');
     expect(cellUnder('采购数量').text()).toBe('600 米');
     expect(cellUnder('实际收货').text()).toBe('360 米');
@@ -288,14 +288,14 @@ describe('采购跟踪', () => {
             { kind: 'view_order', label: '外链', path: '//evil.test/path' },
             { kind: 'view_order', label: '转义外链', path: '/%5Cevil.test' },
             { kind: 'view_order', label: '未知页', path: '/not-a-real-page' },
-            { kind: 'view_order', label: '查看批次', path: '/purchase-orders/order-1/details' }
+            { kind: 'view_order', label: '查看到货', path: '/purchase-orders/order-1/details' }
           ]
         })
       ])
     );
     await open();
-    expect(cellUnder('操作').text()).toBe('查看批次');
-    await button(wrapper, '查看批次').trigger('click');
+    expect(cellUnder('操作').text()).toBe('查看到货');
+    await button(wrapper, '查看到货').trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.name).toBe('purchase-order-detail');
   });
@@ -306,7 +306,7 @@ describe('采购提醒', () => {
     await open('/purchase-alerts');
     expect(wrapper.get('h1').text()).toBe('采购提醒');
     expect(cellUnder('待采购').text()).toBe('2,000 米');
-    expect(cellUnder('采购需求').text()).toBe('需求未建');
+    expect(cellUnder('采购单').text()).toBe('需求未建');
     expect(cellUnder('操作').get('span').attributes('title')).toBe('当前账号仅有查看权限。');
     expect(cellUnder('操作').text()).toBe('受限');
     expect(fetchArrivals).not.toHaveBeenCalled();
@@ -721,7 +721,7 @@ describe('筛选、定位与权限', () => {
     fetchArrivals.mockResolvedValueOnce(page([]));
     await button(wrapper, '重新加载').trigger('click');
     await flushPromises();
-    expect(wrapper.text()).toContain('暂无未到齐批次');
+    expect(wrapper.text()).toContain('暂无没到齐的料');
   });
 
   it('筛选选项失败不阻塞列表，并提供重试', async () => {

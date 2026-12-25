@@ -164,13 +164,11 @@ describe('采购工作台', () => {
     expect(task.find('.handle-link').exists()).toBe(false);
   });
 
-  it('去下单：没有采购需求的从任务新建，已有需求的接着办', () => {
+  it('去下单：不管有没有打开过，都进这张任务单的采购单', () => {
+    const target = { name: 'purchase-task-order', params: { taskId: 'task-42' } };
     const task = { production_task_id: 'task-42', purchase_group_id: null } as PurchaseUnstartedTask;
-    expect(orderPage(task)).toEqual({ name: 'purchase-order-create', query: { production_task_id: 'task-42' } });
-    expect(orderPage({ ...task, purchase_group_id: 'g-1' })).toEqual({
-      name: 'purchase-group-detail',
-      params: { id: 'g-1' }
-    });
+    expect(orderPage(task)).toEqual(target);
+    expect(orderPage({ ...task, purchase_group_id: 'g-1' })).toEqual(target);
   });
 
   it('按岗位范围展示五项待办、真实未读和有数据的走势月份；未知不显示零', async () => {
@@ -211,8 +209,8 @@ describe('采购工作台', () => {
     expect(service.items).toHaveBeenCalledWith('unstarted', 1, expect.any(AbortSignal), undefined);
     expect(wrapper.get('tbody').text()).toContain('2 项');
     expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({
-      name: 'purchase-alerts',
-      query: { production_task_id: 'task-42', purchase_scope: 'STANDARD' }
+      name: 'purchase-task-order',
+      params: { taskId: 'task-42' }
     });
   });
 

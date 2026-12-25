@@ -44,6 +44,7 @@ from ..models import (
     PurchaseContractTemplateStatus,
     PurchaseOrder,
     PurchaseOrderLine,
+    PurchaseOrderSourceType,
     PurchaseOrderStatus,
     PurchaseScope,
     PurchaseReturnStatus,
@@ -352,6 +353,12 @@ class PurchaseOrderViewSet(
             if status_value not in PurchaseOrderStatus.values:
                 raise ValidationError({"status": "采购订单状态参数不正确。"})
             queryset = queryset.filter(status=status_value)
+
+        source_type = self.request.query_params.get("source_type", "").strip()
+        if source_type:
+            if source_type not in PurchaseOrderSourceType.values:
+                raise ValidationError({"source_type": "采购来源参数不正确。"})
+            queryset = queryset.filter(source_type=source_type)
 
         production_task_id = self.request.query_params.get("production_task_id", "").strip()
         if production_task_id:
@@ -841,7 +848,7 @@ class PurchaseOrderViewSet(
                 elif verified_bom_count == 0:
                     source_status_display = "BOM待确认" if pending_bom_count else "未建立BOM"
                 elif covered_product_count:
-                    source_status_display = "部分产品已建采购需求"
+                    source_status_display = "部分产品已建采购单"
                 elif pending_bom_count or missing_bom_count or stale_bom_count or empty_bom_count:
                     source_status_display = "部分BOM待确认"
                 else:
@@ -883,7 +890,7 @@ class PurchaseOrderViewSet(
                 if not lines:
                     blockers.append({
                         "code": "SAMPLE_NO_SHORTAGE",
-                        "message": "该打样单没有已确认的缺料采购需求。",
+                        "message": "该打样单没有已确认的缺料采购单。",
                     })
                 sample_rows.append({
                     "id": str(procurement.pk),
@@ -972,7 +979,7 @@ class PurchaseOrderViewSet(
             sample_id = self._uuid_value(raw_sample_id, "sample_procurement_request_id")
             procurement = sample_procurement_sources(request).filter(pk=sample_id).first()
             if procurement is None:
-                raise NotFound("打样采购需求不存在、当前不可采购或不在账号数据范围内。")
+                raise NotFound("打样采购单不存在、当前不可采购或不在账号数据范围内。")
             currency = self._default_currency()
             return Response({"data": {**sample_source(procurement), "default_currency_id": str(currency.pk) if currency else None}})
         raw_task_id = request.query_params.get("production_task_id", "").strip()

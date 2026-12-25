@@ -9,7 +9,7 @@ import { sheetErrorMessage } from './sheet-display';
 
 type NoFilters = Record<never, never>;
 
-/** 采购表列表：范围由地址栏决定，可以是一张采购订单、一个采购需求或一次包材采购 */
+/** 采购表列表：范围由地址栏决定，可以是一张采购单、一个采购单或一次包材采购 */
 export function useSheetList() {
   const auth = useAuthStore();
   const route = useRoute();

@@ -146,7 +146,7 @@ describe('样品管材采购浮层', () => {
     expect(page.text()).toContain('重量物料金额＝采购重量 × 元/kg 单价');
     expect(page.text()).not.toContain('米制管材金额');
     vi.mocked(api.createPurchaseOrder).mockResolvedValue({ data: { id: 'draft-1' }, etag: 'version-1' } as never);
-    await vm.createOrder('confirm');
+    await vm.saveDraft();
     const payload = vi.mocked(api.createPurchaseOrder).mock.calls[0]![0];
     expect(payload.lines[0]).toMatchObject({
       actual_purchase_quantity: '12.3456',
@@ -185,7 +185,7 @@ describe('样品管材采购浮层', () => {
       data: { id: 'partial-draft' },
       etag: 'version-partial'
     } as never);
-    await vm.createOrder('list');
+    await vm.saveDraft();
     expect(vi.mocked(api.createPurchaseOrder).mock.calls[0]![0].lines[0]).toMatchObject({
       actual_purchase_quantity: '7.2512',
       raw_bar_length_m: '6',
@@ -237,7 +237,7 @@ describe('样品管材采购浮层', () => {
     vm.lines[0]!.unit_price = '2';
     expect(vm.lineAmount(vm.lines[0])).toContain('24.4');
     vi.mocked(api.createPurchaseOrder).mockResolvedValue({ data: { id: 'draft-1' }, etag: 'version-1' } as never);
-    await vm.createOrder('list');
+    await vm.saveDraft();
     expect(api.createPurchaseOrder).toHaveBeenCalledWith(
       expect.objectContaining({
         source_type: 'SAMPLE',
@@ -258,7 +258,7 @@ describe('样品管材采购浮层', () => {
     await meters.get('input').setValue('12');
     expect(vm.lines[0]!.actual_bar_count).toBe('');
     expect(vm.validateDraft()).toContain('每根长度的整数倍');
-    await vm.createOrder('list');
+    await vm.saveDraft();
     expect(api.createPurchaseOrder).not.toHaveBeenCalled();
     await length.get('input').setValue('3');
     expect(vm.lines[0]).toMatchObject({ actual_purchase_quantity: '12', actual_bar_count: '4' });

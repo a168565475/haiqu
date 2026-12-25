@@ -1,6 +1,6 @@
 import type { PurchaseGroup } from '@/types/purchaseGroup';
 
-/** 两项材料、尚未建批次的采购需求；两项都差一点达标，用来检查进度不会显示成 100% */
+/** 两项材料、尚未建批次的采购单；两项都差一点达标，用来检查进度不会显示成 100% */
 export function groupFixture(overrides: Partial<PurchaseGroup> = {}): PurchaseGroup {
   return {
     id: 'group-1',

@@ -195,11 +195,12 @@ class MaterialCatalogApiTests(APITestCase):
         unit = ProductionUnit.objects.filter(status="ACTIVE", archived_at__isnull=True).first()
         current = self.assert_write(self.write(current, "post", "units/", {"scope": "BASE", "unit_id": str(unit.pk)}))
         allowed_units = current.data["data"]["units"]
-        for width in ("1.5", "1.50"):
+        # 1.50 只是写法不同，会认成已有的 1.5，不多出一条。
+        for width in ("1.5", "1.50", "1.6"):
             current = self.assert_write(self.add_value(current, field="width", value=width))
         self.assertEqual(self.add_value(current, field="width", value="1.5").status_code, 400)
         widths = [value for value in current.data["data"]["values"] if value["field_key"] == "width"]
-        self.assertEqual({value["value"] for value in widths}, {"1.5", "1.50"})
+        self.assertEqual({value["value"] for value in widths}, {"1.5", "1.6"})
         current = self.assert_write(self.write(current, "delete", f"values/{widths[0]['id']}/"))
         self.assertEqual(sum(value["field_key"] == "width" for value in current.data["data"]["values"]), 1)
         self.assertTrue(any(value["field_key"] == "specification" and value["value"] == "103*60/49*80/29" for value in current.data["data"]["values"]))
@@ -279,7 +280,7 @@ class MaterialCatalogApiTests(APITestCase):
         changed = self.assert_write(self.write(current, "patch", f"values/{shape['id']}/", {"value": "矩形管"}))
         self.assertIn(dimension, changed.data["data"]["values"])
         changed = self.assert_write(self.write(changed, "patch", f"values/{dimension['id']}/", {"value": "30×40"}))
-        self.assertIn({**dimension, "value": "30×40"}, changed.data["data"]["values"])
+        self.assertIn({**dimension, "value": "30*40"}, changed.data["data"]["values"])
         self.assertIn({**shape, "value": "矩形管"}, changed.data["data"]["values"])
         self.assertEqual(self.write(changed, "delete", f"values/{shape['id']}/").status_code, 400)
 
@@ -490,7 +491,8 @@ class MaterialCatalogApiTests(APITestCase):
             with self.subTest(template=template):
                 current = self.create_catalog(category_key=category, template_key=template)
                 result = self.assert_write(self.add_value(current, field=field, value=value))
-                self.assertTrue(any(row["field_key"] == field and row["value"] == value for row in result.data["data"]["values"]))
+                stored = value.replace("×", "*")
+                self.assertTrue(any(row["field_key"] == field and row["value"] == stored for row in result.data["data"]["values"]))
 
     def test_generic_templates_keep_independent_values_and_reject_specialized_fields_and_spray(self):
         for category, template, specialized in (
@@ -503,7 +505,7 @@ class MaterialCatalogApiTests(APITestCase):
                     current = self.assert_write(self.add_value(current, field=field, value=value))
                 self.assertEqual(
                     {row["value"] for row in current.data["data"]["values"] if row["field_key"] == "specification"},
-                    {"10×20", "30×40"},
+                    {"10*20", "30*40"},
                 )
                 unit = ProductionUnit.objects.filter(status="ACTIVE", archived_at__isnull=True).first()
                 current = self.assert_write(self.write(current, "post", "units/", {"scope": "BASE", "unit_id": str(unit.pk)}))
@@ -517,7 +519,7 @@ class MaterialCatalogApiTests(APITestCase):
                 detail = self.client.get(f"{ROOT}{current.data['data']['id']}/")
                 self.assertEqual(detail.data, current.data)
 
-    def test_confirmed_templates_save_verbatim_specifications_without_attribute_combinations(self):
+    def test_confirmed_templates_save_unified_specifications_without_attribute_combinations(self):
         for category, template in (
             ("PLASTIC", "PLASTIC"), ("FABRIC_SEMI", "FABRIC_SEMI"),
             ("AUXILIARY", "TAPE"), ("AUXILIARY", "COTTON"),
@@ -536,7 +538,7 @@ class MaterialCatalogApiTests(APITestCase):
                 self.assertEqual(len(values), 5)
                 self.assertEqual(
                     [row["value"] for row in values if row["field_key"] == "specification"],
-                    ["Φ20×30 / 厚0.8；A型", "30×40×2（含接头）\n按图加工"],
+                    ["∅20*30 / 厚0.8;A型", "30*40*2(含接头)\n按图加工"],
                 )
                 self.assertEqual(self.add_value(current, field="specification", value="喷塑不能维护", scope="SPRAY").status_code, 400)
 
@@ -668,7 +670,7 @@ class MaterialCatalogApiTests(APITestCase):
         self.assertTrue(ProductionUnit.all_objects.filter(pk=option["unit_id"]).exists())
         blocked = self.write(catalog, "delete")
         self.assertEqual(blocked.status_code, 400)
-        self.assertIn("采购需求", str(blocked.data))
+        self.assertIn("采购单", str(blocked.data))
         self.assertEqual(self.client.get(f"{ROOT}{pk}/").data, catalog.data)
         self.assertTrue(PurchaseGroupLine.objects.filter(pk=frozen.pk).exists())
 

@@ -163,7 +163,15 @@ class TubeFormulaBomApiTests(TestCase):
                 self.assertEqual(self.line().raw_values["coating_unit_area_sqm"], "0.8")
                 self.assertEqual(self.line().raw_values["purchase_unit_weight_kg"], "0.9")
                 self.assertNotIn("tube_formula_snapshot", self.line().raw_values)
+        # 算不出每根重量时，采购没法按公斤买：补上才能确认。
+        self.assert_needs_long_weight()
+        self.assertEqual(self.save_pipe(tube_shape="D形管", tube_diameter="25*15", long_material_unit_weight_kg="2.5").status_code, 200)
         self.assertEqual(self.verify().status_code, 200)
+
+    def assert_needs_long_weight(self):
+        response = self.verify()
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("管材数据不全", response.data["error"]["field_errors"]["purchase_lines"][0])
 
     def test_legacy_missing_dimensions_does_not_gain_new_formula_confirmation_gate(self):
         self.assertEqual(self.save_pipe().status_code, 200)
@@ -220,7 +228,7 @@ class TubeFormulaBomApiTests(TestCase):
         self.assertEqual((reopened["coating_unit_area_sqm"], reopened["purchase_unit_weight_kg"], reopened["tube_unit_weight_kg"]),
                          ("0.1200", "0.3400", "0.3400"))
         self.assertEqual((reopened["long_material_unit_weight_kg"], reopened["long_material_total_weight_kg"]), ("", ""))
-        self.assertEqual(self.verify().status_code, 200)
+        self.assert_needs_long_weight()
 
     def test_invalid_manual_metrics_are_rejected_without_changing_saved_values(self):
         self.assertEqual(self.save_pipe(manual_tube_metrics=True, coating_unit_area_sqm="0", purchase_unit_weight_kg="0").status_code, 200)
@@ -259,11 +267,11 @@ class TubeFormulaBomApiTests(TestCase):
         self.assertEqual(Decimal(purchased["amount"]), Decimal("8.2"))
         self.assertEqual(Decimal(purchased["suggested_purchase_weight_kg"]), Decimal("847.5"))
 
-    def test_missing_manual_long_weight_still_blocks_new_weight_purchase(self):
+    def test_missing_manual_long_weight_is_stopped_at_confirmation(self):
         from apps.procurement.services import _source_quantity
         self.assertEqual(self.save_pipe(manual_tube_metrics=True, coating_unit_area_sqm="0.12",
             purchase_unit_weight_kg="0.34", long_material_unit_weight_kg="").status_code, 200)
-        self.assertEqual(self.verify().status_code, 200)
+        self.assert_needs_long_weight()
         quantity, _, _, unit, status = _source_quantity(self.line(), self.bom)
         self.assertEqual((quantity, unit, status), (None, "KG", "MISSING"))
 

@@ -117,7 +117,8 @@ export function useLineDrawer(parts: {
     if (!prepareEditingLine(index) || !editingLineDraft.value) return;
     const line = activeSection.value.lines[index];
     editingCatalogMode.value =
-      activeSection.value.section_type === 'PROFILE' || Boolean(!line.id || line.material_catalog_id);
+      activeSection.value.section_type === 'PROFILE' ||
+      Boolean(!line.id || line.never_finished || line.material_catalog_id);
     if (activeSection.value.title === '裁剪明细') ensureEditorReferenceOptions();
     initialDrawerDraftImageIds.value = (line.draft_images || []).map(image => image.id);
     preserveDrawerDraftImagesOnClose.value = false;
@@ -179,10 +180,11 @@ export function useLineDrawer(parts: {
   }
 
   async function applyLineDrawer() {
-    if (!(await commitLineDrawer())) return;
+    const committed = await commitLineDrawer();
+    if (!committed) return;
     preserveDrawerDraftImagesOnClose.value = true;
     lineDrawerVisible.value = false;
-    ElMessage.success('当前行修改已应用，请记得保存 BOM 草稿。');
+    if (!committed.unfinished) ElMessage.success('当前行修改已应用，请记得保存 BOM 草稿。');
   }
 
   async function saveAndEditNextLine() {
@@ -195,7 +197,7 @@ export function useLineDrawer(parts: {
       const previous = { ...draft };
       const committed = await commitLineDrawer();
       if (!committed) return;
-      const { section } = committed;
+      const { section, unfinished } = committed;
       const nextLineIndex = committed.lineIndex + 1;
       const nextLine = section.lines[nextLineIndex];
       const nextDraft = nextLine ? copyLine(nextLine) : followingLineDraft(section, draft);
@@ -209,8 +211,10 @@ export function useLineDrawer(parts: {
       editingLineIsNew.value = !nextLine;
       editingLineIndex.value = nextLineIndex;
       editingCatalogMode.value =
-        section.section_type === 'PROFILE' || Boolean(!nextDraft.id || nextDraft.material_catalog_id);
+        section.section_type === 'PROFILE' ||
+        Boolean(!nextDraft.id || nextDraft.never_finished || nextDraft.material_catalog_id);
       loadLegacyOptions(section);
+      if (unfinished) return;
       ElMessage.success(
         nextLine
           ? '当前行已应用，已进入下一条；完成后请点击顶部“保存草稿”。'

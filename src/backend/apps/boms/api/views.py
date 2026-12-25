@@ -8,8 +8,8 @@ from django.db.models import Count, F, Prefetch, Q, Sum
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
-from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import mixins, status, viewsets
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view, inline_serializer
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, ParseError, PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -142,6 +142,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         "task_pipe_preview": "boms.view_bom",
         "task_pipe_allowance": "boms.change_bom",
         "stats": "boms.view_bom",
+        "purchase_problems": "boms.view_bom",
         "export": "boms.view_bom",
         "options": "boms.view_bom",
         "material_selection_options": "boms.change_bom",
@@ -292,6 +293,21 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         return boms_with_context(queryset.order_by(*self.ordering))
 
     @extend_schema(parameters=[BomProductCategoryQuerySerializer])
+    @extend_schema(
+        parameters=[OpenApiParameter("ids", str, required=True, description="逗号分隔的 BOM 编号，最多 100 个")],
+        responses=inline_serializer("BomPurchaseProblems", {
+            "data": serializers.DictField(child=serializers.ListField(child=serializers.CharField()))}),
+        description="已确认 BOM 里采购用不了的行，按 BOM 列出原因。列表显示后再单独读取，不拖慢列表。",
+    )
+    @action(detail=False, methods=["get"], url_path="purchase-problems")
+    def purchase_problems(self, request):
+        from apps.procurement.purchase_line_check import unusable_purchase_lines
+        ids = [value for value in request.query_params.get("ids", "").split(",") if value.strip()]
+        serializer = serializers.ListField(child=serializers.UUIDField(), max_length=100)
+        boms = accessible_boms(request, permission="boms.view_bom").filter(pk__in=serializer.run_validation(ids))
+        return Response({"data": {str(bom.pk): [line.message for line in lines]
+                                  for bom, lines in unusable_purchase_lines(boms).items()}})
+
     @action(detail=False, methods=["get", "post"])
     def export(self, request):
         rows = BomListSerializer(self._export_queryset(), many=True).data

@@ -14,6 +14,7 @@ export type OrderFilters = ReturnType<typeof newOrderFilters>;
 export function buildOrderQuery(state: ListState<OrderFilters, string>): PurchaseOrderQuery {
   const { filters } = state;
   return {
+    source_type: 'SAMPLE',
     page: state.page,
     page_size: state.pageSize,
     q: filters.q || undefined,

@@ -17,6 +17,7 @@ from .colors import color_identity, unchanged_color, uses_product_color_identity
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .public_configuration import SOURCES, _resolve_product_color, _validate_color_source, source_for
 from .selectors import catalog_detail
+from .writing import compare_key, display_value
 
 
 def _locked_catalog(catalog_id, request):
@@ -117,6 +118,8 @@ def catalog_value_fields(catalog, scope, key, value, *, color=None, previous=Non
     if previous and previous.archived_at is None and (unchanged_color(previous, {**(color or {}), "value": value})
             if ordinary_color else previous.value == value):
         return {name: getattr(previous, name) for name in fields}
+    if not (color and color.get("product_color_id")):
+        fields["value"] = value = display_value(value, key)
     source = source_for(catalog, scope, key)
     limit = 50 if key == "section_size" else 300
     if source in SOURCES:
@@ -139,6 +142,16 @@ def _value_lookup(fields):
     return fields
 
 
+def same_writing(options, fields, field_key, *, exclude=None):
+    """只差写法的同一个选项，例如已有“19”又录“19mm”。色卡、色号不同的颜色不算同一个。"""
+    if fields["product_color_id"]:
+        return None
+    wanted = compare_key(fields["value"], field_key)
+    return next((row for row in options if row.pk != exclude and not row.product_color_id
+                 and (row.color_card, row.color_code) == (fields["color_card"], fields["color_code"])
+                 and compare_key(row.value, field_key) == wanted), None)
+
+
 @transaction.atomic
 def add_value(*, catalog_id, data, request):
     catalog = _locked_catalog(catalog_id, request)
@@ -158,9 +171,15 @@ def add_value(*, catalog_id, data, request):
     values = {"catalog": catalog, "scope": data["scope"], "field_key": data["field_key"], "parent_id": parent_id}
     fields = catalog_value_fields(catalog, data["scope"], data["field_key"], data["value"], color=data)
     existing = MaterialAttributeValue.objects.filter(**values, **_value_lookup(fields)).first()
+    if existing is None:
+        # 只差写法时用已有的那个，不再多出一个选项；在用的优先于已移除的。
+        existing = same_writing(MaterialAttributeValue.objects.filter(**values).order_by(
+            F("archived_at").desc(nulls_first=True), "created_at", "pk"), fields, data["field_key"])
     if existing is not None:
         if existing.archived_at is None:
-            raise ValidationError({"value": "该属性值已存在。"})
+            if existing.value == data["value"]:
+                raise ValidationError({"value": "该属性值已存在。"})
+            return _snapshot_response(catalog)
         _restore(existing)
         action = "VALUE_RESTORED"
     else:
@@ -189,6 +208,10 @@ def update_value(*, catalog_id, value_id, value, request, color=None):
     # 唯一约束包含已归档项；编辑不合并颜色身份，也不改写公共颜色记录。
     if MaterialAttributeValue.objects.filter(**lookup).exclude(pk=option.pk).exists():
         raise ValidationError({"value": "该属性值已存在（含已移除的记录），请使用其他值。"})
+    siblings = MaterialAttributeValue.objects.filter(
+        catalog=catalog, scope=option.scope, field_key=option.field_key, parent_id=option.parent_id, archived_at__isnull=True)
+    if same := same_writing(siblings, fields, option.field_key, exclude=option.pk):
+        raise ValidationError({"value": f"和已有的“{same.value}”是同一个，不用再改成这个写法。"})
     before = catalog_detail(catalog)
     for key, field in fields.items():
         setattr(option, key, field)
@@ -260,7 +283,7 @@ def delete_unused_private_units(catalog, unit_ids):
     remaining = {str(pk) for pk in candidates.values_list("pk", flat=True)}
     if not remaining:
         return
-    # 旧采购需求可能合并多个来源而没有逐项单位。只有明确独立的采购快照能排除其他单位。
+    # 旧采购单可能合并多个来源而没有逐项单位。只有明确独立的采购快照能排除其他单位。
     purchases = frozen_purchase_sources(catalog).values_list("source_snapshot", flat=True)
     for source in purchases.iterator():
         selection = source.get("material_selection_snapshot")

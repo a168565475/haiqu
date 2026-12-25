@@ -26,7 +26,7 @@ const columnsByTitle: Record<string, Component> = {
 
 const editor = injectBomEditor();
 const { activeSection, selectedLineIndex, canEdit, editorReferenceOptionsLoading, removeLine, copyToNextLine } = editor;
-const { choosingNameIndex } = editor;
+const { choosingNameIndex, revealedLineIndex, isMissing } = editor;
 
 const table = ref<TableInstance>();
 const columns = computed(() => {
@@ -64,7 +64,22 @@ watch(choosingNameIndex, index => {
   window.clearTimeout(openTimer);
   openTimer = window.setTimeout(() => openNamePicker(index), 50);
 });
-onBeforeUnmount(() => window.clearTimeout(openTimer));
+/** 从“还差 N 处”或问题清单跳过来，把那一行滚到中间；要等分区切换和红字提示撑开行高以后 */
+let revealTimer: number | undefined;
+function revealRow(index: number) {
+  const rows = (table.value?.$el as HTMLElement | undefined)?.querySelectorAll('.el-table__row');
+  rows?.[index]?.scrollIntoView?.({ block: 'center' });
+}
+watch(revealedLineIndex, index => {
+  if (index < 0) return;
+  revealedLineIndex.value = -1;
+  window.clearTimeout(revealTimer);
+  revealTimer = window.setTimeout(() => revealRow(index), 50);
+});
+onBeforeUnmount(() => {
+  window.clearTimeout(openTimer);
+  window.clearTimeout(revealTimer);
+});
 </script>
 
 <template>
@@ -81,7 +96,14 @@ onBeforeUnmount(() => window.clearTimeout(openTimer));
     scrollbar-always-on
     @row-click="selectLine"
   >
-    <ElTableColumn type="index" label="序号" width="46" align="center" fixed="left" />
+    <ElTableColumn label="序号" width="46" align="center" fixed="left">
+      <template #default="{ row, $index }">
+        <span class="line-number">
+          {{ $index + 1 }}
+          <i v-if="isMissing(row)" class="missing-dot" role="img" aria-label="还没填完" />
+        </span>
+      </template>
+    </ElTableColumn>
     <component :is="columns" />
     <PurchaseColumn v-if="activeSection.title !== '裁剪明细'" />
     <ElTableColumn v-if="canEdit" label="操作" width="120" align="center" fixed="right" class-name="whitespace-nowrap">
@@ -114,6 +136,22 @@ onBeforeUnmount(() => window.clearTimeout(openTimer));
 
   :deep(.el-select) {
     width: 100%;
+  }
+
+  // 没填完的行，序号右上角一个红点
+  :deep(.line-number) {
+    position: relative;
+    font-variant-numeric: tabular-nums;
+
+    .missing-dot {
+      position: absolute;
+      top: 0;
+      right: -8px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--erp-color-danger);
+    }
   }
 
   // 裁剪明细：部位是一组的开头，底色和上边线把每组分开

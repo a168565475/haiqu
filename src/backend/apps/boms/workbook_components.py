@@ -10,7 +10,7 @@ _DENIER = re.compile(r'\d+(?:D?\s*[*×xX]\s*\d+)?\s*D(?=PE|PU|PVC|[^a-z]|$)', re
 _DENSE_CLOTH = re.compile(r'\d+\s*[*×xX]\s*\d+(?=\s*加密)')
 _MEASURE = r'\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?)?(?:\s*(?:cm|mm|厘米|毫米))?'
 _DIMENSION = re.compile(rf'(?:长\s*)?{_MEASURE}\s*[*×xX]\s*(?:宽\s*)?{_MEASURE}'
-                        rf'(?:\s*[*×xX]\s*{_MEASURE})?|[ΦФφØ]\s*{_MEASURE}', re.I)
+                        rf'(?:\s*[*×xX]\s*{_MEASURE})?|[ΦФφØ∅⌀]\s*{_MEASURE}', re.I)
 _WIDTH = re.compile(r'(\d+(?:\.\d+)?)\s*(?:m|米)?\s*[/／]?\s*门幅|门幅\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:m|米)?', re.I)
 _COTTON_THICKNESS = re.compile(r'(\d+(?:\.\d+)?)\s*(?:mm|毫米)\s*厚|厚(?:度)?\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)', re.I)
 _GRAMS_PER_AREA = re.compile(r'(?<![\d.])(\d+(?:\.\d+)?)\s*(?:g|克)\s*[/／]\s*(?:平方米|平方|㎡|m[²2])', re.I)

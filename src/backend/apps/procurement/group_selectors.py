@@ -117,13 +117,13 @@ def purchase_group_deletion_summary(group):
     if group.combined_into_sources.all():
         reason = "本需求已并入合并采购，需保留原单据供追溯。"
     elif group.manual_completed_at:
-        reason = "采购需求已完成，不能删除。"
+        reason = "采购单已完成，不能删除。"
     elif group.delete_has_purchase:
-        reason = "已有确认采购或已完成的批次，不能删除采购需求。"
+        reason = "已有确认采购或已完成的批次，不能删除采购单。"
     elif group.delete_has_documents:
-        reason = "已有关联供应商采购表、入库、退货或其他后续记录，不能删除采购需求。"
+        reason = "已有关联供应商采购表、入库、退货或其他后续记录，不能删除采购单。"
     elif group.delete_has_foreign_lines:
-        reason = "采购需求材料被其他采购批次引用，请先核对关联记录。"
+        reason = "采购单材料被其他采购批次引用，请先核对关联记录。"
     else:
         reason = ""
     return {"can_delete": not reason, "blocked_reason": reason}
@@ -428,13 +428,13 @@ def purchase_group_progress(group, *, allocations=None):
 
 def purchase_group_completion_summary(group, *, progress=None, allocations=None):
     if group.manual_completed_at:
-        return {"can_complete": False, "blocked_reason": "采购需求已手动完成。"}
+        return {"can_complete": False, "blocked_reason": "采购单已手动完成。"}
     if allocations is None:
         allocations = group_direct_allocations(group)
     if progress is None:
         progress = purchase_group_progress(group, allocations=allocations)
     if progress["status"] == "UNKNOWN":
-        return {"can_complete": False, "blocked_reason": "采购需求来源或数量存在待核对项，请先核对。"}
+        return {"can_complete": False, "blocked_reason": "采购单来源或数量存在待核对项，请先核对。"}
     has_inbound = bool(allocations)
     if allocations:
         from .completion_services import direct_returns_complete
@@ -472,5 +472,5 @@ def purchase_group_completion_summary(group, *, progress=None, allocations=None)
                     if return_line.return_order.status != PurchaseReturnStatus.COMPLETED:
                         return {"can_complete": False, "blocked_reason": "请先在退货明细中完成全部退货。"}
     if not has_inbound:
-        return {"can_complete": False, "blocked_reason": "至少需要完成一批到货流程后才能完成采购需求。"}
+        return {"can_complete": False, "blocked_reason": "至少需要完成一批到货流程后才能完成采购单。"}
     return {"can_complete": True, "blocked_reason": ""}

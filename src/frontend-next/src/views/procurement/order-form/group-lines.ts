@@ -19,8 +19,6 @@ export function purchaseLineKey(line: PurchaseLineDraft): string {
   return line.sample_line_key || line.bom_line_id || String(line.line_number);
 }
 
-export const sectionTitle = (line: PurchaseLineDraft) => line.section_title.trim() || line.category?.trim() || '未分区';
-
 const catalogCategories: Record<string, SupplierCategory> = {
   TUBE: 'TUBE',
   HARDWARE: 'HARDWARE',
@@ -78,7 +76,7 @@ function remainingBarCount(line: PurchaseGroupProgressLine, remaining: string | 
   return count ?? '';
 }
 
-/** 采购需求的一行转成待填写的批次行，数量默认带剩余采购量 */
+/** 采购单的一行转成待填写的行，数量默认带还没买的量 */
 export function groupDraft(line: PurchaseGroupProgressLine): PurchaseLineDraft {
   const snapshot = line.source_snapshot;
   const weightLine = isWeightGroupLine(line);
@@ -135,15 +133,14 @@ export function groupDraft(line: PurchaseGroupProgressLine): PurchaseLineDraft {
   };
 }
 
-/** 订单或打样单来源的一行转成待填写的采购行 */
-export function sourceDraft(line: PurchaseOrderSourceLine, fillPipeWeight: boolean): PurchaseLineDraft {
+/** 打样单的一行转成待填写的采购行 */
+export function sourceDraft(line: PurchaseOrderSourceLine): PurchaseLineDraft {
   return {
     ...line,
     supplier_id: null,
     delivery_date: '',
     actual_bar_count: String(line.suggested_bar_count ?? ''),
-    actual_purchase_quantity:
-      fillPipeWeight && line.section_type === 'PROFILE' ? line.suggested_purchase_weight_kg || '' : '',
+    actual_purchase_quantity: '',
     unit_price: ''
   };
 }

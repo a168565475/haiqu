@@ -159,6 +159,7 @@ services:
     environment: *backend-environment
     volumes:
       - *backend-media
+      - *outreach-kb
     depends_on:
       backend:
         condition: service_healthy

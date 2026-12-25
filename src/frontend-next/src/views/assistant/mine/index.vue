@@ -1,14 +1,26 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { deleteFile, downloadFile, fetchFiles, fetchMine, forget, proposeAlias, proposeHabit } from '@/api/assistant';
+import {
+  deleteFile,
+  downloadFile,
+  fetchFiles,
+  fetchMine,
+  fetchSchedules,
+  fetchWatches,
+  forget,
+  proposeAlias,
+  proposeHabit
+} from '@/api/assistant';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { apiErrorMessage, downloadErrorMessage } from '@/utils/api-error';
-import { formatDateTime } from '@/utils/format';
+import { formatDate, formatDateTime } from '@/utils/format';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { StatusTone } from '@/components/list/status-tone';
 import PagePanel from '@/components/page/page-panel.vue';
 import { fileSize } from '@/components/assistant/file-rules';
+import { endingSoon, watchTones } from '@/components/assistant/watch-rules';
 import type {
   AssistantAliasStatus,
   AssistantFile,
@@ -16,7 +28,9 @@ import type {
   AssistantMine,
   AssistantOwnAlias,
   AssistantRemembered,
-  AssistantRoleNoteStatus
+  AssistantRoleNoteStatus,
+  AssistantSchedule,
+  AssistantWatch
 } from '@/types/assistant';
 
 const tones: Record<AssistantAliasStatus, StatusTone> = {
@@ -32,8 +46,27 @@ const roleTexts: Record<AssistantRoleNoteStatus, string> = {
   DISABLED: '管理员已停用'
 };
 const assistant = useAssistantStore();
+const route = useRoute();
+const router = useRouter();
+/** 通知里没有对话（对话删了）时后端给的编号 */
+const NO_CONVERSATION = '00000000-0000-0000-0000-000000000000';
+/** 从通知点进来：打开那个对话，地址里不留编号 */
+watch(
+  () => route.query.conversation,
+  id => {
+    if (typeof id !== 'string' || !id) return;
+    if (id !== NO_CONVERSATION) {
+      assistant.opened = true;
+      assistant.openConversation(id);
+    }
+    router.replace({ name: 'assistant-mine' });
+  },
+  { immediate: true }
+);
 const mine = ref<AssistantMine | null>(null);
 const files = ref<AssistantFile[]>([]);
+const watches = ref<AssistantWatch[]>([]);
+const schedules = ref<AssistantSchedule[]>([]);
 const loading = ref(false);
 const working = ref('');
 const error = ref('');
@@ -47,7 +80,12 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    [mine.value, files.value] = await Promise.all([fetchMine(), fetchFiles()]);
+    [mine.value, files.value, watches.value, schedules.value] = await Promise.all([
+      fetchMine(),
+      fetchFiles(),
+      fetchWatches(),
+      fetchSchedules()
+    ]);
   } catch (reason) {
     error.value = apiErrorMessage(reason, { fallback: '加载失败。' });
   } finally {
@@ -91,6 +129,18 @@ async function download(file: AssistantFile) {
     await downloadFile(file);
   } catch (reason) {
     ElMessage.error(await downloadErrorMessage(reason, { fallback: '没有下载成功，请再试一次。' }));
+  } finally {
+    working.value = '';
+  }
+}
+
+/** 改好后 memoryChanges 会变，下面跟着重新取 */
+async function act(id: string, action: () => Promise<void>) {
+  working.value = id;
+  try {
+    await action();
+  } catch (reason) {
+    ElMessage.error(apiErrorMessage(reason, { fallback: '没有办成，请再试一次。' }));
   } finally {
     working.value = '';
   }
@@ -162,6 +212,69 @@ watch(() => assistant.memoryChanges, load);
           </ElTableColumn>
           <ElTableColumn label="类型" width="120">
             <template #default="{ row }">{{ row.kind === 'ALIAS' ? '叫法' : '说明' }}</template>
+          </ElTableColumn>
+        </ElTable>
+      </PagePanel>
+      <PagePanel title="盯着的事" note="等到了在 ERP 里通知你一次" flush>
+        <ElTable :data="watches" row-key="id" empty-text="还没有。在对话里说“某张单的料到了告诉我”，它就会替你盯着">
+          <ElTableColumn prop="what" label="盯什么" min-width="240" show-overflow-tooltip />
+          <ElTableColumn label="结果" min-width="300" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.result || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="状态" width="130">
+            <template #default="{ row }">
+              <StatusTag :tone="watchTones[(row as AssistantWatch).status]" :label="row.status_label" />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="盯到" width="140">
+            <template #default="{ row }">{{ row.active ? formatDate(row.expires_at) : '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="操作" width="200" fixed="right">
+            <template #default="{ row }">
+              <template v-if="row.active">
+                <ElButton
+                  v-if="endingSoon(row as AssistantWatch)"
+                  link
+                  type="primary"
+                  :disabled="working === row.id"
+                  @click="act(row.id, () => assistant.changeWatch(row.id, 'renew'))"
+                >
+                  再盯 30 天
+                </ElButton>
+                <ElButton
+                  link
+                  type="primary"
+                  :disabled="working === row.id"
+                  @click="act(row.id, () => assistant.changeWatch(row.id, 'stop'))"
+                >
+                  不盯了
+                </ElButton>
+              </template>
+              <template v-else>—</template>
+            </template>
+          </ElTableColumn>
+        </ElTable>
+      </PagePanel>
+      <PagePanel title="定时报" note="到点在 ERP 里通知你，要改时间在对话里说" flush>
+        <ElTable :data="schedules" row-key="id" empty-text="还没有。在对话里说“每天早上八点给我一份简报”，它就会按时报">
+          <ElTableColumn prop="label" label="报什么" min-width="200" />
+          <ElTableColumn prop="when" label="什么时候" min-width="200" show-overflow-tooltip />
+          <ElTableColumn label="下一次" min-width="200">
+            <template #default="{ row }">{{ row.active ? formatDateTime(row.next_at) : row.stopped_why }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="操作" width="120" fixed="right">
+            <template #default="{ row }">
+              <ElButton
+                v-if="row.active"
+                link
+                type="primary"
+                :disabled="working === row.id"
+                @click="act(row.id, () => assistant.stopSchedule(row.id))"
+              >
+                不报了
+              </ElButton>
+              <template v-else>—</template>
+            </template>
           </ElTableColumn>
         </ElTable>
       </PagePanel>

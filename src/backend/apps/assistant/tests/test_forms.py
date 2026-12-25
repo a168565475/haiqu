@@ -64,6 +64,12 @@ class FormCase(ApiCase):
 
 
 class PurchaseDraftTests(FormCase):
+    def test_a_line_marked_as_not_to_buy_is_not_filled(self):
+        PurchaseGroupLine.objects.filter(source_snapshot__part_name_snapshot="六角螺丝").update(skip_reason="SUPPLIED")
+        outcome = self.screws("把 HT90002 没下单的螺丝填到采购单")
+        self.assertIn("标了不买（客供或外供）", str(outcome.result))
+        self.assertFalse(Draft.objects.exists())
+
     def test_fills_only_what_he_named_and_writes_no_business_data(self):
         before = PurchaseOrder.objects.count(), PurchaseGroup.objects.count()
         outcome = self.screws(f"把 HT90002 没下单的螺丝填到采购单，{self.day.month}月{self.day.day}号要", due_date=str(self.day))
@@ -278,7 +284,8 @@ class DraftLifeTests(FormCase):
         self.assertEqual((saved["state"], saved["saved_numbers"]), ("SAVED", ["CLSH-NEW"]))
         page = self.opened(self.boss)  # 从对话里再点一次，不能又填一张一样的
         self.assertEqual(page["lines"], [])
-        self.assertIn("已经用过，保存成了 CLSH-NEW", page["problem"])
+        self.assertIn("已经用过，单已经保存了", page["problem"])
+        self.assertNotIn("CLSH-NEW", page["problem"])
 
     def test_the_next_question_knows_what_happened(self):
         turn = self.answer(self.ask("HT90001 开金工的领料单"), use("prepare_form", form="ISSUE", task_number="HT90001", workshop="METAL"), say("填好了，请核对"))
@@ -296,7 +303,7 @@ class DraftLifeTests(FormCase):
         clean_up()
         self.assertEqual((Draft.objects.get().content, str(Draft.objects.get())), ({}, "生产领料单新建 HT90001"))
         Draft.objects.update(saved_numbers=["CLSH-1"])
-        self.assertEqual(told(), "他已经保存：CLSH-1")
+        self.assertEqual(told(), "他已经保存")
         turn.conversation.delete()
         self.assertFalse(Draft.objects.exists())
 

@@ -63,6 +63,7 @@ class WebSearchOptions:
     blocked_domains: tuple[str, ...] = ()
     country: str = ""
     price_per_call: Decimal | None = None  # 美元 / 次，只用来估算花费
+    seconds: float | None = None  # 最多等多久，到了就取消；不填按默认的 10 分钟
 
 
 class LLMClient(Protocol):

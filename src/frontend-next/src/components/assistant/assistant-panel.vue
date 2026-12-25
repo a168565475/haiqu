@@ -32,9 +32,12 @@ async function scrollToBottom() {
 watch(() => assistant.turns, scrollToBottom, { deep: true });
 watch(
   () => [assistant.turns.length, assistant.conversationId, assistant.view],
-  () => {
-    followBottom = true;
-    scrollToBottom();
+  async () => {
+    // 打开只有一问、已经答完的对话（例如每日简报），从头看起
+    const [only, ...others] = assistant.turns;
+    followBottom = !only || others.length > 0 || only.active;
+    await scrollToBottom();
+    if (!followBottom && list.value) list.value.scrollTop = 0;
   }
 );
 

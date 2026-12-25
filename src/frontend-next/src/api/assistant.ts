@@ -20,11 +20,14 @@ import type {
   AssistantRoleNote,
   AssistantRoleNoteInput,
   AssistantRoleNotes,
+  AssistantSchedule,
   AssistantSettings,
   AssistantSettingsPage,
   AssistantStatus,
+  AssistantTask,
   AssistantTurn,
-  AssistantUsage
+  AssistantUsage,
+  AssistantWatch
 } from '@/types/assistant';
 import { apiClient } from './request';
 
@@ -51,6 +54,17 @@ export const pollTurn = (id: string, signal?: AbortSignal) =>
   read<AssistantTurn>(apiClient.get(`${base}/poll/`, { params: { turn: id }, signal }));
 
 export const stopTurn = (id: string) => read<AssistantTurn>(apiClient.post(`${base}/turns/${id}/stop/`));
+
+export const stopTask = (id: string) => read<AssistantTask>(apiClient.post(`${base}/tasks/${id}/stop/`));
+
+export const fetchWatches = () => read<AssistantWatch[]>(apiClient.get(`${base}/watches/`));
+
+export const changeWatch = (id: string, what: 'stop' | 'renew') =>
+  read<AssistantWatch>(apiClient.post(`${base}/watches/${id}/${what}/`));
+
+export const fetchSchedules = () => read<AssistantSchedule[]>(apiClient.get(`${base}/schedules/`));
+
+export const stopSchedule = (id: string) => read<AssistantSchedule>(apiClient.post(`${base}/schedules/${id}/stop/`));
 
 export const reportTurn = (id: string, wrong: boolean, note = '') =>
   read<AssistantTurn>(apiClient.post(`${base}/turns/${id}/feedback/`, { wrong, note }));

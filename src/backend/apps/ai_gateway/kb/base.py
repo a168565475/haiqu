@@ -31,4 +31,4 @@ class KnowledgeBaseClient(Protocol):
         """按分类返回全部已审定条目（写开发信主要用这个）。"""
 
     def search(self, query: str, categories: list[str], top_k: int = 8) -> list[KBItem]:
-        """检索条目（搜索客户、回复询盘等场景使用）。"""
+        """按关键词找最对题的几条；``query`` 里几个关键词用空格隔开，中文不用拆开。"""

@@ -67,7 +67,7 @@ LIST_PAGES = {
         about="每张生产单的用料：新建、编辑、确认、预览"),
     # 采购
     "采购单": _list("purchase-orders", "/purchase-orders", PURCHASE, search="search", says=("开采购单", "下采购单", "采购需求"),
-        about="生产单要买的料：BOM 确认后自动出现，不用新建；填好下单，看下给了哪几家、谁没到齐，导出采购表"),
+        about="生产单要买的料：看哪几张单还没买料，填好下单，不用新建；看下给了哪几家、谁没到齐，导出采购表"),
     "打样采购": _list("purchase-orders", "/purchase-orders", PURCHASE, search="q", extra=(("view", "orders"),), says=("打样单买料",),
         about="只给打样单买料：新建、查找、修改、完成采购。生产单买料去采购单"),
     "供应商": _list("suppliers", "/suppliers", "procurement.view_supplier",
@@ -79,7 +79,7 @@ LIST_PAGES = {
     "采购跟踪": _list("purchase-tracking", "/purchase-tracking", PURCHASE, PACKAGING,
         about="只看已下单还没到齐的料：到了多少、合格多少、欠多少、过没过交期。收货去采购入库，下单去采购单"),
     "采购提醒": _list("purchase-alerts", "/purchase-alerts", PURCHASE, PACKAGING,
-        about="只看还没买或没买够的料，最晚哪天要买；提前几天提醒也在这里设"),
+        about="按一种种料看最晚哪天要买、有没有过期，提前几天提醒也在这里设。看哪几张单没买、去下单，到采购单"),
     "退货记录": _list("purchase-return-records", "/purchase-return-records", "access_control.confirm_purchasereturn", "procurement.submit_purchaseorder", PURCHASE, PACKAGING,
         about="退给供应商的退货单：采购在这里确认退货、完成退货，也查以前的"),
     # 车间

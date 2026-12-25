@@ -18,8 +18,8 @@ const group = (values: Partial<AssistantTodoGroup> = {}): AssistantTodoGroup => 
   count: 2,
   path: '/factory-work',
   rows: [
-    { number: 'TASK-2026-0002', title: '盘点 A 区圆管', note: '吴示例 交的', path: '/factory-work/w1' },
-    { number: 'TASK-2026-0003', title: '核对下周要交的单', note: '冯示例 交的', path: '' }
+    { number: '', title: '盘点 A 区圆管', note: '吴示例 交的', path: '/factory-work/w1' },
+    { number: '', title: '核对下周要交的单', note: '冯示例 交的', path: '' }
   ],
   hint: '说“这几项都验收通过”可以一起验收。',
   ...values
@@ -52,11 +52,24 @@ describe('待办卡', () => {
     expect(wrapper.text()).toContain('盘点 A 区圆管');
     expect(wrapper.text()).toContain('说“这几项都验收通过”可以一起验收。');
     expect(wrapper.find('input').exists()).toBe(false);
-    expect(wrapper.findAll('button').map(button => button.text())).toEqual(['去办', 'TASK-2026-0002', '去办']);
+    expect(wrapper.findAll('button').map(button => button.text())).toEqual(['去办', '盘点 A 区圆管', '去办']);
     await wrapper.get('button[aria-label="去办 等我验收的工作"]').trigger('click');
     expect(openPage).toHaveBeenLastCalledWith('/factory-work');
     await wrapper.findAll('button')[1].trigger('click');
     expect(openPage).toHaveBeenLastCalledWith('/factory-work/w1');
+  });
+
+  it('挂了生产任务单的点单号打开；没挂的点内容打开，内容不重复写', () => {
+    const rows = [
+      { number: 'HT90001', title: '折叠椅', note: '12-20 该收回，示例喷塑厂', path: '/warehouse/outsourcing/tube/t1' },
+      { number: '', title: '盘点 A 区圆管', note: '', path: '/factory-work/w1' }
+    ];
+    const wrapper = open([group({ rows })]);
+    expect(wrapper.findAll('li').map(item => item.text().replace(/\s+/g, ' '))).toEqual([
+      'HT90001 折叠椅 12-20 该收回，示例喷塑厂',
+      '盘点 A 区圆管'
+    ]);
+    expect(wrapper.findAll('li button').map(button => button.text())).toEqual(['HT90001', '盘点 A 区圆管']);
   });
 
   it('没列全的写明还有几件；内容不经手的不写“还有”', () => {

@@ -18,13 +18,15 @@ const openPage = usePageOpener();
         </ElButton>
       </header>
       <ul v-if="group.rows.length" class="flex-col gap-4px">
-        <li v-for="row in group.rows" :key="row.number + row.title" class="text-13px">
+        <!-- 没挂生产任务单的（例如安排的工作）没有单号，点内容打开 -->
+        <li v-for="(row, index) in group.rows" :key="index" class="text-13px">
           <ElButton v-if="row.path" link type="primary" class="row-link" @click="openPage(row.path)">
-            {{ row.number }}
+            {{ row.number || row.title }}
           </ElButton>
           <template v-else>{{ row.number }}</template>
-          {{ row.title }}
-          <span v-if="row.note" class="text-secondary">{{ row.note }}</span>
+          <!-- 换行不会变成空格，隔开要自己写 -->
+          <template v-if="row.number || !row.path">{{ ` ${row.title}` }}</template>
+          <span v-if="row.note" class="text-secondary">{{ ` ${row.note}` }}</span>
         </li>
       </ul>
       <p v-if="group.rows.length && group.count > group.rows.length" class="text-12px text-secondary">

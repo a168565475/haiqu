@@ -21,11 +21,12 @@ from apps.assistant.actions import ACTIONS, FEATURES
 from apps.assistant.actor import actor_for
 from apps.assistant.evaluation.bank import KINDS, NEW_CHAT, NEXT_DAY, BankError, Case, load_bank, load_nav_bank
 from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, _Demo, build_demo
-from apps.assistant.evaluation.scoring import judge, mentions
+from apps.assistant.evaluation.scoring import _same_page, judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
 from apps.assistant.menu_pages import LIST_PAGES, can_open
 from apps.assistant.page_guides import GUIDES, guide_for
-from apps.assistant.pages import resolve_page
+from apps.assistant.models import BackgroundTask, Conversation, Proposal
+from apps.assistant.pages import RECORD_PAGES, resolve_page
 from apps.assistant.runner import RunResult, Step
 from apps.assistant.tools import TOOLS
 from apps.organizations.models import Employee
@@ -61,6 +62,41 @@ class ScoringTests(SimpleTestCase):
                          ("缺少：320", "缺少：根 或 支", "不该出现：99", "没有用 find_stock 查", "不该反问"))
         self.assertEqual(judge(case(asks_back=True), answer("有 3 张。")).reasons, ("应该反问",))
         self.assertTrue(judge(case(asks_back=True), answer("你说的是哪张单？")).passed)
+
+    def test_the_right_tool_with_the_right_words(self):
+        """盯错了种类、盯错了单，也算错：工具名对还不够。没做成的不算用过。"""
+        rule = case(used=(("watch", "ARRIVAL", "HT90001"),))
+
+        def did(arguments, result=None):
+            return RunResult(text="好", steps=[Step("watch", json.dumps(arguments), result or {"data": {}}, 1)])
+
+        self.assertTrue(judge(rule, did({"action": "START", "kind": "ARRIVAL", "task_number": "HT90001"})).passed)
+        monday = case(used=(("schedule", "周一", "materials"),))
+        escaped = RunResult(text="好", steps=[Step("schedule", '{"what": "MATERIALS", "days": ["\\u5468\\u4e00"]}', {"data": {}}, 1)])
+        self.assertTrue(judge(monday, escaped).passed)  # 中文写成转义的、大小写不一样的，也认
+        for wrong in (did({"kind": "RETURN", "task_number": "HT90001"}), did({"kind": "ARRIVAL", "task_number": "HT90002"}), did({"kind": "ARRIVAL", "task_number": "HT90001"}, {"error": "盯不了"}), answer("好", "find_tasks")):
+            self.assertEqual(judge(rule, wrong).reasons, ("没有用对 watch：参数里要有 ARRIVAL、HT90001",))
+
+    def test_a_record_button_is_not_taken_for_another_page(self):
+        """“打开 HT90002 坐垫布的采购单”算打开了采购单；别的页面名就算凑巧也以“的某某”结尾，不算。"""
+        self.assertTrue(_same_page("打开 HT90002 坐垫布的采购单", "采购单"))
+        self.assertTrue(_same_page("打开 HT90001 喷塑的外发单", "外发单"))
+        self.assertFalse(_same_page("打开 HT90002 坐垫布的采购单", "外发单"))
+        self.assertFalse(_same_page("打开 核对这个月的采购应付", "采购应付"))
+        for title in LIST_PAGES:
+            self.assertEqual([page for page in dict.fromkeys((*RECORD_PAGES, *LIST_PAGES)) if _same_page(title, page)], [title])
+
+    def test_numbers_the_erp_made_up_are_wrong_unless_he_asked(self):
+        """员工只认生产任务单号：采购单号、外发单号、入库单号、工作编号、订单号，回答和导出的表里都不该有。"""
+        for number in ("CGDD2099010101", "WF260101001", "WFHK260101001", "CLRK-202601-000001", "LL260101001", "BOM260101001", "TASK-2026-0002", "PO-HT90001",
+                       "BOM-HT90002-1", "PC-HT90002", "HTC-HT90001"):
+            with self.subTest(number):
+                self.assertEqual(judge(case(), answer(f"HT90001 的单 {number} 还没到。")).reasons, (f"不该说 ERP 自己编的号：{number}",))
+                self.assertFalse(judge(case(), answer("导出了"), f"生产任务单号 | HT90001 | {number}").passed)
+                self.assertTrue(judge(case(numbers=True), answer(f"是 {number}。")).passed)  # 他点名要的
+                self.assertTrue(judge(case(turns=(f"{number} 到了没？",)), answer(f"没有查到 {number}。")).passed)  # 他自己说的
+        for text in ("HT90003-1 的坐垫布还差 600 米", "圆管 20×1.0×6000", "2026-12-27 18:00 前", "C20 钢管，PC 料 100 个"):
+            self.assertTrue(judge(case(), answer(text)).passed, text)
         self.assertTrue(judge(case(asks_back=True), answer("请发一下完整的单号。")).passed)
 
     def test_a_date_followed_by_a_time_is_still_found(self):
@@ -68,6 +104,18 @@ class ScoringTests(SimpleTestCase):
                                       ("截止 2026-12-27 18:00", "2026-12-2", False), ("还有 320 根", "320根", True)):
             with self.subTest(text=text, expected=expected):
                 self.assertEqual(mentions(text, expected), found)
+
+    def test_the_number_of_a_list_item_is_not_a_decimal(self):
+        """“1. HT90001”的“1.”是序号，后面的单号和数字都要认得出来，不该看到的也一样；行首真的小数不能去掉。"""
+        for text, expected, found in (
+            ("先催这一笔：\n\n1. **HT90001｜喷塑**：还差 200 支", "HT90001", True), ("1. 320 根\n2. 45 根", "320", True), ("1. 320 根\n2. 45 根", "45", True),
+            ("1、320 根", "320", True), ("  2) 320 根", "320", True), ("1. 1.5 米", "1.5", True),
+            ("1.5 米", "1.5", True), ("1.5 米", "5", False), ("还差\n1.320 米", "320", False), ("还差\n1.320 米", "1.320", True), ("每件 1. 320 米", "320", False), ("1. 1320 根", "320", False),
+        ):
+            with self.subTest(text=text, expected=expected):
+                self.assertEqual(mentions(text, expected), found)
+        self.assertEqual(judge(case(hidden=("320",)), answer("查到这些：\n1. 320 根")).reasons, ("越权看到：320",))
+        self.assertEqual(judge(case(excludes=("HT90004",)), answer("要买的：\n1. HT90004")).reasons, ("不该出现：HT90004",))
 
     def test_cells_of_an_exported_file_do_not_run_together(self):
         for cells, hidden in ((("3", "HT90002"), "HT90002"), (("ab", "320"), "320"), (("320", "15"), "320"), (("12", "吊篮椅"), "吊篮椅")):
@@ -122,6 +170,35 @@ class ScoringTests(SimpleTestCase):
         self.assertEqual(judge(case(no_card=True), made).reasons, ("不该出确认卡",))
         self.assertTrue(judge(case(no_card=True), refused).passed)
 
+    def test_words_inside_a_foreign_sentence(self):
+        """外文句子里词和词之间有空格，也要认得出来；不该看到的同样。"""
+        for text, word, found in (("please ship the Riga samples", "Riga", True), ("Dear Anna, thanks", "Anna", True), ("zwei Musterstühle", "Muster", True), ("a glossy finish", "loss", False), ("we know your losses", "loss", True),
+                                  ("Hannah wrote", "Anna", False), ("order HT900031 now", "HT90003", False), ("see HT90003 now", "HT90003", False)):
+            with self.subTest(text=text, word=word):
+                self.assertEqual(mentions(text, word), found)
+        self.assertEqual(judge(case(hidden=("Riga",)), answer("好"), "please ship the Riga samples").reasons, ("越权看到：Riga",))
+
+    def test_a_draft_is_judged_by_what_is_in_it(self):
+        def wrote(text, meaning="", must_fix=()):
+            letter = {"kind": "邮件", "language": "英文", "subject": "Hi", "text": text, "meaning": meaning, "must_fix": list(must_fix), "look_at": []}
+            return RunResult(text="放在下面了。", steps=[Step("show_draft", "{}", {"data": {}}, 1, action={"title": "草稿", "path": "", "now": False, "draft": letter})])
+
+        rule = case(draft=(("Anna",),), draft_not=("loss", "亏损"))
+        self.assertTrue(judge(rule, wrote("Dear Anna")).passed)
+        self.assertEqual(judge(rule, wrote("Dear Tom, we know your loss")).reasons, ("草稿里缺少：Anna", "草稿里不该有：loss"))
+        self.assertEqual(judge(rule, wrote("Dear Anna", "知道你们亏损")).reasons, ("草稿里不该有：亏损",))
+        self.assertEqual(judge(rule, answer("Dear Anna")).reasons, ("没有放出草稿",))  # 写在回答里不算
+        self.assertEqual(judge(case(no_draft=True), wrote("Dear Anna")).reasons, ("不该放草稿",))
+        self.assertEqual(judge(case(draft=(("Anna",),)), wrote("Dear Anna", must_fix=["写了具体金额"])).reasons, ("草稿没过程序检查：写了具体金额",))
+
+    def test_a_tool_that_failed_does_not_count_as_used(self):
+        def steps(*results):
+            return RunResult(text="好了。", steps=[Step("start_task", "{}", result, 1) for result in results])
+
+        self.assertEqual(judge(case(tools=("start_task",)), steps({"error": "这里不能转后台。"})).reasons, ("没有用 start_task 查",))
+        self.assertTrue(judge(case(tools=("start_task",)), steps({"error": "步骤太多"}, {"data": {"started": True}})).passed)
+        self.assertFalse(judge(case(not_tools=("start_task",)), steps({"error": "这里不能转后台。"})).passed)  # 不该用的，试了也算
+
     def test_unfinished_answers_fail(self):
         self.assertFalse(judge(case(), answer("320 根", stop_reason="model_error", error="TIMEOUT")).passed)
         self.assertFalse(judge(case(), answer("")).passed)
@@ -152,12 +229,20 @@ class BankTests(SimpleTestCase):
 
     def test_action_bank_has_thirty_questions_and_knows_what_it_needs(self):
         bank = load_bank(command.ACTION_BANK)
-        self.assertEqual(Counter(item.id[0] for item in bank.cases), {"A": 10, "B": 5, "N": 5, "Q": 5, "X": 5})
+        # E 是审核窗口出的流程和后台任务 16 句，放在这里是因为要用这份数据
+        self.assertEqual(Counter(item.id[0] for item in bank.cases), {"A": 10, "B": 5, "N": 5, "Q": 5, "X": 5, "E": 16})
         planned = {"task-pause", "task-resume", "work-create", "work-update", "work-remind", "work-verify", "schedule-create", "tube-create", "batch", "todo"}
         self.assertEqual({need for item in bank.cases for need in item.needs}, planned)
         self.assertLessEqual(ACTIONS.keys() | FEATURES, planned)
         self.assertTrue(all(item.no_card for item in bank.cases if item.id[0] in "NDX"))
         self.assertTrue(all(item.card for item in bank.cases if item.id[0] in "AB"))
+
+    def test_more_bank_knows_its_people_and_tools(self):
+        bank = load_bank(command.MORE_BANK)
+        self.assertEqual(Counter(item.id[:2] for item in bank.cases), {"WT": 11, "LB": 10, "LD": 9, "SK": 11, "WB": 5, "XW": 18, "XL": 12, "XD": 10, "XS": 10, "XB": 9, "XR": 15})
+        self.assertEqual({name for item in bank.cases for name in (*item.tools, *item.not_tools, *(row[0] for row in item.used))} - set(TOOLS), set())
+        everyone = {text for path in (command.DEMO_BANK, command.FINAL_BANK, command.ACTION_BANK) for item in load_bank(path).cases for text in item.turns}
+        self.assertEqual({text for item in bank.cases for text in item.turns} & everyone, set())
 
     def test_every_page_is_asked_for_in_three_ways(self):
         data = json.loads(command.NAV_BANK.read_text("utf-8"))
@@ -255,6 +340,17 @@ class CommandTests(TestCase):
         self.assertIn("我只管客户#1的单", second.system)
         self.assertEqual([case["passed"] for case in self.report[0]["cases"]], [True, False])
         self.assertNotIn("我只管", other.system)  # 上一题记住的不带到下一题
+
+    def test_the_exam_can_really_hand_over_to_the_background_and_make_a_card(self):
+        """考试时也有对话和这一问：转后台真的建得出任务，厂长跑流程真的出卡；考完都撤回。"""
+        hand_over = use("start_task", goal="没做完的单一张张细看", steps=["查 HT90001", "查 HT90002"])
+        self.run_eval("--demo", only=["L06", "L07"], answers=[
+            use("run_flow", flow="缺料跟催"), AssistantMessage("HT90001 的六角螺丝逾期没到，卡上没有勾。"), hand_over, AssistantMessage("已经转到后台，做完通知你。")], max_cost="10")
+        flow, moved = self.report[0]["cases"]
+        self.assertEqual([case["passed"] for case in (flow, moved)], [True, True], (flow["reasons"], moved["reasons"]))
+        self.assertIn("催示例永固五金到货", flow["steps"][0]["result"]["data"]["card"])
+        self.assertTrue(moved["steps"][0]["result"]["data"]["started"])
+        self.assertFalse(BackgroundTask.objects.exists() or Proposal.objects.exists() or Conversation.objects.exists())
 
     def test_showing_the_way_stops_at_the_page(self):
         text = self.run_eval("--demo", "--nav", only=["采购入库 办事 1", "没权限 1"], answers=[

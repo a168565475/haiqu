@@ -16,6 +16,7 @@ from apps.assistant.runner import AgentRunner
 from apps.assistant.tools import execute_tool
 from apps.core.menu_todos import menu_todos
 from apps.organizations.models import Employee
+from apps.production_tasks.models import ProductionTask
 from apps.workflow.models import FactoryWork
 
 from .test_api import BASE, ApiCase, allow
@@ -86,7 +87,8 @@ class NumbersTests(TodoCase):
                 self.assertIn(topic, line(who))
                 self.assertIn("待办里列出来的不算", line(who))
                 self.assertNotIn("待办里列出来的不算", line(who, ["my_todos"]))
-        self.assertEqual(line("director"), "")
+        self.assertIn("只有这几类：公司资料库。", line("director"))
+        self.assertEqual(line("director", ["search_library"]), "")
 
     def test_every_badge_is_covered(self):
         from apps.core.menu_todos import SOURCES
@@ -197,6 +199,23 @@ class WhatHeSeesTests(TodoCase):
             "warehouse-outsourcing": "/warehouse/outsourcing?waiting=1", "material-issues": "/workshop/material-issues?status=PENDING_REVIEW",
             "semi-receipt-records": "/inventory/semi-finished/receipts?pending=1", "workshop-outsourcing": "/workshop/outsourcing",
             "outreach-sequences": "/outreach/sequences", "待审批的工价方案": "/workshop/wage-schemes?status=PENDING_APPROVAL"})
+
+
+class PausedTaskTests(TodoCase):
+    def test_paused_orders_are_marked_and_still_counted(self):
+        """条数照页面和角标，暂停的单也在里面；但要写明暂停，不能催他去办。暂停的单不能下采购，采购单清单里本来就没有。"""
+        self.assertNotIn("HT90004", {row["number"] for row in self.groups("buyer")["还没下完单的采购单"]["rows"]})
+        ProductionTask.objects.filter(task_number="HT90001").update(status="PAUSED")
+        for who in ("manager", "buyer"):
+            result = self.todos(who)
+            marked = [(group, row) for group in result.result["data"]["todos"] for row in group["rows"] if row["number"] == "HT90001"]
+            self.assertTrue(marked, who)
+            for group, row in marked:
+                self.assertTrue(row["note"].endswith("，这张单暂停中"), row)
+                self.assertEqual(group["count"], len(self.groups(who)[group["what"]]["rows"]))
+            self.assertTrue(any("HT90001" in text and "暂停中" in text for text in result.result["warnings"]))
+        ProductionTask.objects.filter(status="PAUSED").update(status="IN_PRODUCTION")
+        self.assertNotIn("暂停", json.dumps(self.todos("buyer").result, ensure_ascii=False))
 
 
 class TalkingAfterwardsTests(TodoCase):

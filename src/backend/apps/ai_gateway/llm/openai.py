@@ -182,7 +182,7 @@ class OpenAIClient:
         started = time.monotonic()
         body = self._start_search({**payload, "background": True})
         if body.get("status") in SEARCH_RUNNING:
-            body = self._wait_search(str(body.get("id") or ""), payload["include"])
+            body = self._wait_search(str(body.get("id") or ""), payload["include"], options.seconds or SEARCH_DEADLINE)
         latency_ms = int((time.monotonic() - started) * 1000)
         if body.get("status") == "failed":
             error = body.get("error") or {}
@@ -211,14 +211,14 @@ class OpenAIClient:
                                            "tool_choice": "auto"})
             raise
 
-    def _wait_search(self, response_id: str, include: list[str]) -> dict[str, Any]:
-        """每隔几秒问一次后台搜索的结果；问的时候断线、限流就下次再问。超过 SEARCH_DEADLINE 取消。"""
+    def _wait_search(self, response_id: str, include: list[str], deadline: float) -> dict[str, Any]:
+        """每隔几秒问一次后台搜索的结果；问的时候断线、限流就下次再问。超过 ``deadline`` 秒取消。"""
         if not response_id:
             raise LLMError("BAD_RESPONSE", "OpenAI 没有返回搜索编号。")
         path = f"/responses/{urllib.parse.quote(response_id, safe='')}"
         query = urllib.parse.urlencode([("include[]", item) for item in include])
         started, waited, polls = time.monotonic(), 0.0, 0
-        while waited < SEARCH_DEADLINE and time.monotonic() - started < SEARCH_DEADLINE:
+        while waited < deadline and time.monotonic() - started < deadline:
             delay = SEARCH_POLL_DELAYS[min(polls, len(SEARCH_POLL_DELAYS) - 1)]
             self._sleep(delay)
             waited += delay
@@ -230,7 +230,7 @@ class OpenAIClient:
             self._post(f"{path}/cancel", {}, timeout=self.timeout)
         except LLMError:
             pass  # 取消不了也不管：结果不会再用
-        raise LLMError("TIMEOUT", f"搜索 {int(SEARCH_DEADLINE // 60)} 分钟还没有完成，已取消。")
+        raise LLMError("TIMEOUT", f"搜索 {f'{int(deadline // 60)} 分钟' if deadline >= 60 else f'{int(deadline)} 秒'}还没有完成，已取消。")
 
     def _poll(self, path: str) -> dict[str, Any] | None:
         """问一次结果；连不上、限流、服务端临时出错返回 None（下次再问），密钥错误等直接报错。"""

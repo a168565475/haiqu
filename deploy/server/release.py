@@ -263,13 +263,21 @@ def clean(state):
 
 
 def assistant_service(template):
-    """第一次加入智能体后台：运行参数照获客 worker，它的网络和代理已经能访问 OpenAI；不挂知识库。"""
+    """第一次加入智能体后台：运行参数照获客 worker，它的网络和代理已经能访问 OpenAI。"""
     spec = copy.deepcopy(template)
     spec["command"] = ["python", "manage.py", "run_assistant_worker"]
     spec["mem_limit"] = "629145600"
     spec["stop_grace_period"] = "30s"
-    spec["volumes"] = [item for item in spec.get("volumes", []) if item.get("target") != "/kb"]
     return spec
+
+
+def mount_library(spec, backend):
+    """智能体后台要查资料库：照后端的只读挂载补上 /kb。已经有的、后端没挂的，都不动；不管怎么来的，都必须是只读。"""
+    volumes = spec.get("volumes", [])
+    library = [item for item in backend.get("volumes", []) if item.get("target") == "/kb"]
+    if library and not any(item.get("target") == "/kb" for item in volumes):
+        spec["volumes"] = [*volumes, *copy.deepcopy(library)]
+    check(all(item.get("read_only") is True for item in spec.get("volumes", []) if item.get("target") == "/kb"), "资料库目录不是只读，先核对")
 
 
 def candidate(model, name, services):
@@ -282,6 +290,8 @@ def candidate(model, name, services):
     # 智能体的提问由后端存、后台程序答，两边代码必须一致。
     pair = {"backend", "notification-worker"} | ({ASSISTANT} & result["services"].keys())
     check(not pair.intersection(chosen) or pair <= chosen, "主后端、通知进程和智能体后台必须同版")
+    if ASSISTANT in chosen:
+        mount_library(result["services"][ASSISTANT], result["services"]["backend"])
     for key in chosen:
         result["services"][key]["image"] = f"{repo(key)}:{name}"
     return result

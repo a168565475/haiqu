@@ -1,6 +1,5 @@
 """记住习惯和叫法。写之前核对来源：只收本人在这次对话里说过的话，查询结果、备注、文件里的文字记不进来。"""
 import re
-import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
@@ -8,6 +7,7 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from .grounding import plain
 from .models import Alias, AliasStatus, Memory
 from .tool_queries import Found
 
@@ -22,12 +22,6 @@ _CONTACT = ("[电话]", "[邮箱]", "[证件号]")
 _SPLIT = re.compile(r"[\s,，、/]+")
 _PICK = re.compile(r"第|[一二三四五六七八九十\d]个|对|是|嗯|没错|就|这个|那个|前者|后者|前面|后面|上面|下面")
 _PICK_CHARS = 12
-
-
-def plain(text: str) -> str:
-    """只留字、数字和规格里的符号，好比对原话：标点、空格、全角半角都不算差别。"""
-    text = unicodedata.normalize("NFKC", text).lower().replace("×", "*")
-    return re.sub(r"(?<!\d)\.|\.(?!\d)|[^\w.*#]|_", "", text)
 
 
 @dataclass(frozen=True)

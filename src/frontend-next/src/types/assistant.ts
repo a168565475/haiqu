@@ -46,7 +46,7 @@ export interface AssistantTodoGroup {
   count: number;
   /** “去办”打开的页面 */
   path: string;
-  /** 本人看不到的单据没有地址 */
+  /** number 是生产任务单号，没挂的是空的；本人看不到的单据没有地址 */
   rows: Array<{ number: string; title: string; note: string; path: string }>;
   /** 接着可以怎么说；本人不能在对话里办的是空的 */
   hint: string;

@@ -12,7 +12,9 @@ from . import files
 from .tool_queries import Found, full_rows
 
 MAX_ROWS = 5000
-_TASK = {"task_number": "生产单号"}
+_TASK = {"task_number": "生产任务单号"}
+# 员工只认生产任务单号：这几列只有他点名要了（查询参数里填了 with_numbers）才导
+OWN_NUMBERS = {"order_number", "purchase_order"}
 # 能导的查询和列名。没写在这里的列一律不导。
 COLUMNS = {
     "find_tasks": ("生产任务", {**_TASK, "order_number": "订单号", "status": "状态", "customer": "客户", "delivery_date": "交期",
@@ -81,12 +83,15 @@ def export_excel(actor, args) -> Found:
     from .tools import _execute, _rows, clean
 
     name, asked = args["query"], args.get("columns") or []
+    query = args.get("args") or {}
     title, labels = COLUMNS[name]
+    if not query.get("with_numbers"):
+        labels = {key: label for key, label in labels.items() if key not in OWN_NUMBERS}
     unknown = [key for key in asked if key not in labels]
     if unknown:
         raise ValidationError(f"没有这几列：{'、'.join(unknown)}。可以选：{'、'.join(f'{key}（{label}）' for key, label in labels.items())}")
     with full_rows(MAX_ROWS):
-        found = _execute(actor, name, json.dumps(args.get("args") or {}, ensure_ascii=False), actor.disabled)
+        found = _execute(actor, name, json.dumps(query, ensure_ascii=False), actor.disabled)
     if isinstance(found, str):
         raise ValidationError(found)
     rows = _rows(clean(found.data)) or []

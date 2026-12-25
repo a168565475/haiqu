@@ -277,7 +277,8 @@ class DraftLifeTests(FormCase):
         self.assertEqual((saved["state"], saved["saved_numbers"]), ("SAVED", ["CLSH-NEW"]))
         page = self.opened(self.boss)  # 从对话里再点一次，不能又填一张一样的
         self.assertEqual(page["lines"], [])
-        self.assertIn("已经用过，保存成了 CLSH-NEW", page["problem"])
+        self.assertIn("已经用过，单已经保存了", page["problem"])
+        self.assertNotIn("CLSH-NEW", page["problem"])
 
     def test_the_next_question_knows_what_happened(self):
         turn = self.answer(self.ask("HT90001 开金工的领料单"), use("prepare_form", form="ISSUE", task_number="HT90001", workshop="METAL"), say("填好了，请核对"))
@@ -295,7 +296,7 @@ class DraftLifeTests(FormCase):
         clean_up()
         self.assertEqual((Draft.objects.get().content, str(Draft.objects.get())), ({}, "生产领料单新建 HT90001"))
         Draft.objects.update(saved_numbers=["CLSH-1"])
-        self.assertEqual(told(), "他已经保存：CLSH-1")
+        self.assertEqual(told(), "他已经保存")
         turn.conversation.delete()
         self.assertFalse(Draft.objects.exists())
 

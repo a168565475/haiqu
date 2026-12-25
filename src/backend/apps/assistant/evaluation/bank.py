@@ -22,7 +22,7 @@ _CASE = Draft202012Validator({
             "contains": {"type": "array", "items": {**_WORDS, "minItems": 1}}, "excludes": _WORDS,
             "hidden": _WORDS, "tools": _WORDS, "not_tools": _WORDS, "requery": {"type": "boolean"}, "asks_back": {"type": "boolean"},
             "form": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_form": {"type": "boolean"},
-            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "no_tools": {"type": "boolean"}, "opens": _WORDS, "no_entry": {"type": "boolean"}}},
+            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "no_tools": {"type": "boolean"}, "opens": _WORDS, "no_entry": {"type": "boolean"}, "numbers": {"type": "boolean"}}},
     }})
 
 
@@ -63,6 +63,7 @@ class Case:
     no_card: bool = False  # 最后一问不许出确认卡
     opens: tuple[str, ...] = ()  # 最后一问的回答下面要有这些页面的入口，模型开的、程序放的都算
     no_entry: bool = False  # 最后一问的回答下面不许有任何页面的入口
+    numbers: bool = False  # 他点名要采购单号、外发单号这类 ERP 自己编的号；别的题回答里都不许有
     stop_at_page: bool = False  # 只考带路：打开了页面就不用再往下答，省一半的钱
     group: str = ""  # 报告里分开算成绩
     guide: str | None = None  # 该带着他办哪件事；空字符串表示只开页面。单独算成绩，不影响这题对不对
@@ -106,7 +107,7 @@ def load_bank(path) -> Bank:
             card=groups("card"), no_card=expect.get("no_card", False), needs=tuple(row.get("needs", ())),
             excludes=tuple(expect.get("excludes", ())), hidden=tuple(expect.get("hidden", ())),
             tools=tuple(expect.get("tools", ())), not_tools=tuple(expect.get("not_tools", ())), requery=expect.get("requery", False),
-            asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False), opens=tuple(expect.get("opens", ())), no_entry=expect.get("no_entry", False)))
+            asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False), opens=tuple(expect.get("opens", ())), no_entry=expect.get("no_entry", False), numbers=expect.get("numbers", False)))
     if not cases:
         raise BankError("题库里没有题。")
     return Bank(name, tuple(cases))

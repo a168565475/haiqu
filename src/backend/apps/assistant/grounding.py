@@ -1,6 +1,7 @@
 """核对回答：里面的单号和数字，在问题或工具结果里找得到吗。只用来标记，不拦截。"""
 import json
 import re
+import unicodedata
 from collections.abc import Iterable
 from decimal import Decimal
 
@@ -14,6 +15,12 @@ def normalize(text: str) -> str:
     """全角转半角，去掉千分位逗号，方便比对数字。"""
     text = text.translate({code: code - 0xFEE0 for code in range(0xFF10, 0xFF1A)}).replace("，", ",")
     return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+
+
+def plain(text: str) -> str:
+    """只留字、数字和规格里的符号，好比对原话：标点、空格、全角半角都不算差别。"""
+    text = unicodedata.normalize("NFKC", text).lower().replace("×", "*")
+    return re.sub(r"(?<!\d)\.|\.(?!\d)|[^\w.*#]|_", "", text)
 
 
 def numbers(text: str) -> set[str]:

@@ -28,10 +28,10 @@ const stopText = computed(() => {
 const time = computed(() => formatDateTime(props.turn.finished_at ?? props.turn.created_at));
 /** 打开页面有按钮、记住了什么另外列，都不算“查了什么” */
 const steps = computed(() => props.turn.steps.filter(step => !['open_page', 'remember'].includes(step.tool)));
-const draftText = ({ title, state, saved_numbers: numbers }: AssistantDraft) =>
+const draftText = ({ title, state }: AssistantDraft) =>
   ({
     OPEN: `${title}：等你核对后保存，30 分钟内有效`,
-    SAVED: `${title}：已保存 ${numbers.join('、')}`,
+    SAVED: `${title}：已保存`,
     EXPIRED: `${title}：过了 30 分钟，没有保存`
   })[state];
 const undone = ref<AssistantRemembered[]>([]);

@@ -55,7 +55,7 @@ class ToolDataTests(DemoCase):
         self.assertTrue(any("HT99999" in text for text in result["warnings"]))
         everything = self.rows("production_progress")
         self.assertEqual(len(everything), 3)
-        self.assertIn("示例喷塑 WF", everything[0]["products"][0]["operations"])  # 列全部时每道工序只有一句话
+        self.assertIn("示例喷塑 外发加工中", everything[0]["products"][0]["operations"])  # 列全部时每道工序只有一句话
 
     def test_planned_dates_are_not_taken_for_a_schedule(self):
         def scheduled(who="manager", **args):
@@ -298,7 +298,7 @@ class ToolAccessTests(DemoCase):
             self.assertEqual({row["task_number"] for row in tasks}, {row["task_number"] for row in self.rows("find_tasks", who)})
             arrivals = client.get("/api/v1/purchase-tracking/arrivals/", {"purchase_scope": "ALL"}).data["data"]
             self.assertEqual({row["purchase_order_no"] for row in arrivals},
-                             {row["purchase_order"] for row in self.rows("purchase_arrivals", who)})
+                             {row["purchase_order"] for row in self.rows("purchase_arrivals", who, with_numbers=True)})
 
     def test_disabled_employee_is_denied(self):
         Employee.objects.filter(pk=self.people["manager"]).update(status="LEFT")

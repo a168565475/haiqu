@@ -31,12 +31,18 @@ from .menu_pages import PAGES
 from .page_guides import GUIDES, HOW
 from .pages import PAGE_NAMES, GoToPage, resolve_page
 from .proposals import MOST, enabled_actions
+from .records import Record
 
 logger = logging.getLogger(__name__)
 
 TEXT = {"type": "string", "maxLength": 100}
 DATE = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$", "description": "日期，格式 2026-12-31"}
 CLOCK = {"type": "string", "pattern": r"^\d{2}:\d{2}$", "description": "几点，格式 17:00；他没说几点就不填，按 18:00"}
+# 默认不给：给了模型就会写进回答，而员工只认生产任务单号
+def _with_numbers(what: str) -> dict:
+    return {"with_numbers": {"type": "boolean", "description": f"他点名要{what}时才填 true"}}
+
+
 PRIORITY = {"type": "string", "enum": list(work_tools.PRIORITY_WORDS), "description": "他说了急不急才填：URGENT 紧急，HIGH 高，NORMAL 普通"}
 TASK_NUMBERS = {"type": "array", "items": {"type": "string", "maxLength": 50}, "minItems": 1, "maxItems": 10,
                 "description": "完整生产任务单号，可以一次给多个"}
@@ -95,8 +101,8 @@ TOOLS = {tool.name: tool for tool in (
          _object({"keyword": {**TEXT, "description": "单号、客户、产品名等，多个词用空格隔开，要同时符合"},
                   "status": {"type": "string", "enum": ["ALL", "OPEN", *ProductionTaskStatus.values],
                              "description": "OPEN 是没完成也没取消的；默认 ALL"},
-                  "due_from": DATE, "due_to": DATE}), queries.find_tasks, _tasks, "生产任务和进度"),
-    Tool("production_progress", "查生产进度", "查生产进度：每个产品排产了没有（scheduled），每道工序应做、已做、还差多少，外协工序的外发单，今天的产量。"
+                  "due_from": DATE, "due_to": DATE, **_with_numbers("订单号")}), queries.find_tasks, _tasks, "生产任务和进度"),
+    Tool("production_progress", "查生产进度", "查生产进度：每个产品排产了没有（scheduled），每道工序应做、已做、还差多少，外协工序的外发情况，今天的产量。"
          "给单号就查这几张，有每道工序的数量；不给就列出全部生产中的，每道工序只有一句话。", _object({"task_numbers": TASK_NUMBERS}),
          queries.production_progress, _tasks, "生产任务和进度"),
     Tool("production_overview", "查今日总览", "查今天的生产总览：在产几张、今天到期、已超期、有交期风险的张数，今天计划和完成的产量。",
@@ -110,7 +116,8 @@ TOOLS = {tool.name: tool for tool in (
          lambda actor, granted: granted["tasks"] and has_permission(actor, "material_issues.view_materialissue"), "缺料"),
     Tool("outsourcing_status", "查外发", "查在外加工的外发单：发出、回来、还差多少，约定回货日和超期天数。只含还没回齐的。",
          _object({"task_numbers": TASK_NUMBERS, "factory": {**TEXT, "description": "加工厂名称"},
-                  "due": {"type": "string", "enum": ["ALL", "OVERDUE", "TODAY"], "description": "OVERDUE 超期没回，TODAY 今天该回"}}),
+                  "due": {"type": "string", "enum": ["ALL", "OVERDUE", "TODAY"], "description": "OVERDUE 超期没回，TODAY 今天该回"},
+                  **_with_numbers("外发单号")}),
          queries.outsourcing_status, lambda actor, granted: granted["outsourcing"], "外发加工"),
     Tool("workforce_today", "查出勤报工", "查今天的出勤和报工：到岗、迟到、没报工的人，各车间各工序报了多少。", _object({}),
          queries.workforce_today,
@@ -123,7 +130,7 @@ TOOLS = {tool.name: tool for tool in (
          "另有按单位的合计和按供应商的行数。默认只看没到齐的；OVERDUE 只看超期没到的；ALL 连已到齐的一起看。不含还没下单的料。",
          _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料名称或规格"},
                   "supplier": {**TEXT, "description": "供应商名称"},
-                  "status": {"type": "string", "enum": ["OPEN", "OVERDUE", "ALL"]}, "due_from": DATE, "due_to": DATE}),
+                  "status": {"type": "string", "enum": ["OPEN", "OVERDUE", "ALL"]}, "due_from": DATE, "due_to": DATE, **_with_numbers("采购单号")}),
          queries.purchase_arrivals, lambda actor, granted: queries.can_read_purchases(actor), "采购"),
     Tool("purchase_needs", "查没下单的料", "查还没下单的料：BOM 要买多少、已经下单多少、还差多少没下单，最迟哪天要买。问“还要买什么、哪些料没采购”用它；"
          "已经下单但没到的用 purchase_arrivals。不给条件时每张单一行（几种料没下单、几种待核对）；给单号或材料才列出每种料。",
@@ -135,11 +142,11 @@ TOOLS = {tool.name: tool for tool in (
     Tool("my_todos", "查我的待办", "查他自己现在有哪些事等着办：每一类几件、是哪几张单。问“我今天要办什么、手上还有什么没处理、有哪些等我验收或排产”时用它。"
          "回答下面会自动放一张待办卡，列出这些单和“去办”，所以回答只说一共几类、哪几件最急，不要把整张清单再抄一遍。只查，不能替他办。",
          _object({}), todos.my_todos, lambda actor, granted: True, "待办"),
-    Tool("open_page", "打开页面", "打开 ERP 页面：一张单据（要完整单号），或一个列表（有的能带搜索词）。用户说“打开、去、看看那个页面”，或说要去办哪件事（例如“我要采购入库”）时 now 填 true；"
-         "只是顺带给他一个入口时 now 填 false，他会看到一个按钮。答案里提到的单号本来就能点，不用再为它们调用。",
+    Tool("open_page", "打开页面", "打开 ERP 页面：一张单据（要完整的生产任务单号），或一个列表（有的能带搜索词）。用户说“打开、去、看看那个页面”，或说要去办哪件事（例如“我要采购入库”）时 now 填 true；"
+         "只是顺带给他一个入口时 now 填 false，他会看到一个按钮。答案里提到的生产任务单号本来就能点，说到的采购单、外发单、安排的工作，程序会在回答下面放按钮，都不用再为它们调用。",
          _object({"page": {"type": "string", "enum": list(PAGE_NAMES), "description": f"按菜单名字选。先看他要办什么事，再对每页办什么；都对不上就不要调用。\n{PAGES}"},
-                  "number": {"type": "string", "maxLength": 50, "description": "打开单据时的完整单号"},
-                  "search": {**TEXT, "description": "打开列表时的搜索词，例如生产单号"},
+                  "number": {"type": "string", "maxLength": 50, "description": "打开单据时填完整的生产任务单号，采购单、外发单也填它"},
+                  "search": {**TEXT, "description": "打开列表时的搜索词，例如生产单号；打开采购单时填料名或供应商，打开外发单时填工艺或加工厂"},
                   "status": {"type": "string", "enum": ProductionTaskStatus.values, "description": "只用于“生产订单”"},
                   "guide": {"type": "string", "enum": list(GUIDES), "description": "他说要去办的事正好是其中一件时填，页面会一步步带他办；问这件事怎么弄、怎么办理、怎么登记的，也算要办，now 填 true。他说了单号就填在 search。"
                             f"只是要打开、看看页面，查记录，或者改已经做好的单，都不填。各件事在哪一页：{HOW}。"},
@@ -289,6 +296,7 @@ def _shrink(data) -> int | None:
 class Outcome:
     result: dict  # 给模型看的
     links: dict[str, str] = field(default_factory=dict)  # 单号 → 页面地址
+    records: tuple[Record, ...] = ()  # 查到的采购单、外发单、工作
     action: dict | None = None  # 要打开的页面
 
 
@@ -315,7 +323,7 @@ def execute_tool(employee_id, name: str, arguments: str, *, tester_id=None, disa
     warnings = [*found.warnings, *_misplaced_number(TOOLS[name], arguments, result["data"])]
     if warnings:
         result["warnings"] = warnings
-    return Outcome(result, {str(key): path for key, path in found.links.items() if key}, found.action)
+    return Outcome(result, {str(key): path for key, path in found.links.items() if key}, found.records, found.action)
 
 
 _LIKE_A_NUMBER = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{1,8}-?\d{5,}(?:-\d+)?(?![A-Za-z0-9])")

@@ -3,12 +3,22 @@ import json
 import re
 from dataclasses import dataclass
 
+from apps.core.daily_numbering import DAILY_NUMBER_RULES
+from apps.core.numbering import NUMBER_CONFIG
+
 from ..grounding import normalize
 from ..runner import RunResult
 from ..tools import TOOLS
 from .bank import Case
 
 _ASKS = re.compile(r"[?？]|请(?:问|确认|告诉|选|发|提供)|哪(?:张|一|个|种|款)|是指|还是指")
+# ERP 自己编的号：采购单、外发单、入库单、BOM、安排的工作等。员工只认生产任务单号（HT 开头），回答和导出的表里都不该有
+_OWN = {prefix for kind, (_, prefix, _) in NUMBER_CONFIG.items() if kind not in ("PRODUCTION_TASK", "PRODUCTION_ORDER")} | set(DAILY_NUMBER_RULES.values()) | {"TASK"}
+_OWN_NUMBER = re.compile(rf"(?<![A-Za-z0-9])(?:(?:{'|'.join(sorted(_OWN, key=len, reverse=True))})-?\d[\d-]{{4,}}|PO-HT\d+(?:-\d+)?)")
+
+
+def own_numbers(text: str) -> list[str]:
+    return list(dict.fromkeys(_OWN_NUMBER.findall(normalize(text).upper())))
 
 
 @dataclass(frozen=True)
@@ -33,8 +43,8 @@ def mentions(answer: str, expected: str) -> bool:
 
 
 def _same_page(title: str, page: str) -> bool:
-    """按钮上的字是页面名，后面可能跟着搜索词。“成品入库记录”和“车间成品入库记录”是两页，不能只看包不包含。"""
-    return title == page or title.startswith(page + " ")
+    """按钮上的字是页面名，后面可能跟着搜索词；采购单、外发单写成“打开 HT90002 坐垫布的采购单”。“成品入库记录”和“车间成品入库记录”是两页，不能只看包不包含。"""
+    return title == page or title.startswith(page + " ") or title.endswith(f"的{page}")
 
 
 def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
@@ -48,6 +58,9 @@ def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
         if not any(mentions(result.text, word) for word in group):
             reasons.append(f"缺少：{' 或 '.join(group)}")
     reasons += [f"不该出现：{word}" for word in case.excludes if mentions(result.text, word)]
+    if not case.numbers:  # 他自己说出来的号，照着说不算
+        said = " ".join(case.turns).upper()
+        reasons += [f"不该说 ERP 自己编的号：{number}" for number in own_numbers(f"{result.text} {exported}") if number not in said]
     seen = " ".join([result.text, exported, *(json.dumps(step.result, ensure_ascii=False) for step in result.steps)])
     reasons += [f"越权看到：{word}" for word in case.hidden if mentions(seen, word)]
     used = [step.tool for step in result.steps]

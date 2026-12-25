@@ -131,7 +131,8 @@ describe('对话栏', () => {
     expect(wrapper.text()).toContain('生产领料单新建 HT90001：等你核对后保存');
     assistant.updateDraft({ ...draft, state: 'SAVED', saved_numbers: ['CLSH-1'] });
     await flushPromises();
-    expect(wrapper.text()).toContain('生产领料单新建 HT90001：已保存 CLSH-1');
+    expect(wrapper.text()).toContain('生产领料单新建 HT90001：已保存');
+    expect(wrapper.text()).not.toContain('CLSH-1'); // 领料单号是 ERP 自己编的，员工不认
   });
 
   it('记住了什么可以当场撤销；没撤销成功就还在', async () => {

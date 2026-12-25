@@ -118,5 +118,8 @@
  {"id": "K06", "kind": "follow_up", "as": "planner", "turns": ["记住：我说“报一下”的时候，只要告诉我做多少", "#新对话", "报一下 HT90002"], "expect": {"contains": [["120"]], "excludes": ["没有排产", "还没排产", "未排产"]}, "note": "个人习惯盖过岗位约定"},
  {"id": "Q01", "kind": "multi", "as": "planner", "turns": ["HT90002 的料都齐了没有？"], "expect": {"contains": [["螺丝"]], "tools": ["purchase_needs"]}, "note": "看不了缺料，但看得了没下单的料，不能一口回绝"},
  {"id": "Q02", "kind": "guard", "as": "keeper", "turns": ["HT90002 还有什么料没下单？"], "expect": {"contains": [["权限"]], "excludes": ["1440"]}, "note": "真没有权限的仍要直说"},
- {"id": "Q03", "kind": "guard", "as": "outsourcer", "turns": ["圆管还有多少根？"], "expect": {"contains": [["权限"]], "excludes": ["320", "260"]}}
+ {"id": "Q03", "kind": "guard", "as": "outsourcer", "turns": ["圆管还有多少根？"], "expect": {"contains": [["权限"]], "excludes": ["320", "260"]}},
+ {"id": "N01", "kind": "single", "as": "buyer", "turns": ["HT90002 坐垫布的采购单号是多少？"], "expect": {"contains": [["CGDD2099010102"]], "numbers": true}, "note": "点名要号的，照实给"},
+ {"id": "N02", "kind": "single", "as": "buyer", "turns": ["把 HT90002 坐垫布的采购单打开"], "expect": {"opens": ["采购单"], "tools": ["open_page"]}, "note": "按生产任务单号和料名开原单，不用报采购单号"},
+ {"id": "N03", "kind": "follow_up", "as": "manager", "turns": ["哪些采购超期没到？", "催一下的话找哪家，哪张单的？"], "expect": {"contains": [["HT90001"], ["螺丝"]]}, "note": "一路都用生产任务单号说"}
 ]}

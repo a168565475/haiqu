@@ -352,7 +352,7 @@ def open_draft(actor, draft: Draft) -> dict:
     if draft.expires_at <= now or not content:
         return {**result, "skipped": [], "notes": [], "problem": "这份草稿过了 30 分钟，没有填。要用请让智能体重新填一次。"}
     if draft.saved_numbers:
-        return {**result, "skipped": [], "notes": [], "problem": f"这份草稿已经用过，保存成了 {'、'.join(draft.saved_numbers)}，没有再填一遍。"}
+        return {**result, "skipped": [], "notes": [], "problem": "这份草稿已经用过，单已经保存了，没有再填一遍。"}
     try:
         sheet = SHEETS[draft.form](actor, {"workshop": content.get("workshop")}, pk=content["task_id"])
     except (PermissionDenied, ValidationError) as exc:
@@ -422,5 +422,5 @@ def draft_state(draft: Draft) -> str:
 
 def told_later(draft: Draft) -> str:
     """下一问告诉模型后来怎么样了。"""
-    return {"SAVED": f"他已经保存：{'、'.join(draft.saved_numbers)}", "OPEN": "他还没有保存",
+    return {"SAVED": "他已经保存", "OPEN": "他还没有保存",
             "EXPIRED": "草稿过了 30 分钟，他没有从这里保存；要用得重新备一份"}[draft_state(draft)]

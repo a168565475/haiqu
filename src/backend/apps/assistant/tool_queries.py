@@ -29,8 +29,9 @@ from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 
 from .models import AssistantFile, FileState, Turn, TurnStatus
 from .page_guides import guide_for
-from .pages import outsourcing_path, purchase_path, resolve_page, task_path, visible_tasks
+from .pages import list_entry, outsourcing_path, purchase_path, resolve_page, task_path, visible_tasks
 from .prompts import as_material
+from .records import Record
 
 MAX_ROWS = 30
 MAX_LINES = 200  # 指明了单号时列一张单的明细：少一行就会答错“这张单用哪些料”。真实的单最多见过 128 行
@@ -46,6 +47,7 @@ class Found:
     truncated: bool = False
     warnings: tuple[str, ...] = ()
     links: dict[str, str] = field(default_factory=dict)  # 单号 → 页面地址，只给页面用，不给模型
+    records: tuple[Record, ...] = ()  # 查到的采购单、外发单、工作，回答里说到的放按钮，也不给模型
     action: dict | None = None  # 要页面打开的地址
 
 
@@ -62,10 +64,15 @@ def full_rows(limit: int):
         _every_row.reset(token)
 
 
-def _page(rows: list, *, warnings=(), total: int | None = None, links=None, limit: int | None = None, **extra) -> Found:
+def _page(rows: list, *, warnings=(), total: int | None = None, links=None, records=(), limit: int | None = None, **extra) -> Found:
     total, limit = len(rows) if total is None else total, _every_row.get() or limit or MAX_ROWS
     data = {**extra, "rows": rows[:limit]} if extra else rows[:limit]
-    return Found(data, total, total > limit, tuple(warnings), links or {})
+    return Found(data, total, total > limit, tuple(warnings), links or {}, tuple(records))
+
+
+def _own_number(args, **numbers) -> dict:
+    """ERP 自己编的号和客户的订单号：他点名要才给模型，给了它就会写进回答。"""
+    return numbers if args.get("with_numbers") else {}
 
 
 def _lines(rows: list[dict], **options) -> Found:
@@ -165,7 +172,7 @@ def find_tasks(actor, args) -> Found:
     tasks = type(tasks)(tasks.model).filter(pk__in=ids).order_by("delivery_date", "task_number", "pk")
     found = list(tasks.select_related("customer_account", "planner").prefetch_related("products__unit")[:_every_row.get() or MAX_ROWS])
     rows = [{
-        "task_number": task.task_number, "order_number": task.order_number, "status": task.get_status_display(),
+        "task_number": task.task_number, **_own_number(args, order_number=task.order_number), "status": task.get_status_display(),
         "customer": (task.customer_account.short_name or task.customer_account.account_name) if task.customer_account_id else None,
         "delivery_date": task.delivery_date, "overdue_days": _overdue(task.delivery_date, today, task.status in CLOSED),
         "planner": task.planner.display_name if task.planner_id else None,
@@ -199,10 +206,11 @@ def _operations(product) -> None:
         step["progress"] = progress.get("label")
         for order in step.get("orders") or []:
             order.pop("id", None)
+            order.pop("number", None)
 
 
 def _step_text(step) -> str:
-    orders = "、".join(f"{order['number']} {order['status']}" for order in step.get("orders") or [])
+    orders = "、".join(f"外发{order['status']}" for order in step.get("orders") or [])
     return f"{step['craft']} {orders or step['progress'] or '进度不明'}"
 
 
@@ -223,9 +231,9 @@ def production_progress(actor, args) -> Found:
         rows, notes = _section(actor, "production-progress")
         warnings.extend(notes)
     today = timezone.localdate()
-    links = {row["task_number"]: task_path(row["id"]) for row in rows}
-    links.update({order["number"]: outsourcing_path(order["id"]) for row in rows for product in row["products"]
-                  for step in product.get("operations") or [] for order in step.get("orders") or []})
+    links, more = {row["task_number"]: task_path(row["id"]) for row in rows}, _outsourcing_list(actor)
+    records = [Record("外发单", outsourcing_path(order["id"]), row["task_number"], step["craft"], more=more) for row in rows
+               for product in row["products"] for step in product.get("operations") or [] for order in step.get("orders") or []]
     for row in rows:
         row["overdue_days"] = _overdue(row["delivery_date"], today, row["status"] in {"已完成", "已取消"})
         for product in row["products"]:
@@ -235,7 +243,7 @@ def production_progress(actor, args) -> Found:
             product["scheduled"] = "本人没有看排产的权限" if steps is None else "已排产" if steps else "没有排产"
             if not wanted:
                 product["operations"] = "；".join(_step_text(step) for step in steps or []) or None
-    return _page(rows, warnings=dict.fromkeys(warnings), links=links)
+    return _page(rows, warnings=dict.fromkeys(warnings), links=links, records=records)
 
 
 def material_shortages(actor, args) -> Found:
@@ -270,31 +278,35 @@ def _by_unit(values) -> dict[str, Decimal]:
     return totals
 
 
+def _outsourcing_list(actor) -> tuple[str, str] | None:
+    return list_entry(actor, "委外加工") or list_entry(actor, "委外管理")
+
+
 def outsourcing_status(actor, args) -> Found:
     today = timezone.localdate()
     data, notes = _section(actor, "outsourcing-status")
     if data is None:
         return Found(None, warnings=notes or ("外发暂时查不了。",))
     wanted, words, group = _numbers(args), _words(args.get("factory", "")), args.get("due", "ALL")
-    rows, links = [], {}
-    for order in data["orders"]:
+    rows, links, records, more = [], {}, [], _outsourcing_list(actor)
+    for order in sorted(data["orders"], key=lambda order: (-_overdue(order["due"], today), str(order["due"] or "9999"), order["number"])):
         if not _number_matches(wanted, order["task_number"] or "") or not _has_words(words, *order["factories"]):
             continue
         overdue = _overdue(order["due"], today)
         if (group == "OVERDUE" and not overdue) or (group == "TODAY" and order["due_group"] != "due_today"):
             continue
         links[order["number"]] = outsourcing_path(order["id"])
+        records.append(Record("外发单", links[order["number"]], order["task_number"] or "", order["craft"], "、".join(order["factories"]), order["due"] or "", more))
         sent, back = _by_unit(order["dispatched"]), _by_unit(order["returned"])
         rows.append({
-            "order_number": order["number"], "task_number": order["task_number"], "status": order["status"],
+            **_own_number(args, order_number=order["number"]), "task_number": order["task_number"], "status": order["status"],
             "factories": order["factories"], "craft": order["craft"], "color": order["color"], "due_date": order["due"],
             "overdue_days": overdue, "dispatched": order["dispatched"], "returned": order["returned"],
             "not_returned": [{"unit": unit, "quantity": max(total - back.get(unit, Decimal(0)), Decimal(0))}
                              for unit, total in sent.items()],
         })
-    rows.sort(key=lambda row: (-row["overdue_days"], str(row["due_date"] or "9999"), row["order_number"]))
     return _page(rows, warnings=(*notes, *_explain_missing(
-        wanted, rows, visible_tasks(actor), "没有还没回齐的外发单，也可能还没有外发。")), links=links, all_outside=data["outside"],
+        wanted, rows, visible_tasks(actor), "没有还没回齐的外发单，也可能还没有外发。")), links=links, records=records, all_outside=data["outside"],
                  all_overdue=data["overdue"], all_due_today=data["due_today"])
 
 
@@ -386,7 +398,7 @@ def purchase_arrivals(actor, args) -> Found:
     today = timezone.localdate()
     wanted, words, supplier = _numbers(args), _words(args.get("keyword", "")), _words(args.get("supplier", ""))
     status, start, end = args.get("status", "OPEN"), args.get("due_from"), args.get("due_to")
-    rows, links = [], {}
+    rows, links, records, more = [], {}, [], list_entry(actor, "采购跟踪")
     scopes = {scope: list(tasks) for scope, tasks in purchase_scopes(actor).items()}
     for scope, tasks in scopes.items():
         for row in arrival_rows(task_ids=tasks, today=today, purchase_scope=scope, include_history=status == "ALL"):
@@ -404,8 +416,10 @@ def purchase_arrivals(actor, args) -> Found:
                 continue
             links[row["purchase_order_no"]] = purchase_path(row["purchase_order_id"])
             links[row["task_number"]] = task_path(row["production_task_id"])
+            records.append(Record("采购单", links[row["purchase_order_no"]], row["task_number"] or "", row["material_name"] or "",
+                                  row["supplier_name"] or "", row["delivery_date"] or "", more))
             rows.append({
-                "purchase_order": row["purchase_order_no"], "task_number": row["task_number"], "product": row["product_name"],
+                **_own_number(args, purchase_order=row["purchase_order_no"]), "task_number": row["task_number"], "product": row["product_name"],
                 "material": row["material_name"], "specification": row["specification"], "supplier": row["supplier_name"],
                 "unit": row["unit"], "ordered": _quantity(row["ordered_quantity"]), "received": _quantity(row["received_quantity"]),
                 "not_received": _quantity(waiting), "waiting_quality_check": row["pending_quality_quantity"],
@@ -422,7 +436,7 @@ def purchase_arrivals(actor, args) -> Found:
     suppliers = _by_supplier(rows)
     if len(suppliers) > MAX_SUPPLIERS:
         warnings.append(f"一共 {len(suppliers)} 家供应商，只列出前 {MAX_SUPPLIERS} 家。")
-    return _page(rows, warnings=warnings, links=links, overdue_lines=sum(1 for row in rows if row["overdue_days"]),
+    return _page(rows, warnings=warnings, links=links, records=records, overdue_lines=sum(1 for row in rows if row["overdue_days"]),
                  total_by_unit=_total_by_unit(known, "ordered", "received", "not_received"), by_supplier=suppliers[:MAX_SUPPLIERS])
 
 

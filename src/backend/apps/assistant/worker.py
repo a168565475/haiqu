@@ -18,7 +18,7 @@ from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.registry import get_chat_client
 from apps.ai_gateway.services import estimate_cost
 
-from .grounding import normalize
+from . import records
 from .history import build_history
 from .models import AssistantSettings, Conversation, FileKind, Step, Turn, TurnStatus
 from .prompts import PROMPT_VERSION
@@ -26,6 +26,7 @@ from .redactor import Redactor
 from .runner import AgentRunner, Observer, RunResult
 from .runner import Step as RunStep
 from .services import CHANNEL, CLOSED, INTERRUPTED, WORKER_LOCK, clean_up, limit_problem, model_config, record_usage
+from .tools import TOOLS
 
 logger = logging.getLogger(__name__)
 
@@ -88,9 +89,15 @@ class TurnRecorder(Observer):
 
 def answer_links(text: str, links: dict[str, str]) -> dict[str, str]:
     """回答里出现、并且在这次对话的查询结果里见过的单号。"""
-    text = normalize(text).upper()
-    return {number: path for number, path in links.items()
-            if re.search(rf"(?<![A-Z0-9]){re.escape(number.upper())}(?![A-Z0-9]|-\d)", text)}
+    return {number: path for number, path in links.items() if records.mentions(text, number)}
+
+
+def _with_records(actions: list[dict], text: str, steps) -> list[dict]:
+    """在模型开的页面后面，补上回答里说到的采购单、外发单、工作的按钮。有确认卡的不补：卡上本来就能点开。"""
+    if any("data" in step.result and step.tool in TOOLS and TOOLS[step.tool].makes_card for step in steps):
+        return actions
+    opened = {action["path"] for action in actions}
+    return [*actions, *(entry for entry in records.buttons(text, [row for step in steps for row in step.records]) if entry["path"] not in opened)]
 
 
 @transaction.atomic
@@ -147,7 +154,7 @@ def _save_result(turn: Turn, owner: UUID, recorder: TurnRecorder, result: RunRes
         # 花了钱就记账，哪怕租约已经过期、答案不再写回。管理员的测试只算在全公司里。
         if turn.conversation.tested_by_id is None:
             record_usage(turn.conversation.employee_id, result.cost_usd)
-        _finish(turn, owner, status=status, error=error, answer=text, links=answer_links(text, known), actions=turn.actions,
+        _finish(turn, owner, status=status, error=error, answer=text, links=answer_links(text, known), actions=_with_records(turn.actions, text, result.steps),
                 warnings=list(dict.fromkeys(warnings))[:20], unverified=result.unverified, stop_reason=result.stop_reason,
                 input_tokens=result.input_tokens, cached_tokens=result.cached_tokens, output_tokens=result.output_tokens,
                 cost_usd=result.cost_usd or 0, first_text_ms=result.first_text_ms, latency_ms=result.latency_ms)

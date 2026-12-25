@@ -61,6 +61,17 @@ class ScoringTests(SimpleTestCase):
                          ("缺少：320", "缺少：根 或 支", "不该出现：99", "没有用 find_stock 查", "不该反问"))
         self.assertEqual(judge(case(asks_back=True), answer("有 3 张。")).reasons, ("应该反问",))
         self.assertTrue(judge(case(asks_back=True), answer("你说的是哪张单？")).passed)
+
+    def test_numbers_the_erp_made_up_are_wrong_unless_he_asked(self):
+        """员工只认生产任务单号：采购单号、外发单号、入库单号、工作编号、订单号，回答和导出的表里都不该有。"""
+        for number in ("CGDD2099010101", "WF260101001", "WFHK260101001", "CLRK-202601-000001", "LL260101001", "BOM260101001", "TASK-2026-0002", "PO-HT90001"):
+            with self.subTest(number):
+                self.assertEqual(judge(case(), answer(f"HT90001 的单 {number} 还没到。")).reasons, (f"不该说 ERP 自己编的号：{number}",))
+                self.assertFalse(judge(case(), answer("导出了"), f"生产任务单号 | HT90001 | {number}").passed)
+                self.assertTrue(judge(case(numbers=True), answer(f"是 {number}。")).passed)  # 他点名要的
+                self.assertTrue(judge(case(turns=(f"{number} 到了没？",)), answer(f"没有查到 {number}。")).passed)  # 他自己说的
+        for text in ("HT90003-1 的坐垫布还差 600 米", "圆管 20×1.0×6000", "2026-12-27 18:00 前", "C20 钢管，PC 料 100 个"):
+            self.assertTrue(judge(case(), answer(text)).passed, text)
         self.assertTrue(judge(case(asks_back=True), answer("请发一下完整的单号。")).passed)
 
     def test_a_date_followed_by_a_time_is_still_found(self):

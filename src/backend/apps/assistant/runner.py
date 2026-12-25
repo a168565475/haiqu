@@ -15,6 +15,7 @@ from .history import CUT_NOTE
 from .memory import Recall, Said, recall
 from .pages import describe_page
 from .prompts import LIMIT_NOTE, PROMPT_VERSION, reminder, system_prompt
+from .records import Record
 from .redactor import Redactor
 from .tools import available_tools, blocked_topics, closed_topics, execute_tool
 
@@ -38,6 +39,7 @@ class Step:
     call_id: str = ""
     round: int = 1
     links: dict[str, str] = field(default_factory=dict)
+    records: tuple[Record, ...] = ()
     action: dict | None = None
 
 
@@ -207,7 +209,7 @@ class AgentRunner:
         outcome = execute_tool(self.employee_id, call.name, arguments, tester_id=self.tester_id, disabled=self.disabled,
                                said=self.said, turn_id=self.turn_id, conversation_id=self.conversation_id, files=self.attachments)
         step = Step(call.name, arguments, outcome.result, int((time.monotonic() - started) * 1000),
-                    call_id=call.id, round=result.rounds, links=outcome.links, action=outcome.action)
+                    call_id=call.id, round=result.rounds, links=outcome.links, records=outcome.records, action=outcome.action)
         result.steps.append(step)
         self.observer.step_finished(step)
         return json.dumps(self.redactor.mask(outcome.result), ensure_ascii=False, separators=(",", ":"))

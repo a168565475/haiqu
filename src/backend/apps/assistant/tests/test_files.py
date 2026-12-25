@@ -276,6 +276,20 @@ class ExportTests(MediaCase, LiveCase):
         AssistantSettings.objects.update(disabled_tools=["find_tasks"])
         self.assertIn("没有 find_tasks", self.export(query="find_tasks")[1]["error"])
 
+    def test_only_the_production_task_number_unless_he_asks(self):
+        """员工只认生产任务单号：采购单号、外发单号、订单号默认不导，点名要才导。"""
+        for name, label, number in (("find_tasks", "订单号", "PO-HT90001"), ("purchase_arrivals", "采购单号", "CGDD2099010102"), ("outsourcing_status", "外发单号", "WF")):
+            with self.subTest(name):
+                text = str(self.sheet(self.export(query=name)[0]))
+                self.assertIn("生产任务单号", text)
+                self.assertNotIn(label, text)
+                self.assertNotIn(number, text)
+                self.assertIn(f"没有这几列：{'purchase_order' if name == 'purchase_arrivals' else 'order_number'}", self.export(
+                    query=name, columns=["purchase_order" if name == "purchase_arrivals" else "order_number"])[1]["error"])
+                text = str(self.sheet(self.export(query=name, args={"with_numbers": True})[0]))
+                self.assertIn(label, text)
+                self.assertIn(number, text)
+
     def test_every_export_has_no_money_and_known_columns(self):
         from apps.assistant.exports import COLUMNS
 
@@ -285,7 +299,7 @@ class ExportTests(MediaCase, LiveCase):
                 rows, _, _ = self.sheet(self.export(query=name, args=arguments.get(name, {}))[0])
                 self.assertGreater(len(rows), 1)
                 self.assertFalse({"88.66", "3.17", "1.25", 88.66, 3.17, 1.25} & {value for row in rows for value in row})
-        self.assertIn("可以选：task_number（生产单号）", self.export(query="find_tasks", columns=["unit_price"])[1]["error"])
+        self.assertIn("可以选：task_number（生产任务单号）", self.export(query="find_tasks", columns=["unit_price"])[1]["error"])
         self.assertIn("没有查到内容", self.export(query="find_tasks", args={"keyword": "不存在"})[1]["error"])
 
     def test_text_never_becomes_a_formula(self):

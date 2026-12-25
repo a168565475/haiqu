@@ -283,7 +283,6 @@ class PageTests(LiveCase):
         manager, follower = actor_for(self.manager.pk), actor_for(self.follower.pk)
         task = ProductionTask.objects.get(task_number="HT90003-1")
         self.assertEqual(resolve_page(manager, "生产任务单", number="ht90003-1"), ("生产任务单 HT90003-1", f"/production-tasks/{task.pk}"))
-        self.assertEqual(resolve_page(manager, "采购单", number="CGDD2099010101")[0], "采购单 CGDD2099010101")
         for actor, name, number, error in ((follower, "生产任务单", "HT90003-1", ValidationError), (follower, "外发单", "WF1", PermissionDenied),
                                            (manager, "生产任务单", "", ValidationError)):
             with self.subTest(number=number), self.assertRaises(error):

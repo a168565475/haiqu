@@ -22,7 +22,7 @@ from .actor import ToolTimeout
 from .pages import as_page, task_path, visible_tasks, work_path
 from .prompts import as_material
 from .records import together
-from .tool_queries import Found
+from .tool_queries import PAUSED, Found, paused_among
 
 logger = logging.getLogger(__name__)
 SOME = 8  # 每类最多列几条
@@ -254,6 +254,9 @@ def collect(actor) -> tuple[list[dict], list[str], list[str]]:
             empty.append(kind.label)
             continue
         groups.append({"label": kind.label, "count": count, "path": kind.path, "rows": rows[:kind.show], "hint": _hint(actor, kind)})
+    paused = set(paused_among(row["number"] for group in groups for row in group["rows"]))
+    for group in groups:  # 条数照页面和角标，暂停的单也在里面，所以每条写明
+        group["rows"] = [{**row, "note": "，".join(filter(None, (row["note"], f"这张单{PAUSED}")))} if row["number"] in paused else row for row in group["rows"]]
     return groups, empty, failed
 
 
@@ -285,6 +288,11 @@ def _summary(groups: list[dict]) -> str:
     return f"一共 {len(groups)} 类 {sum(group['count'] for group in groups)} 件：{'；'.join(f'{group["label"]} {group["count"]} 件' for group in groups)}"
 
 
+def _paused_note(groups: list[dict]) -> list[str]:
+    numbers = dict.fromkeys(row["number"] for group in groups for row in group["rows"] if row["note"].endswith(f"这张单{PAUSED}"))
+    return [f"{'、'.join(numbers)} 现在{PAUSED}：先不用买料，也不用催，要告诉他。条数照页面上的来，把暂停的也算在里面。"] if numbers else []
+
+
 def my_todos(actor, args) -> Found:
     groups, empty, failed = collect(actor)
     links = _task_links(actor, groups)
@@ -292,7 +300,7 @@ def my_todos(actor, args) -> Found:
         {"number": row["number"], "title": as_material(row["title"]) if row["title"] else "", "note": row["note"]} for row in group["rows"]],
         **({} if group["rows"] else {"content": "这一类的内容不经手，请他点“去办”看"})} for group in groups]
     return Found({"summary": _summary(groups), "todos": told, "nothing_in": empty, **({"how": HOW} if groups else {})}, total=sum(group["count"] for group in groups),
-                 warnings=(f"这几类没有算出来，请他到页面上看：{'、'.join(failed)}",) if failed else (),
+                 warnings=(*_paused_note(groups), *((f"这几类没有算出来，请他到页面上看：{'、'.join(failed)}",) if failed else ())),
                  links={**links, **{row["number"]: row["path"] for group in groups for row in group["rows"] if row["path"].startswith("/factory-work/")}},
                  action={"title": "我的待办", "path": "", "now": False, "todos": _card(groups, links)} if groups else None)
 

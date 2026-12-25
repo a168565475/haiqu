@@ -251,6 +251,64 @@ class PurchaseAndBomTests(DemoCase):
                 self.assertEqual(sorted((row["task_number"], row["material"]) for row in rows), expected)
 
 
+class PausedTaskTests(DemoCase):
+    """暂停的单先不用买、不用催：直接查也要看得出来，不能和固定流程两个说法。演示数据里 HT90004 是暂停的。"""
+
+    def pause(self, *numbers):
+        ProductionTask.objects.filter(task_number__in=numbers).update(status="PAUSED")
+
+    def marked(self, result):
+        data = result["data"]
+        shared = data.get("same_in_every_row", {}) if isinstance(data, dict) else {}
+        rows = data["rows"] if isinstance(data, dict) else data
+        return {(row | shared)["task_number"] for row in rows if (row | shared).get("task_status") == "暂停中"}
+
+    def note(self, result):
+        found = [text for text in result.get("warnings", []) if "暂停中" in text]
+        self.assertLessEqual(len(found), 1)
+        return found[0] if found else ""
+
+    def test_what_is_left_to_buy(self):
+        whole = self.call("purchase_needs")  # 每张单一行
+        self.assertEqual((self.marked(whole), len(whole["data"])), ({"HT90004"}, 5))
+        self.assertIn("一共 5 张生产任务单，其中 1 张暂停中：HT90004", self.note(whole))
+        named = self.call("purchase_needs", task_numbers=["HT90004"])  # 点名的一张，每种料一行，照样列全
+        self.assertEqual((self.marked(named), len(named["data"]["rows"])), ({"HT90004"}, 45))
+        self.assertIn("HT90004 现在暂停中", self.note(named))
+        mixed = self.call("purchase_needs", task_numbers=["HT90004", "HT90002"])  # 只有暂停的那些行才标
+        self.assertEqual((self.marked(mixed), len(mixed["data"]["rows"])), ({"HT90004"}, 46))
+        self.assertIn("一共 2 张生产任务单，其中 1 张暂停中：HT90004，占 45 行", self.note(mixed))
+        self.pause("HT90002")
+        self.assertEqual(self.marked(self.call("purchase_needs", keyword="螺丝")), {"HT90002"})
+
+    def test_arrivals_outsourcing_and_shortages(self):
+        for name in ("purchase_arrivals", "outsourcing_status", "material_shortages"):
+            with self.subTest(name):
+                before = self.call(name)
+                self.assertEqual((self.marked(before), self.note(before)), (set(), ""))
+        self.pause("HT90001")
+        for name, tasks in (("purchase_arrivals", 3), ("outsourcing_status", 1), ("material_shortages", 3)):
+            with self.subTest(name):
+                result = self.call(name)
+                self.assertEqual(self.marked(result), {"HT90001"})
+                self.assertIn("HT90001 现在暂停中" if tasks == 1 else f"一共 {tasks} 张生产任务单，其中 1 张暂停中：HT90001", self.note(result))
+                self.assertEqual(self.marked(self.call(name, task_numbers=["HT90001"])), {"HT90001"})
+
+    def test_queries_that_already_say_so(self):
+        self.pause("HT90001")
+        self.assertEqual({row["task_number"]: row["stage"] for row in self.rows("delivery_risks")}["HT90001"], "已暂停")
+        self.assertEqual(self.rows("production_progress", task_numbers=["HT90001"])[0]["status"], "已暂停")
+        self.assertEqual([row["status"] for row in self.rows("find_tasks", keyword="HT90001")], ["已暂停"])
+
+    def test_nothing_changes_for_the_others(self):
+        """没有暂停的单时，一行、一句都不多。"""
+        ProductionTask.objects.filter(status="PAUSED").update(status="IN_PRODUCTION")
+        for name in ("purchase_needs", "purchase_arrivals", "outsourcing_status", "material_shortages"):
+            result = self.call(name)
+            self.assertNotIn("task_status", json.dumps(result, ensure_ascii=False))
+            self.assertEqual(self.note(result), "")
+
+
 class ToolAccessTests(DemoCase):
     def test_old_grants_do_not_widen_through_other_modules(self):
         """旧的单独授权只能看自己的单；另有库存模块权限时，页面不会因此多给，智能体也不能。"""

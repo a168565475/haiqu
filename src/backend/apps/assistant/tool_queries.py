@@ -79,7 +79,7 @@ def _lines(rows: list[dict], **options) -> Found:
     """指明单号后的明细：一张单常有上百行，每行都一样的内容（单号、交期等）只写一次，省下的字数用来列全。"""
     if len(rows) < 5 or _every_row.get():
         return _page(rows, limit=MAX_LINES, **options)
-    shared = {key: value for key, value in rows[0].items() if all(row[key] == value for row in rows)}
+    shared = {key: value for key, value in rows[0].items() if all(row.get(key) == value for row in rows)}
     rows = [{key: value for key, value in row.items() if key not in shared} for row in rows]
     return _page(rows, limit=MAX_LINES, same_in_every_row=shared, **options)
 
@@ -133,6 +133,31 @@ def _explain_missing(wanted: list[str], rows, tasks, nothing: str) -> list[str]:
 def missing_tasks(args, found, tasks, nothing: str) -> list[str]:
     """给了单号的，写明哪些单号没有结果、为什么；流程用。``found`` 是查到了内容的单号，查到了就不能再说查不到。"""
     return _explain_missing(_numbers(args), [{"task_number": number} for number in found], tasks, nothing)
+
+
+PAUSED = "暂停中"
+MOST_PAUSED = 10  # 提醒里最多写几张单号，其余看每一行
+
+
+def paused_among(numbers) -> list[str]:
+    """这些生产任务单里现在暂停的。暂停的先不用买，也不用催；固定流程和待办也用它。"""
+    return sorted(ProductionTask.objects.filter(task_number__in=[number for number in set(numbers) if number], status=ProductionTaskStatus.PAUSED).values_list("task_number", flat=True))
+
+
+def _mark_paused(rows: list[dict]) -> list[str]:
+    """暂停的单每一行都写明，再给一句提醒，说清一共几张、其中几张暂停：固定流程不算暂停的单，两边的数会不一样。没有暂停的，什么都不加。"""
+    numbers = {row["task_number"] for row in rows if row["task_number"]}
+    paused = paused_among(numbers)
+    if not paused:
+        return []
+    for row in rows:
+        if row["task_number"] in paused:
+            row["task_status"] = PAUSED
+    names, lines = "、".join(paused[:MOST_PAUSED]) + (" 等" if len(paused) > MOST_PAUSED else ""), sum("task_status" in row for row in rows)
+    if len(paused) == len(numbers):
+        return [f"{names} 现在{PAUSED}：先不用买料，也不用催。要告诉他这张单是暂停的。" if len(paused) == 1 else f"这 {len(paused)} 张单现在都{PAUSED}：{names}。先不用买料，也不用催，要告诉他。"]
+    return [f"这里一共 {len(numbers)} 张生产任务单，其中 {len(paused)} 张{PAUSED}：{names}" + (f"，占 {lines} 行" if len(rows) > len(numbers) else "")
+            + "。条数和合计里也有暂停的。暂停的先不用买料，也不用催：说清一共几张、其中几张暂停，和要办的分开说。"]
 
 
 def _overdue(day, today: date, done=False) -> int:
@@ -264,7 +289,7 @@ def material_shortages(actor, args) -> Found:
     ranked = sorted(totals.items(), key=lambda item: -item[1])
     if wanted:
         notes = [*notes, *_explain_missing(wanted, rows, visible_tasks(actor), "没有查到能核算的缺料。")]
-    return _page(rows, warnings=notes, links={row["task_number"]: task_path(row["task_id"]) for row in rows},
+    return _page(rows, warnings=[*_mark_paused(rows), *notes], links={row["task_number"]: task_path(row["task_id"]) for row in rows},
                  affected_tasks=len({row["task_number"] for row in rows}),
                  by_material=[{"material": name, "unit": unit, "quantity": total} for (name, unit), total in ranked[:MAX_ROWS]],
                  arriving_today=data["arriving_today"], arriving_tomorrow=data["arriving_tomorrow"])
@@ -321,7 +346,7 @@ def outsourcing_status(actor, args) -> Found:
     if counts is None:
         return Found(None, warnings=notes)
     rows, more = [row for _, row in found], _outsourcing_list(actor)
-    return _page(rows, warnings=(*notes, *_explain_missing(
+    return _page(rows, warnings=(*_mark_paused(rows), *notes, *_explain_missing(
         _numbers(args), rows, visible_tasks(actor), "没有还没回齐的外发单，也可能还没有外发。")),
         links={order["number"]: outsourcing_path(order["id"]) for order, _ in found}, records=[outside_record(order, more) for order, _ in found], **counts)
 
@@ -452,7 +477,7 @@ def purchase_arrivals(actor, args) -> Found:
     links = {number: path for row, _ in found for number, path in (
         (row["purchase_order_no"], purchase_path(row["purchase_order_id"])), (row["task_number"], task_path(row["production_task_id"])))}
     nothing = "没有查到采购单。" if args.get("status") == "ALL" else "没有还没到的采购；可能都到了，也可能还没下采购单，要分清请用 ALL 再查。"
-    warnings = _explain_missing(wanted, rows, ProductionTask.objects.filter(pk__in=scope_ids), nothing) if wanted else []
+    warnings = _mark_paused(rows) + (_explain_missing(wanted, rows, ProductionTask.objects.filter(pk__in=scope_ids), nothing) if wanted else [])
     known = [row for row in rows if None not in (row["ordered"], row["received"], row["not_received"])]
     if len(known) < len(rows):
         warnings.append(f"有 {len(rows) - len(known)} 行的数量核对不出来，没有算进合计。")
@@ -519,7 +544,9 @@ def purchase_needs(actor, args) -> Found:
     if wanted:
         warnings = [*_explain_missing(wanted, rows, ProductionTask.objects.filter(pk__in=scope_ids), "没有还没下单的料。"), *warnings]
     if not wanted and not words:
-        return _page(_needs_by_task(rows, today), warnings=warnings, links=links, limit=MAX_LINES)
+        rows = _needs_by_task(rows, today)
+        return _page(rows, warnings=[*_mark_paused(rows), *warnings], links=links, limit=MAX_LINES)
+    warnings = [*_mark_paused(rows), *warnings]
     known = [row for row in rows if row["not_ordered"] is not None]
     return (_lines if wanted else _page)(rows, warnings=warnings, links=links, total_by_unit=_total_by_unit(known, "not_ordered"))
 

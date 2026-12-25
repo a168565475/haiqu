@@ -1,11 +1,11 @@
 """外发超期处理：超期没回的外发，按加工厂归在一起，差多少、晚几天、该催谁。"""
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from apps.outsourcing.models import TubeOutsourcingOrder
 
 from .. import tool_queries as queries
 from ..pages import task_path, visible_tasks
-from .base import MOST_ADVICE, Advice, Check, Flow, amount, named, numbers_of
+from .base import MOST_ADVICE, Advice, Check, Flow, amount, left_out, named, numbers_of
 
 
 def left(row: dict) -> str:
@@ -37,8 +37,13 @@ def overdue(actor, args) -> list[tuple[dict, dict, str]]:
 def check(actor, args) -> Check:
     found = overdue(actor, args)
     warnings = queries.missing_tasks(args, [row["task_number"] for _, row, _ in found], visible_tasks(actor), "没有超期没回的外发。")
+    counts = Counter(row["task_number"] for _, row, _ in found)
+    paused = {number: f"{counts[number]} 笔" for number in queries.paused_among(counts)}
+    if paused:
+        warnings.append(left_out(paused))
+        found = [item for item in found if item[1]["task_number"] not in paused]
     if not found:
-        return Check("没有超期没回的外发", [], warnings=warnings)
+        return Check("除了暂停的单，没有超期没回的外发" if paused else "没有超期没回的外发", [], warnings=warnings)
     groups = defaultdict(list)
     for _, row, _ in found:
         groups["、".join(row["factories"]) or "没有写加工厂"].append(row)

@@ -101,6 +101,7 @@ def closed_topics(disabled) -> list[str]:
     return list(dict.fromkeys(tool.topic for name, tool in TOOLS.items() if tool.topic and name in disabled))
 
 
+FLOW_FIRST = "要把这一类整批过一遍、又有 run_flow 可用时，先用它，不要从这里查起。"  # 它默认关着，没开的人还是从这里查
 TOOLS = {tool.name: tool for tool in (
     Tool("find_tasks", "找生产任务", "找生产任务（生产单）：按单号、订单号、客户、产品、颜色的任意片段找，也可以按状态和交期范围列出。"
          "不知道完整单号时先用它。返回交期、超期天数、产品和数量，不含工序进度。",
@@ -120,7 +121,8 @@ TOOLS = {tool.name: tool for tool in (
          "缺口按“需要减已领”算，不等于仓库没有货，要再查库存。管材的需要量含下料余量，会比 BOM 用量多一点，属正常。",
          _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料名称"}}), queries.material_shortages,
          lambda actor, granted: granted["tasks"] and has_permission(actor, "material_issues.view_materialissue"), "缺料"),
-    Tool("outsourcing_status", "查外发", "查在外加工的外发单：发出、回来、还差多少，约定回货日和超期天数。只含还没回齐的。",
+    Tool("outsourcing_status", "查外发", "查在外加工的外发单：发出、回来、还差多少，约定回货日和超期天数。只含还没回齐的。"
+         f"{FLOW_FIRST}",
          _object({"task_numbers": TASK_NUMBERS, "factory": {**TEXT, "description": "加工厂名称"},
                   "due": {"type": "string", "enum": ["ALL", "OVERDUE", "TODAY"], "description": "OVERDUE 超期没回，TODAY 今天该回"},
                   **_with_numbers("外发单号")}),
@@ -133,13 +135,15 @@ TOOLS = {tool.name: tool for tool in (
                   "kind": {"type": "string", "enum": ["ALL", "RAW", "SEMI"], "description": "RAW 原料，SEMI 半成品"}}, "keyword"),
          queries.find_stock, lambda actor, granted: can_read_stock(actor), "库存"),
     Tool("purchase_arrivals", "查采购到货", "查采购到货：订了多少、到了多少、还差多少、约定到货日、超期天数。"
-         "另有按单位的合计和按供应商的行数。默认只看没到齐的；OVERDUE 只看超期没到的；ALL 连已到齐的一起看。不含还没下单的料。",
+         "另有按单位的合计和按供应商的行数。默认只看没到齐的；OVERDUE 只看超期没到的；ALL 连已到齐的一起看。不含还没下单的料。"
+         f"{FLOW_FIRST}",
          _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料名称或规格"},
                   "supplier": {**TEXT, "description": "供应商名称"},
                   "status": {"type": "string", "enum": ["OPEN", "OVERDUE", "ALL"]}, "due_from": DATE, "due_to": DATE, **_with_numbers("采购单号")}),
          queries.purchase_arrivals, lambda actor, granted: queries.can_read_purchases(actor), "采购"),
     Tool("purchase_needs", "查没下单的料", "查还没下单的料：BOM 要买多少、已经下单多少、还差多少没下单，最迟哪天要买。问“还要买什么、哪些料没采购”用它；"
-         "已经下单但没到的用 purchase_arrivals。不给条件时每张单一行（几种料没下单、几种待核对）；给单号或材料才列出每种料。",
+         "已经下单但没到的用 purchase_arrivals。不给条件时每张单一行（几种料没下单、几种待核对）；给单号或材料才列出每种料。"
+         f"{FLOW_FIRST}",
          _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料名称或规格"}}),
          queries.purchase_needs, lambda actor, granted: queries.can_read_purchases(actor), "还没下单的料"),
     Tool("bom_lines", "查 BOM 用料", "查 BOM 用料：给单号查这张单用哪些料、每件用多少、总共用多少；只给材料名就查哪些单用到它。",
@@ -148,10 +152,10 @@ TOOLS = {tool.name: tool for tool in (
     Tool("my_todos", "查我的待办", "查他自己现在有哪些事等着办：每一类几件、是哪几张单。问自己有哪些事要办、还有什么没处理、等他验收或排产的有哪些时用它。"
          "回答下面会自动放一张待办卡，列出这些单和“去办”，所以回答只说一共几类、哪几件最急，不要把整张清单再抄一遍。只查，不能替他办。",
          _object({}), todos.my_todos, lambda actor, granted: True, "待办"),
-    Tool("run_flow", "整批过一遍", "跑一个固定流程，把一类事整批查齐：程序按固定办法查，给出每张单的情况和建议。他要把一类事整个过一遍、理一遍、盘一遍时用，不用再一样样去查。"
-         f"{flow_tools.describe()}。只问某一张单、某一种料、某一家厂的，不要用它，直接去查。只查不改；要派给人的，程序会放一张没有勾的卡。",
+    Tool("run_flow", "整批过一遍", "跑一个固定流程，把一类事整批查齐：程序按固定办法查，给出每张单的情况和建议。他要把一类事整个过一遍、理一遍、盘一遍时，第一步就用它，不要先一样样去查。"
+         f"{flow_tools.describe()}。他这次点了名，只问某一张单、某一种料、某一家厂的，不要用它，直接去查。只查不改；要派给人的，程序会放一张没有勾的卡。",
          _object({"flow": {"type": "string", "enum": list(flow_tools.FLOWS)}, "task_numbers": {**TASK_NUMBERS, "description": "他只要过这几张时才填"},
-                  "keyword": {**TEXT, "description": "缺料跟催时是料名，外发超期处理时是加工厂；他只要看这一种才填"},
+                  "keyword": {**TEXT, "description": "缺料跟催时是料名，外发超期处理时是加工厂；他只要看这一种，或者记着他只管这一种，才填"},
                   "due_from": {**DATE, "description": "只用于下周交期检查。他说了从哪天起才填"},
                   "due_to": {**DATE, "description": "只用于下周交期检查。他说了到哪天才填；都不填就是超期没做完的，加上到下周日要交的"}}, "flow"),
          flow_tools.run_flow, flow_tools.can_run, "整批过一遍的固定检查", makes_card=True, way=True, isolation="own"),

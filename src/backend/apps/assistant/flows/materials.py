@@ -9,12 +9,12 @@ from datetime import date
 from django.utils import timezone
 
 from apps.procurement.models import PurchaseOrder
-from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
+from apps.production_tasks.models import ProductionTask
 
 from .. import tool_queries as queries
 from ..pages import list_entry
 from ..records import Record
-from .base import MOST_ADVICE, Advice, Check, Flow, amount, closed_note, is_open, named, numbers_of, short
+from .base import MOST_ADVICE, Advice, Check, Flow, amount, closed_note, is_open, left_out, named, numbers_of, short
 
 SOON = 3  # 几天内该到的算快到了
 FEW_TASKS, MOST_LINES, FEW_LINES = 4, 12, 3  # 只有几张单时每张多列几种料；单子多了每张只列最急的，其余报数
@@ -147,11 +147,6 @@ def listed(number: str, rows: list[dict], tasks: int) -> dict:
             **({"more": f"还有 {len(rows) - most} 种没列，都不比列出来的急"} if len(rows) > most else {})}
 
 
-def _paused(tasks: dict[str, list[dict]]) -> list[str]:
-    """暂停的单不能采购，也不用催。"""
-    return sorted(ProductionTask.objects.filter(task_number__in=tasks, status=ProductionTaskStatus.PAUSED).values_list("task_number", flat=True))
-
-
 def counted(tasks: dict[str, list[dict]]) -> str:
     states = [row["state"] for rows in tasks.values() for row in rows]
     return "，".join(f"{state} {states.count(state)} 笔" for state in ORDER if state in states)
@@ -161,11 +156,12 @@ def check(actor, args) -> Check:
     found = gaps(actor, args)
     tasks, warnings = found.tasks, [closed_note(*found.skipped)] if found.skipped else []
     warnings += queries.missing_tasks(args, tasks, ProductionTask.objects.filter(pk__in=found.scope), "没有没到的采购，也没有还没下单的料。")
-    paused = {number: tasks.pop(number) for number in _paused(tasks)}
+    paused = {number: f"{len(tasks.pop(number))} 种料" for number in queries.paused_among(tasks)}
     if paused:
-        warnings.append(f"暂停的单没有算进来：{'、'.join(f'{number}（{len(rows)} 种料）' for number, rows in paused.items())}。")
+        warnings.append(left_out(paused))
     if not tasks:
-        return Check("查得了的部分里没有缺的料" if found.skipped else "没有没到的采购，也没有还没下单的料", [], warnings=warnings)
+        nothing = "查得了的部分里没有缺的料" if found.skipped else "没有没到的采购，也没有还没下单的料"
+        return Check(f"除了暂停的单，{nothing}" if paused else nothing, [], warnings=warnings)
     rows, late = [listed(number, rows, len(tasks)) for number, rows in tasks.items()], by_supplier(tasks)
     return Check(f"一共 {len(tasks)} 张生产任务单还有料没到或没买：{counted(tasks)}", rows, advise(tasks)[:MOST_ADVICE], {"late_by_supplier": late} if late else {},
                  [*warnings, "没有扣掉仓库现有库存，够不够要再查库存；买了没录进 ERP 的，也会算成没买。"], found.links, found.records)

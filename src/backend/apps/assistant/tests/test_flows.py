@@ -16,6 +16,7 @@ from apps.assistant.models import AssistantSettings, Proposal, Turn, default_dis
 from apps.assistant.redactor import Redactor
 from apps.assistant.tools import TOOLS, available_tools, execute_tool
 from apps.organizations.models import Employee
+from apps.production_tasks.models import ProductionTask
 from apps.workflow.models import FactoryWork
 
 from .test_runner import say, use
@@ -92,6 +93,38 @@ class SameAsThePagesTests(FlowCase):
                     self.assertEqual(own_numbers(text), [])
                     for word in ("3.17", "6340", "88.66", "price", "amount", "opener"):
                         self.assertNotIn(word, text)
+
+
+class PausedTaskTests(FlowCase):
+    """暂停的单先不用买、不用催：不算进条数，也不出建议，但要说有哪几张。直接查的那一头见 ``test_tools``。"""
+
+    def left_out(self, result):
+        return next((text for text in result["warnings"] if text.startswith("暂停的单没有算进来")), "")
+
+    def test_overdue_outsourcing_of_a_paused_order_is_not_chased(self):
+        ProductionTask.objects.filter(task_number="HT90001").update(status="PAUSED")
+        for args in ({}, {"task_numbers": ["HT90001"]}):
+            result = self.run_flow("director", OUT, **args)
+            data = result.result["data"]
+            self.assertEqual((data["summary"], data["rows"], data.get("advice", [])), ("除了暂停的单，没有超期没回的外发", [], []))
+            self.assertIn("HT90001（1 笔）", self.left_out(result.result))
+            self.assertFalse(any("没有超期没回的外发" in text for text in result.result["warnings"]))  # 有，只是暂停了
+        self.assertFalse(Proposal.objects.exists())
+
+    def test_a_paused_order_he_names_is_not_said_to_lack_nothing(self):
+        result = self.run_flow("manager", BUY, task_numbers=["HT90004"]).result
+        self.assertEqual(result["data"]["summary"], "除了暂停的单，没有没到的采购，也没有还没下单的料")
+        self.assertIn("HT90004（45 种料）", self.left_out(result))
+
+    def test_the_same_orders_as_asking_directly(self):
+        ProductionTask.objects.filter(task_number="HT90003-1").update(status="PAUSED")
+        for who in ("manager", "buyer"):
+            rows = [row for name in ("purchase_arrivals", "purchase_needs") for row in self.rows(name, who)]
+            paused = {row["task_number"] for row in rows if row.get("task_status")}
+            result = self.run_flow(who, BUY).result
+            self.assertEqual(paused, {"HT90003-1", "HT90004"})
+            self.assertEqual({row["task_number"] for row in result["data"]["rows"]}, {row["task_number"] for row in rows} - paused)
+            self.assertTrue(all(number in self.left_out(result) for number in paused))
 
 
 class AskedForLessTests(FlowCase):

@@ -51,6 +51,11 @@ class Flow:
         return any(is_open(actor, query) for query in self.needs)
 
 
+def left_out(paused: dict[str, str]) -> str:
+    """暂停的单不算进条数，也不出建议，但要说有哪几张：直接查的结果里有它们。``paused`` 是单号和有多少。"""
+    return f"暂停的单没有算进来：{'、'.join(f'{number}（{much}）' for number, much in paused.items())}。先不用买料，也不用催。" if paused else ""
+
+
 def amount(quantity, unit) -> str:
     if quantity is None:
         return "数量核对不出来"

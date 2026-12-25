@@ -39,6 +39,19 @@ def percentile(values, share: float) -> float:
     return ranked[min(len(ranked) - 1, int(len(ranked) * share))] if ranked else 0.0
 
 
+def _guides(runs) -> dict:
+    """页面带对了的题里，操作引导接得对不对：该带着办的带了没有、带的是不是那件事，不该弹窗口的弹了没有。"""
+    rows = {"该带着办": [0, 0], "只开页面": [0, 0]}
+    for run in runs:
+        if run.case.guide is None or not run.verdict.passed:
+            continue
+        given = {step.action.get("guide", {}).get("name", "") for step in run.result.steps if step.action}
+        row = rows["该带着办" if run.case.guide else "只开页面"]
+        row[0] += given == {run.case.guide}
+        row[1] += 1
+    return {name: {"passed": passed, "total": total} for name, (passed, total) in rows.items() if total}
+
+
 def summarize(exam: ExamRun) -> dict:
     seconds = [run.result.latency_ms / 1000 for run in exam.runs]
     first = [run.result.first_text_ms / 1000 for run in exam.runs if run.result.first_text_ms is not None]
@@ -51,6 +64,7 @@ def summarize(exam: ExamRun) -> dict:
                            "total": sum(run.case.kind == kind for run in exam.runs)} for kind in KINDS},
         "by_group": {group: {"passed": sum(run.verdict.passed for run in exam.runs if run.case.group == group),
                              "total": sum(run.case.group == group for run in exam.runs)} for group in dict.fromkeys(run.case.group for run in exam.runs) if group},
+        "guides": _guides(exam.runs),
         "seconds_half": round(percentile(seconds, 0.5), 1), "seconds_90": round(percentile(seconds, 0.9), 1),
         "first_text_half": round(percentile(first, 0.5), 1), "cost_usd": str(round(cost, 4)),
         "cost_per_case": str(round(cost / len(exam.runs), 4)) if exam.runs else "0",
@@ -78,7 +92,8 @@ def _markdown(summary: dict, exam: ExamRun) -> str:
         f"**答对 {summary['passed']} / {summary['total']}**" + (f"，没考完：{summary['stopped']}（答了 {summary['answered']} 题）" if summary["stopped"] else ""),
         "", "| 类别 | 答对 | 题数 |", "|---|---|---|",
         *(f"| {KINDS[kind]} | {row['passed']} | {row['total']} |" for kind, row in summary["by_kind"].items()),
-        *(f"| {group} | {row['passed']} | {row['total']} |" for group, row in summary["by_group"].items()), "",
+        *(f"| {group} | {row['passed']} | {row['total']} |" for group, row in summary["by_group"].items()),
+        *(f"| 操作引导：{name} | {row['passed']} | {row['total']} |" for name, row in summary["guides"].items()), "",
         f"- 用时（最后一问）：一半在 {summary['seconds_half']} 秒内，九成在 {summary['seconds_90']} 秒内；一半在 {summary['first_text_half']} 秒内开始出字",
         f"- 花费：共 {summary['cost_usd']} 美元，每题 {summary['cost_per_case']} 美元",
         f"- 有数字或单号对不上来源的题：{'、'.join(summary['unverified_cases']) or '没有'}", "",

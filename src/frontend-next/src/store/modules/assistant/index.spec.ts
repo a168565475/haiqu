@@ -127,15 +127,16 @@ describe('企业智能体对话', () => {
     const store = useAssistantStore();
     const opener = vi.fn();
     store.setPageOpener(opener);
+    const guide = { name: '报工', key: 'report', keyword: '' };
     const actions = [
-      { title: '生产任务单 HT1', path: '/production-tasks/1', now: true },
+      { title: '生产任务单 HT1', path: '/production-tasks/1', now: true, guide },
       { title: '采购跟踪', path: '/purchase-tracking', now: false }
     ];
     mocked.askAssistant.mockResolvedValue(turn());
     mocked.pollTurn.mockResolvedValueOnce(turn({ actions })).mockResolvedValueOnce(done({ actions }));
     await store.send('打开 HT1', '/');
     await vi.advanceTimersByTimeAsync(1_400);
-    expect(opener.mock.calls).toEqual([['/production-tasks/1']]);
+    expect(opener.mock.calls).toEqual([['/production-tasks/1', guide]]);
     mocked.fetchConversation.mockResolvedValue({
       id: 'c2',
       title: '旧的',

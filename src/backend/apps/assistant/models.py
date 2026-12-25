@@ -60,7 +60,7 @@ class Turn(TimeStampedModel):
     answer = models.TextField(blank=True)
     error = models.CharField(max_length=300, blank=True)  # 给员工看的说明
     links = models.JSONField(default=dict, blank=True)  # 单号 → 页面地址，只含工具结果里出现过的
-    actions = models.JSONField(default=list, blank=True)  # 打开页面：[{title, path, now}]
+    actions = models.JSONField(default=list, blank=True)  # 打开页面：[{title, path, now, guide}]
     warnings = models.JSONField(default=list, blank=True)
     unverified = models.JSONField(default=list, blank=True)  # 对不上来源的单号和数字
     stop_reason = models.CharField(max_length=20, blank=True)

@@ -24,6 +24,7 @@ from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, _Demo, build_demo
 from apps.assistant.evaluation.scoring import judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
 from apps.assistant.menu_pages import LIST_PAGES, can_open
+from apps.assistant.page_guides import GUIDES, guide_for
 from apps.assistant.pages import resolve_page
 from apps.assistant.runner import RunResult, Step
 from apps.assistant.tools import TOOLS
@@ -179,6 +180,10 @@ class BankTests(SimpleTestCase):
         cases = load_nav_bank(command.NAV_BANK).cases
         self.assertEqual(len({item.id for item in cases}), len(cases))
         self.assertTrue(all(item.stop_at_page for item in cases if item.opens))
+        self.assertEqual(set(data["guides"]), set(GUIDES))  # 每项引导都考到
+        guided = [say for says in data["guides"].values() for say in says]
+        self.assertEqual(set(guided) - {item.turns[0] for item in cases}, set())
+        self.assertEqual(len(guided), len(set(guided)))
 
     def test_access_bank_asks_six_people_the_same_number_of_questions(self):
         bank = load_bank(command.ACCESS_BANK)
@@ -265,6 +270,17 @@ class CommandTests(TestCase):
             actors = {who: actor_for(people[who]) for who in people}
             self.assertEqual([page for page, row in data["pages"].items() if not can_open(actors[row["as"]], LIST_PAGES[page])], [])
             self.assertEqual([row for row in data["others"] if not can_open(actors[row["as"]], LIST_PAGES[row["page"]])], [])
+            guided = [item for item in load_nav_bank(command.NAV_BANK).cases if item.guide]
+            self.assertEqual([item.id for item in guided if guide_for(actors[item.actor], item.opens[0], item.guide) is None], [])
+
+    def test_guides_are_counted_apart_from_pages(self):
+        """引导接错不算带错页面，另外报数。"""
+        text = self.run_eval("--demo", "--nav", only=["采购入库 办事 1", "采购入库 办事 2", "采购入库 点名 1", "生产订单 点名 1"], answers=[
+            use("open_page", page="生产订单", now=True), use("open_page", page="采购入库", guide="收货", now=True), use("open_page", page="采购入库", now=True),
+            use("open_page", page="采购入库", guide="收货", now=True)], max_cost="10")
+        self.assertIn("答对 4/4", text)
+        self.assertIn("操作引导：该带着办 2/3，只开页面 1/1", text)
+        self.assertIn("| 操作引导：该带着办 | 2 | 3 |", self.page)
 
     def test_the_workshop_does_one_of_the_jobs_on_another_page(self):
         """同一页里有车间能办的，也有只有仓库能办的：要分清是哪件事，不能把“出货”带到作业计划去。"""

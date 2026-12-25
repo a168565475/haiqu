@@ -74,7 +74,7 @@ class _Demo:
         return {"manager": self.boss.pk, "follower": self.follower.pk, "nobody": nobody.pk, **others}
 
     def directors(self) -> dict:
-        """只有考带路题时才建：两个车间主管，权限只到自己车间，和正式站的岗位模板一样。"""
+        """只有考带路题时才建：两个车间主管（权限只到自己车间）和一个品质，权限和正式站的岗位模板一样。"""
         people = {}
         for key, title, name, code in (("metal", "金工主管", "钱示例", "METAL_DIRECTOR"), ("assembly", "装配主管", "孙示例", "ASSEMBLY_DIRECTOR")):
             workshop = Workshop.objects.get(name=DIRECTORS[code])
@@ -85,7 +85,12 @@ class _Demo:
             for grant in RoleActionGrant.objects.filter(role=role, scope="WORKSHOP"):
                 RoleGrantResource.objects.get_or_create(grant=grant, workshop=workshop)
             people[key] = employee.pk
-        return people
+        inspector = Employee.objects.create(user=get_user_model().objects.create_user("demo-inspector"), employee_code="DEMO-INSPECTOR", display_name="何示例")
+        rows = templates({title: uuid.uuid4() for title in DIRECTORS.values()})["QUALITY"]
+        # 加工厂回货的检验不在岗位模板里，要管理员在页面上另外给
+        self.role(inspector, "品质", "MODULE", *(row["permission"] for row in rows), "outsourcing.view_outsourcingqualityreceipt",
+                  "outsourcing.confirm_outsourcingqualityreceipt", code="QUALITY")
+        return {**people, "inspector": inspector.pk}
 
     def role(self, employee, title, scope, *codes, code=""):
         """``code`` 是正式站的岗位编号，有的权限认编号；库里已经有这个岗位就用它。"""

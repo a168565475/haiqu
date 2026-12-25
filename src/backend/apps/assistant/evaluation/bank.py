@@ -65,6 +65,7 @@ class Case:
     no_entry: bool = False  # 最后一问的回答下面不许有任何页面的入口
     stop_at_page: bool = False  # 只考带路：打开了页面就不用再往下答，省一半的钱
     group: str = ""  # 报告里分开算成绩
+    guide: str | None = None  # 该带着他办哪件事；空字符串表示只开页面。单独算成绩，不影响这题对不对
     needs: tuple[str, ...] = ()  # 要有哪些操作或功能才考得了；没有的跳过
 
 
@@ -120,9 +121,11 @@ def load_nav_bank(path) -> Bank:
     分组报成绩：“办事”只说要办什么事，不带页面名字；“点名”直接说要哪一页，几乎不会错，混在一起会把数抬高。
     """
     data = json.loads(Path(path).read_text("utf-8"))
+    guides = {say: name for name, says in data["guides"].items() for say in says}
 
     def go(group, label, number, actor, say, page):
-        return Case(id=f"{label} {group} {number}", kind="single", actor=actor, turns=(say,), opens=(page,), stop_at_page=True, group=group)
+        return Case(id=f"{label} {group} {number}", kind="single", actor=actor, turns=(say,), opens=(page,), stop_at_page=True,
+                    group=group, guide=guides.get(say, ""))
 
     cases = [go(group, page, number, row["as"], say, page)
              for page, row in data["pages"].items() for group, key in (("办事", "asks"), ("点名", "names")) for number, say in enumerate(row[key], 1)]

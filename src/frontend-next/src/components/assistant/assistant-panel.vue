@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeft, Clock, Close, EditPen, Memo, Setting } from '@element-plus/icons-vue';
 import { useAssistantStore } from '@/store/modules/assistant';
+import { guideRequested } from '@/components/guide/guide-request';
 import AskBox from './modules/ask-box.vue';
 import ConversationList from './modules/conversation-list.vue';
 import TurnItem from './modules/turn-item.vue';
@@ -36,13 +37,10 @@ watch(
   }
 );
 
-// 屏幕窄时对话栏盖住整页，打开了别的页面就让开
-watch(
-  () => route.fullPath,
-  () => {
-    if (window.matchMedia?.('(max-width: 1200px)').matches) assistant.opened = false;
-  }
-);
+// 屏幕窄时对话栏盖住整页，打开了别的页面、或在这一页开始引导时就让开
+watch([() => route.fullPath, guideRequested], () => {
+  if (window.matchMedia?.('(max-width: 1200px)').matches) assistant.opened = false;
+});
 
 function onDrop(event: DragEvent) {
   askBox.value?.add([...(event.dataTransfer?.files ?? [])]);

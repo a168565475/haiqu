@@ -4,6 +4,14 @@ import process from 'node:process';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { describe, expect, it } from 'vitest';
 import { routes } from '@/router/routes';
+import { placementGuide } from '@/views/inventory/finished-inbound-records/placement-docs';
+import { outboundGuide } from '@/views/inventory/finished-list/outbound-docs';
+import { receivingGuide } from '@/views/inventory/purchase-inbound-list/receiving-docs';
+import { outsourcingQualityGuide, qualityGuide } from '@/views/inventory/purchase-receipt-records/quality-docs';
+import { semiConfirmGuide } from '@/views/inventory/semi-records/confirm-docs';
+import { outsourcingGuides } from '@/views/outsourcing/order-list/outsourcing-docs';
+import { guideTopics } from '@/views/workshop/guide/guide-topics';
+import { reviewGuide } from '@/views/workshop/issue-list/review-guide';
 import type { MenuItem } from './sidebarMenu';
 import { sidebarMenuItems } from './sidebarMenu';
 
@@ -90,5 +98,21 @@ describe.skipIf(!existsSync(backend))('智能体带路清单和菜单', () => {
       .filter(key => items.some(item => item.key === key));
     const ours = [...new Set(pages.filter(page => page.flags.includes('own_only=True')).map(page => page.menu))];
     expect(ours.sort()).toEqual(related.sort());
+  });
+
+  it('能接上的操作引导和页面上的“教我……”一项不差', () => {
+    const source = readFileSync(resolve(backend, '../page_guides.py'), 'utf8');
+    const keys = [...source.matchAll(/^ {4}"[^"]+": Guide\("([^"]+)"/gm)].map(([, key]) => key);
+    const docs = [
+      receivingGuide,
+      qualityGuide,
+      outsourcingQualityGuide,
+      semiConfirmGuide,
+      placementGuide,
+      outboundGuide
+    ];
+    const onPages = [...docs, ...outsourcingGuides, reviewGuide].map(({ key }) => key);
+    // 退料没有选单窗口，直接进填写页
+    expect(keys.sort()).toEqual([...onPages, 'material-return', ...Object.keys(guideTopics)].sort());
   });
 });

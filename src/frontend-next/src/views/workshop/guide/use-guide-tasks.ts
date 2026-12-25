@@ -14,10 +14,10 @@ import type { GuideTopic } from './guide-topics';
 const PAGE_SIZE = 50;
 
 /** 引导里选任务单：平时只列现在能做的，搜索时全部列出并写明状态 */
-export function useGuideTasks(topic: () => GuideTopic, preferred: () => PlanCategory | undefined) {
+export function useGuideTasks(topic: () => GuideTopic, preferred: () => PlanCategory | undefined, initialKeyword = '') {
   const categories = ref<PlanCategory[]>([]);
   const category = ref<PlanCategory>();
-  const keyword = ref('');
+  const keyword = ref(initialKeyword);
   const appliedKeyword = ref('');
   const rows = ref<ScheduleItem[]>([]);
   const statuses = ref<WageStatuses>({});

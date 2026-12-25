@@ -21,6 +21,7 @@ from apps.assistant.models import AssistantSettings, Conversation, Step, Turn, T
 from apps.assistant.pages import describe_page, resolve_page
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner, Stopped
+from apps.assistant.tool_queries import open_page
 from apps.assistant.tools import TOOLS
 from apps.audit.models import AuditLog
 from apps.core.api.exceptions import Conflict
@@ -343,6 +344,30 @@ class PageTests(LiveCase):
         turn = self.answer(self.ask("打开暂停的单"), use("open_page", page="生产订单", status="PAUSED", now=True), say("已打开。"))
         self.assertEqual(turn.actions, [{"title": "生产订单 已暂停", "path": "/production-tasks?status=PAUSED", "now": True}])
         self.assertNotIn("/production-tasks", self.fake.calls[1].messages[-1].output)
+
+
+    def test_a_job_brings_its_step_guide(self):
+        """说要办事才带引导；单号放进选单窗口，不拿去筛页面。"""
+        turn = self.answer(self.ask("HT90003 的货到了，我要收货"), use("open_page", page="采购入库", guide="收货", search="HT90003", now=True), say("已打开。"))
+        self.assertEqual(turn.actions, [{"title": "采购入库", "path": "/purchase-inbound", "now": True, "guide": {"name": "收货", "key": "receiving", "keyword": "HT90003"}}])
+        self.assertIn("弹出窗口让他选一张单", self.fake.calls[1].messages[-1].output)
+
+    def test_no_guide_when_he_only_looks_or_may_not_do_it(self):
+        def opened(who, **args):
+            return open_page(actor_for(self.people[who]), {"now": True, **args})
+
+        self.assertNotIn("guide", opened("keeper", page="采购入库").action)
+        with patch("apps.assistant.page_guides.has_permission", return_value=False):
+            found = opened("keeper", page="采购入库", guide="收货")
+        self.assertEqual(found.action, {"title": "采购入库", "path": "/purchase-inbound", "now": True})
+        self.assertIn("没有“收货”的权限", found.data["done"])
+        self.assertNotIn("弹出", found.data["done"])
+        self.assertIn("一步步带着填", opened("keeper", page="登记退料", guide="登记退料").data["done"])
+        self.assertNotIn("选一张单", opened("keeper", page="登记退料", guide="登记退料").data["done"])
+        with self.assertRaisesRegex(ValidationError, "它在：采购入库"):  # 页面和事情对不上，让它重选
+            opened("keeper", page="车间入库", guide="收货")
+        with self.assertRaises(PermissionDenied):  # 页面打不开的，引导也没有
+            opened("nobody", page="采购入库", guide="收货")
 
 
 class SettingsTests(LiveCase):

@@ -188,6 +188,8 @@ class Command(BaseCommand):
                               f"九成 {summary['seconds_90']} 秒，花费 {summary['cost_usd']} 美元{'，' + summary['stopped'] if summary['stopped'] else ''}")
             if summary["by_group"]:
                 self.stdout.write("分组：" + "，".join(f"{group} {row['passed']}/{row['total']}（{row['passed'] / row['total']:.0%}）" for group, row in summary["by_group"].items()))
+            if summary["guides"]:
+                self.stdout.write("操作引导：" + "，".join(f"{name} {row['passed']}/{row['total']}" for name, row in summary["guides"].items()))
         self.stdout.write(f"报告：{Path(options['out']) / 'report.md'}")
 
     def _show(self, text):

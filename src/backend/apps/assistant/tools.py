@@ -28,6 +28,7 @@ from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
 from .models import DraftForm
 from .menu_pages import SAYINGS
+from .page_guides import GUIDES, HOW
 from .pages import PAGE_NAMES, GoToPage, resolve_page
 from .proposals import MOST, enabled_actions
 
@@ -140,6 +141,8 @@ TOOLS = {tool.name: tool for tool in (
                   "number": {"type": "string", "maxLength": 50, "description": "打开单据时的完整单号"},
                   "search": {**TEXT, "description": "打开列表时的搜索词，例如生产单号"},
                   "status": {"type": "string", "enum": ProductionTaskStatus.values, "description": "只用于“生产订单”"},
+                  "guide": {"type": "string", "enum": list(GUIDES), "description": "他说要去办的事正好是其中一件时填，页面会一步步带他办；他说了单号就填在 search。"
+                            f"只是要打开、看看页面，查记录，或者改已经做好的单，都不填。各件事在哪一页：{HOW}。"},
                   "now": {"type": "boolean"}}, "page"), queries.open_page, lambda actor, granted: True),
     Tool("search_history", "翻以前的对话", "翻查他本人以前和你的对话。他说“上次、昨天问过”而这次对话里没有时用。里面的数字可能过期，要用得重新查。",
          _object({"keyword": {**TEXT, "minLength": 1}}, "keyword"), queries.search_history, lambda actor, granted: True),

@@ -17,10 +17,12 @@ const isPositive = (text: string) => {
   return Boolean(value && value.numerator > 0n);
 };
 const trimmed = (value: unknown) => String(value || '').trim();
+/** 旧单里已有的行；只填了一半的新行虽有编号，仍按新行要求 */
+const isSaved = (line: BomLineInput) => Boolean(line.id && !line.never_finished);
 
 /** 没有关联档案的旧辅料，规格、颜色、材质都要选 */
 function auxiliaryError(line: BomLineInput) {
-  if (!line.source_accessory_product_name_id) return line.id ? '' : '请先通过“选择辅料”添加辅料品名。';
+  if (!line.source_accessory_product_name_id) return isSaved(line) ? '' : '请先通过“选择辅料”添加辅料品名。';
   if (!line.source_accessory_specification_id) return '请选择规格。';
   if (!line.source_accessory_color_id) return '请选择颜色。';
   return line.source_accessory_material_id ? '' : '请选择材质。';
@@ -29,7 +31,7 @@ function auxiliaryError(line: BomLineInput) {
 /** 新增行必须先有材料来源 */
 function sourceError(section: BomSectionInput, line: BomLineInput) {
   if (section.title === '辅料类') return auxiliaryError(line);
-  if (line.id || line.pending_raw_material) return '';
+  if (isSaved(line) || line.pending_raw_material) return '';
   if (section.title === '塑料件类' && !line.source_raw_material_id) return '请先通过“选择数据”添加塑料件资料。';
   if (section.title === '包材类' && !line.source_packaging_material_id) return '请先通过“选择包材”添加包材资料。';
   if (section.title === '裁剪明细' && !line.source_cutting_material_id) return '请先通过“选择裁剪”添加半成品资料。';
@@ -71,7 +73,10 @@ export function useLineValidation({ bom, sections }: BomDocument, { fabricSource
     const original = savedLine(line);
     // 旧单里没有关联档案的部位和裁片保持可保存
     const legacy = Boolean(
-      original && original.component_kind === line.component_kind && !original.material_catalog_id
+      original &&
+      !line.never_finished &&
+      original.component_kind === line.component_kind &&
+      !original.material_catalog_id
     );
     return componentLineError(line, section, sections.value, requireChildren, !legacy);
   }
@@ -105,7 +110,7 @@ export function useLineValidation({ bom, sections }: BomDocument, { fabricSource
     const calculation = cuttingQuantities(line);
     if (calculation.error) return calculation.error;
     if (calculation.mode !== 'legacy') return '';
-    if (!line.id) return '请填写裁片量（片/套）和每成品套数。';
+    if (!isSaved(line)) return '请填写裁片量（片/套）和每成品套数。';
     const saved = savedLine(line);
     if (saved && cuttingCalculation(saved, bom.value?.order_quantity).mode !== 'legacy') {
       return '已采用片/套用量，不能清空全部新参数退回旧口径。';

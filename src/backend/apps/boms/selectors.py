@@ -98,7 +98,7 @@ def order_by_task_number(queryset, *, descending):
 def pipe_dimension_numbers(value):
     """仅统一明确的数值与毫米写法，不把任意文字规格猜成尺寸。"""
     text = re.sub(r"\s+", "", str(value or "")).lower()
-    text = re.sub(r"(?:mm|毫米)$", "", text).lstrip("φø")
+    text = re.sub(r"(?:mm|毫米)$", "", text).lstrip("φфø∅⌀")
     parts = re.split(r"[x×*]", text)
     if not parts or any(not re.fullmatch(r"\d+(?:\.\d+)?", item) for item in parts):
         return None
@@ -109,9 +109,9 @@ def pipe_dimension_numbers(value):
 def pipe_material_dimensions(source):
     specification = str(source.specification or "").strip()
     shape = ""
-    for prefix in ("椭圆管", "扁圆管", "矩形管", "方管", "圆管", "Φ", "φ", "Ø", "ø"):
+    for prefix in ("椭圆管", "扁圆管", "矩形管", "方管", "圆管", *"ΦφФфØø∅⌀"):
         if specification.startswith(prefix):
-            shape = "圆管" if prefix in {"Φ", "φ", "Ø", "ø"} else prefix
+            shape = "圆管" if len(prefix) == 1 else prefix
             specification = specification[len(prefix):].strip()
             break
     specification_numbers = pipe_dimension_numbers(specification)

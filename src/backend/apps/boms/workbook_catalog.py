@@ -14,7 +14,7 @@ from .catalog_selection import SECTION_CATEGORIES, apply_catalog_selection
 
 def _key(text):
     value = unicodedata.normalize("NFKC", str(text or "")).strip().casefold()
-    value = re.sub(r"\s*([×*])\s*", "*", value).replace("ф", "φ").replace("ø", "φ")
+    value = re.sub(r"\s*([×*])\s*", "*", value).translate(str.maketrans("фø∅⌀", "φφφφ"))
     if re.fullmatch(r"\d+(?:\.\d+)?", value):
         return format(Decimal(value).normalize(), "f")
     return value
@@ -47,7 +47,7 @@ def _source_attributes(line, catalog):
     category, template = catalog.category_key, catalog.template_key
     if category == "TUBE":
         shape, size = raw.get("tube_shape", ""), raw.get("tube_diameter", "")
-        if shape in {"Φ", "Ф", "φ", "Ø", "圆管"}:
+        if shape in {"Φ", "Ф", "φ", "Ø", "∅", "⌀", "圆管"}:
             shape = "圆管" if re.fullmatch(r"\d+(?:\.\d+)?", size) else ""
         if material in {"铁", "铁管", "铝", "铝管"}:
             metal = material.removesuffix("管")

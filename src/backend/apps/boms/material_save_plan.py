@@ -28,7 +28,8 @@ from .pipe_allowance_defaults import apply_order_pipe_allowances, line_pipe_iden
 from .catalog_selection import LEGACY_SOURCE_FIELDS, apply_catalog_selection, uses_catalog
 from .selectors import pipe_dimension_numbers, select_matching_raw_material
 from .pipe_material_sync import pipe_parameter_values, synchronize_pipe_material
-from .hardware_weight_bom import apply_hardware_weight, validate_hardware_weights
+from .hardware_weight_bom import apply_hardware_weight
+from .unfinished_lines import is_unfinished
 from .component_parts import is_cut_piece, is_sewn_part, is_cut_piece_source, validate_component_parts, validate_used_component_structure
 
 
@@ -261,6 +262,8 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
             old = existing.get(data.get("id"))
             if data.get("id") and old is None:
                 raise ValidationError({"sections": "存在不属于当前 BOM 的用料明细。"})
+            if is_unfinished(data):
+                continue
             source_ids.update(data.get(field) for field in SOURCE_FIELDS if data.get(field))
             needs_matching = needs_matching or _needs_raw_material_matching(
                 section, data, old, deferred=defer_import_material_matching)
@@ -293,6 +296,8 @@ def build_material_save_plan(*, bom, sections, request, for_update=False, defer_
     for section_index, section_data in enumerate(sections):
         section = BomSection(bom=bom, title=section_data["title"], section_type=section_data["section_type"])
         for line_number, data in enumerate(section_data["lines"], 1):
+            if is_unfinished(data):
+                continue
             old = existing.get(data.get("id"))
             line = copy(old) if old else BomLine()
             line.section, line.line_number = section, line_number
@@ -490,7 +495,6 @@ def material_save_preview(*, bom, sections, request, intent, defer_import_materi
                                    defer_import_material_matching=defer_import_material_matching)
     if intent == "verify":
         require_active_catalogs(line.material_catalog_id for line in plan["lines"].values())
-        validate_hardware_weights(bom, plan["lines"].values())
         validate_duplicate_material_lines(plan["lines"].values())
     token = None
     if plan["new_materials"]:

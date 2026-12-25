@@ -51,6 +51,7 @@ interface Editor {
   openLineDrawer: (index: number) => void;
   applyLineDrawer: () => Promise<void>;
   persistDraft: () => Promise<boolean>;
+  submitVerification: () => Promise<void>;
   followingLineDraft: (section: BomSectionInput, line: BomLineInput) => BomLineInput;
 }
 let wrapper: VueWrapper | undefined;
@@ -154,17 +155,20 @@ describe('BOM 五金重量应用与保存', () => {
     });
   });
 
-  it('预览失败不应用抽屉，也不进入保存预检和保存请求', async () => {
+  it('重量算不出时先记下，草稿标成没填完，不能确认', async () => {
     vi.mocked(api.previewBomHardwareWeight).mockRejectedValue(new Error('missing dimensions'));
     const { vm, section } = await open();
     vm.openLineDrawer(0);
     await vm.applyLineDrawer();
-    expect(vm.lineDrawerVisible).toBe(true);
+    expect(vm.lineDrawerVisible).toBe(false);
     expect(section.lines[0]!.unit_material_weight_kg).toBe('');
     selectHardwareWeight(section.lines[0]!, 'PLAIN_WASHER');
-    expect(await vm.persistDraft()).toBe(false);
+    await vm.submitVerification();
     expect(api.previewBomMaterialSave).not.toHaveBeenCalled();
     expect(api.saveBomDraft).not.toHaveBeenCalled();
+    expect(await vm.persistDraft()).toBe(true);
+    const saved = vi.mocked(api.saveBomDraft).mock.calls[0]![1].find(item => item.title === '五金件')!;
+    expect(saved.lines[0]!.save_unfinished).toBe(true);
   });
 
   it('打开已有手填行保持原重量，修改抽屉尺寸不提前写入表格行', async () => {

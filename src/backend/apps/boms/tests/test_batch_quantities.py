@@ -3,7 +3,8 @@ from decimal import Decimal
 
 from rest_framework.test import APITestCase
 
-from apps.reference_data.models import ProductColor
+from apps.products.models import RawMaterialInformation
+from apps.reference_data.models import ProductCategory, ProductColor, ProductionUnit
 from apps.sales_orders.models import SalesOrder, SalesOrderDeliveryBatch, SalesOrderDeliveryBatchLine, SalesOrderLine
 from ..models import Bom, BomLine, BomSection
 from . import test_bom_api as fixtures
@@ -49,8 +50,12 @@ class BomBatchQuantityTests(APITestCase):
     def test_existing_draft_with_whole_task_total_can_be_confirmed_without_reason(self):
         bom = self.create_bom(self.silver)
         section = BomSection.objects.create(bom=bom, line_number=2, title="五金件", section_type="ACCESSORY")
+        rivet = RawMaterialInformation.objects.create(
+            material_name="批次数量测试铆钉", item_type="MATERIAL",
+            unit=ProductionUnit.objects.get_or_create(unit_name="个", defaults={"unit_code": "BATCHQTYPIECE"})[0],
+            category=ProductCategory.objects.get(category_name="五金", item_type="MATERIAL"))
         BomLine.objects.create(section=section, line_number=1, part_name="铆钉", unit="个", unit_consumption="1",
-                               raw_values={"unit_material_weight_kg": "0.00467"})
+                               raw_values={"source_inventory_material_id": str(rivet.pk), "unit_material_weight_kg": "0.00467"})
         color = ProductColor.objects.filter(status="ACTIVE", archived_at__isnull=True).first()
         Bom.objects.filter(pk=bom.pk).update(
             source_metadata={}, calculation_summary={}, batch_quantity=400, quantity_difference=200,

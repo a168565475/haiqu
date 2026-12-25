@@ -15,7 +15,7 @@ from .definitions import packaging_box_colors, CATEGORY_TEMPLATES, SPRAY_FIELDS,
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .selectors import catalog_detail
 from .services import (_finish_change, _locked_catalog, _restore, catalog_value_fields, delete_unused_private_units,
-                       delete_values, frozen_purchase_sources, resolve_catalog_unit)
+                       delete_values, frozen_purchase_sources, resolve_catalog_unit, same_writing)
 
 
 def _raise_write_conflict(exc):
@@ -112,6 +112,9 @@ def _plan_values(catalog, rows, existing):
                 raise ValidationError({"values": "属性值已存在，请保留已有属性的标识。"})
             option = duplicate
         else:
+            in_use = [item for item, _ in planned if (item.scope, item.field_key, item.parent_id) == (row["scope"], row["field_key"], parent_id)]
+            if same := same_writing(in_use, fields, row["field_key"]):
+                raise ValidationError({"values": f"“{row['value']}”和已有的“{same.value}”是同一个，不用再加。"})
             option = MaterialAttributeValue(
                 id=row["id"], catalog=catalog, scope=row["scope"], field_key=row["field_key"],
                 parent_id=parent_id, **fields,

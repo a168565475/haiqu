@@ -87,9 +87,7 @@ export function useLineCommit(parts: {
   async function calculateHardware() {
     calculatingLine.value = true;
     try {
-      if (await hardwareWeightPreview.calculate()) return true;
-      ElMessage.warning(hardwareWeightPreview.error.value || '重量参数已变化，请重新核算后应用。');
-      return false;
+      return await hardwareWeightPreview.calculate();
     } finally {
       calculatingLine.value = false;
     }
@@ -160,6 +158,14 @@ export function useLineCommit(parts: {
     return true;
   }
 
+  /** 没填完也先记进表格，备注、图片这些已填的不用重来；确认 BOM 前再补 */
+  function keepUnfinished(section: BomSectionInput, draft: BomLineInput, reason: string) {
+    if (!writeBack(section, draft)) return null;
+    selectedLineIndex.value = editingLineIndex.value;
+    ElMessage.warning(`${reason ? `${reason.replace(/。$/, '')}。` : ''}已先记下，确认 BOM 前补全就行。`);
+    return { section, lineIndex: editingLineIndex.value, unfinished: true };
+  }
+
   async function commitLineDrawer() {
     if (calculatingLine.value) return null;
     const section = sections.value[editingSectionIndex.value];
@@ -168,25 +174,20 @@ export function useLineCommit(parts: {
       ElMessage.error('当前用料明细已不存在，请关闭弹出层后刷新页面。');
       return null;
     }
-    if (!String(draft.part_name ?? '').trim()) {
-      ElMessage.warning(`“${section.title}”第 ${editingLineIndex.value + 1} 行的品名不能为空。`);
-      return null;
-    }
+    if (!String(draft.part_name ?? '').trim()) return keepUnfinished(section, draft, '还没选品名');
     if (section.title === '裁剪明细') syncCuttingSourceAttributes(draft);
     if (section.title === '五金件') {
-      if (!(await calculateHardware())) return null;
+      const calculated = await calculateHardware();
       if (!lineDrawerVisible.value || !editingLineDraft.value) return null;
+      if (!calculated) return keepUnfinished(section, draft, hardwareWeightPreview.error.value);
     }
     const fieldError = draftFieldError(section, editingLineDraft.value!, editingLineIndex.value);
-    if (fieldError) {
-      ElMessage.warning(fieldError);
-      return null;
-    }
+    if (fieldError) return keepUnfinished(section, editingLineDraft.value!, fieldError);
     if (!(await calculateQuantities(section, editingLineDraft.value!)) || !editingLineDraft.value) return null;
     normalizeDraft(section, editingLineDraft.value);
     if (!writeBack(section, editingLineDraft.value)) return null;
     selectedLineIndex.value = editingLineIndex.value;
-    return { section, lineIndex: editingLineIndex.value };
+    return { section, lineIndex: editingLineIndex.value, unfinished: false };
   }
 
   return { calculatingLine, tubeFormulaPreview, hardwareWeightPreview, commitLineDrawer };

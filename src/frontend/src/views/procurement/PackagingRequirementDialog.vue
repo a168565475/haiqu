@@ -7,6 +7,7 @@ import { addPackagingMaterialOption, fetchPackagingMaterial, fetchPackagingMater
 import type { MaterialCatalogOptions, MaterialCatalogSummary, VersionedMaterialCatalog } from '@/types/materialCatalog'
 import type { PackagingRequirementInput, PurchaseGroup, PurchaseGroupProgressLine } from '@/types/purchaseGroup'
 import { compactDecimal } from '@/utils/compactDecimal'
+import { sameWriting } from '@/utils/materialWriting'
 import { materialAttributeText } from '@/utils/materialAttributes'
 import { canKeepQuantity, defaultPackagingUnits, taskPackagingSuggestion } from './packagingRequirementQuantity'
 
@@ -120,14 +121,16 @@ async function chooseAttribute(key: string, rawValue: string | undefined) {
     if (unit || !value) { unitId.value = unit?.id || ''; return }
   }
   if (!value) { delete attributes.value[key]; return }
-  if (availableValues(key).includes(value)) { attributes.value[key] = value; return }
+  // 只差写法的就是同一个，例如已有 19 又录 19mm
+  const existing = availableValues(key).find(option => option === value) ?? availableValues(key).find(option => sameWriting(option, value, key))
+  if (existing) { attributes.value[key] = existing; return }
   if (!catalog.value || saving.value) return
   saving.value = true
   error.value = ''
   try {
     catalog.value = await addPackagingMaterialOption(materialId.value, key, value, catalog.value.etag)
     if (key === 'unit') unitId.value = choices.value?.units.find(unit => unit.unit_name === value)?.id || ''
-    else attributes.value[key] = value
+    else attributes.value[key] = availableValues(key).find(option => sameWriting(option, value, key)) ?? value
   } catch (cause) { error.value = materialCatalogError(cause) }
   finally { saving.value = false }
 }

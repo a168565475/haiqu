@@ -147,16 +147,16 @@ class U1ContractTests(TestCase):
         a = self.assert_write(self.add_value(a, field="section_size", value="Φ25×1.2", parent_id=shape["id"]))
         a = self.assert_write(self.write(a, "post", "units/", {"scope": "BASE", "unit_name": "U1根"}))
         catalog = MaterialCatalog.objects.get(pk=a.data["data"]["id"])
-        snapshot = build_material_snapshot(catalog=catalog, scope="BASE", processing_state="RAW", required_fields=("shape", "section_size"), attributes={"shape": "圆管", "section_size": "Φ25×1.2"}, unit_id=a.data["data"]["units"][0]["unit_id"])
+        snapshot = build_material_snapshot(catalog=catalog, scope="BASE", processing_state="RAW", required_fields=("shape", "section_size"), attributes={"shape": "圆管", "section_size": "∅25*1.2"}, unit_id=a.data["data"]["units"][0]["unit_id"])
         frozen = deepcopy(snapshot)
         a = self.assert_write(self.write(a, "patch", f"values/{shape['id']}/", {"value": "改名圆管"}))
         self.assertEqual(snapshot, frozen)
         key = material_identity_key(snapshot)
-        for field, value in (("processing_stage", "CUTTING"), ("processing_state", "PROCESSED"), ("unit_id", str(uuid4())), ("attributes", {"shape": "圆管", "section_size": "Φ32×1.2"})):
+        for field, value in (("processing_stage", "CUTTING"), ("processing_state", "PROCESSED"), ("unit_id", str(uuid4())), ("attributes", {"shape": "圆管", "section_size": "∅32*1.2"})):
             self.assertNotEqual(key, material_identity_key({**snapshot, field: value}))
         self.assertEqual(key, material_identity_key({**snapshot, "catalog_version": "other", "display_name": "other"}))
         with self.assertRaises(ValidationError):
-            build_material_snapshot(catalog=catalog, scope="BASE", processing_state="RAW", required_fields=("shape", "section_size"), attributes={"section_size": "Φ25×1.2"}, unit_id=snapshot["unit_id"])
+            build_material_snapshot(catalog=catalog, scope="BASE", processing_state="RAW", required_fields=("shape", "section_size"), attributes={"section_size": "∅25*1.2"}, unit_id=snapshot["unit_id"])
 
     def test_empty_or_incomplete_snapshot_is_rejected_by_entry_requirements(self):
         current = self.create_catalog()

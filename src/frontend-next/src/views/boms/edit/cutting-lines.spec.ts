@@ -67,6 +67,8 @@ interface Editor {
   blankLine: (unit?: string) => BomLineInput;
   requestComponentType: (line: BomLineInput, kind: 'SEWN_PART' | 'CUT_PIECE') => Promise<void>;
   editorReferenceOptions: { component_units?: unknown[] } | null;
+  submitVerification: () => Promise<void>;
+  problems: Array<{ message: string }>;
 }
 type TooltipWrapper = VueWrapper<InstanceType<typeof ElTooltip>>;
 
@@ -564,17 +566,20 @@ describe('裁剪规格提醒和新增裁片', () => {
   });
 
   it.each(['', '   ', ' / ', '—', '-', '--', '–', 'N/A', 'n/a', 'NULL', 'null'])(
-    '来源面料规格无效 %j 时阻止保存，裁片不能另填规格绕过',
+    '来源面料规格无效 %j 时不能确认，裁片不能另填规格绕过；草稿照样能存',
     async specification => {
       const { page, cutting } = await open(specification);
       const vm = editorOf<Editor>(page);
       vm.sections.find(section => section.title === '面料类')!.lines[0]!.specification = specification;
-      await button(page, '保存草稿').trigger('click');
-      await flushPromises();
-      expect(document.body.textContent).toContain('请填写有效规格');
+      await vm.submitVerification();
+      expect(vm.problems.map(item => item.message).join()).toContain('请填写有效规格');
       expect(api.previewBomMaterialSave).not.toHaveBeenCalled();
       expect(api.saveBomDraft).not.toHaveBeenCalled();
       expect(cutting.lines[0]!.specification).toBe(specification);
+      await button(page, '保存草稿').trigger('click');
+      await flushPromises();
+      const submitted = vi.mocked(api.saveBomDraft).mock.calls[0]![1].find(section => section.title === '裁剪明细')!;
+      expect(submitted.lines[0]!.save_unfinished).toBe(true);
     }
   );
 

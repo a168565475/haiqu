@@ -13,6 +13,7 @@ import TaskPipeDialog from '../modules/task-pipe-dialog.vue';
 import EditorTabs from './modules/editor-tabs.vue';
 import LineDialog from './modules/line-dialog.vue';
 import MaterialPanel from './modules/material-panel.vue';
+import ProblemDialog from './modules/problem-dialog.vue';
 import ProductPanel from './modules/product-panel.vue';
 import QuantityBar from './modules/quantity-bar.vue';
 import { provideBomEditor, useBomEditor } from './use-bom-editor';
@@ -21,7 +22,7 @@ const router = useRouter();
 const editor = useBomEditor();
 provideBomEditor(editor);
 const { bom, sections, loading, errorMessage, saving, verifying, canEdit, canVerify, structureMessage } = editor;
-const { activeEditorTab, editorReferenceOptions } = editor;
+const { activeEditorTab, editorReferenceOptions, purchaseProblems } = editor;
 const { productConfirmVisible, productConfirmItem, productConfirmLoading, productConfirmError, productInfoVisible } =
   editor;
 const { pendingCatalogOpen, pendingCatalogBusy, pendingCatalogLines, pendingCatalogIds, canReviewCatalog } = editor;
@@ -107,6 +108,20 @@ function printPage() {
         :closable="false"
         show-icon
       />
+      <ElAlert
+        v-if="purchaseProblems.length"
+        class="shrink-0"
+        data-testid="purchase-problem-notice"
+        :title="`这张 BOM 有 ${purchaseProblems.length} 行采购用不了，补全后重新确认。`"
+        type="warning"
+        :closable="false"
+        show-icon
+      >
+        <template #title>
+          这张 BOM 有 {{ purchaseProblems.length }} 行采购用不了，补全后重新确认。
+          <ElButton link type="primary" @click="editor.showServerProblems(purchaseProblems)">看是哪几行</ElButton>
+        </template>
+      </ElAlert>
       <QuantityBar />
 
       <div class="editor-body">
@@ -161,6 +176,7 @@ function printPage() {
         @close="closePipePreview"
       />
       <LineDialog />
+      <ProblemDialog />
       <BomLineImageManager
         v-model="imageManagerVisible"
         :line="editingLineDraft"

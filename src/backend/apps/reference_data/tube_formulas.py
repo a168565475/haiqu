@@ -66,7 +66,7 @@ def parse_tube_dimensions(*, shape, specification, thickness, length_mm):
     text = str(specification).strip() if specification is not None else ""
     if len(text) > 100:
         raise ValidationError({"tube_diameter": "管材规格过长。"})
-    text = re.sub(r"^[φø]", "", text, flags=re.IGNORECASE).strip()
+    text = re.sub(r"^[φøф∅⌀]", "", text, flags=re.IGNORECASE).strip()
     parts = re.split(r"[×xX*]", text)
     if group_key == "RECTANGULAR" and len(parts) == 1:
         parts *= 2

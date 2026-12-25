@@ -12,7 +12,7 @@ def _number(value):
 
 
 def _dimension(value):
-    text = re.sub(r"\s+", "", str(value or "").lower()).removesuffix("毫米").removesuffix("mm").lstrip("φфø")
+    text = re.sub(r"\s+", "", str(value or "").lower()).removesuffix("毫米").removesuffix("mm").lstrip("φфø∅⌀")
     numbers = [_number(part) for part in re.split("[×x*]", text)]
     return "×".join(numbers) if all(numbers) else ""
 

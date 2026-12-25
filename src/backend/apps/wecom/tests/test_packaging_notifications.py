@@ -4,7 +4,6 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.boms.models import BomLine
 from apps.boms.notification_events import EVENT_CODE, PACKAGING_EVENT_CODE
 from apps.access_control.models import MaterialSectionGrant
 from apps.inventory.tests import test_packaging_receiving_flow as receiving_fixture
@@ -20,7 +19,7 @@ from apps.wecom.models import NotificationEvent
 from apps.wecom.notification_selectors import recipient_payload
 
 from .test_notifications import SETTINGS, create_rule, employee, grant_role
-from .test_task_bom_notifications import aggregation_fixture, verify
+from .test_task_bom_notifications import add_purchasable_line, aggregation_fixture, verify
 
 
 @override_settings(**SETTINGS, CONFIRMED_ROLE_POLICY_ENABLED=True, PURCHASE_TRACKING_ENABLED=False,
@@ -28,12 +27,12 @@ from .test_task_bom_notifications import aggregation_fixture, verify
 class PackagingNotificationsTests(TestCase):
     def test_packaging_only_bom_reminds_current_merchandiser(self):
         f = aggregation_fixture(two=False, saved_rule=False)
-        line = BomLine.objects.get(section__bom=f.bom)
-        line.section.title = '包材类'
-        line.section.save(update_fields=['title'])
-        line.category = '包材'
-        line.raw_values = {**line.raw_values, 'units_per_box': '1'}
-        line.save(update_fields=['category', 'raw_values'])
+        section = f.bom.sections.get()
+        section.title = '包材类'
+        section.save(update_fields=['title'])
+        section.lines.all().delete()
+        add_purchasable_line(section, '通知包材', category='PACKAGING', template='PACKAGING_GENERAL',
+                             raw_values={'units_per_box': '1'})
         actor = employee('PACKAGING_FOLLOWER')
         role = grant_role(actor, 'MERCHANDISER', PACKAGING_PERMISSION, 'FOLLOWED')
         other = employee('UNRELATED_FOLLOWER')

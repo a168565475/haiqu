@@ -1,6 +1,7 @@
 import { toValue, watch } from 'vue';
 import type { WatchSource } from 'vue';
 import { ElNotification } from 'element-plus';
+import { layers } from '@/theme/layers';
 
 export interface GuideNotice {
   title: string;
@@ -19,7 +20,7 @@ export function useGuideFinish(
     done => {
       if (!done) return;
       // 提交后可能弹出详情窗口，提示要在它上面
-      ElNotification.success({ ...toValue(notice), duration: 10000, zIndex: 4000, position: 'bottom-left' });
+      ElNotification.success({ ...toValue(notice), duration: 10000, zIndex: layers.guide, position: 'bottom-left' });
       close();
     },
     { flush: 'sync' }

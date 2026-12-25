@@ -130,7 +130,7 @@ onBeforeUnmount(() => cancelAnimationFrame(frame));
 .guide-ring,
 .guide-bubble {
   position: fixed;
-  z-index: 4000;
+  z-index: var(--erp-layer-guide);
   top: 0;
   left: 0;
   will-change: transform;
@@ -145,7 +145,7 @@ onBeforeUnmount(() => cancelAnimationFrame(frame));
 
 .guide-ring {
   /* 智能体聊天窗开着时，亮框在它下面，气泡在它上面 */
-  z-index: 3890;
+  z-index: var(--erp-layer-guide-ring);
   border: 2px solid var(--erp-color-brand);
   border-radius: var(--erp-radius-surface);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--erp-color-brand) 25%, transparent);

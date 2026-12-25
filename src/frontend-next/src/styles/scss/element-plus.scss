@@ -185,5 +185,5 @@
 // 智能体聊天窗一直浮在最上面，确认框和提示要比它再高一层，不然会被盖住
 .el-overlay.is-message-box,
 .el-message {
-  z-index: 4100 !important;
+  z-index: var(--erp-layer-confirm) !important;
 }

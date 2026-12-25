@@ -1,6 +1,7 @@
 import { ElNotification } from 'element-plus';
 import { isHalfFilled } from '@/hooks/use-unsaved-changes';
 import { usePageTabsStore } from '@/stores/pageTabs';
+import { layers } from '@/theme/layers';
 import type { AssistantRecord } from '@/types/assistant';
 
 interface RecordPages {
@@ -55,6 +56,8 @@ export function useRecordRefresh() {
       message: '你正在填的内容还没保存。点这里刷新，没保存的会丢掉。',
       type: 'warning',
       duration: 0,
+      // 聊天窗开着时才会弹，不能被它盖住
+      zIndex: layers.guide,
       onClick: () => {
         notice.close();
         reload(tabId);

@@ -57,7 +57,7 @@ function open() {
 <style scoped lang="scss">
 .assistant-mascot {
   position: fixed;
-  z-index: 3900;
+  z-index: var(--erp-layer-chat);
   padding: 0;
   border: 0;
   border-radius: 50%;

@@ -73,6 +73,15 @@ describe('浮动窗的位置和大小', () => {
     expect(box.box.value.right).toBe(124);
   });
 
+  it.each([
+    [{ right: 24, bottom: 72, width: 400 }],
+    [{ ...start, height: '600' }],
+    [{ ...start, right: Number.NaN }],
+    ['x']
+  ])('存坏了就用默认的位置：%j', saved => {
+    expect(use(saved as unknown as FloatingBox).box.box.value).toEqual(start);
+  });
+
   it('用上次的位置打开；卸载后不再跟着鼠标', () => {
     const { box, wrapper } = use({ ...start, right: 200 });
     expect(box.style.value.right).toBe('200px');

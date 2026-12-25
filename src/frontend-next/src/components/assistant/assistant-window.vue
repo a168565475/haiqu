@@ -4,6 +4,7 @@ import { useAssistantStore } from '@/store/modules/assistant';
 import { useFloatingBox } from '@/hooks/use-floating-box';
 import type { ResizeEdge } from '@/hooks/use-floating-box';
 import { localStg } from '@/utils/storage';
+import { layers } from '@/theme/layers';
 import { guideRequested } from '@/components/guide/guide-request';
 import { guideStarts } from '@/components/guide/guide-running';
 import AssistantMascot from './assistant-mascot.vue';
@@ -31,8 +32,8 @@ watch([guideRequested, guideStarts], ([request, starts], [, before]) => {
 </script>
 
 <template>
-  <!-- 里面的下拉也要在最上面一层 -->
-  <ElConfigProvider :z-index="4000">
+  <!-- 里面的下拉要在聊天窗上面 -->
+  <ElConfigProvider :z-index="layers.chat + 1">
     <section v-show="assistant.opened" class="assistant-window" :style="style" data-testid="assistant-window">
       <AssistantPanel @grab="grab" />
       <span
@@ -52,7 +53,7 @@ watch([guideRequested, guideStarts], ([request, starts], [, before]) => {
 /* 一直在最上面：高过页面自己的弹窗，低过引导的提示和确认框 */
 .assistant-window {
   position: fixed;
-  z-index: 3900;
+  z-index: var(--erp-layer-chat);
   overflow: hidden;
   border: 1px solid var(--erp-color-border-strong);
   border-radius: 12px;

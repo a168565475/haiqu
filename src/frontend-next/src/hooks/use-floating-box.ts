@@ -36,6 +36,10 @@ export const EDGE = 8;
 /** 移动不到这么多算点击，不算拖 */
 const CLICK_SLOP = 4;
 
+/** 存坏了（缺一项、不是数字）就当没存过，不然窗口不知道跑哪去，也拖不回来 */
+const isBox = (value?: FloatingBox | null): value is FloatingBox =>
+  Boolean(value) && [value!.right, value!.bottom, value!.width, value!.height].every(Number.isFinite);
+
 const between = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high));
 
 /** 不出屏幕：先收大小，再收位置 */
@@ -75,7 +79,7 @@ export function resizeBox(
 export function useFloatingBox({ saved, initial, min, save }: FloatingOptions) {
   const { width, height } = useWindowSize();
   const limits = computed(() => ({ min, view: { width: width.value, height: height.value } }));
-  const wanted = ref<FloatingBox>(saved ?? initial);
+  const wanted = ref<FloatingBox>(isBox(saved) ? saved : initial);
   /** 屏幕变小只是暂时收着，换回大屏幕还是原来的大小 */
   const box = computed(() => fitBox(wanted.value, limits.value));
   const style = computed(() => ({

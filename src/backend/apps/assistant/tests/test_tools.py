@@ -288,7 +288,7 @@ class ToolAccessTests(DemoCase):
                           "bom_lines", "open_page", "search_history", "remember", "read_file",
                           "export_excel", "my_todos", "run_flow", "start_task"})
         self.assertEqual(set(available_tools(actor_for(self.people["nobody"]))), {"open_page", "search_history", "remember", "read_file",
-                          "export_excel", "my_todos", "start_task"})
+                          "export_excel", "my_todos"})  # 一样都查不了的，不给流程和后台任务
 
     def test_calling_a_tool_without_permission_is_refused(self):
         for who, name in (("follower", "find_stock"), ("follower", "outsourcing_status"), ("nobody", "find_tasks")):

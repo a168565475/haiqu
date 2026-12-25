@@ -68,6 +68,7 @@ class Tool:
     topic: str = ""  # 没有权限时，告诉模型这个人看不了哪类内容
     actions: tuple[str, ...] = ()  # 办事的工具：对应哪些操作，由“能办的事”名单开关，不在功能清单里
     makes_card: bool = False  # 用它会多一张确认卡
+    way: bool = False  # 是查的办法，不是一类内容：没有权限时不单独说，说看不了哪类内容就够了
     isolation: str = "read"  # read 只读事务；write 只写本模块自己的表；own 自己管事务，里面查业务数据时另进只读
 
     @cached_property
@@ -83,10 +84,15 @@ def _tasks(actor, granted):
     return granted["tasks"]
 
 
+def _can_look(actor, granted) -> bool:
+    """至少查得了一类内容。一样都查不了的人，转到后台也没有用。"""
+    return any(granted.values()) or can_read_stock(actor) or queries.can_read_purchases(actor) or queries.can_read_boms(actor)
+
+
 def blocked_topics(tools, disabled=()) -> list[str]:
     """本人看不了的内容。不说清楚，模型只会说“查不到”，员工会以为是 ERP 里没有。管理员还没开放的操作不算没有权限。"""
     opened = set(enabled_actions())
-    return list(dict.fromkeys(tool.topic for name, tool in TOOLS.items() if tool.topic and name not in tools and name not in disabled
+    return list(dict.fromkeys(tool.topic for name, tool in TOOLS.items() if tool.topic and not tool.way and name not in tools and name not in disabled
                               and (not tool.actions or opened & set(tool.actions))))
 
 
@@ -148,13 +154,13 @@ TOOLS = {tool.name: tool for tool in (
                   "keyword": {**TEXT, "description": "缺料跟催时是料名，外发超期处理时是加工厂；他只要看这一种才填"},
                   "due_from": {**DATE, "description": "只用于下周交期检查。他说了从哪天起才填"},
                   "due_to": {**DATE, "description": "只用于下周交期检查。他说了到哪天才填；都不填就是超期没做完的，加上到下周日要交的"}}, "flow"),
-         flow_tools.run_flow, flow_tools.can_run, "整批过一遍的固定检查", makes_card=True, isolation="own"),
+         flow_tools.run_flow, flow_tools.can_run, "整批过一遍的固定检查", makes_card=True, way=True, isolation="own"),
     Tool("start_task", "转到后台", "把一件要查很多次的活转到后台慢慢做：分成几步，一步步查，做完汇总，发通知告诉他，结果就在这个对话里。他说“后台慢慢跑、不急、慢慢查”，"
          "或者要一张张单细看、单子又多（十张以上），这里一次答不完时用。几次就能查完的、固定流程能查齐的，不要转，直接答。没说过要转的，先问他一句要不要转到后台。"
          "goal 写清楚他要什么结果；steps 每步写明查什么、查哪几张单，按先后排，不要写“汇总”，程序最后会汇总。只能查，不能替他办事。",
          _object({"goal": {"type": "string", "minLength": 4, "maxLength": 500, "description": "他要的是什么，用他的话写全，包括范围和日期"},
                   "steps": {"type": "array", "items": {"type": "string", "minLength": 2, "maxLength": 200}, "minItems": 2, "maxItems": tasks.MOST_STEPS}}, "goal", "steps"),
-         tasks.start, lambda actor, granted: True, "转到后台慢慢查", isolation="own"),
+         tasks.start, _can_look, "转到后台慢慢查", way=True, isolation="own"),
     Tool("open_page", "打开页面", "打开 ERP 页面：一张单据（要完整的生产任务单号），或一个列表（有的能带搜索词）。用户说“打开、去、看看那个页面”，或说要去办哪件事（“我要……”）时 now 填 true；"
          "只是顺带给他一个入口时 now 填 false，他会看到一个按钮。答案里提到的生产任务单号本来就能点，说到的采购单、外发单、安排的工作，程序会在回答下面放按钮，都不用再为它们调用。",
          _object({"page": {"type": "string", "enum": list(PAGE_NAMES), "description": f"按菜单名字选。先看他要办什么事，再对每页办什么；都对不上就不要调用。\n{PAGES}"},

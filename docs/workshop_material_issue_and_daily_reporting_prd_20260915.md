@@ -356,8 +356,8 @@ Q4、Q11、Q12 已明确，领料按第 4 节细化。接下来继续确认仍�
 
 ## 12. 依据
 
-- [主排产 PRD](production_scheduling_prd_v0_1_20260914.md)、[主排产开发方案](production_scheduling_development_plan_20260915.md)。
-- [委外 PRD](production_outsourcing_prd_draft_20260914.md)、[委外数据库设计](database/outsourcing_database_design_v1_20260915.md)、[委外开发方案](outsourcing_development_plan_20260915.md)。
+- [主排产 PRD](production_scheduling_prd_v0_1_20260914.md)、[主排产开发方案](历史文档索引.md)。
+- [委外 PRD](production_outsourcing_prd_draft_20260914.md)、[委外数据库设计](database/outsourcing_database_design_v1_20260915.md)、[委外开发方案](历史文档索引.md)。
 - [车间配置模型](../src/backend/apps/workshop_config/models.py)、[实际车间配置](../src/backend/apps/workshop_config/constants.py)。
 - [当前主排产模型](../src/backend/apps/production_scheduling/models.py)、[生产任务及批次模型](../src/backend/apps/production_tasks/models.py)、[库存模型](../src/backend/apps/inventory/models.py)。
 - [采购模型及生产订单来源](../src/backend/apps/procurement/models.py)。

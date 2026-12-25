@@ -166,9 +166,7 @@ async function open(group = groupFixture(), url = '/packaging-purchase-detail/gr
   ];
   router = createRouter({
     history: createMemoryHistory(),
-    routes: [
-      ...names.map(name => ({ path: `/${name}/:id?`, name, component: blank }))
-    ]
+    routes: [...names.map(name => ({ path: `/${name}/:id?`, name, component: blank }))]
   });
   await router.push(url);
   wrapper = mount(GroupDetail, { attachTo: document.body, global: { plugins: [router, ElementPlus] } });

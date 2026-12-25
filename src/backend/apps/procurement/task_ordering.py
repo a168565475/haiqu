@@ -489,7 +489,8 @@ def line_block(line, blocked):
     """共用料只要有一款的 BOM 没确认就先不下，否则数量是错的。"""
     for item in line.source_snapshot.get("source_contributions", []):
         if source := blocked.get(item["product_line_id"]):
-            return f"{source.product.product_name_snapshot}：{source.blocked}"
+            name = " ".join(filter(None, (source.product.product_name_snapshot, source.product.color_name_snapshot)))
+            return f"{name}：{source.blocked}"
     return ""
 
 

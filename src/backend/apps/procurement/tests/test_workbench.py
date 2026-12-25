@@ -49,10 +49,11 @@ class PurchaseWorkbenchTests(APITestCase):
         overview = self.get()['data']['counts']
         self.assertEqual((overview['unstarted'], overview['shortage']), (1, 2))
         unstarted = self.get('-items', category='unstarted')['data']
-        self.assertEqual([(row['task_number'], row['material_count']) for row in unstarted], [(self.task.task_number, 2)])
+        # 两款用的是同一种料，在采购单里是一行。
+        self.assertEqual([(row['task_number'], row['material_count']) for row in unstarted], [(self.task.task_number, 1)])
         preview, = self.get()['data']['unstarted_tasks']
         self.assertEqual((preview['task_number'], preview['material_count'], preview['row_key']),
-                         (self.task.task_number, 2, unstarted[0]['row_key']))
+                         (self.task.task_number, 1, unstarted[0]['row_key']))
         self.assertTrue(preview['task_products'])
         first = self.get('-items', category='shortage', page_size=1)
         second = self.get('-items', category='shortage', page_size=1, page=2)
@@ -60,7 +61,7 @@ class PurchaseWorkbenchTests(APITestCase):
         self.assertNotEqual(first['data'][0]['row_key'], second['data'][0]['row_key'])
         self.batch('40')
         counts = self.get()['data']['counts']
-        self.assertEqual((counts['unstarted'], counts['shortage']), (0, 2))
+        self.assertEqual((counts['unstarted'], counts['shortage']), (1, 2))  # 买了一部分，还没下完
         self.bom_line.budget_quantity = '150'
         self.bom_line.save(update_fields=['budget_quantity'])
         self.assertEqual(self.get()['data']['counts']['bom_changed'], 1)

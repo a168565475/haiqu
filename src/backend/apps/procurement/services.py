@@ -870,7 +870,7 @@ def evaluate_purchase_source(task, bom_id=None, *, purchase_scope=PurchaseScope.
             )
             if not can_reconnect:
                 bom_blockers.append(_blocker(
-                    "PURCHASE_GROUP_EXISTS", "该产品已有采购单，请在该需求中新增批次。", product=product, bom=latest_bom,
+                    "PURCHASE_GROUP_EXISTS", "该产品已有采购单，请在那张采购单里下单。", product=product, bom=latest_bom,
                     existing_purchase_group_id=str(group.pk), existing_purchase_group_number=group.group_number,
                 ))
         unavailable_blockers.extend(bom_blockers)

@@ -38,12 +38,7 @@ const confirmed = {
   status: 'PURCHASING'
 } as Batch;
 
-const names = [
-  'purchase-orders',
-  'packaging-purchases',
-  'packaging-purchase-detail',
-  'packaging-purchase-create'
-];
+const names = ['purchase-orders', 'packaging-purchases', 'packaging-purchase-detail', 'packaging-purchase-create'];
 const permissions = {
   view: 'procurement.view_purchaseorder',
   add: 'procurement.add_purchaseorder',

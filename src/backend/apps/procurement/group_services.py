@@ -219,12 +219,12 @@ def attach_purchase_order_group(order, *, source_lines, locked_bom_lines, reques
             raise Conflict("该产品已有采购单，不能重建不同来源的采购单。")
         saved_lines = {line.source_bom_line_id_snapshot: line for line in existing.lines.all()}
         if set(saved_lines) != {line.source_bom_line_id_snapshot for line in lines}:
-            raise Conflict("原采购单材料范围已变化，请沿用采购单快照新增批次。")
+            raise Conflict("原采购单材料范围已变化，请沿用采购单内容再下单。")
         for line in lines:
             saved = saved_lines[line.source_bom_line_id_snapshot]
             snapshot = _json_value({field: getattr(line, field) for field in SOURCE_FIELDS})
             if saved.compatibility_issues or any(snapshot.get(key) != saved.source_snapshot.get(key) for key in SOURCE_FIELDS):
-                raise Conflict("原采购单来源快照已变化，请沿用采购单快照新增批次。")
+                raise Conflict("原采购单来源快照已变化，请沿用采购单内容再下单。")
             line.purchase_group_line = saved
             line.save(update_fields=["purchase_group_line"])
         order.purchase_group = existing
@@ -605,11 +605,11 @@ def create_purchase_batch(*, group_id, validated_data, allowed_task_ids, actor_e
         raise Conflict("该请求创建的采购批次已删除，请使用新的请求编号。")
     destination = group.combined_into_sources.filter(purchase_group__archived_at__isnull=True).select_related("purchase_group").first()
     if destination:
-        raise Conflict(f"该产品已合并采购，请在采购单 {destination.purchase_group.group_number} 中新增批次。")
+        raise Conflict(f"该产品已合并采购，请在采购单 {destination.purchase_group.group_number} 里下单。")
     if task.status not in purchasable_task_statuses():
         raise Conflict("生产任务当前状态不允许新增采购批次。")
     if group.compatibility_issues:
-        raise Conflict("采购单来源归属存在待核对项，不能新增批次。")
+        raise Conflict("采购单来源归属存在待核对项，不能下单。")
     if not group_version_checked:
         require_matching_etag(request, group)
     source_lines = {str(line.pk): line for line in group.lines.select_for_update().order_by("id")}

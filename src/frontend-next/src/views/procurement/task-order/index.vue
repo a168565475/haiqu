@@ -193,7 +193,7 @@ function confirmBuyMore(ids: string[]) {
         <p v-if="closedText" class="px-16px py-10px text-secondary">{{ closedText }}</p>
         <footer v-if="canEdit" class="card-foot">
           <p v-if="actionError" class="basis-full text-danger" role="alert">{{ actionError }}</p>
-          <span v-if="taskLines.length" class="mr-auto" data-testid="order-summary">
+          <span v-if="ready.length" class="mr-auto" data-testid="order-summary">
             可以下单
             <strong>{{ ready.length }}</strong>
             行，合计
@@ -203,6 +203,9 @@ function confirmBuyMore(ids: string[]) {
               <strong>{{ leftCount }}</strong>
               行没填全，会留在待下单
             </template>
+          </span>
+          <span v-else-if="taskLines.length" class="mr-auto">
+            还没有填全的行。供应商、数量、单价、交期都有了才能下单。
           </span>
           <span v-else class="mr-auto text-secondary">这张任务单没有待下单的行了。</span>
           <ElButton :disabled="!taskLines.length || !canWriteLines" @click="order.save">保存</ElButton>

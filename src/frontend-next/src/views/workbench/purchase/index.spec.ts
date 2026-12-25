@@ -209,8 +209,8 @@ describe('采购工作台', () => {
     expect(service.items).toHaveBeenCalledWith('unstarted', 1, expect.any(AbortSignal), undefined);
     expect(wrapper.get('tbody').text()).toContain('2 项');
     expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({
-      name: 'purchase-alerts',
-      query: { production_task_id: 'task-42', purchase_scope: 'STANDARD' }
+      name: 'purchase-task-order',
+      params: { taskId: 'task-42' }
     });
   });
 

@@ -44,7 +44,7 @@ const common = (): PurchaseTrackingRow => ({
   verification_notes: [],
   is_history: false,
   risks: [{ code: 'OVERDUE', label: '逾期2天', level: 'danger', rank: 30 }],
-  actions: [{ kind: 'view_order', label: '查看批次', path: '/purchase-orders/order-1/details' }],
+  actions: [{ kind: 'view_order', label: '查看到货', path: '/purchase-orders/order-1/details' }],
   action_blocked_reason: '',
   evaluated_at: '2026-11-05T01:00:00Z'
 });
@@ -288,14 +288,14 @@ describe('采购跟踪', () => {
             { kind: 'view_order', label: '外链', path: '//evil.test/path' },
             { kind: 'view_order', label: '转义外链', path: '/%5Cevil.test' },
             { kind: 'view_order', label: '未知页', path: '/not-a-real-page' },
-            { kind: 'view_order', label: '查看批次', path: '/purchase-orders/order-1/details' }
+            { kind: 'view_order', label: '查看到货', path: '/purchase-orders/order-1/details' }
           ]
         })
       ])
     );
     await open();
-    expect(cellUnder('操作').text()).toBe('查看批次');
-    await button(wrapper, '查看批次').trigger('click');
+    expect(cellUnder('操作').text()).toBe('查看到货');
+    await button(wrapper, '查看到货').trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.name).toBe('purchase-order-detail');
   });

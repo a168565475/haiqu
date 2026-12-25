@@ -162,7 +162,7 @@ def _supplier_counts(task_ids):
     ).values_list("purchase_order__production_task_id").annotate(total=Count("supplier_id", distinct=True)))
 
 
-def _line_counts(tabs, task_ids):
+def task_line_counts(tabs, task_ids):
     """待下单几行、有问题几行。还没打开过的任务按打开后会合并成几行来数，和点进去看到的一致。"""
     result = {}
     for task in production_tasks_with_purchase_sources(ProductionTask.objects.filter(pk__in=task_ids)):
@@ -177,7 +177,7 @@ def _line_counts(tabs, task_ids):
 def present_task_rows(tabs, tab, tasks):
     ids = [task.pk for task in tasks]
     suppliers = _supplier_counts(ids)
-    counts = _line_counts(tabs, ids) if tab == "todo" else {}
+    counts = task_line_counts(tabs, ids) if tab == "todo" else {}
     rows = []
     for task in tasks:
         products = list(task.products.all())
@@ -281,7 +281,8 @@ def _ordered_suppliers(task_id):
 def _problem_row(checked):
     return {"bom_id": checked.bom.pk, "bom_line_id": checked.line.pk, "section_title": checked.line.section.title,
             "line_number": checked.line.line_number, "name": checked.name,
-            "product_name": checked.product.product_name_snapshot, "reason": checked.problem}
+            "product_name": " ".join(filter(None, (checked.product.product_name_snapshot, checked.product.color_name_snapshot))),
+            "reason": checked.problem}
 
 
 def task_order_page(task_id, visible_task_ids):

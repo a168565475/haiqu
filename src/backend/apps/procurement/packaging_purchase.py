@@ -187,7 +187,7 @@ def _write_packaging_page(allowed_groups, allowed_task_ids, data, request, confi
         if expected != packaging_page_etag(groups):
             raise PreconditionFailed()
         if already_confirmed:
-            raise Conflict("本批已确认，请从采购单重新新增批次。")
+            raise Conflict("本批已确认，请从采购单重新下单。")
     confirmed_tasks = []
     for group in groups:
         rows = rows_by_group[group.pk]

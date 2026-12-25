@@ -250,7 +250,7 @@ def change_packaging_requirement(*, allowed_groups, data, request):
     group = next(group for group in groups if group.pk == data["group_id"])
     task_groups = [item for item in groups if item.production_task_id == group.production_task_id]
     if PurchaseOrder.objects.filter(batch_session_id=session, archived_at__isnull=True).exclude(status=PurchaseOrderStatus.DRAFT).exists():
-        raise Conflict("本批已确认，请从采购单重新新增批次。")
+        raise Conflict("本批已确认，请从采购单重新下单。")
     operation = data["operation"]
     line_ids = set(data.get("line_ids", [])) or ({data["line_id"]} if "line_id" in data else set())
     rows = []

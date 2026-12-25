@@ -351,7 +351,7 @@ def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_s
                     source_reliable=not notes))
             detail_accessible = not order.archived_at and not order.production_task.archived_at
             if detail_accessible:
-                row['actions'] = [{'kind': 'view_order', 'label': '查看批次', 'path': f'/purchase-orders/{order.pk}/details'}]
+                row['actions'] = [{'kind': 'view_order', 'label': '查看到货', 'path': f'/purchase-orders/{order.pk}/details'}]
             else:
                 row['action_blocked_reason'] = '单据或任务已归档，现有办理入口不可用'
             if return_pending and detail_accessible:
@@ -476,6 +476,15 @@ def _coverage_details(task, bom, snapshot=None):
         'material': str(snapshot.get('material_snapshot') or ''),
         'raw_material': str(snapshot.get('raw_material_snapshot') or ''),
     }
+
+
+def blank_coverage_row(task):
+    """任务还没进采购跟踪（例如还没排产）时，工作台上只列任务，不编造用料和期限。"""
+    row = _common(task, None, '', '', '', None, None, None, str(task.pk), datetime.now(BEIJING).isoformat())
+    row.update(**_coverage_details(task, None), required_quantity=None, purchased_quantity=None, remaining_quantity=None,
+        scheduled=False, material_inbound_date=None, group_status='需求未建', required_root_count=None,
+        purchased_root_count=None, remaining_root_count=None, root_count_note='', risks=[])
+    return row
 
 
 def _coverage_material_row(task, group, bom, snapshot, *, product_id, product_name, source_id, row_key, required,
@@ -880,7 +889,7 @@ def _apply_coverage_timing(row, bom, now, policy):
 
 def _coverage_actions(row, task, group, bom, reliable, remaining):
     if group and not task.archived_at:
-        row['actions'].append({'kind': 'view_group', 'label': '查看需求', 'path': f'/purchase-groups/{group.pk}'})
+        row['actions'].append({'kind': 'view_group', 'label': '查看采购单', 'path': f'/purchase-groups/{group.pk}'})
     if bom and not reliable and not task.archived_at:
         row['actions'].append({'kind': 'view_bom', 'label': '查看BOM', 'path': f'/boms/{bom.pk}/preview'})
     if task.archived_at or task.status not in {'READY', 'IN_PRODUCTION'}:
@@ -889,9 +898,9 @@ def _coverage_actions(row, task, group, bom, reliable, remaining):
         row['action_blocked_reason'] = '请先核对需求来源，不能直接补采'
     elif remaining is not None and remaining > 0:
         if group:
-            row['actions'].append({'kind': 'create_batch', 'label': '新增批次', 'path': f'/purchase-groups/{group.pk}/batches/new'})
+            row['actions'].append({'kind': 'create_batch', 'label': '去下单', 'path': f'/purchase-groups/{group.pk}/batches/new'})
         else:
-            row['actions'].append({'kind': 'create_group', 'label': '创建需求',
+            row['actions'].append({'kind': 'create_group', 'label': '去下单',
                 'path': f'/purchase-orders/new?production_task_id={task.pk}&bom_id={bom.pk}'})
 
 

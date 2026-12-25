@@ -51,7 +51,10 @@ export const placeTaskOrder = (taskId: string, input: TaskOrderPlaceInput, etag:
   post(`${taskId}/place`, input, etag);
 
 /** reason 为空就是撤销“这行不买” */
-export const skipTaskOrderLine = (taskId: string, data: { line_id: string; reason: PurchaseSkipReason | '' }, etag: string) =>
-  post(`${taskId}/skip`, data, etag);
+export const skipTaskOrderLine = (
+  taskId: string,
+  data: { line_id: string; reason: PurchaseSkipReason | '' },
+  etag: string
+) => post(`${taskId}/skip`, data, etag);
 
 export const setTaskOffline = (taskId: string, offline: boolean) => post(`${taskId}/offline`, { offline });

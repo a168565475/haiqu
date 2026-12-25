@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, markRaw } from 'vue';
+import { materialAttributeFields } from '@/utils/materialAttributes';
 import StatusTag from '@/components/list/status-tag.vue';
 import PurchaseQuantitySources from '../../PurchaseQuantitySources.vue';
 import { purchaseMaterialName } from '../../purchaseMaterialDisplay';
@@ -7,9 +8,8 @@ import { formatScaled } from '../../purchaseAmounts';
 import DeliveryCell from '../../order-form/modules/cells/delivery-cell.vue';
 import PriceCell from '../../order-form/modules/cells/price-cell.vue';
 import QuantityCell from '../../order-form/modules/cells/quantity-cell.vue';
-import SpecificationCell from '../../order-form/modules/cells/specification-cell.vue';
 import SupplierCell from '../../order-form/modules/cells/supplier-cell.vue';
-import { demandText, orderedText, supplierHint } from '../task-lines';
+import { demandParts, materialNote, orderedText, supplierHint } from '../task-lines';
 import type { TaskLineDraft } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';
 
@@ -25,8 +25,6 @@ function subtotal(line: TaskLineDraft) {
   const amount = amountOf(line);
   return amount > 0n ? `¥${formatScaled(amount)}` : '';
 }
-/** 同一种布不同颜色是几行，颜色必须看得见 */
-const colorText = (line: TaskLineDraft) => (line.material_color === '—' ? '' : (line.material_color ?? ''));
 const status = (line: TaskLineDraft) => {
   const missing = missingOf(line);
   return missing.length
@@ -48,12 +46,17 @@ const status = (line: TaskLineDraft) => {
         <strong class="block truncate font-600" :title="purchaseMaterialName(row)">
           {{ purchaseMaterialName(row) }}
         </strong>
-        <div class="flex gap-4px text-12px text-secondary leading-18px">
-          <SpecificationCell class="max-w-full min-w-0 shrink-0" :line="asLine(row)" />
-          <span v-if="colorText(asLine(row))" class="truncate" :title="colorText(asLine(row))">
-            · {{ colorText(asLine(row)) }}
-          </span>
-        </div>
+        <ElTooltip placement="top" :show-after="80" :persistent="false">
+          <template #content>
+            <dl>
+              <div v-for="field in materialAttributeFields(row)" :key="field.key" class="flex gap-8px leading-22px">
+                <dt class="min-w-48px opacity-70">{{ field.label }}</dt>
+                <dd>{{ field.value }}</dd>
+              </div>
+            </dl>
+          </template>
+          <span class="material-note">{{ materialNote(asLine(row)) }}</span>
+        </ElTooltip>
       </template>
     </ElTableColumn>
     <ElTableColumn label="需求" min-width="108" align="right">
@@ -62,9 +65,12 @@ const status = (line: TaskLineDraft) => {
           v-if="asLine(row).task_line.source_snapshot.source_contributions?.length"
           :contributions="asLine(row).task_line.source_snapshot.source_contributions!"
         >
-          {{ demandText(asLine(row).task_line) }}
+          {{ demandParts(asLine(row).task_line).main }}
         </PurchaseQuantitySources>
-        <template v-else>{{ demandText(asLine(row).task_line) }}</template>
+        <template v-else>{{ demandParts(asLine(row).task_line).main }}</template>
+        <small v-if="demandParts(asLine(row).task_line).note" class="block text-12px text-secondary">
+          {{ demandParts(asLine(row).task_line).note }}
+        </small>
         <small v-if="orderedText(asLine(row).task_line)" class="block text-12px text-secondary">
           {{ orderedText(asLine(row).task_line) }}
         </small>
@@ -151,6 +157,16 @@ const status = (line: TaskLineDraft) => {
 .line-status {
   overflow: visible;
   white-space: normal;
+}
+
+.material-note {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--erp-color-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .supplier-hint {

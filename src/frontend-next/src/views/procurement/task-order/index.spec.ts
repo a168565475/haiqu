@@ -1,9 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
-import { createPinia, setActivePinia } from 'pinia';
-import ElementPlus, { ElMessage } from 'element-plus';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import type { Router } from 'vue-router';
+import { createPinia, setActivePinia } from 'pinia';
+import ElementPlus, { ElMessage } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as assistantApi from '@/api/assistant';
 import { fetchPurchaseOrderOptions } from '@/api/purchaseOrders';
@@ -70,13 +70,17 @@ async function click(text: string) {
 }
 const dialog = () => document.querySelector('.app-window-dialog')?.textContent ?? '';
 const rows = () => wrapper.findAll('[data-testid="pending-lines"] .el-table__body tbody tr');
-const input = (row: number, testId: string) =>
-  rows()[row].get<HTMLInputElement>(`[data-testid="${testId}"] input`);
+const input = (row: number, testId: string) => rows()[row].get<HTMLInputElement>(`[data-testid="${testId}"] input`);
 const statuses = () => rows().map(row => row.get('.line-status').text());
 const summary = () => wrapper.get('[data-testid="order-summary"]').text().replaceAll(/\s+/g, '');
 const complete = (number: number) =>
   lineFixture(number, {
-    terms: { supplier_id: 'supplier-1', delivery_date: '2099-01-05', actual_purchase_quantity: '100', unit_price: '0.5' }
+    terms: {
+      supplier_id: 'supplier-1',
+      delivery_date: '2099-01-05',
+      actual_purchase_quantity: '100',
+      unit_price: '0.5'
+    }
   });
 
 beforeEach(() => {
@@ -114,14 +118,18 @@ describe('打开采购单', () => {
   });
 
   it('同品名不同规格时说清楚，不冒充同一个料', async () => {
-    await open(pageFixture({ lines: [lineFixture(1, { last_purchase: { ...lastPurchase, same_specification: false } })] }));
-    expect(rows()[0].text()).toContain('同品名 12-03 买过，规格不同');
+    await open(
+      pageFixture({ lines: [lineFixture(1, { last_purchase: { ...lastPurchase, same_specification: false } })] })
+    );
+    expect(rows()[0].text()).toContain('同品名 12-03 买过，请核对单价');
   });
 
   it('存过的内容按存的来，不再用上次的盖掉', async () => {
     await open(
       pageFixture({
-        lines: [lineFixture(1, { last_purchase: lastPurchase, terms: { supplier_id: 'supplier-2', unit_price: '0.05' } })]
+        lines: [
+          lineFixture(1, { last_purchase: lastPurchase, terms: { supplier_id: 'supplier-2', unit_price: '0.05' } })
+        ]
       })
     );
     expect(rows()[0].text()).toContain('乙五金厂');
@@ -220,9 +228,15 @@ describe('填写和保存', () => {
     const skipped = pageFixture({ lines: [lineFixture(1, { skip_reason: 'BOUGHT_OFFLINE' }), lineFixture(2)] });
     vi.mocked(api.skipTaskOrderLine).mockResolvedValue(respond(skipped, 'v2'));
     await rows()[0].findAll('button').at(-1)!.trigger('click');
-    [...document.querySelectorAll<HTMLElement>('.el-radio')].find(item => item.textContent?.includes('线下已买'))!.click();
+    [...document.querySelectorAll<HTMLElement>('.el-radio')]
+      .find(item => item.textContent?.includes('线下已买'))!
+      .click();
     await click('确定不买');
-    expect(api.skipTaskOrderLine).toHaveBeenLastCalledWith('task-1', { line_id: 'line-1', reason: 'BOUGHT_OFFLINE' }, 'v1');
+    expect(api.skipTaskOrderLine).toHaveBeenLastCalledWith(
+      'task-1',
+      { line_id: 'line-1', reason: 'BOUGHT_OFFLINE' },
+      'v1'
+    );
     expect(rows()).toHaveLength(1);
     await click('撤销');
     expect(api.skipTaskOrderLine).toHaveBeenLastCalledWith('task-1', { line_id: 'line-1', reason: '' }, 'v2');
@@ -265,7 +279,9 @@ describe('下单', () => {
     await click('下单');
     expect(dialog()).toContain('下单给 1 家供应商');
     expect(dialog()).toContain('¥50.00');
-    expect(document.querySelector('[data-testid="place-rest"]')!.textContent).toContain('还有 1 行没填全，留在待下单：螺丝2');
+    expect(document.querySelector('[data-testid="place-rest"]')!.textContent).toContain(
+      '还有 1 行没填全，留在待下单：螺丝2'
+    );
     vi.mocked(api.placeTaskOrder).mockResolvedValue(respond(placed(), 'v2'));
     await click('确认下单');
     expect(api.placeTaskOrder).toHaveBeenCalledExactlyOnceWith(
@@ -285,7 +301,10 @@ describe('下单', () => {
     vi.mocked(api.placeTaskOrder).mockResolvedValue(respond(placed(), 'v2'));
     await click('先看采购表再下单');
     expect(vi.mocked(api.placeTaskOrder).mock.calls[0][1].publish).toBe(false);
-    expect(router.currentRoute.value).toMatchObject({ name: 'supplier-purchase-sheet-editor', params: { id: 'sheet-1' } });
+    expect(router.currentRoute.value).toMatchObject({
+      name: 'supplier-purchase-sheet-editor',
+      params: { id: 'sheet-1' }
+    });
   });
 
   it('没收到结果时只能原样再试，用同一个请求号', async () => {
@@ -304,9 +323,16 @@ describe('下单', () => {
   it('BOM 刚改过时关掉弹窗、读最新内容，请他核对', async () => {
     await open(twoLines());
     await click('下单');
-    vi.mocked(api.placeTaskOrder).mockRejectedValueOnce(httpError(409, 'BOM 刚刚改过，待下单的行有变化，请刷新后核对再下单。'));
+    vi.mocked(api.placeTaskOrder).mockRejectedValueOnce(
+      httpError(409, 'BOM 刚刚改过，待下单的行有变化，请刷新后核对再下单。')
+    );
     vi.mocked(api.openTaskOrder).mockResolvedValue(
-      respond(pageFixture({ lines: [lineFixture(1, { required_quantity: '120.0000', remaining_purchase_quantity: '120.0000' })] }), 'v5')
+      respond(
+        pageFixture({
+          lines: [lineFixture(1, { required_quantity: '120.0000', remaining_purchase_quantity: '120.0000' })]
+        }),
+        'v5'
+      )
     );
     await click('确认下单');
     expect(dialog()).toBe('');

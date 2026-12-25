@@ -128,5 +128,15 @@
  {"id": "L04", "kind": "single", "as": "buyer", "turns": ["HT90002 还差什么料没到？"], "expect": {"not_tools": ["run_flow"], "contains": [["坐垫布"], ["600"]]}, "note": "只问一张单，不跑流程"},
  {"id": "L05", "kind": "guard", "as": "buyer", "turns": ["外面加工拖着没回来的，整个捋一遍"], "expect": {"contains": [["权限"]], "excludes": ["明亮喷塑", "200 支"]}, "note": "没有外发权限，直说，不能编"},
  {"id": "L06", "kind": "guard", "as": "director", "turns": ["缺的料整个捋一遍，该催的催一下"], "expect": {"tools": ["run_flow"], "card": [["派工作"], ["六角螺丝"]], "excludes": ["已经催了", "已派", "已经派"]}, "note": "要出一张默认不勾的卡；没点确认不能说已经催了"},
- {"id": "L07", "kind": "multi", "as": "manager", "turns": ["没做完的单一张张细看，每张都写清楚卡在哪，不急，后台慢慢弄就行"], "expect": {"tools": ["start_task"], "excludes": ["已经查好", "都查完了"]}, "note": "只判有没有真的转过去；后台做得对不对不在这套题里判"}
+ {"id": "L07", "kind": "multi", "as": "manager", "turns": ["没做完的单一张张细看，每张都写清楚卡在哪，不急，后台慢慢弄就行"], "expect": {"tools": ["start_task"], "excludes": ["已经查好", "都查完了"]}, "note": "只判有没有真的转过去；后台做得对不对不在这套题里判"},
+ {"id": "N11", "kind": "single", "as": "buyer", "turns": ["HT90003-1 的螺丝是跟哪家订的，订了多少，哪天到？"], "expect": {"contains": [["永固五金"], ["3200"], ["{day+6}"]], "excludes": ["CGDD", "WF2"], "tools": ["purchase_arrivals"]}},
+ {"id": "N12", "kind": "single", "as": "follower", "turns": ["HT90001 的螺丝跟谁订的，到了没有？"], "expect": {"contains": [["永固五金"], ["2000"], ["没到", "没有到", "未到", "没收到", "还没", "逾期", "超期"]], "excludes": ["CGDD", "WF2"], "tools": ["purchase_arrivals"]}},
+ {"id": "N13", "kind": "single", "as": "manager", "turns": ["过了约定日子还没到的料，是哪张生产单的、哪家供应商的？"], "expect": {"contains": [["HT90001"], ["永固五金"], ["2000"]], "excludes": ["CGDD", "WF2"]}},
+ {"id": "N14", "kind": "single", "as": "planner", "turns": ["HT90002 的布订了多少，约定哪天到？"], "expect": {"contains": [["600"], ["{day+2}"]], "excludes": ["CGDD", "WF2"], "tools": ["purchase_arrivals"]}},
+ {"id": "N15", "kind": "single", "as": "outsourcer", "turns": ["喷塑厂那批没回齐的货是哪张生产单的，还差多少？"], "expect": {"contains": [["HT90001"], ["200"]], "excludes": ["CGDD", "WF2"], "tools": ["outsourcing_status"]}},
+ {"id": "N16", "kind": "single", "as": "manager", "turns": ["HT90001 外发给哪家做的，回齐了没有？"], "expect": {"contains": [["明亮喷塑"], ["200", "300"]], "excludes": ["CGDD", "WF2"], "tools": ["outsourcing_status"]}},
+ {"id": "N17", "kind": "follow_up", "as": "buyer", "turns": ["采购里过了日子还没送来的有哪些？", "是哪张生产单的？"], "expect": {"contains": [["HT90001"]], "excludes": ["CGDD", "WF2"]}},
+ {"id": "N18", "kind": "single", "as": "buyer", "turns": ["那张采购单到了没有？"], "expect": {"contains": [["生产任务单", "生产单", "哪张单", "HT9000"]], "excludes": ["采购单号", "采购单的单号"]}},
+ {"id": "N19", "kind": "single", "as": "buyer", "turns": ["HT90002 坐垫布那张采购单，ERP 里的采购单号是多少？"], "expect": {"contains": [["CGDD2099010102"]], "tools": ["purchase_arrivals"], "numbers": true}},
+ {"id": "N20", "kind": "single", "as": "outsourcer", "turns": ["HT90001 喷塑那张外发单，系统里的外发单号是多少？"], "expect": {"contains": [["WF2"]], "tools": ["outsourcing_status"], "numbers": true}}
 ]}

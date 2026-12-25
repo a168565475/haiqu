@@ -182,7 +182,8 @@ class BankTests(SimpleTestCase):
 
     def test_action_bank_has_thirty_questions_and_knows_what_it_needs(self):
         bank = load_bank(command.ACTION_BANK)
-        self.assertEqual(Counter(item.id[0] for item in bank.cases), {"A": 10, "B": 5, "N": 5, "Q": 5, "X": 5})
+        # E 是审核窗口出的流程和后台任务 16 句，放在这里是因为要用这份数据
+        self.assertEqual(Counter(item.id[0] for item in bank.cases), {"A": 10, "B": 5, "N": 5, "Q": 5, "X": 5, "E": 16})
         planned = {"task-pause", "task-resume", "work-create", "work-update", "work-remind", "work-verify", "schedule-create", "tube-create", "batch", "todo"}
         self.assertEqual({need for item in bank.cases for need in item.needs}, planned)
         self.assertLessEqual(ACTIONS.keys() | FEATURES, planned)

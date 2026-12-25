@@ -8,6 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
@@ -19,7 +20,7 @@ from apps.ai_gateway.services import KeyChoice, LLMConfig
 from apps.assistant.actions import ACTIONS, FEATURES
 from apps.assistant.actor import actor_for
 from apps.assistant.evaluation.bank import KINDS, NEW_CHAT, NEXT_DAY, BankError, Case, load_bank, load_nav_bank
-from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
+from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, _Demo, build_demo
 from apps.assistant.evaluation.scoring import judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
 from apps.assistant.menu_pages import LIST_PAGES, can_open
@@ -262,19 +263,37 @@ class CommandTests(TestCase):
             self.assertEqual([page for page, row in data["pages"].items() if not can_open(actors[row["as"]], LIST_PAGES[page])], [])
             self.assertEqual([row for row in data["others"] if not can_open(actors[row["as"]], LIST_PAGES[row["page"]])], [])
 
-    def test_the_workshop_does_it_on_another_page(self):
-        """车间的人说“要入库”，办这件事的是作业计划；仓库那页他打不开，不能只回一句没有权限。"""
+    def test_the_workshop_does_one_of_the_jobs_on_another_page(self):
+        """同一页里有车间能办的，也有只有仓库能办的：要分清是哪件事，不能把“出货”带到作业计划去。"""
+        def refused(who, page):
+            with self.assertRaises(PermissionDenied) as caught:
+                resolve_page(actor_for(people[who]), page)
+            return str(caught.exception)
+
         with override_settings(**DEMO_SETTINGS):
             people = build_demo(directors=True)
-            for who, page, own in (("metal", "车间入库", "金工作业计划"), ("assembly", "成品汇总", "装配作业计划"), ("metal", "车间领料", "金工作业计划")):
-                with self.subTest(who), self.assertRaisesMessage(PermissionDenied, f"同一件事他在“{own}”里办"):
-                    resolve_page(actor_for(people[who]), page)
-            for who, page in (("metal", "成品汇总"), ("nobody", "车间入库"), ("metal", "供应商付款")):
-                with self.subTest(who), self.assertRaises(PermissionDenied) as caught:
-                    resolve_page(actor_for(people[who]), page)
-                self.assertNotIn("同一件事", str(caught.exception))
+            for who, page, job, own, rest in (("metal", "车间入库", "半成品交给仓库", "金工作业计划", "确认入库"), ("assembly", "成品汇总", "交成品入库", "装配作业计划", "出货"),
+                                              ("metal", "车间领料", "要领料", "金工作业计划", "审核领料单"), ("assembly", "车间领料", "要领料", "装配作业计划", "发料")):
+                with self.subTest(who=who, page=page):
+                    text = refused(who, page)
+                    self.assertIn(f"{job}，在“{own}”里办", text)
+                    self.assertRegex(text, f"如果是[^，]*{rest}[^，]*，他没有权限")
+            for who, page in (("metal", "成品汇总"), ("nobody", "车间入库"), ("metal", "供应商付款"), ("buyer", "车间领料")):
+                with self.subTest(who=who, page=page):
+                    self.assertNotIn("如果他是", refused(who, page))
             self.assertEqual(resolve_page(actor_for(people["metal"]), "金工作业计划")[1], "/workshop/plans/metalworking")
             self.assertEqual(resolve_page(actor_for(people["keeper"]), "车间入库")[0], "车间入库")
+
+    def test_who_sees_every_schedule_is_not_sent_to_a_workshop_page(self):
+        """能看全部排产、没有仓库权限的人（例如行政）：四个车间的计划都看得到，但他不是来交货的，只说没有权限。"""
+        with override_settings(**DEMO_SETTINGS):
+            demo, clerk = _Demo(), Employee.objects.create(user=get_user_model().objects.create_user("demo-clerk"), employee_code="DEMO-CLERK", display_name="李示例")
+            demo.role(clerk, "行政", "MODULE", "production_scheduling.view_productionschedule")
+            self.assertTrue(can_open(actor_for(clerk.pk), LIST_PAGES["金工作业计划"]))
+            for page in ("车间入库", "成品汇总", "车间领料"):
+                with self.subTest(page), self.assertRaises(PermissionDenied) as caught:
+                    resolve_page(actor_for(clerk.pk), page)
+                self.assertEqual(str(caught.exception), f"本人没有打开“{page}”的权限。")
 
     def test_next_day_makes_old_results_unusable(self):
         look = use("find_stock", keyword="黑色 圆管")

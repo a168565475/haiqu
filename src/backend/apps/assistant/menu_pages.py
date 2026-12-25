@@ -137,8 +137,12 @@ WAREHOUSE = frozenset(("finished-goods-inventory", "finished-goods-inbound-recor
                        "material-outbound-records", "material-transfers", "consumable-management", "purchase-inbounds", "purchase-receipt-records",
                        "purchase-returns", "material-issues", "material-returns", "semi-receipt-records", "warehouse-outsourcing"))
 PLANS = {"METAL": "金工作业计划", "CUTTING": "裁剪作业计划", "SEWING": "车缝作业计划", "ASSEMBLY": "装配作业计划"}
-# 同一句话，仓库的人和车间的人在不同页面办：仓库那页打不开时，看车间那页行不行
-SAME_JOB = {"车间入库": tuple(PLANS.values()), "成品汇总": (PLANS["ASSEMBLY"],), "车间领料": tuple(PLANS.values())}
+# 仓库的页面车间的人打不开，但里面有一件事车间在作业计划里办：（哪件事，在哪几页，这一页里别的事）
+WORKSHOP_JOBS = {
+    "车间入库": ("要把做好的半成品交给仓库", tuple(PLANS.values()), "点收、确认入库"),
+    "成品汇总": ("要交成品入库", (PLANS["ASSEMBLY"],), "成品出库、出货"),
+    "车间领料": ("要领料", tuple(PLANS.values()), "审核领料单、发料"),
+}
 SAYINGS = "；".join(f"{'、'.join(page.says)}→{name}" for name, page in LIST_PAGES.items() if page.says)
 
 
@@ -176,12 +180,18 @@ def _workshop_only(actor, access) -> bool:
             and not has_permission(actor, "production_scheduling.view_all_productionschedule"))
 
 
-def instead(actor, name: str) -> list[str]:
-    """这一页他打不开，但同一件事他能在哪几页办。车间的人只给自己车间的作业计划。"""
+def workshop_hint(actor, name: str) -> str:
+    """只看本车间的人打不开仓库这一页时，说清楚哪件事他在自己的作业计划里办、哪些他没有权限，由模型对照他说的话决定。
+
+    看得到全部排产的人（例如行政）不是来交货、领料的，不提示，照旧只说没有权限。
+    """
     from apps.production_scheduling.selectors import schedule_plan_categories
 
-    pages = [page for page in SAME_JOB.get(name, ()) if can_open(actor, LIST_PAGES[page])]
-    if not pages:
-        return []
+    if name not in WORKSHOP_JOBS or not _workshop_only(actor, sales_policy.access_for(actor)):
+        return ""
+    job, pages, rest = WORKSHOP_JOBS[name]
     mine = {PLANS[category] for category in schedule_plan_categories(actor) if category in PLANS}
-    return [page for page in pages if page in mine]
+    pages = [page for page in pages if page in mine and can_open(actor, LIST_PAGES[page])]
+    if not pages:
+        return ""
+    return f"如果他是{job}，在“{'、'.join(pages)}”里办，改开那一页；如果是{rest}，他没有权限，直说，不要开别的页面。"

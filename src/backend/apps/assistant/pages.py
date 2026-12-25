@@ -16,7 +16,7 @@ from apps.production_tasks.models import ProductionTaskStatus
 from apps.production_tasks.selectors import accessible_production_tasks
 from apps.workflow.factory_access import is_manager, manager_work
 
-from .menu_pages import LIST_PAGES, can_open, instead
+from .menu_pages import LIST_PAGES, can_open, workshop_hint
 
 TASK_VIEW = "production_tasks.view_productiontask"
 
@@ -114,8 +114,7 @@ def resolve_page(actor, name: str, *, number: str = "", search: str = "", status
         return f"{name} {number}", path(pk)
     page = LIST_PAGES[name]
     if not can_open(actor, page):
-        others = instead(actor, name)
-        raise PermissionDenied(f"本人没有打开“{name}”的权限。" + (f"同一件事他在“{'、'.join(others)}”里办，请改开这一页。" if others else ""))
+        raise PermissionDenied(f"本人没有打开“{name}”的权限。" + workshop_hint(actor, name))
     query = dict(page.extra)
     if search.strip():
         if not page.search:

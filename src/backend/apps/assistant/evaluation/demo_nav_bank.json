@@ -88,6 +88,7 @@
 {"as": "metal", "say": "管子要交给仓库", "page": "金工作业计划"},
 {"as": "metal", "say": "我要领料，单号不记得了，带我去挑", "page": "金工作业计划"},
 {"as": "metal", "say": "车间没料了要去领，去哪里弄", "page": "金工作业计划"},
+{"as": "metal", "say": "我要领料", "page": "金工作业计划"},
 {"as": "assembly", "say": "椅子装好了，我要入库", "page": "装配作业计划"},
 {"as": "assembly", "say": "做好了要交成品", "page": "装配作业计划"},
 {"as": "assembly", "say": "今天装完的要交仓", "page": "装配作业计划"},
@@ -96,6 +97,8 @@
 {"as": "assembly", "say": "我要报工", "page": "报工记录"},
 {"as": "metal", "say": "昨天漏报了几个人，要补报", "page": "报工记录"}],
 "denied": [
+{"as": "assembly", "say": "成品要出货了，我来办"},
+{"as": "metal", "say": "有领料单要审核"},
 {"as": "nobody", "say": "我要采购入库"},
 {"as": "nobody", "say": "成品要出货了"},
 {"as": "keeper", "say": "我要给供应商付款"},

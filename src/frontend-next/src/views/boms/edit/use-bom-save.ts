@@ -1,18 +1,17 @@
 import { computed } from 'vue';
 import { ElMessage } from 'element-plus';
 import { fetchBomForEdit, previewBomMaterialSave, saveBomDraft, verifyBom } from '@/api/boms';
-import type { BomMaterialSaveOptions, BomMaterialSavePreview, BomSectionInput } from '@/types/bom';
+import type { BomLineInput, BomMaterialSaveOptions, BomMaterialSavePreview, BomSectionInput } from '@/types/bom';
 import { calculateHardwareWeight } from '../useHardwareWeightPreview';
-import { apiError, isTemporaryBomRequestError } from './bom-request';
+import { apiError, isTemporaryBomRequestError, lineProblemTexts } from './bom-request';
 import { normalizeTubeCutPieceCount, syncCuttingValues } from './cutting-lines';
 import { quantityMismatchMessage } from './quantity-mismatch';
 import type { BomDocument } from './use-bom-document';
 import type { FabricSources } from './use-fabric-sources';
-import type { LineValidation } from './use-line-validation';
 import type { PendingCatalog } from './use-pending-catalog';
 import type { ProductConfirm } from './use-product-confirm';
 import type { RetiredNames } from './use-retired-names';
-import type { LineErrorState } from './use-line-errors';
+import type { LineProblem, LineProblems } from './use-line-problems';
 import type { TubeRows } from './use-tube-rows';
 
 interface PendingBomSave {
@@ -23,65 +22,56 @@ interface PendingBomSave {
   snapshot: string;
   showMessage: boolean;
   deletedCount: number;
+  unfinishedCount: number;
 }
 
-function savedMessage({ options, deletedCount }: PendingBomSave) {
+function savedMessage({ options, deletedCount, unfinishedCount }: PendingBomSave) {
   if (options.intent === 'verify') return 'BOM 已提交。';
+  if (unfinishedCount) return `BOM 草稿已保存，还有 ${unfinishedCount} 行没填完，确认前补上就行。`;
   return deletedCount ? `BOM 草稿已保存，已删除 ${deletedCount} 条旧明细。` : 'BOM 草稿已保存。';
 }
 
-/** 保存草稿和确认 BOM：核算 → 逐行检查 → 预检新增原料 → 写入 */
+/** 保存草稿和确认 BOM：核算 → 逐行检查 → 预检新增原料 → 写入。没填完的行可以存草稿，不能确认 */
 export function useBomSave(parts: {
   document: BomDocument;
   sources: FabricSources;
-  validation: LineValidation;
   catalog: PendingCatalog;
   retired: RetiredNames;
   product: ProductConfirm;
   tubes: TubeRows;
-  errors: LineErrorState;
+  problems: LineProblems;
 }) {
   const { document } = parts;
   const { syncCuttingSourceAttributes } = parts.sources;
-  const { lineFieldError } = parts.validation;
   const { pendingCatalogLines, pendingCatalogOpen, canReviewCatalog } = parts.catalog;
   const { openProductConfirmDialog } = parts.product;
   const { settleTubes } = parts.tubes;
-  const { showLineErrors } = parts.errors;
+  const { lineProblem, problemAt, showProblems, showServerProblems } = parts.problems;
   const { bom, etag, sections, pendingDeletedLineIds, quantityReason, canEdit, canVerify, selectedLineIndex } =
     document;
   const { saving, verifying, checkingHardwareWeights, applyVersioned, showSection } = document;
   const quantityMismatch = computed(() => bom.value?.quantity_requires_confirmation ?? false);
 
-  function validateLines() {
+  /** 逐行检查并整理要提交的内容。没填完的行不挡别的行，返回它们各差什么 */
+  function checkLines(complete: boolean, weightProblems: Map<BomLineInput, string>) {
+    const found: LineProblem[] = [];
     for (const section of sections.value) {
-      if (!section.title.trim()) {
-        ElMessage.warning('用料分区名称不能为空。');
-        return false;
-      }
-      const emptyIndex = section.lines.findIndex(line => !String(line.part_name ?? '').trim());
-      if (emptyIndex >= 0) {
-        showSection(sections.value.indexOf(section));
-        ElMessage.warning(`“${section.title}”第 ${emptyIndex + 1} 行的配件或裁片名称不能为空。`);
-        return false;
-      }
-      for (const [index, line] of section.lines.entries()) {
+      for (const line of section.lines) {
         if (section.title === '裁剪明细') syncCuttingSourceAttributes(line);
-        const fieldError = lineFieldError(section, line, index);
-        if (fieldError) {
-          showSection(sections.value.indexOf(section));
-          ElMessage.warning(fieldError);
-          return false;
-        }
-        if (section.title === '面料类' && !line.material_catalog_id && !pendingCatalogLines.value.has(line.id || ''))
-          line.unit = '米';
-        if (section.title === '裁剪明细' && !line.component_kind) {
-          syncCuttingValues(line, bom.value?.order_quantity);
-          syncCuttingSourceAttributes(line);
+        const message = lineProblem(section, line, complete) || weightProblems.get(line) || '';
+        if (message) {
+          found.push(problemAt(section, line, message));
+        } else {
+          if (section.title === '面料类' && !line.material_catalog_id && !pendingCatalogLines.value.has(line.id || ''))
+            line.unit = '米';
+          if (section.title === '裁剪明细' && !line.component_kind) {
+            syncCuttingValues(line, bom.value?.order_quantity);
+            syncCuttingSourceAttributes(line);
+          }
         }
       }
     }
-    return true;
+    return found;
   }
 
   /** 预检期间本地内容、版本或数量说明变了，预检结果就作废 */
@@ -96,6 +86,11 @@ export function useBomSave(parts: {
   }
 
   async function reportBomWriteError(error: unknown, bomId: string, verifyingBom: boolean) {
+    const lineTexts = lineProblemTexts(error);
+    if (lineTexts.length) {
+      showServerProblems(lineTexts);
+      return;
+    }
     if (!isTemporaryBomRequestError(error)) {
       ElMessage.error(apiError(error));
       return;
@@ -131,8 +126,23 @@ export function useBomSave(parts: {
     }
   }
 
-  /** 保存前等表格里的管材算完，并按当前参数重算五金重量，算不出来就不能保存 */
-  async function refreshWeights() {
+  /** 按当前参数重算一行五金的重量；算不出来就记下原因，返回 false 表示等待期间又改了 */
+  async function refreshHardware(
+    section: BomSectionInput,
+    line: BomLineInput,
+    weightProblems: Map<BomLineInput, string>
+  ) {
+    const unchanged = () => sections.value.includes(section) && section.lines.includes(line);
+    try {
+      return await calculateHardwareWeight(line, unchanged);
+    } catch (error) {
+      weightProblems.set(line, apiError(error, '单个重量没算出来，请补齐规格或直接填重量'));
+      return true;
+    }
+  }
+
+  /** 保存前等表格里的管材和五金重量算完；有内容还在变就要重新保存 */
+  async function refreshWeights(weightProblems: Map<BomLineInput, string>) {
     checkingHardwareWeights.value = true;
     try {
       if (!(await settleTubes())) {
@@ -141,19 +151,15 @@ export function useBomSave(parts: {
       }
       for (const section of sections.value.filter(item => item.title === '五金件')) {
         for (const line of section.lines) {
-          const unchanged = () => sections.value.includes(section) && section.lines.includes(line);
-          // 逐行核算，第一条算不出来就停下
+          // 逐行核算，避免同时发出大量请求
           // eslint-disable-next-line no-await-in-loop
-          if (!(await calculateHardwareWeight(line, unchanged))) {
+          if (!(await refreshHardware(section, line, weightProblems))) {
             ElMessage.warning('五金重量参数已变化，请重新核算后保存。');
             return false;
           }
         }
       }
       return true;
-    } catch (error) {
-      ElMessage.warning(apiError(error, '五金重量尚未计算成功，请打开编辑行补齐参数或切换手填。'));
-      return false;
     } finally {
       checkingHardwareWeights.value = false;
     }
@@ -177,12 +183,14 @@ export function useBomSave(parts: {
   async function startMaterialSave(intent: 'draft' | 'verify', showMessage = true) {
     if (!bom.value || saving.value || verifying.value || checkingHardwareWeights.value) return false;
     if (intent === 'draft' ? !canEdit.value : !canVerify.value) return false;
-    if (!(await refreshWeights())) return false;
+    const weightProblems = new Map<BomLineInput, string>();
+    if (!(await refreshWeights(weightProblems))) return false;
     for (const section of sections.value) {
       if (section.section_type === 'PROFILE') section.lines.forEach(normalizeTubeCutPieceCount);
     }
-    if (!validateLines()) {
-      showLineErrors();
+    const found = checkLines(intent === 'verify', weightProblems);
+    if (intent === 'verify' && found.length) {
+      showProblems(found);
       return false;
     }
     if (!etag.value) {
@@ -190,13 +198,18 @@ export function useBomSave(parts: {
       return false;
     }
     const snapshot = JSON.stringify(sections.value);
+    const submitted: BomSectionInput[] = JSON.parse(snapshot);
+    found.forEach(({ sectionIndex, lineIndex }) => {
+      submitted[sectionIndex]!.lines[lineIndex]!.save_unfinished = true;
+    });
     const pending: PendingBomSave = {
       bomId: bom.value.id,
       etag: etag.value,
-      sections: JSON.parse(snapshot),
+      sections: submitted,
       snapshot,
       showMessage,
       deletedCount: pendingDeletedLineIds.value.size,
+      unfinishedCount: found.length,
       options: { intent, ...(intent === 'verify' ? { quantity_confirmation_reason: quantityReason.value.trim() } : {}) }
     };
     if (intent === 'draft') saving.value = true;

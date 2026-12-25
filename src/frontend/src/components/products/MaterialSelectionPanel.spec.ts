@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { ElMessage } from 'element-plus'
 import { defineComponent, h, reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyMaterialSelection } from './materialSelection'
@@ -1015,9 +1016,10 @@ describe('BOM下拉品名回车选择及新增', () => {
 
   it.each([
     { query: '铁管A', names: [{ ...catalog, id: 'B', name: '铁管AB' }, catalog], auto: true },
-    { query: '铁管', names: [catalog], auto: true },
+    { query: '铁管a', names: [catalog], auto: true },
+    { query: '铁管', names: [catalog], auto: false },
     { query: '铁管', names: [catalog, { ...catalog, id: 'B', name: '铁管B' }], auto: false },
-  ])('搜索 $query 时精确或唯一候选自动选中，多个模糊候选等待点选 (自动 $auto)', async ({ query, names, auto }) => {
+  ])('搜索 $query 时只有完全一样的自动选中，相近的等人选 (自动 $auto)', async ({ query, names, auto }) => {
     const { wrapper, line } = await openTubePicker(undefined, false, true)
     api.list.mockResolvedValueOnce({ data: names, meta: { total_pages: 1 } })
     const input = wrapper.get('[aria-label="筛选品名"]')
@@ -1026,7 +1028,7 @@ describe('BOM下拉品名回车选择及新增', () => {
     await flushPromises()
     if (!auto) {
       expect(line.material_catalog_id).toBeFalsy()
-      expect(wrapper.findAll('.name-option')).toHaveLength(2)
+      expect(wrapper.findAll('.name-option')).toHaveLength(names.length)
       await wrapper.findAll('.name-option')[0]!.trigger('click')
       await flushPromises()
     }
@@ -1108,7 +1110,7 @@ describe('BOM管材品名属性及规格录入', () => {
     expect(api.addValue).not.toHaveBeenCalled()
     await input.setValue('32')
     expect(input.attributes('maxlength')).toBe('50')
-    expect(group.text()).toContain('无匹配，回车加入当前品名')
+    expect(group.get('.new-option').text()).toBe('新建『32』')
     await input.trigger('keydown.enter', { isComposing: true })
     expect(api.addValue).not.toHaveBeenCalled()
     api.addValue.mockRejectedValueOnce(new Error('规格保存失败'))
@@ -1178,7 +1180,7 @@ describe('BOM管材品名属性及规格录入', () => {
     wrapper.unmount()
   })
 
-  it('部分匹配时保留已有候选供点击，禁止将搜索词保存为新颜色', async () => {
+  it('部分匹配时保留已有候选供点击，回车不替人选，也不把搜索词存成新颜色', async () => {
     mockTubeChoices()
     const { wrapper, line } = await openTubePicker(undefined, true)
     await wrapper.get('.name-option').trigger('click')
@@ -1195,8 +1197,84 @@ describe('BOM管材品名属性及规格录入', () => {
     await input.setValue('黑')
     expect(group.find('[role="status"]').exists()).toBe(false)
     await input.trigger('keydown.enter')
+    expect(line.tube_coating_color).toBe('喷塑白')
+    await input.trigger('keydown.down')
+    expect(group.get('.is-active').text()).toBe('喷塑黑')
+    await input.trigger('keydown.enter')
     expect(line.tube_coating_color).toBe('喷塑黑')
     expect(api.addValue).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('回车不再替人做主', () => {
+  it('有相近规格时，最下面固定一行新建；上下键选中哪行回车就是哪行', async () => {
+    const { wrapper, line } = await openTubePicker(undefined, true)
+    await wrapper.findAll('.name-option')[0]!.trigger('click')
+    await flushPromises()
+    await choose(wrapper, '方管')
+    const group = wrapper.get('[data-field="section_size"]')
+    const input = group.get('input[type="search"]')
+    await input.setValue('25')
+    expect(group.findAll('.attribute-value').map(item => item.text())).toEqual(['25*25'])
+    expect(group.get('.new-option').text()).toBe('新建『25』')
+    await input.trigger('keydown.enter')
+    expect(line.tube_diameter).toBe('')
+    expect(api.addValue).not.toHaveBeenCalled()
+    await input.trigger('keydown.down')
+    await input.trigger('keydown.enter')
+    expect(line.tube_diameter).toBe('25*25')
+    api.addValue.mockResolvedValueOnce({ data: { ...catalog, updated_at: 'v2', values: [...catalog.values,
+      { id: 'size25', scope: 'BASE', field_key: 'section_size', value: '25', parent_id: 'shape1' }] }, etag: 'v2' })
+    await input.trigger('keydown.down')
+    expect(group.get('.is-active').text()).toBe('新建『25』')
+    await input.trigger('keydown.enter')
+    await flushPromises()
+    expect(api.addValue).toHaveBeenCalledWith('A', { scope: 'BASE', field_key: 'section_size', parent_id: 'shape1', value: '25' }, 'v1')
+    expect(line.tube_diameter).toBe('25')
+    wrapper.unmount()
+  })
+
+  it('只差写法的直接用已有的，并说明用了哪个', async () => {
+    const notify = vi.spyOn(ElMessage, 'info')
+    const { wrapper, line } = await openTubePicker(undefined, true)
+    await wrapper.findAll('.name-option')[0]!.trigger('click')
+    await flushPromises()
+    await choose(wrapper, '方管')
+    const group = wrapper.get('[data-field="section_size"]')
+    const input = group.get('input[type="search"]')
+    await input.setValue('25×25mm')
+    expect(group.find('.new-option').exists()).toBe(false)
+    await input.trigger('keydown.enter')
+    expect(line.tube_diameter).toBe('25*25')
+    expect(notify).toHaveBeenCalledWith('已有 25*25，已选用')
+    expect(api.addValue).not.toHaveBeenCalled()
+    notify.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('没有维护权限就没有新建这一行', async () => {
+    const { wrapper } = await openTubePicker(undefined, false, false)
+    await wrapper.findAll('.name-option')[0]!.trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-field="material"] input[type="search"]').setValue('钛')
+    expect(wrapper.find('.new-option').exists()).toBe(false)
+    expect(wrapper.get('[data-field="material"]').text()).toContain('无匹配选项')
+    wrapper.unmount()
+  })
+
+  it('有相近品名时也能点最下面一行新建', async () => {
+    const { wrapper, line } = await openTubePicker(undefined, true, true)
+    api.list.mockResolvedValue({ data: [catalog], meta: { total_pages: 1 } })
+    const input = wrapper.get('[aria-label="筛选品名"]')
+    await input.setValue('铁管')
+    await input.trigger('keydown.enter')
+    await flushPromises()
+    expect(api.create).not.toHaveBeenCalled()
+    api.create.mockResolvedValueOnce({ data: { ...catalog, id: 'new', name: '铁管', values: [] }, etag: 'v1' })
+    await wrapper.get('.new-catalog-name .new-option').trigger('click')
+    await flushPromises()
+    expect(line.part_name).toBe('铁管')
     wrapper.unmount()
   })
 })
@@ -1224,6 +1302,9 @@ describe('正式 BOM 各分区的品名选项', () => {
     const group = wrapper.get(`[data-field="${key}"]`)
     const search = group.get('input[type="search"]')
     await search.setValue('候选')
+    await search.trigger('keydown.enter')
+    expect(line.material_selection?.attributes[key]).toBeUndefined()
+    await search.setValue('候选a')
     await search.trigger('keydown.enter')
     expect(line.material_selection?.attributes[key]).toBe('候选A')
     expect(group.find('[role="status"]').exists()).toBe(false)
@@ -1256,7 +1337,7 @@ describe('正式 BOM 各分区的品名选项', () => {
     const newUnit = '专用提'
     api.addUnit.mockResolvedValue({ data: { ...item, updated_at: 'v2', units: [{ id: 'local', scope: 'BASE', unit_id: 'real-unit', unit_name: newUnit }] }, etag: 'v2' })
     await input.setValue(newUnit)
-    expect(wrapper.get('[data-field="unit"] [role="status"]').text()).toBe('无匹配，回车为当前品名添加单位。')
+    expect(wrapper.get('[data-field="unit"] .new-option').text()).toContain('新建『')
     await input.trigger('keydown.enter')
     await flushPromises()
     expect(api.addUnit).toHaveBeenCalledWith('A', { scope: 'BASE', unit_name: newUnit }, 'v1')

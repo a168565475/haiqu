@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { ElSelect, ElOption, ElPopover, type PopoverProps } from 'element-plus'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { ElMessage, ElSelect, ElOption, ElPopover, type PopoverProps } from 'element-plus'
 import { ArrowDown, ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
 import type { Modifier } from '@popperjs/core'
 import { addMaterialAllowedUnit, addMaterialAttributeValue, createMaterialCatalog, fetchMaterialCatalog, fetchMaterialCatalogOptions, fetchMaterialCatalogs, fetchPublicMaterialOptions, materialCatalogError } from '@/api/materialCatalog'
@@ -10,6 +10,7 @@ import { fetchInboundMaterial, fetchInboundMaterialOptions, fetchInboundMaterial
 import type { BomLineInput } from '@/types/bom'
 import type { MaterialAttributeValue, MaterialCatalog, MaterialCatalogOptions, MaterialCatalogSummary, MaterialSelectionInput, PublicMaterialOptions, VersionedMaterialCatalog } from '@/types/materialCatalog'
 import { createClientUuid } from '@/utils/clientUuid'
+import { sameWriting } from '@/utils/materialWriting'
 import { matchesPinyinSearch } from '@/utils/pinyinSearch'
 import { applyMaterialSelection, bomCatalogCategories, catalogOwnOptions, inboundCatalogOptions } from './materialSelection'
 import { applyComponentReferenceSelection, COMPONENT_OWN_ATTRIBUTE_KEYS, componentOwnAttributes, componentReferenceSelection } from '@/utils/bomComposition'
@@ -188,13 +189,30 @@ const fieldOptions = computed(() => {
   return grouped
 })
 
+/** 同一个东西的不同写法，例如 19 和 19mm、Φ25 和 ∅25 */
+const sameOption = (key: string, value: string, text: string) => sameWriting(value, text, key === 'spray_color' ? 'color' : key)
 function filteredOptions(key: string) {
   const keyword = attributeKeywords.value[key] || ''
-  if (isBomDropdown.value && (key === 'section_size' || key === 'thickness')) {
+  const matches = (value: string) => {
+    if (isBomDropdown.value && keyword.trim() && sameOption(key, value, keyword)) return true
     // 规格和厚度中的小数点是有效数据，例如 1.5 与 15。
-    return options(key).filter(value => value.toLowerCase().includes(keyword.trim().toLowerCase()))
+    if (isBomDropdown.value && (key === 'section_size' || key === 'thickness')) return value.toLowerCase().includes(keyword.trim().toLowerCase())
+    return matchesPinyinSearch(value, '', keyword)
   }
-  return options(key).filter(value => matchesPinyinSearch(value, '', keyword))
+  return options(key).filter(matches)
+}
+// 上下键选中的候选。list 是 name 或属性名；没用过上下键时回车只认完全一样的。
+const active = ref({ list: '', index: -1 })
+const activeIndex = (list: string) => active.value.list === list ? active.value.index : -1
+function resetActive() { active.value = { list: '', index: -1 } }
+function moveActive(event: KeyboardEvent, list: string, count: number, step: 1 | -1) {
+  if (!isBomDropdown.value || event.isComposing || !count) return
+  event.preventDefault()
+  const current = activeIndex(list)
+  const next = current < 0 && step < 0 ? count - 1 : current + step
+  active.value = { list, index: (next + count) % count }
+  const container = (event.target as HTMLElement).closest('.catalog-names, .attribute-group')
+  void nextTick(() => container?.querySelector('.is-active')?.scrollIntoView?.({ block: 'nearest' }))
 }
 function cancelNameSearch() {
   if (namesSearchTimer !== undefined) clearTimeout(namesSearchTimer)
@@ -203,6 +221,7 @@ function cancelNameSearch() {
 function scheduleNameSearch() {
   if (!isBomDropdown.value || disposed) return
   cancelNameSearch()
+  resetActive()
   templateChoice.value = ''
   // 输入变化即废弃旧请求，不能等防抖计时结束后才阻止旧结果回写。
   ++namesRequestId
@@ -244,6 +263,9 @@ async function loadNames(reset = false) {
     }
   } finally { if (token === namesRequestId) namesLoading.value = false }
 }
+/** 没有同名的才能新建；用旧名搜到了改名后的品名，也不再另建一个 */
+const showNewName = computed(() => canAddName.value && !!keyword.value.trim() && !loading.value && !namesLoading.value && !namesError.value
+  && !names.value.some(item => item.via_archived_name || sameWriting(item.name, keyword.value)))
 async function onNameEnter(event: KeyboardEvent) {
   if (!isBomDropdown.value || nameComposing || event.isComposing || event.keyCode === 229) return
   event.preventDefault()
@@ -252,19 +274,32 @@ async function onNameEnter(event: KeyboardEvent) {
   const name = keyword.value.trim()
   const line = props.line
   const section = category.value
+  const chosen = namesLoading.value ? -1 : activeIndex('name')
+  if (chosen >= 0) {
+    const item = names.value[chosen]
+    if (item) await pickName(item.id)
+    else if (showNewName.value) await createName(name)
+    return
+  }
   // 回车可能早于防抖搜索，只有本次查询成功且没有候选时才允许新建。
   const result = await loadNames(true)
   if (!result || !name || !dropdownOpen.value || props.disabled || line !== props.line || section !== category.value
     || loading.value || savingField.value || savingName.value) return
-  const match = result.data.find(item => item.name === name)
-    ?? (result.data.length === 1 && result.meta.total_pages === 1 ? result.data[0] : undefined)
+  const match = result.data.find(item => sameWriting(item.name, name))
   if (match) {
     // 旧名命中的保留档案仅作候选，规格仍须经办人核对。
     if (match.via_archived_name) return
     if (match.id !== line.material_catalog_id || !catalog.value) await pickName(match.id)
     return
   }
-  if (result.data.length || result.meta.total || !canAddName.value || !section || !newNameTemplate.value) return
+  // 有相近的品名时不替人决定：用上下键选，或点最下面的“新建”。
+  if (result.data.length || result.meta.total) return
+  await createName(name)
+}
+async function createName(name: string) {
+  const line = props.line
+  const section = category.value
+  if (!name || !canAddName.value || !section || !newNameTemplate.value || props.disabled || loading.value || savingName.value || savingField.value) return
   const token = ++namesRequestId
   savingName.value = true
   loading.value = true
@@ -276,6 +311,7 @@ async function onNameEnter(event: KeyboardEvent) {
     if (token !== namesRequestId || line !== props.line || section !== category.value || props.disabled) return
     names.value = [created.data]
     pages.value = 1
+    resetActive()
     await pickName(created.data.id, false, created)
   } catch (issue) {
     if (token === namesRequestId) namesError.value = materialCatalogError(issue)
@@ -441,39 +477,62 @@ function chooseSprayColor(value: string) {
   if (catalog.value.category_key === 'TUBE') props.line.tube_coating_color = value
   else props.line.powder_coating_color = value
 }
+/** 输入的内容对应哪些候选。只有写的是同一个才算 existing，相近的留给人选 */
 function attributeSearch(key: string) {
   const value = attributeKeywords.value[key]?.trim() || ''
   if (key === 'color' && usesProductColors.value) {
     const rows = filteredColorRows.value
-    const exact = rows.filter(row => [row.value, row.color_code, row.color_card].some(text => text && text === value))
-    const color = exact.length === 1 ? exact[0] : rows.length === 1 ? rows[0] : undefined
-    return { value, existing: color?.value, color, hasMatches: rows.length > 0 }
+    const exact = value ? rows.filter(row => [row.value, row.color_code, row.color_card].some(text => text && sameWriting(text, value))) : []
+    const color = exact.length === 1 ? exact[0] : undefined
+    return { value, existing: color?.value, color, count: rows.length, hasSame: exact.length > 0 }
   }
   const matches = filteredOptions(key)
-  const existing = matches.includes(value) ? value : matches.length === 1 ? matches[0] : undefined
-  return { value, existing, color: undefined, hasMatches: matches.length > 0 }
+  const existing = matches.includes(value) ? value : value ? matches.find(item => sameOption(key, item, value)) : undefined
+  return { value, existing, color: undefined, count: matches.length, hasSame: existing !== undefined }
 }
+const canCreateAttribute = (key: string) => {
+  const { value, hasSame } = attributeSearch(key)
+  return !!value && !hasSame && !!props.canEditCatalogAttributes && isBomDropdown.value && (key !== 'section_size' || !!selectedShape.value)
+}
+const attributeRowCount = (key: string) => attributeSearch(key).count + (canCreateAttribute(key) ? 1 : 0)
 function attributeLimit(key: string) {
   if (key === 'unit' || key === 'flow_unit') return 80
   if (catalog.value?.category_key === 'TUBE') return tubeFieldLimits[key] || 300
   return usesProductColors.value && key === 'color' ? 200 : 300
 }
-async function saveCatalogAttribute(event: KeyboardEvent, key: string) {
+function chooseExisting(key: string, value: string, typed: string) {
+  choose(key, value)
+  if (value !== typed) ElMessage.info(`已有 ${value}，已选用`)
+}
+async function onAttributeEnter(event: KeyboardEvent, key: string) {
   if (event.isComposing || event.keyCode === 229) return
   event.preventDefault()
   event.stopPropagation()
-  const item = catalog.value
-  const { value, existing, color, hasMatches } = attributeSearch(key)
-  if (!value || !isBomDropdown.value || !displayFields.value.some(field => field.key === key) || props.disabled || loading.value || !item) return
-  const shape = selectedShape.value
-  if (key === 'section_size' && !shape) return
-  delete attributeErrors.value[key]
-  if (existing) {
-    if (color) chooseColor(color)
-    else choose(key, existing)
+  const { value, existing, color, count } = attributeSearch(key)
+  if (!isBomDropdown.value || props.disabled || loading.value || savingField.value) return
+  const chosen = activeIndex(key)
+  if (chosen >= 0 && chosen < count) {
+    if (key === 'color' && usesProductColors.value) chooseColor(filteredColorRows.value[chosen]!)
+    else choose(key, filteredOptions(key)[chosen]!)
     return
   }
-  if (hasMatches || !props.canEditCatalogAttributes || savingField.value) return
+  if (!value) return
+  if (existing !== undefined) {
+    delete attributeErrors.value[key]
+    if (color) chooseColor(color)
+    else chooseExisting(key, existing, value)
+    return
+  }
+  // 有相近的选项时不替人决定：用上下键选，或点最下面的“新建”。
+  if (chosen >= 0 || !count) await createAttribute(key)
+}
+async function createAttribute(key: string) {
+  const item = catalog.value
+  const { value } = attributeSearch(key)
+  if (!item || !canCreateAttribute(key) || !displayFields.value.some(field => field.key === key) || props.disabled || loading.value || savingField.value) return
+  const shape = selectedShape.value
+  const before = options(key)
+  delete attributeErrors.value[key]
   if (!catalogEtag.value) { attributeErrors.value[key] = '缺少品名版本，请重新读取。'; return }
   savingField.value = key
   const token = requestId
@@ -496,10 +555,16 @@ async function saveCatalogAttribute(event: KeyboardEvent, key: string) {
     emit('loaded', result.data)
     if (props.line.material_selection) props.line.material_selection.catalog_version = result.data.updated_at
     if (key === 'color' && usesProductColors.value) {
-      const saved = colorRows.value.find(row => row.value === value && !row.color_card && !row.color_code)
+      const saved = colorRows.value.find(row => sameWriting(row.value, value) && !row.color_card && !row.color_code)
       if (!saved) throw new Error('品名已保存，未能在返回的颜色中定位新增项，请重新读取。')
       chooseColor(saved)
-    } else if (key !== 'section_size' || selectedShape.value?.id === shape?.id) choose(key, value)
+    } else if (key !== 'section_size' || selectedShape.value?.id === shape?.id) {
+      // 存下来的是统一后的写法；和已有的只差写法时，后端用的是已有那个。
+      const saved = options(key).find(option => option === value) ?? options(key).find(option => sameOption(key, option, value))
+      if (saved && before.includes(saved)) chooseExisting(key, saved, value)
+      else if (saved) choose(key, saved)
+    }
+    resetActive()
   } catch (issue) {
     if (token === requestId) attributeErrors.value[key] = materialCatalogError(issue)
   } finally { savingField.value = '' }
@@ -582,24 +647,25 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
         <form @submit.prevent="submitNameSearch">
           <input ref="nameInput" v-model="keyword" class="group-input" aria-label="筛选品名" :readonly="savingName"
             :placeholder="isBomDropdown ? '中文/拼音/首字母搜索' : '中文/拼音/首字母，回车筛选'"
-            @compositionstart="beginNameComposition" @compositionend="endNameComposition" @keydown.enter="onNameEnter" />
+            @compositionstart="beginNameComposition" @compositionend="endNameComposition" @keydown.enter="onNameEnter"
+            @keydown.up="moveActive($event, 'name', names.length + (showNewName ? 1 : 0), -1)" @keydown.down="moveActive($event, 'name', names.length + (showNewName ? 1 : 0), 1)" />
         </form>
       </header>
       <div class="catalog-name-list">
         <p v-if="namesError" role="alert">{{ namesError }} <button type="button" @click="submitNameSearch">重新搜索</button></p>
         <p v-else-if="savingName" role="status">正在保存品名…</p>
         <p v-else-if="isBomDropdown && namesLoading" role="status">正在搜索品名…</p>
-        <div v-else-if="canAddName && !loading && !names.length && keyword.trim()" class="new-catalog-name">
-          <label v-if="nameTemplates.length > 1">新品名模板
-            <select v-model="templateChoice" class="group-input" aria-label="新品名模板" @change="nameInput?.focus()">
-              <option value="" disabled>请选择模板</option>
-              <option v-for="item in nameTemplates" :key="item.key" :value="item.key">{{ item.label }}</option>
-            </select>
-          </label>
-          <small class="attribute-hint" role="status">{{ newNameTemplate ? '无匹配品名，按回车新增并选中。' : '无匹配品名，请先选择模板，再按回车新增。' }}</small>
-        </div>
-        <p v-else-if="!names.length && !loading">{{ isBomDropdown && keyword.trim() ? '无匹配品名，请调整搜索内容。' : '暂无品名，请到分区维护配置中补充。' }}</p>
-        <button v-for="item in names" :key="item.id" type="button" class="name-option" :class="{ selected: line.material_catalog_id === item.id }" :disabled="loading || !!savingField || (isBomDropdown && (namesLoading || !!namesError))" @click="pickName(item.id)">{{ item.name }}</button>
+        <p v-else-if="!names.length && !loading && !showNewName">{{ isBomDropdown && keyword.trim() ? '无匹配品名，请调整搜索内容。' : '暂无品名，请到分区维护配置中补充。' }}</p>
+        <button v-for="(item, index) in names" :key="item.id" type="button" class="name-option" :class="{ selected: line.material_catalog_id === item.id, 'is-active': activeIndex('name') === index }" :disabled="loading || !!savingField || (isBomDropdown && (namesLoading || !!namesError))" @click="pickName(item.id)">{{ item.name }}</button>
+      </div>
+      <div v-if="showNewName" class="new-catalog-name">
+        <label v-if="nameTemplates.length > 1">新品名模板
+          <select v-model="templateChoice" class="group-input" aria-label="新品名模板" @change="nameInput?.focus()">
+            <option value="" disabled>请选择模板</option>
+            <option v-for="item in nameTemplates" :key="item.key" :value="item.key">{{ item.label }}</option>
+          </select>
+        </label>
+        <button type="button" class="new-option" :class="{ 'is-active': activeIndex('name') === names.length }" :disabled="!newNameTemplate || !!savingField" @click="createName(keyword.trim())">新建『{{ keyword.trim() }}』</button>
       </div>
       <nav v-if="pages > 1" class="catalog-pages" aria-label="品名分页"><button type="button" aria-label="上一页" :disabled="page <= 1 || (isBomDropdown && namesLoading)" @click="page--; loadNames()"><ArrowLeft aria-hidden="true" /></button><span>{{ page }}/{{ pages }}</span><button type="button" aria-label="下一页" :disabled="page >= pages || (isBomDropdown && namesLoading)" @click="page++; loadNames()"><ArrowRight aria-hidden="true" /></button></nav>
       <button v-if="!isDropdown && source === 'catalog'" type="button" class="maintain-link" @click="openMaintenance">生产维护</button>
@@ -608,14 +674,14 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
       <fieldset v-for="field in displayFields" :key="field.key" class="attribute-group" :data-field="field.key" :class="{ 'attribute-group--color': field.key === 'color' && usesProductColors, 'spray-color-group': field.key === 'spray_color' }" :disabled="disabled || loading || (field.key === 'section_size' && !(usesOwnOptions ? selectedShape : drafts.shape))">
         <legend>{{ field.label === '可用单位' ? '本次数量单位' : field.label }}</legend>
         <template v-if="isBomDropdown">
-          <input v-model="attributeKeywords[field.key]" type="search" class="group-input attribute-search" :aria-label="`搜索${field.label}`" :placeholder="field.key === 'color' && usesProductColors ? (canEditCatalogAttributes ? '搜索色卡 / 色号 / 颜色，或新增颜色' : '搜索色卡 / 色号 / 颜色') : (canEditCatalogAttributes ? '搜索或新增' : '搜索') + field.label" :maxlength="attributeLimit(field.key)" :readonly="savingField === field.key" @input="delete attributeErrors[field.key]" @keydown.enter="saveCatalogAttribute($event, field.key)" />
+          <input v-model="attributeKeywords[field.key]" type="search" class="group-input attribute-search" :aria-label="`搜索${field.label}`" :placeholder="field.key === 'color' && usesProductColors ? (canEditCatalogAttributes ? '搜索色卡 / 色号 / 颜色，或新增颜色' : '搜索色卡 / 色号 / 颜色') : (canEditCatalogAttributes ? '搜索或新增' : '搜索') + field.label" :maxlength="attributeLimit(field.key)" :readonly="savingField === field.key" @input="delete attributeErrors[field.key]; resetActive()" @keydown.enter="onAttributeEnter($event, field.key)" @keydown.up="moveActive($event, field.key, attributeRowCount(field.key), -1)" @keydown.down="moveActive($event, field.key, attributeRowCount(field.key), 1)" />
           <small v-if="savingField === field.key" class="attribute-hint" role="status">正在保存…</small>
-          <small v-else-if="attributeKeywords[field.key]?.trim() && !attributeErrors[field.key] && !attributeSearch(field.key).hasMatches" class="attribute-hint" role="status">{{ !canEditCatalogAttributes ? '无匹配选项。' : field.key === 'unit' ? '无匹配，回车为当前品名添加单位。' : '无匹配，回车加入当前品名。' }}</small>
+          <small v-else-if="attributeKeywords[field.key]?.trim() && !attributeErrors[field.key] && !attributeSearch(field.key).count && !canEditCatalogAttributes" class="attribute-hint" role="status">无匹配选项。</small>
           <div v-if="attributeErrors[field.key]" class="attribute-error" role="alert">{{ attributeErrors[field.key] }} <button type="button" @click="reloadCurrent">重新读取</button></div>
         </template>
         <div v-if="field.key === 'color' && usesProductColors" :class="colorAsList ? 'group-values' : 'color-table-scroll'">
           <template v-if="colorAsList">
-            <label v-for="row in filteredColorRows" :key="row.product_color_id || row.id" class="attribute-value" :class="{ selected: selectedColorRow?.id === row.id }">
+            <label v-for="(row, index) in filteredColorRows" :key="row.product_color_id || row.id" class="attribute-value" :class="{ selected: selectedColorRow?.id === row.id, 'is-active': activeIndex('color') === index }">
               <input type="radio" :name="`${selectionId}-color`" :checked="selectedColorRow?.id === row.id" @change="chooseColor(row)" />
               <span>{{ [row.color_card, row.color_code, row.color_name || row.value].filter(value => value && !['/', '-', '—'].includes(value.trim())).join('-') }}</span>
             </label>
@@ -637,7 +703,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
           <p v-if="drafts.color && !selectedColorRow" class="historical-value">{{ [line.material_selection?.color_card, line.material_selection?.color_code, drafts.color].filter(Boolean).join(' / ') }}（历史值，待重选）</p>
         </div>
         <div v-else class="group-values">
-          <label v-for="value in filteredOptions(field.key)" :key="value" class="attribute-value" :class="{ selected: chosenValue(field.key) === value }"><input type="radio" :name="`${selectionId}-${field.key}`" :checked="chosenValue(field.key) === value" @change="choose(field.key, value)" /><span>{{ value }}</span></label>
+          <label v-for="(value, index) in filteredOptions(field.key)" :key="value" class="attribute-value" :class="{ selected: chosenValue(field.key) === value, 'is-active': activeIndex(field.key) === index }"><input type="radio" :name="`${selectionId}-${field.key}`" :checked="chosenValue(field.key) === value" @change="choose(field.key, value)" /><span>{{ value }}</span></label>
           <span v-if="chosenValue(field.key) && !options(field.key).includes(chosenValue(field.key)!)" class="historical-value">{{ chosenValue(field.key) }}（{{ componentReference ? '已保存值' : '历史值，待重选' }}）</span>
           <p v-if="field.key === 'section_size' && !(usesOwnOptions ? selectedShape : drafts.shape)">请先选择截面形状</p>
           <template v-else-if="!isBomDropdown || !attributeKeywords[field.key]?.trim()">
@@ -645,6 +711,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
             <p v-else-if="!filteredOptions(field.key).length">无匹配选项，请调整搜索内容。</p>
           </template>
         </div>
+        <button v-if="canCreateAttribute(field.key) && savingField !== field.key" type="button" class="new-option" :class="{ 'is-active': activeIndex(field.key) === attributeSearch(field.key).count }" :disabled="!!savingField" @click="createAttribute(field.key)">新建『{{ attributeKeywords[field.key]!.trim() }}』</button>
       </fieldset>
       <fieldset v-if="showSprayColors && !isBomDropdown" class="attribute-group spray-color-group" :disabled="loading || !catalog.spray_enabled">
         <legend>喷塑颜色</legend>
@@ -677,7 +744,11 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
 .material-selection { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 12px; width: 100%; min-width: 0; border: 1px solid var(--erp-color-border); border-radius: 5px; color: var(--erp-color-text-primary); }
 .catalog-names { padding: 12px; border-right: 1px solid var(--erp-color-border); min-width: 0; }
 .catalog-names strong { display: block; margin-bottom: 8px; }
-.new-catalog-name { display: grid; gap: 6px; margin-top: 8px; font-size: 12px; }
+.new-catalog-name { display: grid; flex-shrink: 0; gap: 6px; margin-top: 8px; font-size: 12px; }
+.new-option { flex-shrink: 0; width: 100%; margin-top: 6px; padding: 5px 6px; border: 1px dashed var(--erp-color-border-strong); border-radius: 5px; background: transparent; color: var(--erp-color-brand); font: inherit; font-size: 12px; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.new-catalog-name .new-option { margin-top: 0; }
+.new-option:disabled { opacity: .5; cursor: not-allowed; }
+.is-active { outline: 2px solid var(--erp-color-brand); outline-offset: -2px; background: var(--erp-color-selected); }
 .new-catalog-name label { display: grid; gap: 4px; }
 .group-input { box-sizing: border-box; width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--erp-color-border); border-radius: 5px; font: inherit; font-size: 12px; color: var(--erp-color-text-primary); background: var(--erp-input-background); }
 .attribute-search { flex-shrink: 0; }

@@ -26,6 +26,7 @@ const fixedUnits: Record<string, '根' | '米'> = { 管材类: '根', 面料类:
     :refresh-key="catalogRefreshKey"
     :can-add-catalog-name="canAddCatalogName"
     :can-edit-catalog-attributes="canEditCatalogAttributes"
+    @loaded="editor.rememberTemplate"
     @catalog-attribute-added="editor.updateCatalogDraftVersions"
   />
 </template>

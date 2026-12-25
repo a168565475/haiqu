@@ -50,7 +50,7 @@ export function useHardwareSpray(lines: Ref<BomLineInput[]>, refreshKey: Ref<num
   function sprayState(line: BomLineInput): SprayState {
     if (line.material_catalog_archived) return 'archived';
     // 没有关联档案的旧明细一直可以选颜色；新行要先选品名
-    if (!line.material_catalog_id) return line.id ? 'on' : 'off';
+    if (!line.material_catalog_id) return line.id && !line.never_finished ? 'on' : 'off';
     if (errors.value[line.material_catalog_id]) return 'error';
     const value = enabled.value[line.material_catalog_id];
     if (value === undefined) return 'loading';

@@ -9,6 +9,7 @@ import { editorOf, editorParts } from '@/test/bom-editor';
 import InquiryProductDialog from '@/components/inquiries/InquiryProductDialog.vue';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import BomPrintDocument from '@/components/boms/BomPrintDocument.vue';
+import { blankLine } from '../bomEditorHelpers';
 import BomEditorView from './index.vue';
 
 const replaceRoute = vi.hoisted(() => vi.fn());
@@ -188,7 +189,7 @@ describe('BOM 编辑页页签与核对集成', () => {
     await flushPromises();
     try {
       const vm = editorOf<{ sections: Array<{ title: string; lines: Array<{ part_name: string }> }> }>(wrapper);
-      vm.sections[0]!.lines.push({ part_name: '本地未保存部件' });
+      vm.sections[0]!.lines.push({ ...blankLine('根'), part_name: '本地未保存部件' });
       await wrapper
         .findAll('button')
         .find(button => button.text() === '预览打印')!
@@ -213,7 +214,7 @@ describe('BOM 编辑页页签与核对集成', () => {
       const reason = wrapper.get('input[placeholder="填写数量差异确认原因"]');
       await reason.setValue('本次核对说明');
       const vm = editorOf<{ sections: Array<{ lines: Array<{ component_name: string }> }> }>(wrapper);
-      vm.sections[0]!.lines.push({ component_name: '未保存的床架' });
+      vm.sections[0]!.lines.push({ ...blankLine('根'), component_name: '未保存的床架' });
       await product.trigger('click');
       expect(wrapper.get('#bom-product-panel').isVisible()).toBe(true);
       expect(wrapper.get('#bom-material-panel').isVisible()).toBe(false);

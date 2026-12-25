@@ -65,12 +65,13 @@ export function useSectionLines(parts: {
     showSection(index);
     const section = sections.value[index];
     // 没有关联档案的旧明细才需要生产维护选项
-    if (!section?.lines.some(line => line.id && !line.material_catalog_id)) return;
+    if (!section?.lines.some(line => line.id && !line.never_finished && !line.material_catalog_id)) return;
     if (section.title === '辅料类' || section.title === '面料类') ensureEditorReferenceOptions();
     if (section.title === '五金件' && !tubeCoatingColors.value.length) loadCoatingColors();
   }
 
-  const isUnused = (line: BomLineInput) => !line.id && !line.part_name && !line.material_catalog_id;
+  const isUnused = (line: BomLineInput) =>
+    (!line.id || line.never_finished) && !line.part_name && !line.material_catalog_id;
 
   /** 在表格末尾加一行（已有空行就用那一行）；裁剪明细加的是部位，裁片从部位上加 */
   function addCatalogLine() {

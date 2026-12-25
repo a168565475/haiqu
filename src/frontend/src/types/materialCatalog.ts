@@ -16,6 +16,8 @@ export interface MaterialSelectionInput extends MaterialColorSelection {
   unit_name?: string
   completed_craft?: { id: string; craft_type: 'INTERNAL' | 'EXTERNAL'; code: string } | null
   semi_kind?: 'PIPE' | 'CUTTING' | 'HARDWARE' | null
+  /** 只在读回没填完的行时带出，用来判断规格选全没有；提交时后端不看。 */
+  template_key?: string
 }
 export interface MaterialSelectionSnapshot extends MaterialSelectionInput {
   selection_kind?: 'BOM_COMPONENT_REFERENCE'

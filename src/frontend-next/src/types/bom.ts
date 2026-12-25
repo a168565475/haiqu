@@ -102,6 +102,9 @@ export interface BomSectionSummary {
 export interface BomLine extends HardwareWeightFields {
   /** 回读时由 ERP 按当前品名、选项和原格计算，仅用于展示。 */
   readonly ai_created?: string[]
+  /** 草稿里没填完的行，内容是上次填的原样。 */
+  unfinished?: boolean
+  material_selection?: MaterialSelectionInput
   purchase_required?: boolean
   component_kind?: '' | 'CUT_PIECE' | 'SEWN_PART'
   parent_part_id?: string | null
@@ -320,6 +323,10 @@ export interface TubeCalculationPreview {
 }
 
 export interface BomLineInput extends HardwareWeightFields {
+  /** 从来没有填完过的行：虽然已有编号，品名等仍按新行来选。 */
+  never_finished?: boolean
+  /** 保存草稿时标出没填完的行，后端原样存下。 */
+  save_unfinished?: boolean
   purchase_allowance_user_selected?: boolean
   purchase_required?: boolean
   component_kind?: '' | 'CUT_PIECE' | 'SEWN_PART'

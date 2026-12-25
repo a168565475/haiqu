@@ -23,6 +23,7 @@ import { bomStatus, sectionText } from './bom-display';
 import { CATALOG_PREFIX, bomListError, buildBomQuery, newBomFilters } from './bom-query';
 import type { BomFilters, BomOrdering } from './bom-query';
 import { useFilterOptions } from './use-filter-options';
+import { usePurchaseProblems } from './use-purchase-problems';
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -40,6 +41,8 @@ const list = useListPage<Bom, BomFilters, BomOrdering>({
 const { rows, total, loading, error, draft, state, hasFilters } = list;
 const { tableKey, defaultSort, handleSortChange, reset } = useTableOrder(list);
 const { options, loading: optionsLoading, error: optionsError, load: loadOptions } = useFilterOptions();
+
+const purchaseProblems = usePurchaseProblems(rows);
 
 const deletingId = ref('');
 const pipePreviewBomId = ref('');
@@ -237,7 +240,16 @@ onPageReturn(loadOptions);
         <template #default="{ row }">{{ sectionText(asBom(row)) }}</template>
       </ElTableColumn>
       <ElTableColumn label="确认状态" width="128">
-        <template #default="{ row }"><StatusTag v-bind="bomStatus(asBom(row))" /></template>
+        <template #default="{ row }">
+          <StatusTag v-bind="bomStatus(asBom(row))" />
+          <div
+            v-if="purchaseProblems[row.id]?.length"
+            class="ellipsis-text text-danger"
+            :title="purchaseProblems[row.id]!.join('\n')"
+          >
+            {{ purchaseProblems[row.id]!.length }} 行采购用不了
+          </div>
+        </template>
       </ElTableColumn>
       <ElTableColumn label="更新人 / 时间" width="130">
         <template #default="{ row }">

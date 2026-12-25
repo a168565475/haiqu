@@ -91,6 +91,7 @@ interface Editor {
   lineDrawerVisible: boolean;
   hasUnsavedLines: () => boolean;
   persistDraft: () => Promise<boolean>;
+  submitVerification: () => Promise<void>;
   tubeCalculations: (line: BomLineInput) => Record<string, string>;
   applyLineDrawer: () => Promise<void>;
 }
@@ -189,7 +190,7 @@ describe('管材在表格里直接编辑', () => {
     });
   });
 
-  it('填错时离开这一格就标出来；保存时没填的也一起标，且不提交', async () => {
+  it('填错时离开这一格就标出来；确认时没填的也一起标，且不提交', async () => {
     const { vm } = await open();
     await input('切割支数').setValue('2.5');
     expect(wrapper.find('.cell-error').exists()).toBe(false);
@@ -201,7 +202,7 @@ describe('管材在表格里直接编辑', () => {
     await flushPromises();
     expect(vm.lineDrawerVisible).toBe(false);
     expect(wrapper.findAll('.cell-error')).toHaveLength(0);
-    expect(await vm.persistDraft()).toBe(false);
+    await vm.submitVerification();
     await flushPromises();
     expect(wrapper.findAll('.cell-error').map(item => item.text())).toEqual([
       '请选择品名',

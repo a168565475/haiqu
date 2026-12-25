@@ -6,10 +6,16 @@ import { injectBomEditor } from '../use-bom-editor';
 /** 「订单与产品」和七个用料分区放在同一排页签里，方向键可移动焦点；添加按钮在同一行右边 */
 const editor = injectBomEditor();
 const { sectionTabs, activeEditorTab, activeSectionIndex, selectEditorTab, selectSection } = editor;
-const { canEdit, isCuttingSection, addCatalogLine } = editor;
+const { canEdit, isCuttingSection, addCatalogLine, missingCounts, revealMissing } = editor;
 const tablist = ref<HTMLElement | null>(null);
 
 const isActive = (index: number) => activeEditorTab.value === 'materials' && activeSectionIndex.value === index;
+
+/** 有没填完的行时，点页签直接到那一行，再点到下一行 */
+function openTab(index: number) {
+  selectSection(index);
+  if (missingCounts.value[index]) revealMissing(index);
+}
 
 function moveFocus(event: KeyboardEvent) {
   const tabs = [...(tablist.value?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])];
@@ -48,10 +54,11 @@ function moveFocus(event: KeyboardEvent) {
         aria-controls="bom-material-panel"
         :aria-selected="isActive(tab.index)"
         :tabindex="isActive(tab.index) ? 0 : -1"
-        @click="selectSection(tab.index)"
+        @click="openTab(tab.index)"
       >
         {{ tab.label }}
         <span class="tab-count">{{ tab.count }}</span>
+        <span v-if="missingCounts[tab.index]" class="tab-missing">还差 {{ missingCounts[tab.index] }} 处</span>
       </button>
     </div>
     <ElButton v-if="canEdit && activeEditorTab === 'materials'" type="primary" :icon="Plus" @click="addCatalogLine">
@@ -113,6 +120,13 @@ function moveFocus(event: KeyboardEvent) {
         content: '';
       }
     }
+  }
+
+  .tab-missing {
+    color: var(--erp-color-danger);
+    font-size: 12px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
   }
 
   .tab-count {

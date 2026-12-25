@@ -15,7 +15,8 @@ vi.mock('@/api/boms', async original => ({
   fetchBoms: vi.fn(),
   fetchBomFilterOptions: vi.fn(),
   fetchBomForEdit: vi.fn(),
-  deleteBom: vi.fn()
+  deleteBom: vi.fn(),
+  fetchBomPurchaseProblems: vi.fn().mockResolvedValue({})
 }));
 
 const row = {
@@ -51,6 +52,22 @@ afterEach(() => {
 });
 
 describe('BOM 列表', () => {
+  it('已确认的 BOM 有采购用不了的行时在状态下面提示，查询失败不影响列表', async () => {
+    const verified = { ...row, id: 'b2', bom_number: 'BOM-02', status: 'VERIFIED' };
+    vi.mocked(api.fetchBoms).mockResolvedValue(page(2, [row, verified]));
+    vi.mocked(api.fetchBomPurchaseProblems).mockResolvedValueOnce({ b2: ['五金件第 1 行「铆钉」：还缺单个重量'] });
+    await open();
+    await flushPromises();
+    expect(api.fetchBomPurchaseProblems).toHaveBeenCalledWith(['b2']);
+    expect(wrapper.text()).toContain('1 行采购用不了');
+    vi.mocked(api.fetchBomPurchaseProblems).mockRejectedValueOnce(new Error('失败'));
+    wrapper.unmount();
+    await open();
+    await flushPromises();
+    expect(wrapper.text()).toContain('BOM-02');
+    expect(wrapper.text()).not.toContain('采购用不了');
+  });
+
   it('新旧产品类别分别传参，切换和重置不残留另一来源', async () => {
     await open();
     const category =

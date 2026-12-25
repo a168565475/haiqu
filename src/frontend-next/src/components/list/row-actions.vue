@@ -14,6 +14,7 @@ const emit = defineEmits<{ select: [key: Key] }>();
 
 const buttonCount = computed(() => {
   if (props.menuOnly) return 0;
+  if (props.actions.some(action => action.inMenu)) return 1;
   return props.actions.length > 2 ? 1 : props.actions.length;
 });
 const buttons = computed(() => props.actions.slice(0, buttonCount.value));

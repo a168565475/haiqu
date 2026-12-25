@@ -5,7 +5,7 @@ import type { TaskOrderLine } from '@/types/taskOrder';
 import { purchaseMaterialName, purchaseMaterialSpecification } from '../../purchaseMaterialDisplay';
 import { demandText } from '../task-lines';
 
-/** 已经买够的物料又要补买：选中后回到待下单，数量自己填 */
+/** 已经买够的物料又要补买：选中后回到采购明细，数量自己填 */
 defineProps<{ lines: TaskOrderLine[] }>();
 const emit = defineEmits<{ close: []; confirm: [ids: string[]] }>();
 const selected = ref<string[]>([]);
@@ -31,7 +31,7 @@ const selected = ref<string[]>([]);
       <div class="w-full flex justify-end gap-8px">
         <ElButton @click="emit('close')">取消</ElButton>
         <ElButton class="ml-0!" type="primary" :disabled="!selected.length" @click="emit('confirm', selected)">
-          放到待下单
+          加到采购明细
         </ElButton>
       </div>
     </template>

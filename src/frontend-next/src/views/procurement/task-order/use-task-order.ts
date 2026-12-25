@@ -6,7 +6,7 @@ import { fetchPurchaseOrderOptions } from '@/api/purchaseOrders';
 import { fetchTaskOrder, openTaskOrder, saveTaskOrder, setTaskOffline, skipTaskOrderLine } from '@/api/taskOrders';
 import { onPageReturn } from '@/composables/usePageActive';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
-import { compactDecimal } from '@/utils/compactDecimal';
+import { formatQuantity } from '@/utils/format';
 import { useAuthStore } from '@/stores/auth';
 import { usePageTabsStore } from '@/stores/pageTabs';
 import type { PurchaseSkipReason, TaskOrderLine, TaskOrderPage, VersionedTaskOrder } from '@/types/taskOrder';
@@ -24,9 +24,6 @@ import { useGridNavigation } from '../order-form/use-grid-navigation';
 import { useLineQuantity } from '../order-form/use-line-quantity';
 import { editable, formatError, isPending, lineInput, missingTerms, taskDraft } from './task-lines';
 import type { TaskLineDraft } from './task-lines';
-
-/** 样稿的列顺序：数量、供应商、单价、交期 */
-const gridColumns = { quantity: 0, supplier: 1, price: 2, delivery: 3 };
 
 /** 采购单页面：一张生产任务单要买的全部物料，填好按一次“下单” */
 export function useTaskOrder(taskId: string) {
@@ -49,7 +46,7 @@ export function useTaskOrder(taskId: string) {
   };
   const quantity = useLineQuantity(state);
   const terms = useBulkTerms(state);
-  const grid = useGridNavigation(state, terms, gridColumns);
+  const grid = useGridNavigation(state, terms);
 
   const etag = ref('');
   const loadError = ref('');
@@ -181,17 +178,21 @@ export function useTaskOrder(taskId: string) {
 
   async function setOffline(offline: boolean) {
     if (offline) {
-      const confirmed = await ElMessageBox.confirm('这张任务单会从“待下单”移走，之后可以撤销。', '这张不在系统里下单', {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消'
-      }).catch(() => null);
+      const confirmed = await ElMessageBox.confirm(
+        '这张单已经在系统外买过了，不用再在这里下单。标错了可以撤销。',
+        '标为已采购',
+        {
+          confirmButtonText: '确定',
+          cancelButtonText: '取消'
+        }
+      ).catch(() => null);
       if (!confirmed) return;
     }
     const changed = await run(() => setTaskOffline(taskId, offline), '操作失败，请重试。', true);
     if (changed && offline) router.push({ name: 'purchase-orders' });
   }
 
-  /** 买够了又要再买：把这些行放回待下单，数量自己填 */
+  /** 买够了又要再买：把这些物料放回采购明细，数量自己填 */
   function buyMore(ids: string[]) {
     const added = rows.value.filter(line => ids.includes(line.id)).map(line => reactive(taskDraft(line, true)));
     lines.value = sortedBatchLines(
@@ -228,17 +229,22 @@ export function useTaskOrder(taskId: string) {
     terms.refreshBulkDeliveryDate();
   }
 
-  const productText = computed(() => {
-    const products = page.value?.products ?? [];
-    const names = [...new Set(products.map(item => item.product_name))].join('、');
-    const total = products.reduce((sum, item) => sum + Number(item.quantity), 0).toLocaleString('zh-CN');
-    return `${names} ${total} ${products[0]?.unit_name ?? ''}${products.length > 1 ? ` · ${products.length} 款` : ''}`;
-  });
-  const productDetail = computed(() =>
-    (page.value?.products ?? [])
-      .map(item => [item.product_name, item.color_name, `${compactDecimal(item.quantity)} ${item.unit_name}`].join(' '))
-      .join('\n')
+  const products = computed(() =>
+    (page.value?.products ?? []).map(item => ({
+      name: item.product_name,
+      specification: item.specification,
+      color: item.color_name,
+      material: item.material,
+      quantity: formatQuantity(item.quantity, item.unit_name)
+    }))
   );
+  const totalQuantity = computed(() => {
+    const items = page.value?.products ?? [];
+    return formatQuantity(
+      items.reduce((sum, item) => sum + Number(item.quantity), 0),
+      items[0]?.unit_name
+    );
+  });
   const waitingProducts = computed(() => (page.value?.products ?? []).filter(item => item.blocked_reason));
 
   let mounted = true;
@@ -270,8 +276,8 @@ export function useTaskOrder(taskId: string) {
     orderedLines,
     ready,
     readyTotal,
-    productText,
-    productDetail,
+    products,
+    totalQuantity,
     waitingProducts,
     editingSetId,
     setCandidates,

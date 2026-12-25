@@ -14,9 +14,9 @@ from apps.material_catalog.snapshots import build_material_snapshot
 from apps.production_tasks.models import ProductionTask
 
 from ..models import (
-    PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderLine, PurchaseTodoStart, Supplier, SupplierPurchaseSheet,
+    PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderLine, Supplier, SupplierPurchaseSheet,
 )
-from ..task_order_selectors import task_order_tabs, todo_task_ids
+from ..task_order_selectors import task_order_states
 from ..task_ordering import refresh_after_bom_confirmed
 from .test_multi_product_purchase import MultiProductPurchaseFixture
 
@@ -29,7 +29,6 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
 
     def setUp(self):
         super().setUp()
-        PurchaseTodoStart.objects.update_or_create(pk=1, defaults={"started_on": timezone.localdate()})
         type(self.red_bom).objects.update(confirmed_at=timezone.now())
         self.other_supplier = Supplier.objects.create(
             supplier_number="GYS90003", supplier_type="MATERIAL", supplier_categories=["HARDWARE"], supplier_name="乙五金厂",
@@ -57,8 +56,8 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
         return self.post("place", {"request_id": str(uuid4()), "currency_id": str(self.cny.pk), "lines": lines,
                                    "line_ids": line_ids or [line["id"] for line in lines], **changes})
 
-    def row(self, tab="todo", **query):
-        response = self.client.get(BASE, {"tab": tab, **query})
+    def row(self, **query):
+        response = self.client.get(BASE, query)
         self.ok(response)
         self.meta = response.data["meta"]
         return next((row for row in response.data["data"] if row["production_task_id"] == str(self.task.pk)), None)
@@ -81,7 +80,8 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
     # ---- 列表和打开 ----
     def test_confirmed_task_appears_without_creating_anything_and_opens_into_one_order(self):
         row = self.row()
-        self.assertEqual((row["pending_line_count"], row["ordered_supplier_count"], row["is_older"]), (1, 0, False))
+        self.assertEqual((row["status"], row["progress_percent"]), ("PENDING", 0))
+        self.assertEqual(set(row["products"][0]), {"product_name", "specification", "color_name", "material", "quantity", "unit_name"})
         self.assertFalse(PurchaseGroup.objects.exists())
 
         page = self.open()
@@ -104,20 +104,15 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
         line = PurchaseGroupLine.objects.get()
         self.assertEqual(line.required_quantity, 2000)
 
-    def test_older_tasks_stay_behind_the_switch_until_opened(self):
-        type(self.red_bom).objects.update(confirmed_at=timezone.now() - timedelta(days=30))
-        self.assertIsNone(self.row())
-        self.assertEqual(self.meta["tabs"]["todo"], 0)
-        self.assertTrue(self.row(older="true")["is_older"])
-        self.open()
-        self.assertFalse(self.row()["is_older"])
+    def test_long_confirmed_task_is_listed_like_any_other(self):
+        type(self.red_bom).objects.update(confirmed_at=timezone.now() - timedelta(days=300))
+        self.assertEqual(self.row()["status"], "PENDING")
 
-    def test_badge_equals_todo_tab(self):
+    def test_badge_equals_the_open_list(self):
         request = type("Request", (), {"user": self.user, "employee": self.employee})()
-        tasks = ProductionTask.objects.values_list("pk", flat=True)
-        self.row()
-        self.assertEqual(len(todo_task_ids(tasks)), self.meta["tabs"]["todo"])
-        self.assertEqual(_purchases_to_order(request, timezone.localdate()), self.meta["tabs"]["todo"])
+        self.assertIsNotNone(self.row(status="OPEN"))
+        self.assertEqual(self.meta["total"], self.meta["open_count"])
+        self.assertEqual(_purchases_to_order(request, timezone.localdate()), self.meta["open_count"])
 
     # ---- BOM 变化 ----
     def test_unordered_line_follows_reconfirmed_bom_and_keeps_supplier(self):
@@ -195,7 +190,7 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
         self.assertEqual(len(page["lines"]), 1)
         self.ok(self.place([self.terms(page["lines"][0])]))
         row = self.row()
-        self.assertEqual((row["pending_line_count"], row["problem_line_count"]), (0, 1))
+        self.assertEqual((row["status"], row["progress_percent"]), ("PURCHASING", 50))
 
     # ---- 保存和下单 ----
     def test_half_filled_terms_are_kept(self):
@@ -215,8 +210,20 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
         self.assertEqual({row["sheet_status"] for row in page["suppliers"]}, {"PUBLISHED"})
         self.assertEqual({row["waiting_line_count"] for row in page["suppliers"]}, {1})
         self.assertEqual(PurchaseOrder.objects.get().status, "PURCHASING")
-        self.assertIsNone(self.row())
-        self.assertEqual(self.row("ordered")["waiting_suppliers"], sorted([self.supplier.supplier_name, "乙五金厂"]))
+        row = self.row()
+        self.assertEqual((row["status"], row["progress_percent"]), ("DONE", 100))
+        self.assertIsNone(self.row(status="OPEN"))
+
+    def test_one_search_finds_orders_in_every_state(self):
+        self.assertIsNotNone(self.row(search=self.task.task_number))
+        self.assertIsNone(self.row(search=self.supplier.supplier_name))
+        line = self.open()["lines"][0]
+        self.ok(self.place([self.terms(line, actual_purchase_quantity="500")]))
+        row = self.row(search=self.supplier.supplier_name)
+        self.assertEqual((row["status"], row["progress_percent"]), ("PURCHASING", 25))
+        self.ok(self.place([self.terms(line, actual_purchase_quantity="1500")]))
+        self.assertEqual(self.row(search=self.supplier.supplier_name)["status"], "DONE")
+        self.assertIsNone(self.row(search=self.supplier.supplier_name, status="PENDING"))
 
     def test_only_complete_lines_are_ordered_and_the_rest_stays_filled(self):
         self.add_hardware("蝶形螺母", self.red_bom)
@@ -276,21 +283,21 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
     def test_skipped_line_leaves_todo_and_can_come_back(self):
         line = self.open()["lines"][0]
         self.ok(self.post("skip", {"line_id": line["id"], "reason": "IN_STOCK"}))
-        self.assertIsNone(self.row())
-        self.assertEqual(self.meta["tabs"]["todo"], 0)
+        self.assertEqual(self.row()["status"], "DONE")
+        self.assertEqual(self.meta["open_count"], 0)
         self.confirm_again(self.red_bom)
         self.assertEqual(self.open()["lines"][0]["skip_reason"], "IN_STOCK")
         self.ok(self.post("skip", {"line_id": line["id"], "reason": ""}))
-        self.assertIsNotNone(self.row())
+        self.assertEqual(self.row()["status"], "PENDING")
 
     def test_whole_task_offline_and_undo(self):
         self.ok(self.client.post(f"{self.url}offline/", {"offline": True}, format="json"))
-        self.assertIsNone(self.row())
-        self.assertTrue(self.row("done")["ordered_offline"])
+        row = self.row()
+        self.assertEqual((row["status"], row["progress_percent"], row["ordered_offline"]), ("DONE", 100, True))
         self.assertEqual(self.open()["closed"], "OFFLINE")
         self.ok(self.client.post(f"{self.url}offline/", {"offline": False}, format="json"))
-        self.assertIsNotNone(self.row())
-        self.assertIsNone(self.row("done"))
+        row = self.row()
+        self.assertEqual((row["status"], row["ordered_offline"]), ("PENDING", False))
 
     # ---- 旧数据 ----
     def test_draft_from_old_page_is_folded_in_with_everything_filled(self):
@@ -355,4 +362,4 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
         self.assertEqual(self.client.post(f"{self.url}open/").status_code, 403)
         self.assertEqual(self.post("save", {"lines": []}).status_code, 403)
         self.assertEqual(self.post("place", {}).status_code, 403)
-        self.assertEqual(task_order_tabs([self.task.pk])["ordered"], set())
+        self.assertEqual(task_order_states([self.task.pk])["status"], {self.task.pk: "PENDING"})

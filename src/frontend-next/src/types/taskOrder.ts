@@ -2,7 +2,10 @@ import type { PurchaseGroupProgressLine } from './purchaseGroup';
 import type { PurchaseSetPricing } from './purchaseOrder';
 import type { PageMeta } from './referenceData';
 
-export type TaskOrderTab = 'todo' | 'ordered' | 'done';
+/** 一样没买、买了一部分、买完或标为已采购 */
+export type TaskOrderStatus = 'PENDING' | 'PURCHASING' | 'DONE';
+/** OPEN：还没下完单的，等于待采购加采购中，和菜单角标同一批 */
+export type TaskOrderFilter = TaskOrderStatus | 'OPEN';
 export type PurchaseSkipReason = 'IN_STOCK' | 'SUPPLIED' | 'BOUGHT_OFFLINE' | 'OTHER';
 
 /** 采购单列表的一行：一张生产任务单 */
@@ -11,19 +14,22 @@ export interface TaskOrderRow {
   task_number: string;
   order_number: string;
   delivery_date: string | null;
-  products: { product_name: string; color_name: string; quantity: string }[];
-  pending_line_count: number;
-  problem_line_count: number;
-  ordered_supplier_count: number;
-  waiting_suppliers: string[];
-  bom_confirmed_at: string | null;
-  is_older: boolean;
+  products: {
+    product_name: string;
+    specification: string;
+    color_name: string;
+    material: string;
+    quantity: string;
+    unit_name: string;
+  }[];
+  status: TaskOrderStatus;
+  progress_percent: number;
   ordered_offline: boolean;
 }
 
 export interface TaskOrderList {
   data: TaskOrderRow[];
-  meta: PageMeta & { tabs: Record<TaskOrderTab, number> };
+  meta: PageMeta & { open_count: number };
 }
 
 /** 已保存的填写内容，填到哪存到哪 */
@@ -81,7 +87,9 @@ export interface TaskOrderProblem {
 export interface TaskOrderProduct {
   product_line_id: string;
   product_name: string;
+  specification: string;
   color_name: string;
+  material: string;
   quantity: string;
   unit_name: string;
   bom_id: string | null;

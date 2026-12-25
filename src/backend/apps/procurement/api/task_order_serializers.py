@@ -44,15 +44,18 @@ class TaskOrderOfflineSerializer(serializers.Serializer):
 
 
 class TaskOrderQuerySerializer(serializers.Serializer):
-    tab = serializers.ChoiceField(choices=["todo", "ordered", "done"], default="todo")
-    older = serializers.BooleanField(default=False)
+    # OPEN 是还没下完单的，等于待采购加采购中，和菜单角标同一批。
+    status = serializers.ChoiceField(choices=["", "OPEN", "PENDING", "PURCHASING", "DONE"], default="")
     search = serializers.CharField(default="", allow_blank=True, max_length=100)
 
 
 class TaskOrderRowProductSerializer(serializers.Serializer):
     product_name = serializers.CharField()
+    specification = serializers.CharField()
     color_name = serializers.CharField()
+    material = serializers.CharField()
     quantity = serializers.DecimalField(max_digits=18, decimal_places=4)
+    unit_name = serializers.CharField()
 
 
 class TaskOrderRowSerializer(serializers.Serializer):
@@ -61,12 +64,8 @@ class TaskOrderRowSerializer(serializers.Serializer):
     order_number = serializers.CharField()
     delivery_date = serializers.DateField(allow_null=True)
     products = TaskOrderRowProductSerializer(many=True)
-    pending_line_count = serializers.IntegerField()
-    problem_line_count = serializers.IntegerField()
-    ordered_supplier_count = serializers.IntegerField()
-    waiting_suppliers = serializers.ListField(child=serializers.CharField())
-    bom_confirmed_at = serializers.DateTimeField(allow_null=True)
-    is_older = serializers.BooleanField()
+    status = serializers.ChoiceField(choices=["PENDING", "PURCHASING", "DONE"])
+    progress_percent = serializers.IntegerField()
     ordered_offline = serializers.BooleanField()
 
 
@@ -89,6 +88,8 @@ class TaskOrderLineSerializer(PurchaseGroupProgressLineSerializer):
 class TaskOrderProductSerializer(serializers.Serializer):
     product_line_id = serializers.UUIDField()
     product_name = serializers.CharField()
+    specification = serializers.CharField()
+    material = serializers.CharField()
     color_name = serializers.CharField()
     quantity = serializers.DecimalField(max_digits=18, decimal_places=4)
     unit_name = serializers.CharField()

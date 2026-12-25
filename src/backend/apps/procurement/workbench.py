@@ -10,7 +10,7 @@ from apps.production_scheduling.models import ProductionScheduleProduct
 from apps.production_tasks.models import ProductionTask
 from .models import PurchaseOrderLine, SupplierCategory
 from .purchase_scope import standard_order_lines
-from .task_order_selectors import task_line_counts, task_order_tabs
+from .task_order_selectors import task_line_counts, task_order_states, todo_task_ids
 from .tracking_rules import BEIJING
 from .tracking_selectors import VALID_PURCHASE_STATUSES, arrival_rows, blank_coverage_row, coverage_rows
 
@@ -39,10 +39,10 @@ def coverage_queues(task_ids):
 
 
 def _tasks_to_order(task_ids, by_task):
-    """还没下完单的任务，和菜单角标、采购单“待下单”页签是同一批。最晚采购日取还没买的料里最急的一行。"""
-    tabs = task_order_tabs(task_ids)
-    tasks = ProductionTask.objects.filter(pk__in=set(tabs['todo']) - tabs['older']).prefetch_related('products')
-    counts = task_line_counts(tabs, [task.pk for task in tasks])
+    """还没下完单的任务，和菜单角标、采购单列表的“没下完”是同一批。最晚采购日取还没买的料里最急的一行。"""
+    states = task_order_states(task_ids)
+    tasks = ProductionTask.objects.filter(pk__in=todo_task_ids(states)).prefetch_related('products')
+    counts = task_line_counts(states, [task.pk for task in tasks])
     rows = []
     for task in tasks:
         open_rows = [row for row in by_task.get(str(task.pk), ())

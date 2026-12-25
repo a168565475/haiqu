@@ -1,9 +1,9 @@
-"""采购单列表和采购页的读取。列表条数、页签数字和菜单角标都从 task_order_tabs 来，口径只有一份。"""
+"""采购单列表和采购页的读取。列表、菜单角标和工作台都从 task_order_states 来，口径只有一份。"""
 from collections import defaultdict
-from datetime import datetime, time
+from datetime import datetime
 from decimal import Decimal
 
-from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
+from django.db.models import Exists, F, OuterRef, Q, Subquery
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -13,17 +13,13 @@ from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
 
 from .group_selectors import purchase_group_progress, purchase_groups_with_context
 from .models import (
-    PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, PurchaseScope, PurchaseTodoStart,
-    SupplierPurchaseSheet,
+    PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, PurchaseScope, SupplierPurchaseSheet,
 )
 from .purchase_scope import is_packaging_snapshot, packaging_bom_lines, standard_order_lines
 from .selectors import production_tasks_with_purchase_sources
 from .services import NON_PURCHASABLE_BOM_SECTION_TITLES, purchasable_task_statuses
 from .task_ordering import ORDERED_STATUSES, blocked_products, fully_ordered, line_block, product_sources, _suggested_bars
 from .tracking_selectors import arrival_rows
-
-
-TABS = ("todo", "ordered", "done")
 
 
 def _ready_products(task_ids):
@@ -51,8 +47,14 @@ def _purchase_components(bom_ids):
     return result
 
 
+def _bought_share(required, bars, bought, bought_bars):
+    """这一行买了几成，最多算买够。定尺管材按根数看。"""
+    needed, done = (bars, bought_bars) if bars else (required, bought)
+    return min(Decimal(done) / Decimal(needed), Decimal(1)) if needed else Decimal(0)
+
+
 def _group_states(task_ids):
-    """每张采购单：哪些来源行已经在单里，还剩几行没下单。"""
+    """每张采购单：哪些来源行已经在单里，还剩几行没下单，已经买了几成。"""
     groups = {group.pk: group for group in PurchaseGroup.objects.filter(
         production_task_id__in=task_ids, purchase_scope=PurchaseScope.STANDARD, archived_at__isnull=True,
         combined_into_sources__isnull=True).only("pk", "production_task_id", "manual_completed_at", "ordered_offline")}
@@ -63,13 +65,14 @@ def _group_states(task_ids):
     ).values_list("purchase_group_line_id", "actual_purchase_quantity", "actual_bar_count"):
         ordered[line_id][0] += quantity or 0
         ordered[line_id][1] += bars or 0
-    pending, covered = defaultdict(int), defaultdict(set)
+    pending, covered, bought = defaultdict(int), defaultdict(set), defaultdict(list)
     for line in PurchaseGroupLine.objects.filter(purchase_group_id__in=groups).only(
             "pk", "purchase_group_id", "required_quantity", "source_snapshot", "source_bom_line_id_snapshot",
             "skip_reason", "compatibility_issues"):
         snapshot = line.source_snapshot
         if not isinstance(snapshot, dict):
             pending[line.purchase_group_id] += 1
+            bought[line.purchase_group_id].append(Decimal(0))
             continue
         rows = [item["source_snapshot"] for item in snapshot.get("source_contributions", [])]
         rows += snapshot.get("external_source_snapshots", [])
@@ -77,30 +80,25 @@ def _group_states(task_ids):
         covered[line.purchase_group_id].update(row.get("component_identity") for row in rows)
         covered[line.purchase_group_id].update(row.get("bom_line_id") for row in rows)
         covered[line.purchase_group_id].add(str(line.source_bom_line_id_snapshot))
-        if (line.skip_reason or snapshot.get("purchase_required") is False or is_packaging_snapshot(snapshot)
-                or fully_ordered(line.required_quantity, _suggested_bars(snapshot), *ordered[line.pk])):
+        if line.skip_reason or snapshot.get("purchase_required") is False or is_packaging_snapshot(snapshot):
+            continue
+        bars = _suggested_bars(snapshot)
+        if fully_ordered(line.required_quantity, bars, *ordered[line.pk]):
+            bought[line.purchase_group_id].append(Decimal(1))
             continue
         pending[line.purchase_group_id] += 1
-    return groups, pending, covered
+        bought[line.purchase_group_id].append(_bought_share(line.required_quantity, bars, *ordered[line.pk]))
+    return groups, pending, covered, bought
 
 
-def _older_task_ids(first_confirmed, grouped):
-    start = PurchaseTodoStart.objects.values_list("started_on", flat=True).first()
-    if start is None:
-        return set()
-    cutoff = timezone.make_aware(datetime.combine(start, time.min))
-    return {task_id for task_id, confirmed in first_confirmed.items()
-            if task_id not in grouped and (confirmed is None or confirmed < cutoff)}
-
-
-def task_order_tabs(task_ids):
-    """三个页签各有哪些任务单。一张任务可以同时在“待下单”和“已下单”里。"""
+def task_order_states(task_ids):
+    """每张任务单的采购状态：一样没买是待采购，买了一部分是采购中，买完或标为已采购是已采购。"""
     task_ids = list(task_ids)
     purchasable = set(ProductionTask.objects.filter(
         pk__in=task_ids, archived_at__isnull=True, status__in=purchasable_task_statuses()).values_list("pk", flat=True))
     products = list(_ready_products(task_ids).values_list("production_task_id", "latest_bom", "confirmed_at"))
     components = _purchase_components([bom_id for _, bom_id, _ in products])
-    groups, pending, covered = _group_states(task_ids)
+    groups, pending, covered, bought = _group_states(task_ids)
     by_task = {group.production_task_id: group for group in groups.values()}
     counts, confirmed_at = defaultdict(int), {}
     for task_id, bom_id, confirmed in products:
@@ -113,86 +111,77 @@ def task_order_tabs(task_ids):
             confirmed_at[task_id] = confirmed
         else:
             confirmed_at.setdefault(task_id, confirmed)
+    missing = dict(counts)  # 还没进采购单的 BOM 行，一样都没买
     for group in groups.values():
         counts[group.production_task_id] += pending[group.pk]
-    todo = {task_id: count for task_id, count in counts.items() if count and task_id in purchasable
-            and not (by_task.get(task_id) and by_task[task_id].manual_completed_at)}
-    older = _older_task_ids({task_id: confirmed_at.get(task_id) for task_id in todo}, set(by_task))
-
-    waiting = defaultdict(set)
-    for row in arrival_rows(task_ids=task_ids):
-        if not row["is_history"] and row["unreceived_quantity"] and Decimal(row["unreceived_quantity"]) > 0:
-            waiting[row["production_task_id"]].add(row["supplier_name"])
-    ordered_tasks = set(standard_order_lines(PurchaseOrderLine.objects.filter(
+    ordered = set(standard_order_lines(PurchaseOrderLine.objects.filter(
         purchase_order__production_task_id__in=task_ids, purchase_order__archived_at__isnull=True,
         purchase_order__status__in=ORDERED_STATUSES)).values_list("purchase_order__production_task_id", flat=True))
-    ordered = {task_id for task_id in ordered_tasks if waiting.get(str(task_id))}
-    offline = {group.production_task_id for group in groups.values() if group.ordered_offline}
-    done = {task_id for task_id in ordered_tasks | offline if task_id not in ordered and task_id not in todo}
-    return {"todo": todo, "older": older, "ordered": ordered, "done": done, "offline": offline,
-            "waiting": waiting, "confirmed_at": confirmed_at, "groups": by_task,
+    todo = {task_id for task_id, count in counts.items() if count and task_id in purchasable
+            and not (by_task.get(task_id) and by_task[task_id].manual_completed_at)}
+    finished = {task_id for task_id, group in by_task.items()
+                if group.manual_completed_at or (bought[group.pk] or covered[group.pk]) and not counts[task_id]}
+    status = {task_id: "PURCHASING" if task_id in ordered else "PENDING" for task_id in todo}
+    status |= {task_id: "DONE" for task_id in (ordered | finished) - todo}
+    progress = {}
+    for task_id, value in status.items():
+        group = by_task.get(task_id)
+        shares = bought[group.pk] if group else []
+        total = len(shares) + missing.get(task_id, 0)
+        # 没买完就不显示 100%。
+        progress[task_id] = 100 if value == "DONE" else min(int(sum(shares) * 100 / total), 99) if total else 0
+    return {"status": status, "progress": progress, "confirmed_at": confirmed_at,
+            "offline": {group.production_task_id for group in groups.values() if group.ordered_offline},
             "pending": {group.production_task_id: pending[group.pk] for group in groups.values()}}
 
 
-def todo_task_ids(task_ids):
-    """菜单角标的数，等于“待下单”页签默认的条数。"""
-    tabs = task_order_tabs(task_ids)
-    return [task_id for task_id in tabs["todo"] if task_id not in tabs["older"]]
+def todo_task_ids(states):
+    """还没下完单的任务。菜单角标、工作台和列表的“没下完”都数这一批。"""
+    return {task_id for task_id, status in states["status"].items() if status != "DONE"}
 
 
-def task_order_rows(tabs, tab, *, include_older=False, search=""):
-    ids = set(tabs[tab])
-    if tab == "todo" and not include_older:
-        ids -= tabs["older"]
-    tasks = ProductionTask.objects.filter(pk__in=ids).prefetch_related("products")
+def task_order_rows(states, status="", search=""):
+    ids = {"": set(states["status"]), "OPEN": todo_task_ids(states)}.get(status)
+    if ids is None:
+        ids = {task_id for task_id, value in states["status"].items() if value == status}
+    tasks = ProductionTask.objects.filter(pk__in=ids).prefetch_related("products__unit")
     if search:
-        suppliers = [task_id for task_id, names in tabs["waiting"].items()
-                     if any(search.lower() in name.lower() for name in names)]
+        suppliers = PurchaseOrderLine.objects.filter(
+            purchase_order__production_task_id__in=ids, purchase_order__archived_at__isnull=True,
+            purchase_order__status__in=ORDERED_STATUSES, supplier_name_snapshot__icontains=search,
+        ).values_list("purchase_order__production_task_id", flat=True)
         tasks = tasks.filter(Q(task_number__icontains=search) | Q(order_number__icontains=search)
-                             | Q(products__product_name_snapshot__icontains=search) | Q(pk__in=suppliers)).distinct()
-    order = {pk: tabs["confirmed_at"].get(pk) for pk in ids}
+                             | Q(products__product_name_snapshot__icontains=search) | Q(pk__in=list(suppliers))).distinct()
     first = timezone.make_aware(datetime(2000, 1, 1))
-    return sorted(tasks, key=lambda task: (order.get(task.pk) or first, task.task_number), reverse=True)
+    return sorted(tasks, key=lambda task: (
+        states["status"][task.pk] != "DONE", states["confirmed_at"].get(task.pk) or first, task.task_number), reverse=True)
 
 
-def _supplier_counts(task_ids):
-    return dict(PurchaseOrderLine.objects.filter(
-        purchase_order__production_task_id__in=task_ids, purchase_order__archived_at__isnull=True,
-        purchase_order__status__in=ORDERED_STATUSES, purchase_group_line__purchase_group__purchase_scope=PurchaseScope.STANDARD,
-    ).values_list("purchase_order__production_task_id").annotate(total=Count("supplier_id", distinct=True)))
-
-
-def task_line_counts(tabs, task_ids):
+def task_line_counts(states, task_ids):
     """待下单几行、有问题几行。还没打开过的任务按打开后会合并成几行来数，和点进去看到的一致。"""
     result = {}
     for task in production_tasks_with_purchase_sources(ProductionTask.objects.filter(pk__in=task_ids)):
         lines = [line for item in product_sources(task) for line in item.lines]
-        pending = tabs["pending"].get(task.pk)
+        pending = states["pending"].get(task.pk)
         if pending is None:
             pending = len({line.key for line in lines if not line.problem})
         result[task.pk] = (pending, sum(bool(line.problem) for line in lines))
     return result
 
 
-def present_task_rows(tabs, tab, tasks):
-    ids = [task.pk for task in tasks]
-    suppliers = _supplier_counts(ids)
-    counts = task_line_counts(tabs, ids) if tab == "todo" else {}
-    rows = []
-    for task in tasks:
-        products = list(task.products.all())
-        rows.append({
-            "production_task_id": task.pk, "task_number": task.task_number, "order_number": task.order_number,
-            "delivery_date": task.delivery_date,
-            "products": [{"product_name": item.product_name_snapshot, "color_name": item.color_name_snapshot,
-                          "quantity": item.quantity} for item in products],
-            "pending_line_count": counts.get(task.pk, (0, 0))[0], "problem_line_count": counts.get(task.pk, (0, 0))[1],
-            "ordered_supplier_count": suppliers.get(task.pk, 0),
-            "waiting_suppliers": sorted(tabs["waiting"].get(str(task.pk), ())),
-            "bom_confirmed_at": tabs["confirmed_at"].get(task.pk),
-            "is_older": task.pk in tabs["older"], "ordered_offline": task.pk in tabs["offline"],
-        })
-    return rows
+def present_task_rows(states, tasks):
+    return [{
+        "production_task_id": task.pk, "task_number": task.task_number, "order_number": task.order_number,
+        "delivery_date": task.delivery_date,
+        "products": [{
+            "product_name": item.product_name_snapshot, "specification": item.specification_snapshot,
+            "color_name": " / ".join(filter(None, (item.color_card_snapshot, item.color_name_snapshot, item.color_code_snapshot))),
+            "material": item.material_snapshot, "quantity": item.quantity,
+            "unit_name": item.unit.unit_name if item.unit_id else "",
+        } for item in task.products.all()],
+        "status": states["status"][task.pk], "progress_percent": states["progress"][task.pk],
+        "ordered_offline": task.pk in states["offline"],
+    } for task in tasks]
 
 
 def _material_keys(snapshot):
@@ -319,6 +308,7 @@ def task_order_page(task_id, visible_task_ids):
         "can_order": task.status in purchasable_task_statuses() and task.archived_at is None,
         "bom_confirmed_at": max(confirmed, default=None),
         "products": [{"product_line_id": item.product.pk, "product_name": item.product.product_name_snapshot,
+                      "specification": item.product.specification_snapshot, "material": item.product.material_snapshot,
                       "color_name": item.product.color_name_snapshot, "quantity": item.product.quantity,
                       "unit_name": item.product.unit.unit_name if item.product.unit_id else "",
                       "bom_id": item.bom.pk if item.bom else None, "blocked_reason": item.blocked} for item in sources],

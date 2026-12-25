@@ -10,7 +10,7 @@ from apps.core.api.pagination import StandardPageNumberPagination
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.production_tasks.selectors import accessible_production_tasks
 
-from ..task_order_selectors import TABS, present_task_rows, task_order_page, task_order_rows, task_order_tabs
+from ..task_order_selectors import present_task_rows, task_order_page, task_order_rows, task_order_states, todo_task_ids
 from ..task_ordering import (
     open_task_order, place_task_order, save_task_order, set_task_ordered_offline, skip_task_order_line,
 )
@@ -60,21 +60,18 @@ class TaskOrderViewSet(viewsets.GenericViewSet):
         "data": TaskOrderRowSerializer(many=True),
         "meta": inline_serializer(name="TaskOrderListMeta", fields={
             "page": serializers.IntegerField(), "page_size": serializers.IntegerField(), "total": serializers.IntegerField(),
-            "tabs": serializers.DictField(child=serializers.IntegerField()),
+            "open_count": serializers.IntegerField(),
         }),
     }))
     def list(self, request):
         query = TaskOrderQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         query = query.validated_data
-        tabs = task_order_tabs(self._task_ids())
-        tasks = task_order_rows(tabs, query["tab"], include_older=query["older"], search=query["search"].strip())
+        states = task_order_states(self._task_ids())
+        tasks = task_order_rows(states, query["status"], query["search"].strip())
         page = self.paginate_queryset(tasks)
-        response = self.get_paginated_response(TaskOrderRowSerializer(present_task_rows(tabs, query["tab"], page), many=True).data)
-        counts = {tab: len(tabs[tab]) for tab in TABS}
-        if not query["older"]:
-            counts["todo"] -= len(tabs["older"])
-        response.data["meta"]["tabs"] = counts
+        response = self.get_paginated_response(TaskOrderRowSerializer(present_task_rows(states, page), many=True).data)
+        response.data["meta"]["open_count"] = len(todo_task_ids(states))
         return response
 
     @extend_schema(responses=page_response)

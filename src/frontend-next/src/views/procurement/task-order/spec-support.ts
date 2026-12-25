@@ -71,7 +71,9 @@ export function pageFixture(changes: Partial<TaskOrderPage> = {}): TaskOrderPage
       {
         product_line_id: 'product-1',
         product_name: '折叠椅',
+        specification: '50*50*90',
         color_name: '黑',
+        material: '铁',
         quantity: '1200.0000',
         unit_name: '把',
         bom_id: 'bom-1',

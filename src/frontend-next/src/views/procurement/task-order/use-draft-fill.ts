@@ -9,8 +9,8 @@ import type { TaskOrder } from './use-task-order';
 /** 列名 → 标记用的格子和它现在的值 */
 const cells: Record<string, [field: string, value: (line: TaskLineDraft) => string]> = {
   物料: ['line', () => ''],
-  交期: ['delivery', line => line.delivery_date],
-  本次数量: ['quantity', line => line.actual_purchase_quantity]
+  采购交期: ['delivery', line => line.delivery_date],
+  实际采购数量: ['quantity', line => line.actual_purchase_quantity]
 };
 
 type DraftItem = AssistantDraftContent['lines'][number];
@@ -64,11 +64,10 @@ export function useDraftFill(order: TaskOrder) {
   }
 
   /** 表格的格子样式：没有草稿时不读任何行 */
-  function draftCellClass({ row, column }: { row: unknown; column: { label?: string } }): string {
+  function draftCellClass({ row: line, column }: { row: TaskLineDraft; column: { label?: string } }): string {
     const cell = assistantDraft.filled.size ? cells[column.label ?? ''] : undefined;
     if (!cell) return '';
     const [field, value] = cell;
-    const line = row as TaskLineDraft;
     return isFilled(line.purchase_group_line_id ?? '', field, () => value(line)) ? 'is-assistant-filled' : '';
   }
 

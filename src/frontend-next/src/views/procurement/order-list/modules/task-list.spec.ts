@@ -23,15 +23,25 @@ const row = (changes: Partial<TaskOrderRow> = {}): TaskOrderRow => ({
   order_number: 'XS-1',
   delivery_date: '2027-01-20',
   products: [
-    { product_name: '折叠椅', color_name: '黑', quantity: '800.0000' },
-    { product_name: '折叠椅', color_name: '蓝', quantity: '400.0000' }
+    {
+      product_name: '折叠椅',
+      specification: '50*50*90',
+      color_name: '黑',
+      material: '铁',
+      quantity: '800',
+      unit_name: '把'
+    },
+    {
+      product_name: '折叠床',
+      specification: '190*60',
+      color_name: '蓝',
+      material: '铝',
+      quantity: '400',
+      unit_name: '张'
+    }
   ],
-  pending_line_count: 6,
-  problem_line_count: 0,
-  ordered_supplier_count: 0,
-  waiting_suppliers: [],
-  bom_confirmed_at: '2026-12-23T08:00:00+08:00',
-  is_older: false,
+  status: 'PENDING',
+  progress_percent: 0,
   ordered_offline: false,
   ...changes
 });
@@ -39,7 +49,7 @@ let wrapper: VueWrapper;
 const respond = (...rows: TaskOrderRow[]) =>
   vi.mocked(api.fetchTaskOrders).mockResolvedValue({
     data: rows,
-    meta: { page: 1, page_size: 50, total: rows.length, total_pages: 1, tabs: { todo: 3, ordered: 1, done: 2 } }
+    meta: { page: 1, page_size: 50, total: rows.length, total_pages: 1, open_count: 3 }
   } as never);
 async function open(url = '/purchase-orders') {
   const page = await mountListPage(OrderListPage, url, ['purchase-orders', 'purchase-task-order', 'purchase-tracking']);
@@ -47,14 +57,19 @@ async function open(url = '/purchase-orders') {
   return { ...page, push: vi.spyOn(page.router, 'push').mockResolvedValue(undefined) };
 }
 const lastQuery = () => vi.mocked(api.fetchTaskOrders).mock.lastCall![0];
-async function click(text: string) {
-  await button(wrapper, text).trigger('click');
-  await flushPromises();
-}
 /** 表格还会渲染一份量列宽用的空行，操作按钮要在正文里找 */
 async function clickInRow(text: string) {
   const found = wrapper.findAll('tbody button').find(item => item.text() === text);
   await found!.trigger('click');
+  await flushPromises();
+}
+/** 打开这一行的“更多”，点里面的一项 */
+async function chooseMore(text: string) {
+  await wrapper.get('tbody .row-actions').trigger('click');
+  await vi.waitFor(() => expect(document.querySelector('.el-dropdown-menu__item')).toBeTruthy());
+  [...document.querySelectorAll<HTMLElement>('.el-dropdown-menu__item')]
+    .find(item => item.textContent?.trim() === text)!
+    .click();
   await flushPromises();
 }
 
@@ -75,65 +90,78 @@ afterEach(() => {
 });
 
 describe('采购单列表', () => {
-  it('打开就是待下单，一行一张任务单，点“去下单”直接进这张单', async () => {
+  it('一张表看全部任务单：产品、规格、颜色、材质、订单量、进度和状态各占一列', async () => {
     const { push } = await open();
-    expect(lastQuery()).toEqual({ tab: 'todo', page: 1, page_size: 50 });
-    const text = wrapper.text();
-    for (const value of ['待下单 3', '已下单 1', '已到齐 2', 'RW-2601', '折叠椅 1,200 · 2 款', '6 行', '还没下过']) {
-      expect(text).toContain(value);
-    }
-    expect(() => button(wrapper, '新建')).toThrow();
-    await clickInRow('去下单');
+    expect(lastQuery()).toEqual({ page: 1, page_size: 50 });
+    const cells = wrapper
+      .findAll('.el-table__body tbody tr')[0]
+      .findAll('td')
+      .map(cell => cell.text());
+    expect(cells.slice(0, 9)).toEqual([
+      'RW-2601',
+      '折叠椅+1',
+      '50*50*90',
+      '黑',
+      '铁',
+      '800 把',
+      '2027-01-20',
+      '0%',
+      '待采购'
+    ]);
+    expect(wrapper.find('[role="tab"]').exists()).toBe(false);
+    await clickInRow('去采购');
     expect(push).toHaveBeenCalledExactlyOnceWith({ name: 'purchase-task-order', params: { taskId: 'task-1' } });
   });
 
-  it('有问题的行另外标出；上线前的要打开开关才查，并注明', async () => {
-    respond(row({ problem_line_count: 2, is_older: true, ordered_supplier_count: 3 }));
+  it('进度只显示进度条和百分比，买完的是已采购', async () => {
+    respond(
+      row({ status: 'PURCHASING', progress_percent: 40 }),
+      row({ production_task_id: 'task-2', status: 'DONE', progress_percent: 100 })
+    );
     await open();
-    expect(wrapper.text()).toContain('2 行有问题');
-    expect(wrapper.text()).toContain('3 家供应商');
-    expect(wrapper.text()).toContain('上线前的');
-    await wrapper.get('.el-checkbox input').setValue(true);
-    await flushPromises();
-    expect(lastQuery()).toMatchObject({ tab: 'todo', older: true });
+    expect(wrapper.findAll('[data-testid="purchase-progress"]').map(item => item.text())).toEqual(['40%', '100%']);
+    expect(wrapper.text()).toContain('采购中');
+    expect(wrapper.text()).toContain('已采购');
   });
 
-  it('已下单列出还没到齐的供应商，可以按供应商搜索', async () => {
+  it('搜索默认查全部状态，按供应商也能找到', async () => {
     await open();
-    respond(row({ waiting_suppliers: ['甲五金厂', '丙钢管厂'] }));
-    await wrapper.findAll('[role="tab"]')[1].trigger('click');
-    await flushPromises();
-    expect(lastQuery()).toMatchObject({ tab: 'ordered' });
-    expect(wrapper.text()).toContain('甲五金厂');
-    expect(wrapper.find('.el-checkbox').exists()).toBe(false);
     await wrapper.get('.list-search input').setValue('丙钢管');
-    await click('查询');
-    expect(lastQuery()).toMatchObject({ tab: 'ordered', search: '丙钢管' });
+    await wrapper.get('.list-search input').trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(lastQuery()).toEqual({ search: '丙钢管', page: 1, page_size: 50 });
   });
 
-  it('整张不在系统里下单要先确认；在已到齐里可以撤销', async () => {
+  it('标题旁边写着还有几张没下完，点一下只看这些', async () => {
+    await open();
+    expect(wrapper.get('[data-testid="open-count"]').text()).toBe('3 张没下完单');
+    await wrapper.get('[data-testid="open-count"]').trigger('click');
+    await flushPromises();
+    expect(lastQuery()).toMatchObject({ status: 'OPEN' });
+  });
+
+  it('标为已采购收在“更多”里，要先确认，标错了可以撤销', async () => {
     const confirm = vi
       .spyOn(ElMessageBox, 'confirm')
       .mockRejectedValueOnce('cancel')
       .mockResolvedValue('confirm' as never);
     await open();
-    await clickInRow('这张不在系统里下单');
+    expect(wrapper.find('tbody').text()).not.toContain('标为已采购');
+    await chooseMore('标为已采购');
     expect(api.setTaskOffline).not.toHaveBeenCalled();
-    await clickInRow('这张不在系统里下单');
+    respond(row({ status: 'DONE', progress_percent: 100, ordered_offline: true }));
+    await chooseMore('标为已采购');
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(api.setTaskOffline).toHaveBeenLastCalledWith('task-1', true);
-    respond(row({ ordered_offline: true }));
-    await wrapper.findAll('[role="tab"]')[2].trigger('click');
-    await flushPromises();
-    await clickInRow('撤销');
+    await chooseMore('撤销已采购');
     expect(api.setTaskOffline).toHaveBeenLastCalledWith('task-1', false);
   });
 
   it('只有查看权限时只能打开看', async () => {
     auth.permissions = new Set(['procurement.view_purchaseorder']);
     await open();
-    expect(() => button(wrapper, '去下单')).toThrow();
-    expect(() => button(wrapper, '这张不在系统里下单')).toThrow();
-    expect(button(wrapper, '打开')).toBeTruthy();
+    expect(() => button(wrapper, '去采购')).toThrow();
+    expect(wrapper.find('.row-actions').exists()).toBe(false);
+    expect(button(wrapper, '查看')).toBeTruthy();
   });
 });

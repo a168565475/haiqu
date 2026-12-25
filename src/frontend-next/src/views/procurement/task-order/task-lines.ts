@@ -5,9 +5,8 @@ import type { PurchaseSkipReason, TaskOrderLine, TaskOrderLineInput } from '@/ty
 import { groupDraft } from '../order-form/group-lines';
 import { isPositiveDecimal, isWeightLine } from '../order-form/line-quantity';
 import type { PurchaseLineDraft } from '../order-form/types';
-import { purchaseMaterialSpecification } from '../purchaseMaterialDisplay';
 
-/** 待下单表格里的一行：来源资料、填写内容，加上带出的上次采购 */
+/** 采购明细里的一个物料：来源资料、填写内容，加上带出的上次采购 */
 export interface TaskLineDraft extends PurchaseLineDraft {
   task_line: TaskOrderLine;
   extra: boolean;
@@ -92,50 +91,61 @@ export function missingTerms(line: TaskLineDraft, quantity: string): string[] {
   ].filter(Boolean);
 }
 
-/** 供应商下面的一行小字：说明是哪次带出来的 */
-export function supplierHint(line: TaskLineDraft): string {
-  const last = line.task_line.last_purchase;
-  if (!last) return '没买过，要自己选';
-  if (line.supplier_id !== last.supplier_id) return '';
-  const day = last.ordered_on.slice(5);
-  return last.same_specification ? `带出的是 ${day} 那次的` : `同品名 ${day} 买过，请核对单价`;
-}
-
 const unitText = (line: TaskOrderLine) => (line.source_unit_text === 'KG' ? 'kg' : line.source_unit_text);
 
-/** 需求量分两行：管材先说根数，公斤数只作参考，留两位小数 */
-export function demandParts(line: TaskOrderLine): { main: string; note: string } {
-  const snapshot = line.source_snapshot;
-  const bars = snapshot.section_type_snapshot === 'PROFILE' ? snapshot.suggested_bar_count : null;
-  if (!bars) return { main: `${compactDecimal(line.required_quantity)} ${unitText(line)}`, note: '' };
-  const byWeight = line.source_unit_text === 'KG';
-  const amount = byWeight
-    ? String(Number(Number(line.required_quantity).toFixed(2)))
-    : compactDecimal(line.required_quantity);
-  return { main: `${bars} 根`, note: `${byWeight ? '约 ' : ''}${amount} ${unitText(line)}` };
-}
+/** BOM 算出来要买的量 */
+export const demandText = (line: TaskOrderLine) => `${compactDecimal(line.required_quantity)} ${unitText(line)}`;
 
-export function demandText(line: TaskOrderLine): string {
-  const { main, note } = demandParts(line);
-  return note ? `${main}，${note}` : main;
-}
+/** 还要买多少：买过一部分的只算剩下的 */
+export const remainingText = (line: TaskOrderLine) =>
+  `${compactDecimal(line.remaining_purchase_quantity ?? line.required_quantity)} ${unitText(line)}`;
 
-/** 物料名下面的小字：规格、管材整根长度、颜色。同名同规格的几行靠它分清 */
-export function materialNote(line: TaskLineDraft): string {
-  const { section_type_snapshot: section, raw_bar_length_m: length } = line.task_line.source_snapshot;
-  const color = line.material_color ?? '';
+/** 填供应商或单价时的气泡：上次跟谁买的、多少钱、哪天 */
+export function lastPurchaseFields(line: TaskLineDraft, priceUnit: string) {
+  const last = line.task_line.last_purchase;
+  if (!last) return [];
   return [
-    purchaseMaterialSpecification(line),
-    section === 'PROFILE' && length ? `整根 ${compactDecimal(length)} 米` : '',
-    ['—', '无颜色'].includes(color) ? '' : color
-  ]
-    .filter(text => text && text !== '—')
-    .join(' · ');
+    {
+      key: 'price',
+      label: '上次单价',
+      value: last.unit_price ? `${compactDecimal(last.unit_price)} ${priceUnit}` : '按套计价'
+    },
+    { key: 'supplier', label: '供应商', value: last.supplier_name },
+    { key: 'day', label: '下单日期', value: last.ordered_on },
+    ...(last.same_specification ? [] : [{ key: 'note', label: '注意', value: '是同品名的其他规格，请核对单价' }])
+  ];
 }
 
-/** 已经买过一部分时说清楚还差多少 */
-export function orderedText(line: TaskOrderLine): string {
-  const purchased = compactDecimal(line.purchased_quantity, '0');
-  if (line.is_ordered || purchased === '0') return '';
-  return `已下 ${purchased} ${unitText(line)}`;
+/** 单价是从别的规格带出来的，还没改过 */
+export function isOtherSpecificationPrice(line: TaskLineDraft): boolean {
+  const last = line.task_line.last_purchase;
+  if (!last || last.same_specification || !last.unit_price || line.set_pricing) return false;
+  return line.unit_price === compactDecimal(last.unit_price, '');
+}
+
+/** 表格里的行：每个分区一行标题，下面是这个分区的物料 */
+export interface SectionRow {
+  key: string;
+  title: string;
+  count: number;
+}
+export interface MaterialRow {
+  key: string;
+  line: TaskLineDraft;
+  /** 在全部物料里排第几，键盘上下移动按它走 */
+  index: number;
+  isLast: boolean;
+}
+export type PendingRow = SectionRow | MaterialRow;
+export const isSectionRow = (row: PendingRow): row is SectionRow => 'title' in row;
+
+/** 行已经按分区排好，每换一个分区插一行标题 */
+export function sectionRows(lines: TaskLineDraft[]): PendingRow[] {
+  const titleOf = (line?: TaskLineDraft) => line && (line.section_title.trim() || '其他');
+  return lines.flatMap((line, index) => {
+    const title = titleOf(line)!;
+    const row = { key: line.purchase_group_line_id!, line, index, isLast: titleOf(lines[index + 1]) !== title };
+    if (titleOf(lines[index - 1]) === title) return [row];
+    return [{ key: `section:${title}`, title, count: lines.filter(item => titleOf(item) === title).length }, row];
+  });
 }

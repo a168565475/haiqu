@@ -69,9 +69,10 @@ async function click(text: string) {
   await flushPromises();
 }
 const dialog = () => document.querySelector('.app-window-dialog')?.textContent ?? '';
-const rows = () => wrapper.findAll('[data-testid="pending-lines"] .el-table__body tbody tr');
+/** 物料行，不含分区标题 */
+const rows = () => wrapper.findAll('[data-testid="pending-lines"] .el-table__body tbody tr:not(.is-section)');
 const input = (row: number, testId: string) => rows()[row].get<HTMLInputElement>(`[data-testid="${testId}"] input`);
-const statuses = () => rows().map(row => row.get('.line-status').text());
+const bubble = () => [...document.querySelectorAll('.material-attributes-popper')].at(-1)?.textContent ?? '';
 const summary = () => wrapper.get('[data-testid="order-summary"]').text().replaceAll(/\s+/g, '');
 const complete = (number: number) =>
   lineFixture(number, {
@@ -105,23 +106,46 @@ afterEach(() => {
 });
 
 describe('打开采购单', () => {
-  it('带出上次的供应商和单价，数量默认是还没买的量，没买过的写明要自己选', async () => {
+  it('带出上次的供应商和单价，数量默认是还没买的量，没买过的空着自己选', async () => {
     await open();
     expect(api.openTaskOrder).toHaveBeenCalledExactlyOnceWith('task-1');
     expect(rows()[0].text()).toContain('甲五金厂');
-    expect(rows()[0].text()).toContain('带出的是 12-03 那次的');
     expect(input(0, 'purchase-line-unit-price').element.value).toBe('0.03');
     expect(input(0, 'purchase-line-quantity').element.value).toBe('100');
-    expect(rows()[1].text()).toContain('没买过，要自己选');
-    expect(statuses()).toEqual(['还差 交期', '还差 供应商、单价、交期']);
-    expect(wrapper.text()).toContain('折叠椅 1,200 把');
+    expect(input(1, 'purchase-line-unit-price').element.value).toBe('');
+    for (const text of ['折叠椅', '50*50*90', '1,200 把']) expect(wrapper.get('header').text()).toContain(text);
   });
 
-  it('同品名不同规格时说清楚，不冒充同一个料', async () => {
+  it('物料按分区归类，标题写分区和项数；序号和键盘移动不算标题行', async () => {
+    const fabric = lineFixture(3);
+    fabric.source_snapshot.section_title_snapshot = '面料类';
+    await open(pageFixture({ lines: [lineFixture(1), lineFixture(2), fabric] }));
+    const sections = wrapper.findAll('[data-testid="pending-lines"] .el-table__body tbody tr.is-section');
+    expect(sections.map(row => row.text())).toEqual(['五金类2', '面料类1']);
+    expect(rows().map(row => row.findAll('td')[0].text())).toEqual(['1', '2', '3']);
+    await input(1, 'purchase-line-quantity').trigger('keydown', { key: 'ArrowDown' });
+    await flushPromises();
+    expect(document.activeElement).toBe(input(2, 'purchase-line-quantity').element);
+  });
+
+  it('上次的价格不占表格，填单价或鼠标移上去时才在气泡里显示', async () => {
+    await open();
+    expect(rows()[0].text()).not.toContain('2026-12-03');
+    await input(0, 'purchase-line-unit-price').trigger('focusin');
+    await vi.waitFor(() => expect(bubble()).toContain('2026-12-03'));
+    for (const text of ['0.03 元/个', '甲五金厂']) expect(bubble()).toContain(text);
+    expect(bubble()).not.toContain('其他规格');
+  });
+
+  it('单价是从别的规格带出来的，用提醒色标出并在气泡里说明，改过就不标', async () => {
     await open(
       pageFixture({ lines: [lineFixture(1, { last_purchase: { ...lastPurchase, same_specification: false } })] })
     );
-    expect(rows()[0].text()).toContain('同品名 12-03 买过，请核对单价');
+    expect(rows()[0].find('.is-other-specification').exists()).toBe(true);
+    await input(0, 'purchase-line-unit-price').trigger('focusin');
+    await vi.waitFor(() => expect(bubble()).toContain('请核对单价'));
+    await input(0, 'purchase-line-unit-price').setValue('0.04');
+    expect(rows()[0].find('.is-other-specification').exists()).toBe(false);
   });
 
   it('存过的内容按存的来，不再用上次的盖掉', async () => {
@@ -133,11 +157,10 @@ describe('打开采购单', () => {
       })
     );
     expect(rows()[0].text()).toContain('乙五金厂');
-    expect(rows()[0].text()).not.toContain('带出的是');
     expect(input(0, 'purchase-line-unit-price').element.value).toBe('0.05');
   });
 
-  it('有问题的行、不买的行、BOM 在改的行各归各处，不混在待下单里', async () => {
+  it('有问题的行、不买的行、BOM 在改的行各归各处，不混在采购明细里', async () => {
     await open(
       pageFixture({
         lines: [
@@ -270,17 +293,17 @@ describe('下单', () => {
     await open();
     await click('下单');
     expect(dialog()).toBe('');
-    expect(wrapper.get('.card-foot [role="alert"]').text()).toContain('供应商、数量、单价、交期');
+    expect(wrapper.get('.card-foot [role="alert"]').text()).toContain('供应商、交期、数量、单价');
   });
 
   it('弹窗按供应商列行数和金额，确认后只下填全的行，停在已下单', async () => {
     await open(twoLines());
-    expect(summary()).toBe('可以下单1行，合计¥50.00；还有1行没填全，会留在待下单');
+    expect(summary()).toBe('可以下单1项，合计¥50.00；还有1项没填全，留着下次再下');
     await click('下单');
     expect(dialog()).toContain('下单给 1 家供应商');
     expect(dialog()).toContain('¥50.00');
     expect(document.querySelector('[data-testid="place-rest"]')!.textContent).toContain(
-      '还有 1 行没填全，留在待下单：螺丝2'
+      '还有 1 项没填全，留着下次再下：螺丝2'
     );
     vi.mocked(api.placeTaskOrder).mockResolvedValue(respond(placed(), 'v2'));
     await click('确认下单');
@@ -290,7 +313,7 @@ describe('下单', () => {
       'v1'
     );
     const suppliers = wrapper.get('[data-testid="ordered-suppliers"]').text();
-    expect(suppliers).toContain('还有 1 行没到');
+    expect(suppliers).toContain('还有 1 项没到');
     expect(suppliers).toContain('导出');
     expect(rows()).toHaveLength(1);
   });
@@ -353,7 +376,7 @@ describe('下单', () => {
     await click('再买一些');
     document.querySelector<HTMLElement>('.buy-more input')!.click();
     await flushPromises();
-    await click('放到待下单');
+    await click('加到采购明细');
     expect(input(0, 'purchase-line-quantity').element.value).toBe('');
     vi.mocked(api.saveTaskOrder).mockResolvedValue(respond(pageFixture()));
     await click('保存');
@@ -361,12 +384,12 @@ describe('下单', () => {
   });
 });
 
-describe('不在系统里下单', () => {
+describe('标为已采购', () => {
   it('标过的单只读，可以撤销', async () => {
     await open(pageFixture({ closed: 'OFFLINE' }));
     expect(wrapper.find('.card-foot').exists()).toBe(false);
     vi.mocked(api.setTaskOffline).mockResolvedValue(respond(pageFixture(), 'v2'));
-    await click('撤销，改回在系统里下单');
+    await click('撤销已采购');
     expect(api.setTaskOffline).toHaveBeenCalledExactlyOnceWith('task-1', false);
     expect(button('下单')).toBeTruthy();
   });

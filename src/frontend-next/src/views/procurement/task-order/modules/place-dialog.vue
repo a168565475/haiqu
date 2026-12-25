@@ -24,19 +24,19 @@ const emit = defineEmits<{ close: []; place: [publish: boolean] }>();
       row-key="id"
       max-height="380"
       show-summary
-      :summary-method="() => ['合计', `${review.lineCount} 行`, `¥${review.total}`]"
+      :summary-method="() => ['合计', `${review.lineCount} 项`, `¥${review.total}`]"
       data-testid="place-suppliers"
     >
       <ElTableColumn prop="name" label="供应商" min-width="200" show-overflow-tooltip />
-      <ElTableColumn label="行数" width="90" align="right">
-        <template #default="{ row }">{{ row.count }} 行</template>
+      <ElTableColumn label="物料" width="90" align="right">
+        <template #default="{ row }">{{ row.count }} 项</template>
       </ElTableColumn>
       <ElTableColumn label="金额" width="150" align="right">
         <template #default="{ row }">¥{{ row.amount }}</template>
       </ElTableColumn>
     </ElTable>
     <p v-if="review.rest.length" class="place-rest" data-testid="place-rest">
-      还有 {{ review.rest.length }} 行没填全，留在待下单：{{ review.rest.join('、') }}
+      还有 {{ review.rest.length }} 项没填全，留着下次再下：{{ review.rest.join('、') }}
     </p>
     <p class="mt-12px text-12px text-secondary">确认后，每家供应商各生成一张供应商采购表，可以直接导出发给对方。</p>
     <p v-if="review.error" class="mt-12px text-danger" role="alert">{{ review.error }}</p>

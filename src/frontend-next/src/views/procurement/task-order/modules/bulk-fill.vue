@@ -6,7 +6,6 @@ import { useTaskOrderContext } from '../task-order-context';
 /** 批量填写：先选分类再选供应商，交期一次填给全部物料 */
 const {
   canWriteLines,
-  canCreateSupplier,
   taskLines,
   bulkSupplierCategory,
   bulkSupplierId,
@@ -20,7 +19,6 @@ const {
   applyBulkSupplier,
   applyBulkDeliveryDate
 } = useTaskOrderContext();
-const emit = defineEmits<{ create: [] }>();
 const disabled = computed(() => !canWriteLines.value || !taskLines.value.length);
 </script>
 
@@ -70,9 +68,6 @@ const disabled = computed(() => !canWriteLines.value || !taskLines.value.length)
       :disabled="disabled"
       @change="applyBulkDeliveryDate"
     />
-    <ElButton v-if="canCreateSupplier" link type="primary" :disabled="disabled" @click="emit('create')">
-      新建供应商
-    </ElButton>
   </div>
 </template>
 

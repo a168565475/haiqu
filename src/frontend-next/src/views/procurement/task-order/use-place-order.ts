@@ -31,7 +31,7 @@ export function usePlaceOrder(order: TaskOrder, onPlaced: () => void) {
     if (order.actionError.value) return;
     const lines = order.ready.value;
     if (!lines.length) {
-      order.actionError.value = '供应商、交期、数量、单价都填了才能下单。';
+      order.actionError.value = '供应商、数量、单价、交期都填了才能下单。';
       return;
     }
     const suppliers = new Map<string, { count: number; total: bigint }>();

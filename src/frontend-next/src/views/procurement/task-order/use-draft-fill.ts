@@ -8,7 +8,7 @@ import type { TaskOrder } from './use-task-order';
 
 /** 列名 → 标记用的格子和它现在的值 */
 const cells: Record<string, [field: string, value: (line: TaskLineDraft) => string]> = {
-  物料: ['line', () => ''],
+  '分类 / 物料': ['line', () => ''],
   采购交期: ['delivery', line => line.delivery_date],
   实际采购数量: ['quantity', line => line.actual_purchase_quantity]
 };

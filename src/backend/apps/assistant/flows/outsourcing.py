@@ -35,7 +35,8 @@ def overdue(actor, args) -> list[tuple[dict, dict, str]]:
 
 
 def check(actor, args) -> Check:
-    found, warnings = overdue(actor, args), queries.missing_tasks(actor, args)
+    found = overdue(actor, args)
+    warnings = queries.missing_tasks(args, [row["task_number"] for _, row, _ in found], visible_tasks(actor), "没有超期没回的外发。")
     if not found:
         return Check("没有超期没回的外发", [], warnings=warnings)
     groups = defaultdict(list)
@@ -50,4 +51,4 @@ def check(actor, args) -> Check:
                  [queries.outside_record(order, more) for order, _, _ in found])
 
 
-OUTSOURCING = Flow("外发超期处理", "把超期没回的外发整批理一遍、看该催哪几家（“外发超期的理一遍，该催哪家”）", lambda actor, granted: granted["outsourcing"], check)
+OUTSOURCING = Flow("外发超期处理", "把超期没回的外发整批理一遍、看该催哪几家（“外发超期的理一遍，该催哪家”）", lambda actor, granted: granted["outsourcing"], ("outsourcing_status",), check)

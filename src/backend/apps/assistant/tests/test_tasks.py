@@ -13,7 +13,7 @@ from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import FakeChatClient
 from apps.assistant import services, task_runner, tasks
 from apps.assistant.history import build_history
-from apps.assistant.models import AssistantSettings, BackgroundTask, DailyUsage, Draft, Memory, Proposal, Turn, default_disabled_tools
+from apps.assistant.models import AssistantFile, AssistantSettings, BackgroundTask, DailyUsage, Draft, Memory, Proposal, Turn, default_disabled_tools
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner
 from apps.assistant.tools import TOOLS
@@ -99,6 +99,7 @@ class DoingTests(TaskCase):
         BackgroundTask.objects.update(attempts=tasks.MOST_ATTEMPTS, status="RUNNING", lease_owner=self.owner)
         tasks.take_back(left_by_others_than=uuid4())
         self.assertEqual((BackgroundTask.objects.get().status, "中断了好几次" in BackgroundTask.objects.get().error), ("FAILED", True))
+        self.assertEqual(NotificationRecipient.objects.get(event__event_code="ASSISTANT_TASK").event.rendered_title, "企业智能体：你交代的事没有做完")
 
     def test_one_that_lost_its_lease_writes_nothing(self):
         self.start()
@@ -186,6 +187,27 @@ class StoppingTests(TaskCase):
         self.start()
         task_runner.run(tasks.claim(self.owner), self.owner, threading.Event(), client=Broken([]))
         self.assertEqual((BackgroundTask.objects.get().status, BackgroundTask.objects.get().error), ("FAILED", "AI 没有答完，请再试一次。"))
+        BackgroundTask.objects.all().delete()
+        self.start()
+        with patch("apps.assistant.task_runner.model_config", side_effect=LLMError("", "没有写原因")):
+            task_runner.run(tasks.claim(self.owner), self.owner, threading.Event())
+        self.assertIn("请联系管理员", BackgroundTask.objects.get().error)  # 不能只写“没有做成”，不写为什么
+
+    def test_closed_queries_stay_closed_in_the_background(self):
+        self.start()
+        AssistantSettings.objects.update(disabled_tools=["purchase_arrivals", "purchase_needs"])
+        task = self.work(use("run_flow", flow="缺料跟催"), say("这部分管理员没有开放。"), say("没有查到。"), say("没有查到。"), say("管理员没有开放采购的查询。"))
+        self.assertEqual(task.status, "DONE")
+        given = [item.output for call in self.client_used.calls for item in call.messages if hasattr(item, "output")]
+        self.assertTrue(given)
+        self.assertTrue(all("管理员没有开放" in output or "没有 run_flow" in output for output in given), given)
+
+    def test_a_table_made_in_the_background_hangs_under_the_question(self):
+        """后台里可以导出表格：他不在跟前也用得上，下载按钮就在那一问下面。"""
+        self.start()
+        self.work(use("export_excel", query="find_tasks"), say("导好了。"), *[say("查过了")] * 2, say("都查过了，表在下面。"))
+        file = AssistantFile.objects.get(kind="EXPORT")
+        self.assertEqual((file.turn_id, file.employee_id), (Turn.objects.get().pk, self.manager.pk))
 
 
 class StartingTests(TaskCase):

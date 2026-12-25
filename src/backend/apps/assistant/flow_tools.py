@@ -2,7 +2,7 @@
 from datetime import datetime, time, timedelta
 
 from django.utils import timezone
-from rest_framework.exceptions import APIException, PermissionDenied
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
 from apps.access_control.module_policy import has_permission
 from apps.production_tasks.dashboard import source_permissions
@@ -12,6 +12,7 @@ from . import proposals
 from .action_tools import card
 from .actor import read_only
 from .flows import FLOWS, Check, open_flows
+from .flows.base import closed_note
 from .forms import ADD
 from .models import DraftForm
 from .pages import list_entry
@@ -52,9 +53,11 @@ def _to_assign(actor, check: Check) -> list[tuple]:
 def run_flow(actor, args) -> Found:
     with read_only():
         granted, _ = source_permissions(actor)
-        flow = open_flows(actor, granted).get(args["flow"])
-        if flow is None:
-            raise PermissionDenied(f"他没有查“{args['flow']}”要看的内容的权限。")
+        flow = FLOWS[args["flow"]]
+        if not flow.allowed(actor, granted):
+            raise PermissionDenied(f"他没有查“{flow.name}”要看的内容的权限。")
+        if not flow.is_open(actor):
+            raise ValidationError(f"“{flow.name}”现在跑不了：{closed_note(*flow.needs)}")
         check = flow.check(actor, args)
         targets = _to_assign(actor, check)
         buys = any(item.buy for item in check.advice) and has_permission(actor, ADD[DraftForm.PURCHASE])  # 自己能开采购单的人才给入口

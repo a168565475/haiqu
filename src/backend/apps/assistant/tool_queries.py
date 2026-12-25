@@ -130,9 +130,9 @@ def _explain_missing(wanted: list[str], rows, tasks, nothing: str) -> list[str]:
     return result
 
 
-def missing_tasks(actor, args) -> list[str]:
-    """给了单号的，写明哪些单号查不到或已经做完；流程用。"""
-    return [text for text in _explain_missing(_numbers(args), (), visible_tasks(actor), "") if "没有查到" in text or "已经完成" in text]
+def missing_tasks(args, found, tasks, nothing: str) -> list[str]:
+    """给了单号的，写明哪些单号没有结果、为什么；流程用。``found`` 是查到了内容的单号，查到了就不能再说查不到。"""
+    return _explain_missing(_numbers(args), [{"task_number": number} for number in found], tasks, nothing)
 
 
 def _overdue(day, today: date, done=False) -> int:

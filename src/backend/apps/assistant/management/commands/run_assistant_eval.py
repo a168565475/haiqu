@@ -10,6 +10,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 from django.test import override_settings
+from django.utils import timezone
 from openpyxl import load_workbook
 
 from apps.ai_gateway.llm.base import LLMError
@@ -23,7 +24,7 @@ from apps.assistant.evaluation.demo_files import demo_upload
 from apps.assistant.evaluation.report import CaseRun, ExamRun, summarize, write_report
 from apps.assistant.evaluation.scoring import judge
 from apps.assistant.history import EXPIRED
-from apps.assistant.models import AssistantFile, AssistantSettings, FileKind
+from apps.assistant.models import AssistantFile, AssistantSettings, Conversation, FileKind, Turn, TurnStatus
 from apps.assistant.prompts import PROMPT_VERSION
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner, Observer
@@ -66,7 +67,16 @@ class StopAtPage(Observer):
         return self.opened
 
 
-def _answer(case, people, client, cost):
+def _open_turn(employee, conversation, question):
+    """和真的一样有对话、有这一问，“转到后台”这类要挂在一问下面的才用得了。只在考完就撤回的虚构数据里建。"""
+    if conversation is None:
+        conversation = Conversation.objects.create(employee=employee, title=question[:30], last_turn_at=timezone.now())
+    conversation.turns.update(status=TurnStatus.STOPPED)  # 答过的不算“以前的对话”，免得翻查时翻到考试自己
+    turn = Turn.objects.create(conversation=conversation, number=conversation.turns.count() + 1, question=question, status=TurnStatus.RUNNING)
+    return conversation, turn
+
+
+def _answer(case, people, client, cost, *, with_turns: bool = False):
     employee = Employee.objects.get(pk=people[case.actor])
     attached = [files.save_upload(demo_upload(key), employee=employee) for key in case.files]
     for number, file in enumerate(attached, 1):
@@ -77,14 +87,17 @@ def _answer(case, people, client, cost):
         return AgentRunner(client, employee.pk, redactor=Redactor.from_database(), cost=cost, attachments=attached, role_notes=True,
                            observer=StopAtPage() if case.stop_at_page else None)
 
-    runner, history, total, result = new_chat(), (), Decimal(0), None
+    runner, history, total, result, conversation = new_chat(), (), Decimal(0), None, None
     for question in case.turns:
         if question == NEW_CHAT:
-            runner, history = new_chat(), ()
+            runner, history, conversation = new_chat(), (), None
             continue
         if question == NEXT_DAY:
             history = _expire(history)
             continue
+        if with_turns:
+            conversation, turn = _open_turn(employee, conversation, question)
+            runner.turn_id, runner.conversation_id = turn.pk, conversation.pk
         result = runner.ask(question, history, attached=() if history else attached)
         history = result.messages
         total += result.cost_usd or 0
@@ -101,7 +114,7 @@ def run_exam(cases, people, *, client, cost, exam: ExamRun, max_cost: Decimal, s
             exam.stopped = f"花费到了上限 {max_cost} 美元"
             break
         with transaction.atomic() if isolate else nullcontext():
-            result, total = _answer(case, people, client, cost)
+            result, total = _answer(case, people, client, cost, with_turns=isolate)
             exported = _exported(people[case.actor])
             verdict = judge(case, result, exported)
             if isolate:

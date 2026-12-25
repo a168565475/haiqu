@@ -13,6 +13,7 @@ from .models import BackgroundTask
 from .models import TaskStatus as S
 from .prompts import as_material
 from .services import wake_worker
+from .task_notices import tell_him
 from .tool_queries import Found
 
 THREADS = 2  # 全公司同时几个
@@ -48,6 +49,12 @@ def stop(task: BackgroundTask) -> None:
         rows.filter(status=S.RUNNING).update(stop_requested=True, updated_at=now)
 
 
+def so_far(task: BackgroundTask) -> str:
+    """没做完也把已经查到的给他。"""
+    done = [f"**{step['title']}**\n\n{step['note']}" for step in task.steps if step["note"]]
+    return "没有全部做完，已经查到的：\n\n" + "\n\n".join(done) if done else ""
+
+
 def told_later(task: BackgroundTask) -> str:
     """下一问告诉模型后来怎样了。结果是当时查的，写明时间。"""
     done = sum(step["state"] == "DONE" for step in task.steps)
@@ -77,5 +84,10 @@ def take_back(*, left_by_others_than: UUID | None = None) -> int:
     now = timezone.now()
     rows = BackgroundTask.objects.filter(status=S.RUNNING)
     rows = rows.exclude(lease_owner=left_by_others_than) if left_by_others_than else rows.filter(lease_expires_at__lt=now)
-    rows.filter(attempts__gte=MOST_ATTEMPTS).update(status=S.FAILED, error="中断了好几次，没有做完。请拆小一点再试。", finished_at=now, updated_at=now)
+    for task in rows.filter(attempts__gte=MOST_ATTEMPTS).select_related("employee", "turn"):
+        with transaction.atomic():
+            if BackgroundTask.objects.filter(pk=task.pk, status=S.RUNNING, lease_owner=task.lease_owner).update(
+                    status=S.FAILED, error="中断了好几次，没有做完。请拆小一点再试。", answer=so_far(task), finished_at=now, updated_at=now, lease_expires_at=None):
+                task.status = S.FAILED
+                tell_him(task)
     return rows.filter(attempts__lt=MOST_ATTEMPTS).update(status=S.QUEUED, lease_owner=None, lease_expires_at=None, updated_at=now)

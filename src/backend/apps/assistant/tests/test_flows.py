@@ -16,8 +16,6 @@ from apps.assistant.models import AssistantSettings, Proposal, Turn, default_dis
 from apps.assistant.redactor import Redactor
 from apps.assistant.tools import TOOLS, available_tools, execute_tool
 from apps.organizations.models import Employee
-from apps.outsourcing.models import TubeOutsourcingOrder
-from apps.procurement.models import PurchaseOrder
 from apps.workflow.models import FactoryWork
 
 from .test_runner import say, use
@@ -113,7 +111,7 @@ class AskedForLessTests(FlowCase):
         self.assertIn("一张都没有", self.data("manager", DUE, due_from=str(far), due_to=str(far))["summary"])
 
     def test_nothing_found_is_said_plainly(self):
-        with patch("apps.assistant.flows.materials.gaps", return_value=({}, {}, [])):
+        with patch("apps.assistant.flows.materials.gaps", return_value=materials.Gaps({}, {}, [], [], [])):
             result = self.run_flow("manager", BUY)
         self.assertEqual((result.result["data"]["summary"], result.result["data"]["rows"], result.action), ("没有没到的采购，也没有还没下单的料", [], None))
         self.assertFalse(Proposal.objects.exists())
@@ -132,11 +130,51 @@ class WhoMaySeeTests(FlowCase):
 
     def test_the_part_he_may_not_see_is_said(self):
         """看得了生产任务、看不了采购或外发的人：不能写成料都齐了、外发都回了。"""
-        self.assertTrue(any("看不了外发" in text for text in self.run_flow("planner", DUE).result["warnings"]))
+        planner = self.run_flow("planner", DUE).result
+        self.assertTrue(any("看不了外发" in text for text in planner["warnings"]))
+        self.assertNotIn(delivery.FINE, {row["verdict"] for row in planner["data"]["rows"]})
         with patch("apps.assistant.tool_queries.can_read_purchases", return_value=False):
             result = self.run_flow("manager", DUE).result
         self.assertTrue(any("看不了采购" in text for text in result["warnings"]))
         self.assertFalse(any(row["materials"] for row in result["data"]["rows"]))
+
+    def test_what_the_manager_closed_stays_closed(self):
+        """管理员单独关掉的查询，流程不能绕过去查：主要的关了就跑不了，附带的关了就跳过，并写明没有查。"""
+        def run(flow, *closed, who="manager"):
+            return execute_tool(self.people[who], "run_flow", json.dumps({"flow": flow}), disabled=closed).result
+
+        for flow, closed in ((OUT, ["outsourcing_status"]), (BUY, ["purchase_arrivals", "purchase_needs"]), (DUE, ["find_tasks"])):
+            with self.subTest(flow):
+                self.assertIn("管理员没有开放", run(flow, *closed)["error"])
+                actor = actor_for(self.people["manager"])
+                actor.disabled = tuple(closed)
+                self.assertNotIn(flow, flow_tools.open_flows(actor, flow_tools.source_permissions(actor)[0]))
+        everything = ["find_tasks", "delivery_risks", "purchase_arrivals", "purchase_needs", "outsourcing_status"]
+        for flow in FLOWS:
+            self.assertEqual(set(run(flow, *everything)), {"error"})
+        self.assertNotIn("run_flow", available_tools(actor_for(self.people["manager"]), everything))
+        # 只关一半：另一半照查，关掉的那一半一个字都不能带出来
+        half = run(BUY, "purchase_arrivals")
+        states = {row["state"] for task in half["data"]["rows"] for row in task["materials"]}
+        self.assertFalse(states & {materials.LATE, materials.NEAR, materials.COMING, materials.NO_DATE})
+        self.assertNotIn("示例永固五金", json.dumps(half, ensure_ascii=False))
+        self.assertTrue(any("采购到货" in text for text in half["warnings"]))
+        due = run(DUE, "delivery_risks", "purchase_arrivals", "purchase_needs", "outsourcing_status")
+        self.assertTrue(all(not row["materials"] and not row["outside_overdue"] and "why" in row and row["why"] is None for row in due["data"]["rows"]))
+        self.assertEqual({row["verdict"] for row in due["data"]["rows"]}, {delivery.LATE, delivery.PARTLY})  # 没查的不能写成没问题
+        self.assertEqual(sum("管理员没有开放" in text for text in due["warnings"]), 3)
+
+    def test_found_numbers_are_not_called_missing(self):
+        """给了单号又查到了东西，不能同时说“没有查到这张单”。看不了生产任务的采购最容易碰到。"""
+        for who, flow, number in (("buyer", BUY, "HT90002"), ("manager", BUY, "HT90002"), ("outsourcer", OUT, "HT90001"), ("manager", DUE, "HT90001"), ("manager", BUY, "HT90003")):
+            with self.subTest(f"{who} {flow}"):
+                result = self.run_flow(who, flow, task_numbers=[number]).result
+                self.assertTrue(result["data"]["rows"])
+                self.assertFalse(any("没有查到" in text for text in result.get("warnings", [])), result.get("warnings"))
+        for who, flow in (("buyer", BUY), ("outsourcer", OUT), ("manager", DUE)):
+            self.assertTrue(any("没有查到生产任务 HT99999" in text for text in self.run_flow(who, flow, task_numbers=["HT99999"]).result["warnings"]))
+        self.assertTrue(any("HT90002 没有超期没回的外发" in text for text in self.run_flow("manager", OUT, task_numbers=["HT90002"]).result["warnings"]))
+        self.assertTrue(any("HT90007 不在这次看的日期里" in text for text in self.run_flow("manager", DUE, task_numbers=["HT90007"]).result["warnings"]))
 
     def test_off_until_the_manager_opens_it(self):
         self.assertIn("run_flow", default_disabled_tools())
@@ -179,15 +217,14 @@ class ManyLinesTests(SimpleTestCase):
 class AdviceTests(FlowCase):
     def test_the_card_is_there_but_nothing_is_ticked(self):
         """厂长跑：能派给开单人的放进一张卡，默认不勾；不点确认，什么都没有派。"""
-        director, clerk = Employee.objects.get(pk=self.people["director"]), Employee.objects.get(display_name="王示例")
-        PurchaseOrder.objects.update(created_by_employee=clerk)  # 开单的人归他派
-        TubeOutsourcingOrder.objects.update(created_by_employee=clerk)
+        director = Employee.objects.get(pk=self.people["director"])
         before = FactoryWork.objects.count()
         turn = self.answer(self.ask("下周要交的单过一遍", employee=director), use("run_flow", flow=DUE), say("HT90001 已超期，卡上都没有勾。"))
         card = turn.proposals.get()
         self.assertEqual((card.by_request, card.action, card.status), (False, "work-create", "WAITING"))
         self.assertEqual([item.title[:14] for item in card.items.all()], ["催示例永固五金到货：HT90", "催示例明亮喷塑厂回货：HT9"])
-        self.assertEqual({item.parameters["assignee_id"] for item in card.items.all()}, {str(clerk.pk)})
+        # 催到货派给开采购单的采购，催回货派给开外发单的外协
+        self.assertEqual([item.parameters["assignee_id"] for item in card.items.all()], [str(self.people["buyer"]), str(self.people["outsourcer"])])
         self.assertEqual(FactoryWork.objects.count(), before)  # 不点确认，什么都没有派
         self.assertIn("都没有勾", turn.steps.get().result["data"]["state"])
         self.assertFalse(any(row["title"].startswith("打开") for row in turn.actions))  # 有卡的不再放原单按钮

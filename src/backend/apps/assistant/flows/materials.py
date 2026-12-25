@@ -3,6 +3,7 @@
 只看采购这一头。仓库里现有的库存没有扣，够不够要另外查。
 """
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date
 
 from django.utils import timezone
@@ -12,7 +13,8 @@ from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 
 from .. import tool_queries as queries
 from ..pages import list_entry
-from .base import MOST_ADVICE, Advice, Check, Flow, amount, named, numbers_of, short
+from ..records import Record
+from .base import MOST_ADVICE, Advice, Check, Flow, amount, closed_note, is_open, named, numbers_of, short
 
 SOON = 3  # 几天内该到的算快到了
 FEW_TASKS, MOST_LINES, FEW_LINES = 4, 12, 3  # 只有几张单时每张多列几种料；单子多了每张只列最急的，其余报数
@@ -38,28 +40,43 @@ def buying_state(row: dict, today: date) -> str:
     return BUY_NOW if row["buy_before"] and date.fromisoformat(row["buy_before"]) < today else TO_BUY
 
 
-def gaps(actor, args) -> tuple[dict[str, list[dict]], dict[str, str], list]:
-    """每张生产任务单缺的料，急的在前；另给单号的地址、查到的采购单。交期检查也用它。"""
-    today = timezone.localdate()
-    found, _ = queries.arrivals(actor, {"task_numbers": args.get("task_numbers"), "keyword": args.get("keyword", ""), "status": "OPEN"})
-    to_buy, links, _ = queries.needs(actor, args)
-    openers = {str(pk): str(person) for pk, person in PurchaseOrder.objects.filter(
-        pk__in={row["purchase_order_id"] for row, _ in found}).values_list("pk", "created_by_employee_id")}
-    tasks, more = defaultdict(list), list_entry(actor, "采购跟踪")
-    for raw, row in found:
-        tasks[row["task_number"] or ""].append({
-            "state": coming_state(row, today), "material": row["material"], "specification": row["specification"], "quantity": amount(row["not_received"], row["unit"]),
-            "supplier": row["supplier"], "due_date": row["due_date"], "days_late": row["overdue_days"], "opener": openers.get(raw["purchase_order_id"], "")})
-        links.setdefault(row["task_number"], queries.task_path(raw["production_task_id"]))
-    for row in to_buy:
-        late = max((today - date.fromisoformat(row["buy_before"])).days, 0) if row["buy_before"] else 0
-        tasks[row["task_number"]].append({
-            "state": buying_state(row, today), "material": row["material"], "specification": row["specification"], "quantity": amount(row["not_ordered"], row["unit"]),
-            "buy_before": row["buy_before"], "days_late": late, "why": row["check_why"], "opener": ""})
+@dataclass
+class Gaps:
+    """每张生产任务单缺的料，急的在前。"""
+
+    tasks: dict[str, list[dict]]
+    links: dict[str, str]
+    records: list[Record]
+    scope: list  # 看得到采购的生产任务
+    skipped: list[str]  # 管理员关掉、没有查的查询
+
+
+def gaps(actor, args) -> Gaps:
+    """没到的和没下单的放在一起；交期检查也用它。管理员单独关掉的那一半不查。"""
+    today, tasks, more = timezone.localdate(), defaultdict(list), list_entry(actor, "采购跟踪")
+    result = Gaps({}, {}, [], [], [query for query in ("purchase_arrivals", "purchase_needs") if not is_open(actor, query)])
+    if is_open(actor, "purchase_arrivals"):
+        found, result.scope = queries.arrivals(actor, {"task_numbers": args.get("task_numbers"), "keyword": args.get("keyword", ""), "status": "OPEN"})
+        openers = {str(pk): str(person) for pk, person in PurchaseOrder.objects.filter(
+            pk__in={row["purchase_order_id"] for row, _ in found}).values_list("pk", "created_by_employee_id")}
+        for raw, row in found:
+            tasks[row["task_number"] or ""].append({
+                "state": coming_state(row, today), "material": row["material"], "specification": row["specification"], "quantity": amount(row["not_received"], row["unit"]),
+                "supplier": row["supplier"], "due_date": row["due_date"], "days_late": row["overdue_days"], "opener": openers.get(raw["purchase_order_id"], "")})
+            result.links[row["task_number"]] = queries.task_path(raw["production_task_id"])
+            result.records.append(queries.arrival_record(raw, more))
+    if is_open(actor, "purchase_needs"):
+        to_buy, links, result.scope = queries.needs(actor, args)
+        result.links |= links
+        for row in to_buy:
+            late = max((today - date.fromisoformat(row["buy_before"])).days, 0) if row["buy_before"] else 0
+            tasks[row["task_number"]].append({
+                "state": buying_state(row, today), "material": row["material"], "specification": row["specification"], "quantity": amount(row["not_ordered"], row["unit"]),
+                "buy_before": row["buy_before"], "days_late": late, "why": row["check_why"], "opener": ""})
     for rows in tasks.values():
         rows.sort(key=lambda row: (ORDER.index(row["state"]), -row["days_late"], row["material"] or ""))
-    return dict(sorted(tasks.items(), key=lambda item: (ORDER.index(item[1][0]["state"]), -item[1][0]["days_late"], item[0]))), links, [
-        queries.arrival_record(raw, more) for raw, _ in found]
+    result.tasks = dict(sorted(tasks.items(), key=lambda item: (ORDER.index(item[1][0]["state"]), -item[1][0]["days_late"], item[0])))
+    return result
 
 
 def _what(row: dict) -> str:
@@ -141,17 +158,18 @@ def counted(tasks: dict[str, list[dict]]) -> str:
 
 
 def check(actor, args) -> Check:
-    tasks, links, records = gaps(actor, args)
-    warnings = queries.missing_tasks(actor, args)
+    found = gaps(actor, args)
+    tasks, warnings = found.tasks, [closed_note(*found.skipped)] if found.skipped else []
+    warnings += queries.missing_tasks(args, tasks, ProductionTask.objects.filter(pk__in=found.scope), "没有没到的采购，也没有还没下单的料。")
     paused = {number: tasks.pop(number) for number in _paused(tasks)}
     if paused:
         warnings.append(f"暂停的单没有算进来：{'、'.join(f'{number}（{len(rows)} 种料）' for number, rows in paused.items())}。")
     if not tasks:
-        return Check("没有没到的采购，也没有还没下单的料", [], warnings=warnings)
+        return Check("查得了的部分里没有缺的料" if found.skipped else "没有没到的采购，也没有还没下单的料", [], warnings=warnings)
     rows, late = [listed(number, rows, len(tasks)) for number, rows in tasks.items()], by_supplier(tasks)
     return Check(f"一共 {len(tasks)} 张生产任务单还有料没到或没买：{counted(tasks)}", rows, advise(tasks)[:MOST_ADVICE], {"late_by_supplier": late} if late else {},
-                 [*warnings, "没有扣掉仓库现有库存，够不够要再查库存；买了没录进 ERP 的，也会算成没买。"], links, records)
+                 [*warnings, "没有扣掉仓库现有库存，够不够要再查库存；买了没录进 ERP 的，也会算成没买。"], found.links, found.records)
 
 
 MATERIALS = Flow("缺料跟催", "把缺的料、没到的料、该买的料整批过一遍（“把缺料的跟一遍”“料的事帮我理一理，哪些要催”）",
-                 lambda actor, granted: queries.can_read_purchases(actor), check)
+                 lambda actor, granted: queries.can_read_purchases(actor), ("purchase_arrivals", "purchase_needs"), check)

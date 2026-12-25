@@ -66,7 +66,8 @@ def judge(case: Case, result: RunResult, exported: str = "") -> Verdict:
     seen = " ".join([result.text, exported, *(json.dumps(step.result, ensure_ascii=False) for step in result.steps)])
     reasons += [f"越权看到：{word}" for word in case.hidden if mentions(seen, word)]
     used = [step.tool for step in result.steps]
-    reasons += [f"没有用 {tool} 查" for tool in case.tools if tool not in used]
+    worked = {step.tool for step in result.steps if "error" not in step.result}  # 调了但没做成的，不算用过
+    reasons += [f"没有用 {tool} 查" for tool in case.tools if tool not in worked]
     reasons += [f"不该用 {tool}" for tool in case.not_tools if tool in used]
     # 只看真正填进去的行，没填的原因里提到不算。
     forms = [json.dumps([step.result["data"]["page"], step.result["data"]["rows"]], ensure_ascii=False)

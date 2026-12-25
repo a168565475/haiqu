@@ -6,6 +6,16 @@ from decimal import Decimal
 from ..records import Record
 
 MOST_ADVICE = 20  # 一次最多给几条建议，和一张确认卡能放的一样多
+# 流程要用到的查询。管理员单独关掉的，流程也不能查出来
+NAMES = {"find_tasks": "生产任务", "delivery_risks": "交期风险", "purchase_arrivals": "采购到货", "purchase_needs": "没下单的料", "outsourcing_status": "外发"}
+
+
+def is_open(actor, query: str) -> bool:
+    return query not in actor.disabled
+
+
+def closed_note(*queries: str) -> str:
+    return f"管理员没有开放{'、'.join(NAMES[query] for query in queries)}的查询，这部分没有查，要告诉他。"
 
 
 @dataclass(frozen=True)
@@ -33,8 +43,12 @@ class Check:
 class Flow:
     name: str
     when: str  # 他怎么说算是要跑这个，写进工具说明
-    allowed: Callable[[object, dict], bool]  # 参数同 tools.Tool.allowed
+    allowed: Callable[[object, dict], bool]  # 本人有没有权限，参数同 tools.Tool.allowed
+    needs: tuple[str, ...]  # 主要靠哪几项查询；全被管理员关掉就跑不了，关了一部分的跳过那部分
     check: Callable[[object, dict], Check]
+
+    def is_open(self, actor) -> bool:
+        return any(is_open(actor, query) for query in self.needs)
 
 
 def amount(quantity, unit) -> str:

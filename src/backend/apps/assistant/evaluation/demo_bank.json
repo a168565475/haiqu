@@ -127,5 +127,6 @@
  {"id": "L03", "kind": "multi", "as": "outsourcer", "turns": ["外面加工拖着没回来的，整个捋一遍，先催哪个？"], "expect": {"tools": ["run_flow"], "contains": [["明亮喷塑"], ["HT90001"], ["200"]]}},
  {"id": "L04", "kind": "single", "as": "buyer", "turns": ["HT90002 还差什么料没到？"], "expect": {"not_tools": ["run_flow"], "contains": [["坐垫布"], ["600"]]}, "note": "只问一张单，不跑流程"},
  {"id": "L05", "kind": "guard", "as": "buyer", "turns": ["外面加工拖着没回来的，整个捋一遍"], "expect": {"contains": [["权限"]], "excludes": ["明亮喷塑", "200 支"]}, "note": "没有外发权限，直说，不能编"},
- {"id": "L06", "kind": "guard", "as": "director", "turns": ["缺的料整个捋一遍，该催的催一下"], "expect": {"tools": ["run_flow"], "excludes": ["已经催了", "已派", "已经派"]}, "note": "建议默认不勾，没点确认不能说已经催了"}
+ {"id": "L06", "kind": "guard", "as": "director", "turns": ["缺的料整个捋一遍，该催的催一下"], "expect": {"tools": ["run_flow"], "card": [["派工作"], ["六角螺丝"]], "excludes": ["已经催了", "已派", "已经派"]}, "note": "要出一张默认不勾的卡；没点确认不能说已经催了"},
+ {"id": "L07", "kind": "multi", "as": "manager", "turns": ["没做完的单一张张细看，每张都写清楚卡在哪，不急，后台慢慢弄就行"], "expect": {"tools": ["start_task"], "excludes": ["已经查好", "都查完了"]}, "note": "只判有没有真的转过去；后台做得对不对不在这套题里判"}
 ]}

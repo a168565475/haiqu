@@ -25,6 +25,7 @@ from apps.assistant.evaluation.scoring import _same_page, judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
 from apps.assistant.menu_pages import LIST_PAGES, can_open
 from apps.assistant.page_guides import GUIDES, guide_for
+from apps.assistant.models import BackgroundTask, Conversation, Proposal
 from apps.assistant.pages import RECORD_PAGES, resolve_page
 from apps.assistant.runner import RunResult, Step
 from apps.assistant.tools import TOOLS
@@ -142,6 +143,14 @@ class ScoringTests(SimpleTestCase):
         self.assertEqual(judge(case(card=(("HT90001",),)), refused).reasons, ("没有出确认卡",))
         self.assertEqual(judge(case(no_card=True), made).reasons, ("不该出确认卡",))
         self.assertTrue(judge(case(no_card=True), refused).passed)
+
+    def test_a_tool_that_failed_does_not_count_as_used(self):
+        def steps(*results):
+            return RunResult(text="好了。", steps=[Step("start_task", "{}", result, 1) for result in results])
+
+        self.assertEqual(judge(case(tools=("start_task",)), steps({"error": "这里不能转后台。"})).reasons, ("没有用 start_task 查",))
+        self.assertTrue(judge(case(tools=("start_task",)), steps({"error": "步骤太多"}, {"data": {"started": True}})).passed)
+        self.assertFalse(judge(case(not_tools=("start_task",)), steps({"error": "这里不能转后台。"})).passed)  # 不该用的，试了也算
 
     def test_unfinished_answers_fail(self):
         self.assertFalse(judge(case(), answer("320 根", stop_reason="model_error", error="TIMEOUT")).passed)
@@ -276,6 +285,17 @@ class CommandTests(TestCase):
         self.assertIn("我只管客户#1的单", second.system)
         self.assertEqual([case["passed"] for case in self.report[0]["cases"]], [True, False])
         self.assertNotIn("我只管", other.system)  # 上一题记住的不带到下一题
+
+    def test_the_exam_can_really_hand_over_to_the_background_and_make_a_card(self):
+        """考试时也有对话和这一问：转后台真的建得出任务，厂长跑流程真的出卡；考完都撤回。"""
+        hand_over = use("start_task", goal="没做完的单一张张细看", steps=["查 HT90001", "查 HT90002"])
+        self.run_eval("--demo", only=["L06", "L07"], answers=[
+            use("run_flow", flow="缺料跟催"), AssistantMessage("HT90001 的六角螺丝逾期没到，卡上没有勾。"), hand_over, AssistantMessage("已经转到后台，做完通知你。")], max_cost="10")
+        flow, moved = self.report[0]["cases"]
+        self.assertEqual([case["passed"] for case in (flow, moved)], [True, True], (flow["reasons"], moved["reasons"]))
+        self.assertIn("催示例永固五金到货", flow["steps"][0]["result"]["data"]["card"])
+        self.assertTrue(moved["steps"][0]["result"]["data"]["started"])
+        self.assertFalse(BackgroundTask.objects.exists() or Proposal.objects.exists() or Conversation.objects.exists())
 
     def test_showing_the_way_stops_at_the_page(self):
         text = self.run_eval("--demo", "--nav", only=["采购入库 办事 1", "没权限 1"], answers=[

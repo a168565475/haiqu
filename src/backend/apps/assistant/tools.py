@@ -256,6 +256,7 @@ TOOLS = {tool.name: tool for tool in (
 
 
 def available_tools(actor: ActorContext, disabled=()) -> dict[str, Tool]:
+    actor.disabled = tuple(disabled) or actor.disabled  # 流程要看它用的查询开没开
     granted, _ = source_permissions(actor)
     return {name: tool for name, tool in TOOLS.items() if name not in disabled and tool.allowed(actor, granted)}
 

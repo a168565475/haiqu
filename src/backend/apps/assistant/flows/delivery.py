@@ -13,11 +13,11 @@ from apps.production_tasks.models import ProductionTaskStatus
 from .. import tool_queries as queries
 from ..pages import task_path, visible_tasks
 from . import materials, outsourcing
-from .base import MOST_ADVICE, Advice, Check, Flow, amount, short
+from .base import MOST_ADVICE, Advice, Check, Flow, amount, closed_note, is_open, short
 
-PAUSED, LATE, BEHIND, UNPLANNED, MATERIAL, OUTSIDE, WAITING, FINE = (
-    "暂停中", "已超期", "赶不上", "还没排够产", "料没齐", "外发超期没回", "料还在路上", "暂时没看出问题")
-ORDER = (LATE, BEHIND, UNPLANNED, MATERIAL, OUTSIDE, PAUSED, WAITING, FINE)
+PAUSED, LATE, BEHIND, UNPLANNED, MATERIAL, OUTSIDE, WAITING, PARTLY, FINE = (
+    "暂停中", "已超期", "赶不上", "还没排够产", "料没齐", "外发超期没回", "料还在路上", "能查的部分没看出问题", "暂时没看出问题")
+ORDER = (LATE, BEHIND, UNPLANNED, MATERIAL, OUTSIDE, PAUSED, WAITING, PARTLY, FINE)
 URGENT = {materials.LATE, materials.BUY_NOW, materials.NO_DATE}
 MOST_MATERIAL_ADVICE = 2  # 料的事一张单最多提两条，要细看就跑“缺料跟催”
 MOST_DAYS = 60  # 交期风险最多往后看这么多天
@@ -41,6 +41,8 @@ def _tasks(actor, args, start, end, today) -> list:
 
 
 def _risks(actor, days: int) -> tuple[dict[str, dict] | None, tuple[str, ...]]:
+    if not is_open(actor, "delivery_risks"):
+        return None, (closed_note("delivery_risks"),)
     data, notes = queries._section(actor, "delivery-risks", {"days": max(days, 0)})
     if (data or {}).get("items") is None:
         return None, notes or ("交期风险暂时判断不了。",)
@@ -50,7 +52,8 @@ def _risks(actor, days: int) -> tuple[dict[str, dict] | None, tuple[str, ...]]:
     return found, notes
 
 
-def _verdict(task, risk, lines, orders, today: date) -> str:
+def _verdict(task, risk, lines, orders, today: date, *, partly: bool) -> str:
+    """``partly``：有一部分他看不了或没开放，没有查。这时不能写成没有问题。"""
     if task.status == ProductionTaskStatus.PAUSED:
         return PAUSED
     if task.delivery_date and task.delivery_date < today:
@@ -61,6 +64,8 @@ def _verdict(task, risk, lines, orders, today: date) -> str:
         return MATERIAL
     if orders:
         return OUTSIDE
+    if partly:
+        return PARTLY
     return WAITING if lines else FINE
 
 
@@ -85,29 +90,39 @@ def check(actor, args) -> Check:
     today = timezone.localdate()
     start, end = _window(args, today)
     tasks = _tasks(actor, args, start, end, today)
-    warnings = queries.missing_tasks(actor, args)
+    warnings = queries.missing_tasks(args, [task.task_number for task in tasks], visible_tasks(actor), "不在这次看的日期里。")
     span = f"{start} 到 {end} 要交的" if start else f"到 {end} 要交的，加上超期没做完的"
     if not tasks:
         return Check(f"{span}，一张都没有", [], warnings=warnings)
     granted, _ = source_permissions(actor)
     risks, notes = _risks(actor, (end - today).days)
     numbers = {"task_numbers": [task.task_number for task in tasks]}
-    lines, records, orders = {}, [], {}
+    lines, records, orders, partly = {}, [], {}, risks is None
     if queries.can_read_purchases(actor):
-        lines, _, records = materials.gaps(actor, numbers)
+        found = materials.gaps(actor, numbers)
+        lines, records = found.tasks, found.records
+        if found.skipped:
+            warnings.append(closed_note(*found.skipped))
+            partly = True
     else:
         warnings.append("他看不了采购，料齐不齐没有查。")
-    if granted["outsourcing"]:
+        partly = True
+    if granted["outsourcing"] and not is_open(actor, "outsourcing_status"):
+        warnings.append(closed_note("outsourcing_status"))
+        partly = True
+    elif granted["outsourcing"]:
+        more = queries._outsourcing_list(actor)
         for order, row, person in outsourcing.overdue(actor, numbers):
             orders.setdefault(row["task_number"], []).append((order, row, person))
-            records.append(queries.outside_record(order, queries._outsourcing_list(actor)))
+            records.append(queries.outside_record(order, more))
     else:
         warnings.append("他看不了外发，外发回没回没有查。")
+        partly = True
     rows, advice = [], []
     for task in tasks:
         number, risk = task.task_number, (risks or {}).get(task.task_number)
         mine, out = lines.get(number, []), orders.get(number, [])
-        verdict = _verdict(task, risk, mine, out, today)
+        verdict = _verdict(task, risk, mine, out, today, partly=partly)
         rows.append({
             "task_number": number, "products": [_product(line) for line in task.products.all()], "delivery_date": task.delivery_date,
             "days_left": (task.delivery_date - today).days if task.delivery_date else None, "verdict": verdict,
@@ -125,4 +140,4 @@ def _product(line) -> str:
     return " ".join(filter(None, (line.product_name_snapshot, line.color_name_snapshot, amount(line.quantity, ""))))
 
 
-DELIVERY = Flow("下周交期检查", "把快要交货的单整批过一遍、看有没有赶不上的（“下周要交的单过一遍”“这周交货的盘一下”）", lambda actor, granted: granted["tasks"], check)
+DELIVERY = Flow("下周交期检查", "把快要交货的单整批过一遍、看有没有赶不上的（“下周要交的单过一遍”“这周交货的盘一下”）", lambda actor, granted: granted["tasks"], ("find_tasks",), check)

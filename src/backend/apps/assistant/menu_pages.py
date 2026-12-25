@@ -126,7 +126,7 @@ LIST_PAGES = {
     "登记退料": _list("material-returns", "/inventory/material-returns", "material_issues.review_materialissue", says=("退料入库", "车间退料"),
         about="车间领出去没用完、退回仓库的料：登记退料，查退料单"),
     "车间入库": _list("semi-receipt-records", "/inventory/semi-finished/receipts", "inventory.view_internalsemifinishedreceipt", own_only=True, says=("半成品入库", "确认半成品入库"),
-        about="车间和加工厂交来的半成品：仓库确认入库、直接入库，查入库单"),
+        about="车间交来的半成品：仓库确认入库、直接入库，查入库单。加工厂送回来的货在委外管理登记"),
     "成品汇总": _list("finished-goods-inventory", "/inventory/finished-goods", FINISHED, own_only=True, says=("成品入库", "成品出库", "出货", "成品库存"),
         about="成品仓：查库存和箱位，确认车间交来的成品入库，办成品出库，仓库和库区配置"),
     "成品入库记录": _list("finished-goods-inbound-records", "/inventory/finished-goods/inbounds", FINISHED, own_only=True,

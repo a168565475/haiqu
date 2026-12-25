@@ -331,7 +331,7 @@ class PageTests(LiveCase):
         told = TOOLS["open_page"].parameters["properties"]["page"]["description"]
         self.assertEqual([name for name, page in LIST_PAGES.items() if f"\n{name}：{page.about}" not in told], [])
         self.assertEqual(len({page.about for page in LIST_PAGES.values()}), len(LIST_PAGES))
-        for name, other in (("开发信审核", "模板"), ("采购跟踪", "采购批次"), ("员工管理", "生产配置"), ("采购入库", "耗材管理"), ("退货明细", "品质检验"), ("委外加工", "委外管理")):
+        for name, other in (("开发信审核", "模板"), ("采购跟踪", "采购批次"), ("员工管理", "生产配置"), ("采购入库", "耗材管理"), ("退货明细", "品质检验"), ("委外加工", "委外管理"), ("车间入库", "委外管理")):
             self.assertIn(other, LIST_PAGES[name].about)  # 名字相近的写清去哪办
 
     def test_common_sayings_point_to_one_page(self):

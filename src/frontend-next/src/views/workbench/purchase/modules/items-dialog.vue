@@ -22,7 +22,7 @@ const { data, error, retry } = useRequest(
 );
 
 const auth = useAuthStore();
-const canOrder = computed(() => props.category === 'unstarted' && canOpenPage('purchase-order-create', auth));
+const canOrder = computed(() => props.category === 'unstarted' && canOpenPage('purchase-task-order', auth));
 const rows = computed(() => data.value?.data ?? []);
 const coverage = computed(() => props.category === 'shortage' || props.category === 'bom_changed');
 

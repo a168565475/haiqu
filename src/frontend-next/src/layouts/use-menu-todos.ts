@@ -8,7 +8,7 @@ import { planTabs } from '@/views/workshop/plan-list/plan-config';
 
 /**
  * 菜单上有数字时，点进去就筛好这些单，条数和数字一样。
- * 没列在这里的：开发信审核、品质检验打开就是待办；采购需求、委外加工要办的还没有单，由页面顶上的提示列出。
+ * 没列在这里的：开发信审核、品质检验、采购单打开就是待办；委外加工要办的还没有单，由页面顶上的提示列出。
  */
 const todoQueries: Record<string, LocationQueryRaw> = {
   'purchase-inbounds': { status: 'WAITING_RECEIPT' },

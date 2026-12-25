@@ -9,7 +9,7 @@ export function itemDestination(category: PurchaseWorkbenchCategory, row: Purcha
     return { name: 'purchase-order-detail', params: { id: row.purchase_order_id } };
   }
   if (row.purchase_group_id && row.actions.some(action => action.kind === 'view_group')) {
-    return { name: 'purchase-group-detail', params: { id: row.purchase_group_id } };
+    return { name: 'purchase-task-order', params: { taskId: row.production_task_id } };
   }
   return {
     name: 'purchase_order_id' in row ? 'purchase-tracking' : 'purchase-alerts',

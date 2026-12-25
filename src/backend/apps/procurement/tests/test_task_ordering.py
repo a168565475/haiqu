@@ -14,7 +14,7 @@ from apps.material_catalog.snapshots import build_material_snapshot
 from apps.production_tasks.models import ProductionTask
 
 from ..models import (
-    PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseTodoStart, Supplier, SupplierPurchaseSheet,
+    PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderLine, PurchaseTodoStart, Supplier, SupplierPurchaseSheet,
 )
 from ..task_order_selectors import task_order_tabs, todo_task_ids
 from ..task_ordering import refresh_after_bom_confirmed
@@ -317,6 +317,19 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
         self.assertEqual(PurchaseGroupLine.objects.get().required_quantity, 1600)
         delete_locked_boms(task=self.task, boms=[self.red_bom], actor_employee=self.employee, request=None)
         self.assertFalse(PurchaseGroup.objects.exists())
+
+    def test_product_bought_before_tasks_had_one_order_is_not_offered_again(self):
+        self.create_group()
+        order = self.batch("1500", confirm=False)
+        PurchaseOrderLine.objects.update(purchase_group_line=None)
+        PurchaseOrder.objects.filter(pk=order["id"]).update(
+            purchase_group=None, status="PURCHASING", batch_number=None, batch_request_id=None, batch_request_fingerprint="")
+        PurchaseGroupLine.objects.all().delete()
+        PurchaseGroup.objects.all().delete()
+        self.assertIsNone(self.row())
+        response = self.client.post(f"{self.url}open/")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("以前已经在采购单", str(response.data))
 
     # ---- 带出上次 ----
     def test_last_supplier_and_price_prefer_same_specification(self):

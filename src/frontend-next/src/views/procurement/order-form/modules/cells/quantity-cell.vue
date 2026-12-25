@@ -9,6 +9,7 @@ import { focusPipeQuantity } from '../../use-grid-navigation';
 /** 样品米制管材在弹出框里填米数和每根长度；重量行填公斤；其他直接填数量 */
 const props = defineProps<{ line: PurchaseLineDraft; index: number }>();
 const {
+  gridColumns,
   canWriteLines,
   isBatchMode,
   isPipePurchaseLine,
@@ -32,9 +33,9 @@ const quantityPlaceholder = computed(() =>
   <div
     data-grid-field
     :data-grid-row="index"
-    data-grid-column="2"
+    :data-grid-column="gridColumns.quantity"
     data-testid="purchase-line-quantity"
-    @keydown.capture="handleGridNavigation($event, index, 2)"
+    @keydown.capture="handleGridNavigation($event, index, gridColumns.quantity)"
   >
     <ElPopover
       v-if="samplePipe && !byWeight"

@@ -50,11 +50,16 @@ class ProductSource:
 
 def product_sources(task):
     """task 须带 production_tasks_with_purchase_sources 的预取。整款的问题只挡这一款。"""
+    # 最早的采购单没有归到任务单名下，认不出买的是哪一行，这一款不能当作没买过。
+    legacy = {line.product_line_id_snapshot: order.order_number for order in task.purchase_source_orders
+              if not order.purchase_group_id and not order.archived_at for line in order.lines.all()}
     result = []
     for product in task.purchase_source_products:
         bom = _latest_bom_for_product(product)
         source = ProductSource(product, bom)
-        if bom is None:
+        if product.pk in legacy:
+            source.blocked = f"以前已经在采购单 {legacy[product.pk]} 里买过"
+        elif bom is None:
             source.blocked = "还没有 BOM"
         elif bom.status != BomStatus.VERIFIED:
             source.blocked = "BOM 还没确认"
@@ -376,7 +381,7 @@ def open_task_order(*, task_id, allowed_task_ids, actor_employee, request):
         if task.status not in purchasable_task_statuses():
             raise Conflict("生产任务当前状态不能下采购单。")
         if all(item.blocked for item in sources):
-            raise Conflict("这张任务单还没有确认过的 BOM，不能下采购单。")
+            raise Conflict("；".join(dict.fromkeys(item.blocked for item in sources)) + "，不能下采购单。" if sources else "这张任务单没有产品，不能下采购单。")
         group = _create_group(task, actor_employee, request)
     if not group.manual_completed_at:
         folded = _fold_drafts(group, actor_employee, request)

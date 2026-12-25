@@ -13,7 +13,7 @@ from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
 
 from .group_selectors import purchase_group_progress, purchase_groups_with_context
 from .models import (
-    PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderLine, PurchaseScope, PurchaseTodoStart,
+    PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, PurchaseScope, PurchaseTodoStart,
     SupplierPurchaseSheet,
 )
 from .purchase_scope import is_packaging_snapshot, packaging_bom_lines, standard_order_lines
@@ -28,10 +28,14 @@ TABS = ("todo", "ordered", "done")
 
 def _ready_products(task_ids):
     latest = Bom.objects.filter(product_line_id=OuterRef("pk"), archived_at__isnull=True).order_by("-version_number", "-id")
+    legacy = PurchaseOrderLine.objects.filter(
+        product_line_id_snapshot=OuterRef("pk"), purchase_order__purchase_group__isnull=True,
+        purchase_order__source_type="PRODUCTION", purchase_order__archived_at__isnull=True,
+    ).exclude(purchase_order__status=PurchaseOrderStatus.RECEIPT_ONLY)
     return ProductionTaskProduct.objects.filter(production_task_id__in=task_ids).annotate(
         latest_bom=Subquery(latest.values("pk")[:1]), latest_status=Subquery(latest.values("status")[:1]),
         latest_quantity=Subquery(latest.values("order_quantity")[:1]), confirmed_at=Subquery(latest.values("confirmed_at")[:1]),
-    ).filter(latest_status=BomStatus.VERIFIED, latest_quantity=F("quantity"))
+    ).filter(~Exists(legacy), latest_status=BomStatus.VERIFIED, latest_quantity=F("quantity"))
 
 
 def _purchase_components(bom_ids):

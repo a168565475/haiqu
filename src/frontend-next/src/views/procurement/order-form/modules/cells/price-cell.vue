@@ -4,7 +4,7 @@ import { useOrderFormContext } from '../../form-context';
 import type { PurchaseLineDraft } from '../../types';
 
 defineProps<{ line: PurchaseLineDraft; index: number }>();
-const { isBatchMode, canWriteLines, purchasePriceUnit, editingSetId, editLine, handleGridNavigation } =
+const { gridColumns, isBatchMode, canWriteLines, purchasePriceUnit, editingSetId, editLine, handleGridNavigation } =
   useOrderFormContext();
 </script>
 
@@ -12,9 +12,9 @@ const { isBatchMode, canWriteLines, purchasePriceUnit, editingSetId, editLine, h
   <div
     data-grid-field
     :data-grid-row="index"
-    data-grid-column="3"
+    :data-grid-column="gridColumns.price"
     data-testid="purchase-line-unit-price"
-    @keydown.capture="handleGridNavigation($event, index, 3)"
+    @keydown.capture="handleGridNavigation($event, index, gridColumns.price)"
   >
     <PurchaseSetPriceCell
       :line="line"

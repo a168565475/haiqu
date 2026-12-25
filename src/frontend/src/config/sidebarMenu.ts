@@ -101,7 +101,7 @@ export const sidebarMenuItems: MenuItem[] = [
     key: 'procurement-management',
     label: '采购',
     children: [
-      { key: 'purchase-orders', label: '采购需求', to: { name: 'purchase-orders' }, permission: 'procurement.view_purchaseorder' },
+      { key: 'purchase-orders', label: '采购单', to: { name: 'purchase-orders' }, permission: 'procurement.view_purchaseorder' },
       { key: 'suppliers', label: '供应商', to: { name: 'suppliers' }, permission: 'procurement.view_supplier' },
       { key: 'packaging-purchases', label: '包材采购', to: { name: 'packaging-purchases' }, permission: 'procurement.manage_packagingpurchase' },
       { key: 'purchase-plans', label: '采购计划表', to: { name: 'purchase-plans' }, permission: 'procurement.view_purchaseorder' },

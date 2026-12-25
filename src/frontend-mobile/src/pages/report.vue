@@ -402,7 +402,7 @@ onBeforeUnmount(() => { requestSequence++; controller?.abort(); window.removeEve
                 <div><dt>订单数量</dt><dd>{{ quantityText(product.order_quantity) }} {{ product.unit_name }}</dd></div>
               </dl>
             </template>
-          <p class="muted report-recorder">记录人：{{ auth.user?.display_name || auth.user?.username || '当前登录员工' }}</p>
+          <p class="muted report-recorder">记录人：{{ auth.user?.employee?.display_name || auth.user?.display_name || '当前登录员工' }}</p>
           <button class="action-link report-record-link" type="button" :disabled="locked" @click="openRecords">查看报工记录<van-icon name="arrow" aria-hidden="true" /></button>
           </div>
         </details>

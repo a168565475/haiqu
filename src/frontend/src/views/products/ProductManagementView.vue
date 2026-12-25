@@ -297,7 +297,7 @@ function changedRows() {
     for (const field of productCatalogFields) {
       if (row[field.key].length > field.maxLength && row[field.key] !== old?.[field.key]) validationError(index, `${field.label}最多 ${field.maxLength} 个字。`)
     }
-    if (row.unit && row.unit !== old?.unit && !options.value?.units.includes(row.unit)) validationError(index, '请选择生产维护中已有的单位。')
+    if (row.unit && row.unit !== old?.unit && !options.value?.units.includes(row.unit)) validationError(index, '请从已有的单位里选。')
     for (const [key, label] of [['colors', '颜色'], ['materials', '材质'], ['thicknesses', '壁厚']] as const) {
       if (old && JSON.stringify(row[key]) === JSON.stringify(old[key])) continue
       row[key] = row[key].map(value => value.trim())

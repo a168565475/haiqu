@@ -125,24 +125,60 @@ afterEach(() => {
 });
 
 describe('产品总表', () => {
-  it('同一主品类、同一品名只写一次', async () => {
-    api.fetchProductCatalogs.mockResolvedValue(
-      page([
-        product('p1'),
-        product('p2'),
-        product('p3', { name_id: 'n2', name: '餐桌' }),
-        product('p4', { name_id: 'n3', name: '桌布', category_id: 'cat2', category_name: '配件' })
-      ])
-    );
+  const lines = () => wrapper.findAll('td.tree-cell').map(cell => cell.text().replace(/\s+/g, ''));
+  const many = () => [
+    product('p1'),
+    product('p2', { item_number: 'H002' }),
+    product('p3', { name_id: 'n2', name: '餐桌', item_number: 'H003' }),
+    product('p4', { name_id: 'n3', name: '桌布', category_id: 'cat2', category_name: '配件', item_number: '' })
+  ];
+
+  it('主品类下面挂品名，品名下面挂产品；只有一个产品的品名写在一行', async () => {
+    api.fetchProductCatalogs.mockResolvedValue(page(many()));
     await setup();
-    const cells = wrapper.findAll('td.merged-cell').map(cell => [cell.text(), cell.attributes('rowspan')]);
-    expect(cells).toEqual([
-      ['家具', '3'],
-      ['桌子', '2'],
-      ['餐桌', '1'],
-      ['配件', '1'],
-      ['桌布', '1']
+    expect(lines()).toEqual([
+      '家具2个品名，3个产品',
+      '桌子2个产品',
+      'H001',
+      'H002',
+      '餐桌H003',
+      '配件1个品名，1个产品',
+      '桌布'
     ]);
+    // 每个产品一组操作按钮，主品类和有多个产品的品名没有
+    expect([...body().querySelectorAll('[data-action="edit"]')]).toHaveLength(4);
+    // 竖线到最后一个下级为止；桌子后面还有餐桌，它的产品旁边要让主品类的线穿过去
+    const branches = wrapper.findAll('td.tree-cell').map(cell => ({
+      last: cell.find('.is-last').exists(),
+      passing: cell.find('.is-passing').exists()
+    }));
+    expect(branches.map(item => item.last)).toEqual([false, false, false, true, true, false, true]);
+    expect(branches.map(item => item.passing)).toEqual([false, false, true, true, false, false, false]);
+  });
+
+  it('可以单独收起、全部收起；换查询条件后全部展开', async () => {
+    api.fetchProductCatalogs.mockResolvedValue(page(many()));
+    await setup();
+    await wrapper.findAll('td.tree-cell button')[1]!.trigger('click');
+    expect(lines()).toEqual(['家具2个品名，3个产品', '桌子2个产品', '餐桌H003', '配件1个品名，1个产品', '桌布']);
+    await click('全部收起');
+    expect(lines()).toEqual(['家具2个品名，3个产品', '配件1个品名，1个产品']);
+    await wrapper.get('[aria-label="搜索产品"]').setValue('H00');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(lines()).toHaveLength(7);
+    expect(button('全部收起')).toBeDefined();
+  });
+
+  it('产品超过一批时接着读完，不分页，主品类不会被切成两半', async () => {
+    api.fetchProductCatalogs.mockImplementation(async ({ page: number }: { page: number }) => ({
+      data: [product(`p${number}`, { item_number: `H00${number}` })],
+      meta: { page: number, page_size: 100, total: 3, total_pages: 3 }
+    }));
+    await setup();
+    expect(api.fetchProductCatalogs).toHaveBeenCalledTimes(3);
+    expect(lines()).toEqual(['家具1个品名，3个产品', '桌子3个产品', 'H001', 'H002', 'H003']);
+    expect(wrapper.find('.el-pagination').exists()).toBe(false);
   });
 
   it('进来就列出全部品类的产品，关键词和主品类一起查', async () => {
@@ -151,7 +187,7 @@ describe('产品总表', () => {
       q: undefined,
       category_id: undefined,
       page: 1,
-      page_size: 50
+      page_size: 100
     });
     expect(wrapper.text()).toContain('桌子');
     expect(wrapper.text()).toContain('白色');
@@ -166,7 +202,7 @@ describe('产品总表', () => {
       q: 'H001',
       category_id: 'cat1',
       page: 1,
-      page_size: 50
+      page_size: 100
     });
   });
 
@@ -281,7 +317,7 @@ describe('新增产品', () => {
       q: undefined,
       category_id: 'cat1',
       page: 1,
-      page_size: 50
+      page_size: 100
     });
   });
 

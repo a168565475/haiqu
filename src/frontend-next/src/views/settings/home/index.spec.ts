@@ -27,8 +27,6 @@ const pages = vi.hoisted(() => {
 });
 vi.mock('vue-router', () => ({ useRouter: () => navigation }));
 vi.mock('@/directives/glassSpotlight', () => ({ vGlassSpotlight: {} }));
-vi.mock('../production-data/index.vue', () => ({ default: pages.component('production') }));
-vi.mock('../email-accounts/index.vue', () => ({ default: pages.component('email') }));
 vi.mock('../inquiry-handling/index.vue', () => ({ default: pages.component('inquiry') }));
 vi.mock('../master-data/index.vue', () => ({ default: pages.component('masterData') }));
 vi.mock('../number-rules/index.vue', () => ({ default: pages.component('numberRules') }));
@@ -37,7 +35,6 @@ vi.mock('../notifications/modules/send-records.vue', () => ({ default: pages.com
 vi.mock('../theme/index.vue', () => ({ default: pages.component('theme') }));
 vi.mock('../reference-data/index.vue', () => ({ default: pages.component('referenceData') }));
 vi.mock('../wecom/index.vue', () => ({ default: pages.component('wecom') }));
-vi.mock('../codex/index.vue', () => ({ default: pages.component('codex') }));
 vi.mock('../access/index.vue', () => ({ default: pages.component('access') }));
 
 const dialogStub = defineComponent({
@@ -112,17 +109,17 @@ afterEach(() => {
 });
 
 describe('系统配置卡片与页面窗口', () => {
-  it('首页展示13个入口，未点击时不实例化任何业务页面', () => {
+  it('首页展示10个入口，未点击时不实例化任何业务页面', () => {
     const wrapper = render();
-    expect(keys(wrapper)).toHaveLength(13);
+    expect(keys(wrapper)).toHaveLength(10);
     expect(keys(wrapper).indexOf('sendRecords')).toBe(keys(wrapper).indexOf('notifications') + 1);
     expect(pages.created).not.toHaveBeenCalled();
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
   });
-  it('按当前用户过滤卡片，普通员工邮件与主题入口不被字典权限挡住', () => {
+  it('按当前用户过滤卡片，普通员工的主题入口不被字典权限挡住', () => {
     useAuthStore().user = { ...useAuthStore().user!, username: 'worker', is_superuser: false, permissions: [] };
     const wrapper = render();
-    expect(keys(wrapper)).toEqual(['email', 'theme']);
+    expect(keys(wrapper)).toEqual(['theme']);
     expect(wrapper.find('[data-settings-key="access"]').exists()).toBe(false);
   });
   it('未登录显示明确空状态且不能打开业务页面', () => {
@@ -133,8 +130,6 @@ describe('系统配置卡片与页面窗口', () => {
     expect(pages.created).not.toHaveBeenCalled();
   });
   it.each([
-    ['production', 'production'],
-    ['email', 'email'],
     ['inquiry', 'inquiry'],
     ['masterData', 'masterData'],
     ['numberRules', 'numberRules'],
@@ -144,8 +139,7 @@ describe('系统配置卡片与页面窗口', () => {
     ['parameters', 'referenceData'],
     ['wecom', 'wecom'],
     ['access', 'access'],
-    ['dictionary', 'referenceData'],
-    ['codex', 'codex']
+    ['dictionary', 'referenceData']
   ] as const)('%s 加载原来的 %s 页面并保持当前路由', async (key, target) => {
     const wrapper = render();
     await open(wrapper, key);

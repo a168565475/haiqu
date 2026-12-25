@@ -1082,7 +1082,7 @@ class ProductionTaskProductUpdateField(serializers.Field):
         if not values.get("details"):
             raise serializers.ValidationError("必须填写生产任务单明细。")
         if values.get("product") is not None and getattr(values.get("unit"), "pk", None) != values["product"].unit_id:
-            raise serializers.ValidationError("单位必须使用产品生产维护单位。")
+            raise serializers.ValidationError("单位必须从已有单位里选。")
         if values.get("product_color") is not None and values.get("color_code", "") != values["product_color"].color_code:
             raise serializers.ValidationError("色号与所选色卡、颜色不匹配。")
         if values["currency"].code == "CNY" and values["exchange_rate"] != Decimal("1"):
@@ -2444,7 +2444,7 @@ class BomUpdateInputSerializer(serializers.Serializer):
                 source = fabric_sources[field].get(source_id) if source_id else None
                 if source and not self._same_source(existing_line, field, source_id) and not self._active_reference(source):
                     raise serializers.ValidationError(
-                        f"“面料类”第 {line_number} 行所选生产维护数据已停用或归档。"
+                        f"“面料类”第 {line_number} 行所选资料已停用或归档。"
                     )
                 if source or self._raw_source_id(existing_line, field):
                     self._apply_fabric_source_snapshot(line, existing_line, field, source)

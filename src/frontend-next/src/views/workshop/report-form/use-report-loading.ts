@@ -56,6 +56,7 @@ export function useReportLoading(source: ReportSource, lines: ReportLines) {
   async function loadReport() {
     const { data, etag: version } = await fetchWorkReport(String(route.params.reportId));
     etag.value = version;
+    source.savedReporter.value = data.recorder;
     form.scheduleProductId = data.schedule_product_id;
     form.workshopId = data.workshop.id;
     form.craftId = data.scope_craft.id;

@@ -1,4 +1,3 @@
-import type { PageMeta, ReferenceStatus } from './referenceData'
 
 export interface MaterialColorSelection {
   product_color_id?: string | null
@@ -57,13 +56,6 @@ export interface PublicMaterialFieldDefinition extends MaterialFieldDefinition {
   source: string
   manage_url: string
 }
-export interface PublicMaterialTemplateDefinition extends Omit<MaterialTemplateDefinition, 'fields'> {
-  fields: PublicMaterialFieldDefinition[]
-}
-export interface PublicMaterialFields {
-  categories: (Omit<MaterialCategoryDefinition, 'templates'> & { templates: PublicMaterialTemplateDefinition[] })[]
-  spray_fields: PublicMaterialFieldDefinition[]
-}
 export interface PublicMaterialOptionsQuery {
   category_key: string
   template_key: string
@@ -78,46 +70,6 @@ export interface PublicTubeOptions {
   shapes: { id: string; shape_name: string }[]
   diameters: { id: string; diameter_value: string }[]
 }
-export type PublicMaterialResource = 'material-attribute-values' | 'tube-shape-dimensions'
-interface PublicMaterialRecordBase {
-  id: string
-  status: ReferenceStatus
-  sort_order: number
-  description: string
-  updated_at: string
-  archived_at: string | null
-}
-export interface PublicMaterialValue extends PublicMaterialRecordBase, PublicMaterialOptionsQuery {
-  field_key: string
-  value: string
-  source_kind?: 'SPECIFICATION' | 'PUBLIC'
-  editable?: boolean
-  source_count?: number
-}
-export interface PublicTubeShapeDimension extends PublicMaterialRecordBase {
-  shape: string
-  shape_name: string
-  diameter: string
-  diameter_value: string
-}
-export type PublicMaterialRecord = PublicMaterialValue | PublicTubeShapeDimension
-export interface PublicMaterialRecordsQuery {
-  category_key?: string
-  template_key?: string
-  scope?: MaterialScope
-  field_key?: string
-  shape?: string
-  q?: string
-  status?: ReferenceStatus
-  page?: number
-  page_size?: number
-}
-export interface PublicMaterialRecords<T extends PublicMaterialRecord = PublicMaterialRecord> { data: T[]; meta: PageMeta }
-export interface VersionedPublicMaterialRecord<T extends PublicMaterialRecord = PublicMaterialRecord> { data: T; etag: string }
-export type PublicMaterialRecordInput = (
-  (PublicMaterialOptionsQuery & { field_key: string; value: string }) | { shape: string; diameter: string }
-) & { description?: string; sort_order?: number }
-export interface PublicMaterialRecordPatch { value?: string; description?: string; sort_order?: number }
 export interface MaterialCatalogSummary {
   via_archived_name?: boolean
   id: string

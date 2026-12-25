@@ -55,7 +55,8 @@ def user_payload(user):
     payload = {
         "id": user.pk,
         "username": user.get_username(),
-        "display_name": user.get_full_name() or user.get_username(),
+        # 企业微信建的账号没有填姓名，登录账号是系统生成的一串字符，不能当名字给人看
+        "display_name": (employee.display_name if employee else "") or user.get_full_name() or user.get_username(),
         "is_superuser": user.is_superuser,
         "employee": employee_payload,
         "permissions": sorted(user.get_all_permissions()),

@@ -134,7 +134,7 @@ watch(() => form.category, () => {
     append-to-body
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <ElAlert title="类别、单位、货号来自生产维护；带 * 的字段必填。" type="info" :closable="false" class="dialog-alert" />
+    <ElAlert title="带 * 的字段必填。" type="info" :closable="false" class="dialog-alert" />
     <ElForm ref="formRef" v-loading="loading" :model="form" :rules="rules" :disabled="saving" label-position="top" class="product-form">
       <div class="form-grid">
         <ElFormItem label="品号" prop="product_number" required><ElTooltip :disabled="!numberHint" :content="numberHint" :trigger="['hover', 'focus']" placement="top" effect="light" popper-class="bom-product-number-hint"><ElInput v-model="form.product_number" aria-label="品号" maxlength="100" placeholder="请输入唯一品号" /></ElTooltip></ElFormItem>

@@ -40,7 +40,7 @@ def validate_unit(value, *, previous=None):
     if not value or value == previous:
         return
     if not ProductionUnit.objects.filter(unit_name=value, status="ACTIVE", archived_at__isnull=True).exists():
-        raise ValidationError({"unit": "请选择生产维护中已启用的单位。"})
+        raise ValidationError({"unit": "请选择已启用的单位。"})
 
 
 def require_product_content(values):

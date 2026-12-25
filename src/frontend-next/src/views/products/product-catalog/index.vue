@@ -1,19 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { Plus } from '@element-plus/icons-vue';
-import { fetchProductCatalogOptions, fetchProductCatalogs, productCatalogError } from '@/api/productCatalog';
+import { fetchProductCatalogOptions, productCatalogError } from '@/api/productCatalog';
 import { useListPage } from '@/hooks/use-list-page';
 import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListSearch from '@/components/list/list-search.vue';
 import ListTable from '@/components/list/list-table.vue';
-import { mergedSpan } from '@/components/list/merged-span';
 import RowActions from '@/components/list/row-actions.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { ProductCatalog, ProductCatalogOptions } from '@/types/productCatalog';
 import { useOptions } from '../shared/use-options';
 import CategoryDialog from './modules/category-dialog.vue';
 import ProductDialog from './modules/product-dialog.vue';
+import TreeNode from './modules/tree-node.vue';
+import { categoryRowId, fetchAllProducts, treeRows } from './product-tree';
+import type { TreeRow } from './product-tree';
 import { useProductDelete } from './use-product-delete';
 
 const auth = useAuthStore();
@@ -25,16 +27,11 @@ const canChange = can('change');
 const list = useListPage<ProductCatalog, { q: string; category_id: string }>({
   filters: () => ({ q: '', category_id: '' }),
   ordering: '',
-  fetch: ({ filters, page, pageSize }) =>
-    fetchProductCatalogs({
-      q: filters.q || undefined,
-      category_id: filters.category_id || undefined,
-      page,
-      page_size: pageSize
-    }),
+  fetch: ({ filters }) =>
+    fetchAllProducts({ q: filters.q || undefined, category_id: filters.category_id || undefined }),
   errorMessage: productCatalogError
 });
-const { rows, total, loading, error, draft, state, hasFilters } = list;
+const { rows: products, total, loading, error, draft, state, hasFilters } = list;
 const { options, optionsLoading, optionsError, loadOptions } = useOptions<ProductCatalogOptions>(
   { categories: [], units: [], scales: [] },
   fetchProductCatalogOptions,
@@ -66,17 +63,34 @@ function handleSaved(categoryId: string) {
   return list.search();
 }
 
-/** 同一主品类、同一品名只写一次 */
-function mergeRepeated({ column, rowIndex }: { column: { property?: string }; rowIndex: number }) {
-  if (column.property === 'category_name') return mergedSpan(rows.value, rowIndex, row => row.category_id);
-  if (column.property === 'name') return mergedSpan(rows.value, rowIndex, row => row.name_id);
-  return undefined;
+/** 收起来的主品类和品名 */
+const closed = ref(new Set<string>());
+const rows = computed(() => treeRows(products.value, closed.value));
+const allClosed = computed(() => products.value.every(item => closed.value.has(categoryRowId(item))));
+function toggle(id: string) {
+  const next = new Set(closed.value);
+  if (!next.delete(id)) next.add(id);
+  closed.value = next;
 }
-const rowClassName = ({ row, rowIndex }: { row: ProductCatalog; rowIndex: number }) =>
-  rowIndex > 0 && rows.value[rowIndex - 1].category_id !== row.category_id ? 'is-category-start' : '';
+function toggleAll() {
+  closed.value = new Set(allClosed.value ? [] : products.value.map(categoryRowId));
+}
+// 换了查询条件就全部展开，查到的产品不会藏在收起的主品类里
+watch(
+  () => [state.filters.q, state.filters.category_id],
+  () => {
+    closed.value = new Set();
+  }
+);
+const rowClassName = ({ row }: { row: TreeRow }) => (row.level ? '' : 'is-category');
+/** ElTableColumn 的 row 没有类型，在模板里先标明 */
+const asRow = (row: unknown) => row as TreeRow;
 
 const reloadAll = () => Promise.all([loadOptions(), list.load()]);
-const colorText = (row: ProductCatalog) => row.colors.map(color => color.value).join('、') || '—';
+/** 主品类、有好几个产品的品名，这些格子留空；产品没填的写横线 */
+const textOf = (row: TreeRow, read: (product: ProductCatalog) => string) =>
+  row.product ? read(row.product) || '—' : '';
+const colorText = (product: ProductCatalog) => product.colors.map(color => color.value).join('、');
 
 onMounted(() => {
   if (canView.value) reloadAll();
@@ -103,7 +117,10 @@ onMounted(() => {
       </ListFilters>
     </template>
     <template #actions>
-      <ElButton v-if="canAdd || canChange" data-action="categories" @click="categoryVisible = true">
+      <ElButton v-if="products.length" data-action="toggle-all" @click="toggleAll">
+        {{ allClosed ? '全部展开' : '全部收起' }}
+      </ElButton>
+      <ElButton v-if="canAdd || canChange" class="ml-0!" data-action="categories" @click="categoryVisible = true">
         维护主品类
       </ElButton>
       <ElButton v-if="canAdd" class="ml-0!" type="primary" :icon="Plus" data-action="create" @click="openProduct()">
@@ -126,48 +143,35 @@ onMounted(() => {
       :loading="loading"
       :error="error"
       error-title="产品列表加载失败"
-      :span-method="mergeRepeated"
+      whole
       :row-class-name="rowClassName"
       @retry="list.load"
-      @update:page="list.changePage"
-      @update:page-size="list.changePageSize"
     >
-      <ElTableColumn
-        prop="category_name"
-        class-name="merged-cell category-cell"
-        label="主品类"
-        min-width="120"
-        show-overflow-tooltip
-      />
-      <ElTableColumn prop="name" class-name="merged-cell" label="品名" min-width="180" show-overflow-tooltip>
-        <template #default="{ row }">
-          <strong class="font-600">{{ row.name }}</strong>
-        </template>
-      </ElTableColumn>
-      <ElTableColumn label="产品编码" min-width="120" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.product_code || '—' }}</template>
-      </ElTableColumn>
-      <ElTableColumn label="货号" min-width="120" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.item_number || '—' }}</template>
+      <ElTableColumn class-name="tree-cell" label="主品类 / 品名 / 货号" min-width="320">
+        <template #default="{ row }"><TreeNode :row="asRow(row)" @toggle="toggle(row.id)" /></template>
       </ElTableColumn>
       <ElTableColumn label="规格" min-width="150" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.specification || '—' }}</template>
+        <template #default="{ row }">{{ textOf(asRow(row), item => item.specification) }}</template>
       </ElTableColumn>
       <ElTableColumn label="颜色" min-width="150" show-overflow-tooltip>
-        <template #default="{ row }">{{ colorText(row as ProductCatalog) }}</template>
+        <template #default="{ row }">{{ textOf(asRow(row), colorText) }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="产品编码" min-width="130" show-overflow-tooltip>
+        <template #default="{ row }">{{ textOf(asRow(row), item => item.product_code) }}</template>
       </ElTableColumn>
       <ElTableColumn label="单位" width="72">
-        <template #default="{ row }">{{ row.unit || '—' }}</template>
+        <template #default="{ row }">{{ textOf(asRow(row), item => item.unit) }}</template>
       </ElTableColumn>
       <ElTableColumn label="常规/定制" width="96" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.scale || '—' }}</template>
+        <template #default="{ row }">{{ textOf(asRow(row), item => item.scale) }}</template>
       </ElTableColumn>
       <ElTableColumn label="操作" :width="canChange ? 136 : 80" fixed="right">
         <template #default="{ row }">
           <RowActions
-            :label="`${row.name}操作`"
+            v-if="row.product"
+            :label="`${row.product.name}操作`"
             :actions="rowActions"
-            @select="$event === 'edit' ? openProduct(row as ProductCatalog) : remove(row as ProductCatalog)"
+            @select="$event === 'edit' ? openProduct(row.product) : remove(row.product)"
           />
         </template>
       </ElTableColumn>
@@ -190,26 +194,21 @@ onMounted(() => {
 
 <style scoped lang="scss">
 :deep(.product-table) {
-  // 合并后的格子可能有几十行高，文字跟着滚动，始终看得到是哪个品类、品名
-  .el-table__body td.merged-cell {
-    padding: 0;
-    border-right: 1px solid var(--el-table-border-color);
-    vertical-align: top;
-
-    .cell {
-      position: sticky;
-      top: 0;
-      line-height: 47px;
-    }
+  .tree-cell {
+    position: relative;
   }
 
-  // 前面的格子被合并掉时，这一行的第一格不是最左边那列，不需要表格的左留白
-  .el-table__body td:first-child:not(.category-cell) .cell {
-    padding-left: 10px;
+  // 主品类一行铺底色；往下滚时停在最上面，始终看得到是哪个主品类
+  .is-category > td.el-table__cell {
+    position: sticky;
+    z-index: 3;
+    top: 0;
+    background: var(--erp-color-subtle);
   }
 
-  .is-category-start > td.el-table__cell {
-    box-shadow: inset 0 1px 0 var(--erp-color-control-border);
+  // 操作列固定在右边，要盖住从下面滚上来的按钮
+  .is-category > td.el-table-fixed-column--right {
+    z-index: 4;
   }
 }
 </style>

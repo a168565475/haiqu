@@ -210,7 +210,7 @@ LIST_PAGES = {
     "生产大屏": _list("production-board", "/boards/production",
         about="投屏：员工报工排行、实时报工、工单进度"),
     "系统配置": _list("settings", "/settings",
-        about="各种设置的入口：材料选项、国家币种单位、字典、编号规则、通知规则和接收人、企业微信、邮件账户、角色权限、界面主题"),
+        about="各种设置的入口：国家币种单位、字典、编号规则、通知规则和接收人、企业微信、角色权限、界面主题"),
     "AI 模型": _list("settings", "/settings/ai-models", "ai_gateway.view_aisettings", "assistant.manage_assistant", says=("AI 模型设置", "API Key"),
         about="获客和企业智能体用的 AI：Key、型号、余额、用量"),
     "企业智能体设置": _list("settings", "/settings/assistant", "assistant.manage_assistant",

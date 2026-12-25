@@ -28,10 +28,8 @@ const settingsEntries = [
   ['reference-data-settings', '/settings/reference-data'],
   ['theme-settings', '/settings/theme'],
   ['wecom-settings', '/settings/wecom'],
-  ['email-account-settings', '/settings/email-accounts'],
   ['notification-rules', '/settings/notifications'],
   ['master-data-center', '/settings/master-data'],
-  ['production-data', '/settings/production-data'],
   ['inquiry-handling-settings', '/settings/inquiry-handling-time'],
   ['number-rules', '/settings/number-rules'],
 ] as const

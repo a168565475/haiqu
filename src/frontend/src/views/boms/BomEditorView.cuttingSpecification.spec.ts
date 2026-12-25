@@ -73,7 +73,7 @@ describe('裁剪规格提醒和新增裁片', () => {
     const { page } = await open()
     expect(page.find('.reference-options-error').exists()).toBe(true)
     expect(page.getComponent({ name: 'BomMaterialSectionTables' }).props('componentUnits')).toEqual([])
-    await button(page, '重新加载生产维护数据').trigger('click')
+    await button(page, '重新加载选项').trigger('click')
     await flushPromises()
     expect(page.find('.reference-options-error').exists()).toBe(false)
     expect(page.getComponent({ name: 'BomMaterialSectionTables' }).props('componentUnits')).toEqual([{ id: 'unit', unit_name: '个', unit_code: 'PCS' }])

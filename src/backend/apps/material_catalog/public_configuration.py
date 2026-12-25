@@ -179,7 +179,7 @@ def require_public_value(catalog, scope, key, value, *, parent_value=None, lock=
             queryset = queryset.select_related("product_name")
         current = first(queryset.filter(**{value_field: value}, **ACTIVE))
     if current is None:
-        raise ValidationError({key: "所选值不存在、已停用或不属于当前公共候选，请先到生产维护新增或启用后重选。"})
+        raise ValidationError({key: "所选值不存在、已停用或不属于当前候选，请重新选择。"})
     return current
 
 
@@ -195,7 +195,7 @@ def _resolve_product_color(value, color, *, request, persist, create):
     if color.get("product_color_id"):
         current = query.filter(pk=color["product_color_id"], **ACTIVE).first()
         if current is None:
-            raise ValidationError({"product_color_id": "普通颜色不存在、已停用或归档，请到生产维护核实后重选。"})
+            raise ValidationError({"product_color_id": "普通颜色不存在、已停用或归档，请重新选择。"})
         if current.color_name != identity["color_name"] or any(
                 key in color and getattr(current, key) != identity[key] for key in identity):
             raise ValidationError({"product_color_id": "颜色标识与色卡、色号或颜色名不一致，请重新选择；编辑颜色时请清除原标识。"})
@@ -205,7 +205,7 @@ def _resolve_product_color(value, color, *, request, persist, create):
         return _ensure(ProductColor, identity, request=request, persist=persist)
     current = query.filter(**identity, **ACTIVE).first()
     if current is None:
-        raise ValidationError({"product_color_id": "请选择生产维护中已有且有效的普通颜色，BOM不能新增颜色。"})
+        raise ValidationError({"product_color_id": "请选择已有且有效的普通颜色，新颜色请到原料管理里加。"})
     return current
 
 
@@ -220,7 +220,7 @@ def _ensure(model, lookup, *, defaults=None, request, persist, allow_inactive=Fa
     if inactive is not None:
         if allow_inactive:
             return inactive
-        raise ValidationError({"value": "对应公共配置已停用或归档，请在生产维护核实；保存不会自动恢复。"})
+        raise ValidationError({"value": "对应的公共资料已停用或归档，请换一个值；保存不会自动恢复。"})
     if require_contribution and request is not None and not can_contribute(request):
         raise PermissionDenied("当前账号没有补录公共原料配置的权限。")
     if not persist:
@@ -278,7 +278,7 @@ def ensure_public_value(catalog, scope, key, value, *, parent_value=None, unit_n
         if model.objects.filter(**lookup).exists():
             if allow_inactive:
                 return model.objects.filter(**lookup).first()
-            raise ValidationError({"value": "对应辅料公共选项或所属品名已停用/归档，请先核实生产维护。"})
+            raise ValidationError({"value": "对应辅料公共选项或所属品名已停用/归档，请换一个值。"})
         product_name = validate_text(catalog.name, 200)
         if not AccessoryProductName.objects.filter(product_name=product_name).exists():
             if not unit_name and hasattr(catalog, "allowed_units"):

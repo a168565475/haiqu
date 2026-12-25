@@ -72,6 +72,12 @@ class ConnectionTests(ModelSettingsCase):
         self.assertEqual(self.change(openai_base_url="https://own.example.com/v1").status_code, 200)
         self.assertEqual(self.used(), ([OWN], "https://own.example.com/v1"))
 
+        version = self.page()["keys"][0]["version"]
+        path, last = f"{URL}keys/{key.pk}/", {"HTTP_IF_MATCH": version}
+        for response in (self.boss.patch(path, {"is_active": False}, format="json", **last), self.boss.delete(path, **last)):
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("最后一个在用的 Key", str(response.data))
+        self.assertEqual(self.boss.patch(path, {"name": "改名可以"}, format="json", **last).status_code, 200)
         AIKey.objects.filter(pk=key.pk).update(is_active=False)
         for env in ("", "sk-env-" + "c" * 24):  # 自己的都停了：直接停，不去用获客的，也不用环境变量里的
             with override_settings(OUTREACH_OPENAI_API_KEY=env), self.assertRaisesMessage(LLMError, "还没有可用的 API Key"):
@@ -125,6 +131,16 @@ class SeparationTests(ModelSettingsCase):
                 self.assertEqual(self.boss.post(url + "test/", {"key_id": str(key.pk)}, format="json").status_code, 404)
         self.assertEqual(AIKey.objects.count(), 2)
 
+    def test_with_a_spare_key_one_can_go(self):
+        first, second = self.add_key("一"), self.add_key("二", OWN + "2")
+        self.change(own_connection=True)
+        rows = {row["name"]: row["version"] for row in self.page()["keys"]}
+        self.assertEqual(self.boss.patch(f"{URL}keys/{first.pk}/", {"is_active": False}, format="json", HTTP_IF_MATCH=rows["一"]).status_code, 200)
+        self.assertEqual(self.boss.delete(f"{URL}keys/{second.pk}/", HTTP_IF_MATCH=rows["二"]).status_code, 400)
+        self.assertEqual(self.boss.delete(f"{URL}keys/{first.pk}/", HTTP_IF_MATCH=self.page()["keys"][0]["version"]).status_code, 200)  # 本来就停着的可以删
+        self.change(own_connection=False)
+        self.assertEqual(self.boss.delete(f"{URL}keys/{second.pk}/", HTTP_IF_MATCH=self.page()["keys"][0]["version"]).status_code, 200)
+
     def test_order_is_kept_per_module(self):
         first, second = self.add_key("一"), self.add_key("二", OWN + "2")
         self.assertEqual((first.priority, second.priority, self.theirs.priority), (0, 1, 0))
@@ -164,10 +180,10 @@ class TryOutTests(ModelSettingsCase):
     def test_a_key_can_be_tried_before_moving_over(self):
         key = self.add_key()
         AssistantSettings.objects.update(llm_base_url="https://own.example.com/v1")
-        with patch("apps.assistant.api.model_settings.ai_services.test_connection", return_value={"ok": True}) as check:
-            self.boss.post(URL + "test/", {"key_id": str(key.pk)}, format="json")
+        with patch("apps.assistant.api.model_settings.ai_services.test_connection", side_effect=lambda **options: {"ok": True, "key_name": "某个 Key"}) as check:
+            self.assertEqual(self.boss.post(URL + "test/", {"key_id": str(key.pk)}, format="json").data["data"]["key_name"], "某个 Key")
             one = check.call_args.kwargs
-            self.boss.post(URL + "test/", {}, format="json")
+            self.assertEqual(self.boss.post(URL + "test/", {}, format="json").data["data"]["key_name"], "")  # 获客的 Key 叫什么不说
             whole = check.call_args.kwargs
         self.assertEqual(([choice.secret for choice in one["resolved"].keys], one["resolved"].base_url, one["task"]),
                          ([OWN], "https://own.example.com/v1", "assistant.connection_check"))

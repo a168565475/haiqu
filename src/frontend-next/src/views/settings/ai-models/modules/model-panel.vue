@@ -8,6 +8,8 @@ import type { ModelSettingsState } from '../use-model-settings';
 const props = defineProps<{ state: ModelSettingsState }>();
 const { page, form, settings, canEdit, saving, testing, testResult, save, runTest } = props.state;
 
+/** 沿用获客的时，接口不说用的是哪个 Key */
+const usedKey = computed(() => (testResult.value?.key_name ? `「${testResult.value.key_name}」` : '获客的 Key'));
 /** 只有企业智能体能选沿用获客的还是单独设置 */
 const canFollow = computed(() => form.own_connection !== undefined);
 const reasoningOptions = computed(() => [...(canFollow.value ? [] : ['']), ...(page.value?.reasoning_choices ?? [])]);
@@ -35,7 +37,7 @@ const reasoningOptions = computed(() => [...(canFollow.value ? [] : ['']), ...(p
         :type="testResult.ok ? 'success' : 'warning'"
         show-icon
         :closable="false"
-        :title="testResult.ok ? `连接正常（用的是「${testResult.key_name}」）` : testResult.error"
+        :title="testResult.ok ? `连接正常（用的是${usedKey}）` : testResult.error"
       >
         <p v-if="testResult.ok">
           型号 {{ testResult.model }}，耗时 {{ (testResult.latency_ms / 1000).toFixed(1) }} 秒，回答：{{

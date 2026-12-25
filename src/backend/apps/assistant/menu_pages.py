@@ -136,6 +136,9 @@ LIST_PAGES = {
 WAREHOUSE = frozenset(("finished-goods-inventory", "finished-goods-inbound-records", "finished-goods-outbounds", "material-inventory", "material-receipt-records",
                        "material-outbound-records", "material-transfers", "consumable-management", "purchase-inbounds", "purchase-receipt-records",
                        "purchase-returns", "material-issues", "material-returns", "semi-receipt-records", "warehouse-outsourcing"))
+PLANS = {"METAL": "金工作业计划", "CUTTING": "裁剪作业计划", "SEWING": "车缝作业计划", "ASSEMBLY": "装配作业计划"}
+# 同一句话，仓库的人和车间的人在不同页面办：仓库那页打不开时，看车间那页行不行
+SAME_JOB = {"车间入库": tuple(PLANS.values()), "成品汇总": (PLANS["ASSEMBLY"],), "车间领料": tuple(PLANS.values())}
 SAYINGS = "；".join(f"{'、'.join(page.says)}→{name}" for name, page in LIST_PAGES.items() if page.says)
 
 
@@ -171,3 +174,14 @@ def _workshop_only(actor, access) -> bool:
     """只看本车间排产的人：菜单里没有“计划排产”；不能收料的，整个仓库也没有。"""
     return (set(access["actions"].get(SCHEDULE, {}).get("scopes") or ()) == {"WORKSHOP"} and not _legacy(access, SCHEDULE)
             and not has_permission(actor, "production_scheduling.view_all_productionschedule"))
+
+
+def instead(actor, name: str) -> list[str]:
+    """这一页他打不开，但同一件事他能在哪几页办。车间的人只给自己车间的作业计划。"""
+    from apps.production_scheduling.selectors import schedule_plan_categories
+
+    pages = [page for page in SAME_JOB.get(name, ()) if can_open(actor, LIST_PAGES[page])]
+    if not pages:
+        return []
+    mine = {PLANS[category] for category in schedule_plan_categories(actor) if category in PLANS}
+    return [page for page in pages if page in mine]

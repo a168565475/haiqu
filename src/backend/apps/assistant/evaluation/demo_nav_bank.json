@@ -82,6 +82,10 @@
 "AI 模型": {"as": "manager", "says": ["AI 的 Key 在哪换", "打开 AI 模型设置", "要换一个 AI 型号"]},
 "企业智能体设置": {"as": "manager", "says": ["智能体的开关在哪", "打开企业智能体设置", "你的功能在哪里开关"]}
 },
+"others": [
+{"as": "metal", "say": "这批管子做好了，我要入库", "page": "金工作业计划"}, {"as": "metal", "say": "半成品入库", "page": "金工作业计划"}, {"as": "metal", "say": "管子要交给仓库", "page": "金工作业计划"},
+{"as": "assembly", "say": "椅子装好了，我要入库", "page": "装配作业计划"}, {"as": "assembly", "say": "成品入库", "page": "装配作业计划"}, {"as": "assembly", "say": "做好的成品要交仓", "page": "装配作业计划"},
+{"as": "metal", "say": "今天做的要报工", "page": "报工记录"}, {"as": "assembly", "say": "我要报工", "page": "报工记录"}],
 "denied": [
 {"as": "nobody", "say": "我要采购入库"}, {"as": "nobody", "say": "成品要出货了"}, {"as": "keeper", "say": "我要给供应商付款"}, {"as": "keeper", "say": "打开计划排产"},
 {"as": "buyer", "say": "车间退料回来了，我要登记"}, {"as": "buyer", "say": "我要算这个月工资"}, {"as": "outsourcer", "say": "要加一家新供应商"}, {"as": "follower", "say": "打开考勤月表"},

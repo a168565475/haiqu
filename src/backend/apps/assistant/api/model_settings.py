@@ -134,8 +134,10 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
     @transaction.atomic
     def update_key(self, request, key_id=None):
         key = find_key(MODULE, key_id, request)
-        before = services.key_summary(key)
-        key = ai_services.update_key(key=key, data=self._checked(AIKeyUpdateSerializer, request.data))
+        before, data = services.key_summary(key), self._checked(AIKeyUpdateSerializer, request.data)
+        if data.get("is_active") is False:
+            services.keep_one_key(key)
+        key = ai_services.update_key(key=key, data=data)
         services.log_key(key, "UPDATED", employee=request.employee, request=request, before=before)
         return self._respond()
 
@@ -144,6 +146,7 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
     @transaction.atomic
     def delete_key(self, request, key_id=None):
         key = find_key(MODULE, key_id, request)
+        services.keep_one_key(key)
         services.log_key(key, "DELETED", employee=request.employee, request=request, before=services.key_summary(key))
         ai_services.delete_key(key=key)
         return self._respond()
@@ -156,5 +159,8 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
         serializer.is_valid(raise_exception=True)
         key_id = serializer.validated_data.get("key_id")
         key = find_key(MODULE, key_id) if key_id else None
-        config = services.model_config(AssistantSettings.load(), only_key=key)
-        return Response({"data": ai_services.test_connection(only_key=key, resolved=config, task=CHECK_TASK)})
+        config = AssistantSettings.load()
+        result = ai_services.test_connection(only_key=key, resolved=services.model_config(config, only_key=key), task=CHECK_TASK)
+        if key is None and not config.own_connection:
+            result["key_name"] = ""  # 用的是获客的 Key，管智能体的人不该看到它叫什么
+        return Response({"data": result})

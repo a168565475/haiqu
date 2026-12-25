@@ -249,3 +249,12 @@ it('单独设置却没有能用的 Key 时写明用不了；有没保存的改�
   confirm.mockResolvedValueOnce('confirm' as never);
   expect(await page.canClose()).toBe(true);
 });
+
+it('沿用获客的时测试连接，不显示获客的 Key 叫什么', async () => {
+  await openAssistant(false);
+  const answer = { ok: true, key_name: '', model: 'm', latency_ms: 900, reply: 'hi' };
+  vi.spyOn(apiClient, 'post').mockResolvedValue({ data: { data: answer } });
+  await button(wrapper, '保存并测试连接').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('[data-testid="test-result"]').text()).toContain('用的是获客的 Key');
+});

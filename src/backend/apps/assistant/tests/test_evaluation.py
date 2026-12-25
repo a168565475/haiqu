@@ -10,6 +10,7 @@ from unittest.mock import patch
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import AssistantMessage, FakeChatClient
@@ -21,6 +22,7 @@ from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
 from apps.assistant.evaluation.scoring import judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
 from apps.assistant.menu_pages import LIST_PAGES, can_open
+from apps.assistant.pages import resolve_page
 from apps.assistant.runner import RunResult, Step
 from apps.assistant.tools import TOOLS
 from apps.organizations.models import Employee
@@ -158,6 +160,7 @@ class BankTests(SimpleTestCase):
         data = json.loads(command.NAV_BANK.read_text("utf-8"))
         self.assertEqual(set(data["pages"]), set(LIST_PAGES))
         says = [say for row in data["pages"].values() for say in row["says"]]
+        # “车间”那几句故意和给它的说法一样：同一句话，换了岗位要去别的页面
         self.assertEqual(len(says), len(set(says)))
         self.assertEqual([page for page, row in data["pages"].items() if len(row["says"]) < 3], [])
         told = {word for page in LIST_PAGES.values() for word in page.says}
@@ -245,9 +248,24 @@ class CommandTests(TestCase):
         """题里的身份要真打得开那一页，不然怪不到它头上。"""
         data = json.loads(command.NAV_BANK.read_text("utf-8"))
         with override_settings(**DEMO_SETTINGS):
-            people = build_demo()
+            people = build_demo(directors=True)
             actors = {who: actor_for(people[who]) for who in people}
             self.assertEqual([page for page, row in data["pages"].items() if not can_open(actors[row["as"]], LIST_PAGES[page])], [])
+            self.assertEqual([row for row in data["others"] if not can_open(actors[row["as"]], LIST_PAGES[row["page"]])], [])
+
+    def test_the_workshop_does_it_on_another_page(self):
+        """车间的人说“要入库”，办这件事的是作业计划；仓库那页他打不开，不能只回一句没有权限。"""
+        with override_settings(**DEMO_SETTINGS):
+            people = build_demo(directors=True)
+            for who, page, own in (("metal", "车间入库", "金工作业计划"), ("assembly", "成品汇总", "装配作业计划"), ("metal", "车间领料", "金工作业计划")):
+                with self.subTest(who), self.assertRaisesMessage(PermissionDenied, f"同一件事他在“{own}”里办"):
+                    resolve_page(actor_for(people[who]), page)
+            for who, page in (("metal", "成品汇总"), ("nobody", "车间入库"), ("metal", "供应商付款")):
+                with self.subTest(who), self.assertRaises(PermissionDenied) as caught:
+                    resolve_page(actor_for(people[who]), page)
+                self.assertNotIn("同一件事", str(caught.exception))
+            self.assertEqual(resolve_page(actor_for(people["metal"]), "金工作业计划")[1], "/workshop/plans/metalworking")
+            self.assertEqual(resolve_page(actor_for(people["keeper"]), "车间入库")[0], "车间入库")
 
     def test_next_day_makes_old_results_unusable(self):
         look = use("find_stock", keyword="黑色 圆管")

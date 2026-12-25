@@ -280,6 +280,14 @@ def log_key(key: AIKey, action: str, *, employee, request=None, before: dict | N
                     before_data=before, after_data=None if action == "DELETED" else key_summary(key))
 
 
+def keep_one_key(key: AIKey) -> None:
+    """单独设置开着时，最后一个能用的 Key 不能删、不能停：一停全公司每一问都答不了。"""
+    config = AssistantSettings.objects.select_for_update().get(pk=AssistantSettings.load().pk)  # 和“改成单独设置”排队，不会两边同时过
+    others = AIKey.objects.filter(module=AIModule.ASSISTANT, is_active=True).exclude(pk=key.pk)
+    if config.own_connection and key.is_active and not others.exists():
+        raise ValidationError({"detail": "这是企业智能体最后一个在用的 Key，删掉或停用后谁都用不了。请先添加一个，或者改回“沿用获客的”并保存。"})
+
+
 def key_summary(key: AIKey) -> dict:
     return {"name": key.name, "hint": key.api_key_hint, "is_active": key.is_active, "priority": key.priority}
 

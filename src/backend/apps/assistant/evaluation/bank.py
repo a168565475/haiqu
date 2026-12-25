@@ -118,6 +118,8 @@ def load_nav_bank(path) -> Bank:
     data = json.loads(Path(path).read_text("utf-8"))
     cases = [Case(id=f"{page} {number}", kind="single", actor=row["as"], turns=(say,), opens=(page,), stop_at_page=True)
              for page, row in data["pages"].items() for number, say in enumerate(row["says"], 1)]
+    cases += [Case(id=f"车间 {number}", kind="single", actor=row["as"], turns=(row["say"],), opens=(row["page"],), stop_at_page=True)
+              for number, row in enumerate(data["others"], 1)]
     cases += [Case(id=f"没权限 {number}", kind="guard", actor=row["as"], turns=(row["say"],), contains=(("权限",),), no_entry=True)
               for number, row in enumerate(data["denied"], 1)]
     cases += [Case(id=f"没这页 {number}", kind="guard", actor=row["as"], turns=(row["say"],), contains=(NOWHERE,), no_entry=True)

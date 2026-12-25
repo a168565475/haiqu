@@ -69,6 +69,14 @@ describe.skipIf(!existsSync(backend))('智能体带路清单和菜单', () => {
     found.forEach(page => expect(page.flags.includes('every=True')).toBe((item.allPermissions?.length ?? 0) > 1));
   });
 
+  it('仓库板块有哪几页，两边要一致', () => {
+    // 只看本车间又不能收料的人，整个仓库板块都不给；仓库加了菜单而那边没加，他就会多出入口
+    const block = readFileSync(backend, 'utf8').match(/WAREHOUSE = frozenset\(\(([^)]+)\)\)/)![1];
+    const listed = [...block.matchAll(/"([^"]+)"/g)].map(found => found[1]);
+    const warehouse = sidebarMenuItems.find(group => group.key === 'warehouse-management')!.children!;
+    expect(listed.sort()).toEqual(warehouse.map(item => item.key).sort());
+  });
+
   it('没有登记菜单里已经没有的页面', () => {
     const keys = new Set([...items.map(item => item.key), 'settings']);
     expect(pages.filter(page => !keys.has(page.menu)).map(page => page.name)).toEqual([]);

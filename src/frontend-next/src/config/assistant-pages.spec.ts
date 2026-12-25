@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { createMemoryHistory, createRouter } from 'vue-router';
@@ -20,6 +20,27 @@ const backend = resolve(process.cwd(), '../backend/apps/assistant/menu_pages.py'
 const access = resolve(process.cwd(), 'src/router/pageAccess.ts');
 /** 甲方暂不使用的板块，菜单里不显示，智能体也不带 */
 const HIDDEN = new Set(['customer-management', 'sample-management']);
+
+/** 页面上“教我……”入口的字，和引导的名字；两处“确认入库”分别在车间入库和成品汇总 */
+const ENTRIES: Record<string, string[]> = {
+  教我收货: ['receiving'],
+  教我检验供应商的货: ['quality'],
+  教我检验加工厂的货: ['outsourcing-quality'],
+  教我退料: ['material-return'],
+  教我确认入库: ['semi-confirm', 'finished-confirm'],
+  教我出库: ['finished-outbound'],
+  教我发给加工厂: ['dispatch'],
+  教我收加工厂的货: ['return'],
+  教我发料: ['review'],
+  教我收发材料: ['material-transfer'],
+  教我耗材入库: ['consumable-in'],
+  教我耗材出库: ['consumable-out'],
+  教我领料: ['issue'],
+  教我报工: ['report'],
+  教我新建工价: ['wage'],
+  教我半成品入库: ['semi'],
+  教我成品入库: ['finished']
+};
 
 interface Page {
   name: string;
@@ -100,19 +121,38 @@ describe.skipIf(!existsSync(backend))('智能体带路清单和菜单', () => {
     expect(ours.sort()).toEqual(related.sort());
   });
 
-  it('能接上的操作引导和页面上的“教我……”一项不差', () => {
+  it('列表页上每个“教我……”入口，智能体都能接上', () => {
+    const views = resolve(process.cwd(), 'src/views');
+    const sources = readdirSync(views, { recursive: true, encoding: 'utf8' })
+      .filter(file => /\.(?:vue|ts)$/.test(file) && !file.endsWith('.spec.ts'))
+      .map(file => readFileSync(resolve(views, file), 'utf8'));
+    // 按钮上的字，或引导的标题；注释里提到的、填写页里的“教我填”和收起来的“教我操作”不算
+    const label = /(?:title: '|^\s*(?:<[^>]*>)?\s*)(教我[^\s'<]+)\s*(?:'|<|$)/gm;
+    const shown = new Set(sources.flatMap(source => [...source.matchAll(label)].map(([, text]) => text)));
+    ['教我填', '教我操作'].forEach(text => shown.delete(text));
+    expect([...shown].sort(), '页面上多了或少了引导入口，这里和后端的 page_guides.py 都要改').toEqual(
+      Object.keys(ENTRIES).sort()
+    );
+
     const source = readFileSync(resolve(backend, '../page_guides.py'), 'utf8');
     const keys = [...source.matchAll(/^ {4}"[^"]+": Guide\("([^"]+)"/gm)].map(([, key]) => key);
-    const docs = [
+    expect(keys.sort()).toEqual(Object.values(ENTRIES).flat().sort());
+    const picked = [
       receivingGuide,
       qualityGuide,
       outsourcingQualityGuide,
       semiConfirmGuide,
       placementGuide,
-      outboundGuide
+      outboundGuide,
+      ...outsourcingGuides,
+      reviewGuide
     ];
-    const onPages = [...docs, ...outsourcingGuides, reviewGuide].map(({ key }) => key);
-    // 退料没有选单窗口，直接进填写页
-    expect(keys.sort()).toEqual([...onPages, 'material-return', ...Object.keys(guideTopics)].sort());
+    // 不用先选单、直接开始填的，由页面自己接
+    const direct = [...new Set(sources.flatMap(text => [...text.matchAll(/onGuideRequest\(([^;]+)/g)]))]
+      .flatMap(([, call]) => [...call.matchAll(/'([a-z-]+)'/g)])
+      .map(([, key]) => key);
+    expect([...new Set([...picked.map(({ key }) => key), ...Object.keys(guideTopics), ...direct])].sort()).toEqual(
+      keys
+    );
   });
 });

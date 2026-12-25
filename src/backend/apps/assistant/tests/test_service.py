@@ -362,8 +362,11 @@ class PageTests(LiveCase):
         self.assertEqual(found.action, {"title": "采购入库", "path": "/purchase-inbound", "now": True})
         self.assertIn("没有“收货”的权限", found.data["done"])
         self.assertNotIn("弹出", found.data["done"])
-        self.assertIn("一步步带着填", opened("keeper", page="登记退料", guide="登记退料").data["done"])
-        self.assertNotIn("选一张单", opened("keeper", page="登记退料", guide="登记退料").data["done"])
+        for page, guide, key in (("登记退料", "登记退料", "material-return"), ("材料收发", "登记材料收发", "material-transfer"), ("耗材管理", "耗材出库", "consumable-out")):
+            found = opened("keeper", page=page, guide=guide)
+            self.assertEqual(found.action["guide"]["key"], key)
+            self.assertIn("一步步带着他填", found.data["done"])
+            self.assertNotIn("选一张单", found.data["done"])  # 这几项直接开始填，没有选单的窗口
         with self.assertRaisesRegex(ValidationError, "它在：采购入库"):  # 页面和事情对不上，让它重选
             opened("keeper", page="车间入库", guide="收货")
         with self.assertRaises(PermissionDenied):  # 页面打不开的，引导也没有

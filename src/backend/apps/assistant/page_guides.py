@@ -1,4 +1,4 @@
-"""带路时能接上的操作引导：页面上“教我……”那 15 项。打开页面后由前端弹出选单窗口，引导本身不在这里。
+"""带路时能接上的操作引导：列表页上“教我……”的那些入口。打开页面后由前端开始，引导本身不在这里。
 
 ``key`` 要和前端引导的名字一致，权限和页面上“教我……”按钮显示的条件一致；``assistant-pages.spec.ts`` 会核对。
 """
@@ -10,6 +10,7 @@ from apps.access_control.module_policy import has_permission
 
 from .menu_pages import PLANS, QUALITY, RECEIVE
 
+CONSUMABLE = "inventory.add_consumablemovement"
 SEMI_PLANS = tuple(PLANS[category] for category in ("METAL", "CUTTING", "SEWING"))
 
 
@@ -19,7 +20,7 @@ class Guide:
     pages: tuple[str, ...]
     permissions: tuple[str, ...] = ()  # 每一项都要有
     any_of: tuple[str, ...] = ()  # 有其中一项就行
-    picks: bool = True  # 先弹出窗口选一张单；没有的直接进填写页
+    picks: bool = True  # 先弹出窗口选一张单；没有的直接开始填
 
 
 GUIDES = {
@@ -34,6 +35,9 @@ GUIDES = {
     "发给加工厂": Guide("dispatch", ("委外管理",), ("outsourcing.confirm_dispatch_outsourcingorder",)),
     "收加工厂的货": Guide("return", ("委外管理",), ("outsourcing.confirm_return_outsourcingorder",)),
     "给车间发料": Guide("review", ("车间领料",), ("material_issues.review_materialissue",)),
+    "登记材料收发": Guide("material-transfer", ("材料收发",), (RECEIVE,), picks=False),
+    "耗材入库": Guide("consumable-in", ("耗材管理",), (CONSUMABLE,), picks=False),
+    "耗材出库": Guide("consumable-out", ("耗材管理",), (CONSUMABLE,), picks=False),
     # 车间
     "领料": Guide("issue", (*PLANS.values(), "车间领料"), ("material_issues.add_materialissue", "material_issues.view_materialissue")),
     "报工": Guide("report", ("报工记录", *PLANS.values()), ("workshop_reporting.add_workreport", "workshop_reporting.view_workreport")),

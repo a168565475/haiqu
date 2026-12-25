@@ -7,7 +7,7 @@ import { pageActiveKey } from '@/composables/usePageActive';
 import { page } from '@/test/guide';
 import type { DocGuide } from './doc-guide';
 import DocGuideEntry from './doc-guide-entry.vue';
-import { guideRequested, requestGuide } from './guide-request';
+import { EXPIRES_AFTER, guideRequested, requestGuide } from './guide-request';
 
 const load = vi.fn();
 const guide = (key: string, title: string): DocGuide<string> => ({
@@ -74,6 +74,20 @@ describe('智能体要求的引导', () => {
     wrapper.unmount();
     wrapper = entry();
     requestGuide({ ...request, path: '/purchase-inbound/records' });
+    await flushPromises();
+    expect(picker()).toBe(false);
+  });
+
+  it('当时没有这个入口的，过几秒作废，以后有了也不会凭空弹出来', async () => {
+    vi.useFakeTimers();
+    wrapper = entry([guide('other', '教我别的')]);
+    requestGuide(request);
+    await vi.advanceTimersByTimeAsync(EXPIRES_AFTER - 100);
+    expect(guideRequested()).toEqual(request);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(guideRequested()).toBeUndefined();
+    vi.useRealTimers();
+    await wrapper.setProps({ guides: [receiving] });
     await flushPromises();
     expect(picker()).toBe(false);
   });

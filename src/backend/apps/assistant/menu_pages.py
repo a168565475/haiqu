@@ -180,6 +180,13 @@ def _workshop_only(actor, access) -> bool:
             and not has_permission(actor, "production_scheduling.view_all_productionschedule"))
 
 
+def denied_hint(actor, name: str) -> str:
+    """打不开时多说的一句，只说给模型。"""
+    if name == "委外管理" and can_open(actor, LIST_PAGES["外协收发"]):  # 外协看得到收发记录，登记归仓库
+        return "登记委外发出、收回由仓库办，他没有这项权限，直说；他要是想看收发了多少，再开“外协收发”。"
+    return workshop_hint(actor, name)
+
+
 def workshop_hint(actor, name: str) -> str:
     """只看本车间的人打不开仓库这一页时，说清楚哪件事他在自己的作业计划里办、哪些他没有权限，由模型对照他说的话决定。
 

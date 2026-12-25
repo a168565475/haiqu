@@ -171,6 +171,9 @@ class BankTests(SimpleTestCase):
         # “办事”那一组不许带页面名字，不然几乎不会错，量不出来
         self.assertEqual([(page, say) for page, row in data["pages"].items() for say in row["asks"] if short(page) in short(say)], [])
         self.assertGreaterEqual(sum(len(row["asks"]) for row in data["pages"].values()) + len(data["others"]), 140)
+        # 只能看、不能办事的页面，“要办什么事”查出来回答也是对的，算不清对错，只出点名句
+        for page in ("采购跟踪", "喷塑收发", "外协收发", "布面跟踪单", "材料跟踪", "生产总览"):
+            self.assertEqual(data["pages"][page]["asks"], [], page)
         told = {word for page in LIST_PAGES.values() for word in page.says}
         self.assertEqual(told & set(says), set())  # 题目不能照抄给它的说法，不然量不出来
         cases = load_nav_bank(command.NAV_BANK).cases
@@ -281,6 +284,8 @@ class CommandTests(TestCase):
             for who, page in (("metal", "成品汇总"), ("nobody", "车间入库"), ("metal", "供应商付款"), ("buyer", "车间领料")):
                 with self.subTest(who=who, page=page):
                     self.assertNotIn("如果他是", refused(who, page))
+            self.assertIn("由仓库办，他没有这项权限", refused("outsourcer", "委外管理"))
+            self.assertEqual(refused("nobody", "委外管理"), "本人没有打开“委外管理”的权限。")
             self.assertEqual(resolve_page(actor_for(people["metal"]), "金工作业计划")[1], "/workshop/plans/metalworking")
             self.assertEqual(resolve_page(actor_for(people["keeper"]), "车间入库")[0], "车间入库")
 

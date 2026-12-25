@@ -3,7 +3,7 @@ import json
 import threading
 from datetime import timedelta
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from django.db import IntegrityError, transaction
@@ -17,6 +17,7 @@ from apps.assistant.models import AssistantSettings, BackgroundTask, DailyUsage,
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner
 from apps.assistant.tools import TOOLS
+from apps.assistant.worker import Worker
 from apps.organizations.models import Employee
 from apps.wecom.models import NotificationDelivery, NotificationRecipient
 from apps.wecom.notification_selectors import recipient_payload
@@ -106,6 +107,19 @@ class DoingTests(TaskCase):
         task_runner.run(task, self.owner, threading.Event(), client=FakeChatClient([say("第一步")] * 4))
         saved = BackgroundTask.objects.get()
         self.assertEqual((saved.status, saved.answer, {step["state"] for step in saved.steps}), ("RUNNING", "", {"WAITING"}))
+
+    def test_chat_is_not_held_up_by_tasks(self):
+        """后台任务占满了自己的两个线程，聊天照常接；两边各数各的。"""
+        self.start()
+        turn = self.ask("圆管还有多少？")
+        pool = Mock()
+        busy = Worker(threads=6)
+        busy._tasks = tasks.THREADS
+        self.assertEqual((busy.dispatch_tasks(pool), busy.dispatch(pool)), (0, 1))
+        self.assertEqual(pool.submit.call_args.args[1].pk, turn.pk)
+        full = Worker(threads=1)
+        full._busy = 1
+        self.assertEqual((full.dispatch(pool), full.dispatch_tasks(pool)), (0, 1))
 
     def test_nothing_is_changed_and_no_page_is_opened(self):
         self.start()

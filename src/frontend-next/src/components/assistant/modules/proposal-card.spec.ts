@@ -47,7 +47,7 @@ done.items = [{ ...done.items[0], status: 'DONE' }];
 function open(proposal: AssistantProposal) {
   const store = useAssistantStore();
   store.conversationId = 'c1';
-  store.turns = [{ id: 't1', conversation_id: 'c1', proposals: [proposal] } as unknown as AssistantTurn];
+  store.turns = [{ id: 't1', conversation_id: 'c1', proposals: [proposal], tasks: [] } as unknown as AssistantTurn];
   const wrapper = mount(
     {
       components: { ProposalCard },
@@ -234,7 +234,8 @@ describe('确认卡', () => {
       mocked.pollTurn.mockResolvedValue({
         id: 't1',
         conversation_id: 'c1',
-        proposals: [structuredClone(saved)]
+        proposals: [structuredClone(saved)],
+        tasks: []
       } as never);
       const input = wrapper.get<HTMLInputElement>('input[aria-label="前脚管单价"]');
       await input.setValue('8.88');

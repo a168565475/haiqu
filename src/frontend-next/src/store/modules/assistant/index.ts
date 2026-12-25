@@ -13,6 +13,7 @@ import {
   reportTurn,
   pressProposal as sendPress,
   priceProposal as sendPrices,
+  stopTask as sendStopTask,
   stopTurn,
   uploadFile
 } from '@/api/assistant';
@@ -35,6 +36,9 @@ const SLOW_POLL = 1500;
 /** 等了这么久还没答完，就放慢 */
 const SLOW_AFTER = 30_000;
 const MAX_FAILURES = 5;
+/** 后台任务做得慢，隔久一点看一次 */
+const TASK_POLL = 3000;
+const TASK_RETRY = 10_000;
 
 /** 选好还没发出去的文件 */
 export interface Attachment {
@@ -71,6 +75,7 @@ export const useAssistantStore = defineStore('assistant', () => {
   let owner = '';
   let polling: { turnId: string; controller: AbortController } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let taskTimer: ReturnType<typeof setTimeout> | undefined;
   let openPage: (path: string, guide?: AssistantGuide) => void = () => {};
   const openedActions = new Set<string>();
 
@@ -140,6 +145,39 @@ export const useAssistantStore = defineStore('assistant', () => {
       }
     }
     next();
+  }
+
+  /** 有后台任务在做的那一问；聊天照常，进度另外看 */
+  const taskTurnId = computed(
+    () => turns.value.find(turn => !turn.active && turn.tasks.some(task => task.active))?.id ?? ''
+  );
+  watch(taskTurnId, id => followTask(id));
+
+  function followTask(id: string, wait = TASK_POLL) {
+    clearTimeout(taskTimer);
+    if (!id) return;
+    const current = generation;
+    taskTimer = setTimeout(async () => {
+      let next = TASK_POLL;
+      try {
+        const turn = await pollTurn(id);
+        if (current !== generation || taskTurnId.value !== id) return;
+        putTurn(turn);
+        if (!turn.tasks.some(task => task.active)) {
+          unread.value = !opened.value;
+          if (turn.exports.length) memoryChanges.value += 1;
+        }
+      } catch {
+        next = TASK_RETRY;
+      }
+      if (current === generation && taskTurnId.value === id) followTask(id, next);
+    }, wait);
+  }
+
+  async function stopTask(turnId: string, id: string) {
+    const saved = await sendStopTask(id);
+    const turn = turns.value.find(row => row.id === turnId);
+    if (turn) turn.tasks = turn.tasks.map(row => (row.id === saved.id ? saved : row));
   }
 
   function newConversation() {
@@ -377,6 +415,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     detach,
     send,
     stop,
+    stopTask,
     stopPolling,
     report,
     undoRemembered,

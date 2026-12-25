@@ -164,6 +164,11 @@ describe('通知命名路由白名单', () => {
     expect(notificationRoute('MATERIAL_RECEIPT_RECORDED', { ...target, route_name: 'material-quality-confirmation', params: {} }))
       .toEqual({ name: 'material-quality-confirmation', params: {}, query: { receipt: id } })
   })
+  it('企业智能体做完后台任务：打开“我的智能体”页，由它打开那个对话', () => {
+    const notice = { ...target, target_key: 'assistant-conversation', route_name: 'assistant-mine', params: {} }
+    expect(notificationRoute('ASSISTANT_TASK', notice)).toEqual({ name: 'assistant-mine', params: {}, query: { conversation: id } })
+    expect(() => notificationRoute('ASSISTANT_TASK', { ...notice, route_name: 'finance-receipts' })).toThrow()
+  })
   it('包材待办定位生产任务，包材风险进入相同采购范围', () => {
     const notice = { ...target, target_key: 'role-policy', route_name: 'packaging-purchase-create', params: {} }
     expect(notificationRoute('PACKAGING_BOMS_CONFIRMED', notice))

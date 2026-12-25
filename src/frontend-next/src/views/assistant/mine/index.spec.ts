@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
+import { createMemoryHistory, createRouter } from 'vue-router';
 import { createPinia, setActivePinia } from 'pinia';
 import ElementPlus, { ElMessageBox } from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,8 +42,13 @@ const mine = (values: Partial<AssistantMine> = {}): AssistantMine => ({
 const buyer = (values: Partial<AssistantMine> = {}) =>
   mine({ role_notes_enabled: true, roles: [{ id: 'r1', name: '采购' }], ...values });
 
-async function open() {
-  const wrapper = mount(MinePage, { global: { plugins: [ElementPlus] }, attachTo: document.body });
+async function open(path = '/assistant/mine') {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/assistant/mine', name: 'assistant-mine', component: MinePage }]
+  });
+  await router.push(path);
+  const wrapper = mount(MinePage, { global: { plugins: [router, ElementPlus] }, attachTo: document.body });
   await flushPromises();
   const press = async (text: string, index = 0) => {
     await wrapper
@@ -51,7 +57,7 @@ async function open() {
       [index].trigger('click');
     await flushPromises();
   };
-  return { wrapper, press };
+  return { wrapper, press, router };
 }
 
 /** 只看表格里真正的行；表格组件在隐藏层里还渲染了一份模板 */
@@ -64,6 +70,21 @@ describe('记住了什么', () => {
     setActivePinia(createPinia());
     mocked.fetchMine.mockResolvedValue(mine());
     mocked.fetchFiles.mockResolvedValue([]);
+  });
+
+  it('从“做完了”的通知点进来：聊天窗打开那个对话，地址里不留编号', async () => {
+    mocked.fetchConversation.mockResolvedValue({
+      id: 'c9',
+      title: '下周的单',
+      last_turn_at: '',
+      active: false,
+      turns: []
+    });
+    const { router } = await open('/assistant/mine?conversation=c9');
+    const assistant = useAssistantStore();
+    expect(mocked.fetchConversation).toHaveBeenCalledWith('c9');
+    expect([assistant.opened, assistant.title]).toEqual([true, '下周的单']);
+    expect(router.currentRoute.value.fullPath).toBe('/assistant/mine');
   });
 
   it('列出叫法和习惯，全厂的不算自己的条数、也不能删', async () => {

@@ -23,6 +23,7 @@ import type {
   AssistantSettings,
   AssistantSettingsPage,
   AssistantStatus,
+  AssistantTask,
   AssistantTurn,
   AssistantUsage
 } from '@/types/assistant';
@@ -51,6 +52,8 @@ export const pollTurn = (id: string, signal?: AbortSignal) =>
   read<AssistantTurn>(apiClient.get(`${base}/poll/`, { params: { turn: id }, signal }));
 
 export const stopTurn = (id: string) => read<AssistantTurn>(apiClient.post(`${base}/turns/${id}/stop/`));
+
+export const stopTask = (id: string) => read<AssistantTask>(apiClient.post(`${base}/tasks/${id}/stop/`));
 
 export const reportTurn = (id: string, wrong: boolean, note = '') =>
   read<AssistantTurn>(apiClient.post(`${base}/turns/${id}/feedback/`, { wrong, note }));

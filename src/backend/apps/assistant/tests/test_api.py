@@ -95,7 +95,7 @@ class AccessTests(ApiCase):
     def test_permission_gates(self):
         self.assertEqual(self.nobody.get(BASE + "status/").data["data"],
                          {"can_use": False, "can_manage": False, "enabled": True, "testing": False, "remembers": False,
-                          "reads_files": False, "reads_originals": False, "reason": ""})
+                          "reads_files": False, "reads_originals": False, "runs_tasks": False, "reason": ""})
         for path in ("conversations/", "settings/", "usage/", "issues/"):
             self.assertEqual(self.nobody.get(BASE + path).status_code, 403, path)
         self.assertEqual(self.nobody.post(BASE + "turns/", {"question": "问"}, format="json").status_code, 403)

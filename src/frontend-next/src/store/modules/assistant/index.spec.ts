@@ -28,6 +28,8 @@ function turn(values: Partial<AssistantTurn> = {}): AssistantTurn {
     exports: [],
     drafts: [],
     proposals: [],
+    tasks: [],
+    unfinished: false,
     reported: false,
     report_note: '',
     created_at: '2026-12-24T06:00:00Z',
@@ -51,10 +53,101 @@ describe('企业智能体对话', () => {
       remembers: true,
       reads_files: true,
       reads_originals: false,
+      runs_tasks: true,
       reason: ''
     });
   });
   afterEach(() => vi.useRealTimers());
+
+  it('后台任务在做时隔一会儿看一次进度；聊天照常；做完就停，窗口收着时亮红点', async () => {
+    const store = useAssistantStore();
+    const task = {
+      id: 'k1',
+      goal: '三张单过一遍',
+      status: 'RUNNING',
+      status_label: '处理中',
+      active: true,
+      steps: [
+        { title: '一', state: 'DONE' },
+        { title: '二', state: 'WAITING' }
+      ],
+      answer: '',
+      error: '',
+      links: {},
+      created_at: '2026-12-25T06:00:00Z',
+      finished_at: null
+    } as const;
+    const working = done({ tasks: [{ ...task, steps: [...task.steps] }] });
+    const finished = done({
+      tasks: [
+        {
+          ...task,
+          steps: [...task.steps],
+          status: 'DONE',
+          active: false,
+          answer: '好了'
+        }
+      ]
+    });
+    mocked.fetchConversation.mockResolvedValue({
+      id: 'c1',
+      title: 't',
+      last_turn_at: '',
+      active: false,
+      turns: [working]
+    });
+    store.opened = false;
+    await store.openConversation('c1');
+    expect(store.activeTurn).toBeNull(); // 不挡着接着问
+    mocked.pollTurn.mockResolvedValueOnce(working).mockRejectedValueOnce(new Error('断网')).mockResolvedValue(finished);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(mocked.pollTurn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000); // 这次断网，隔久一点再看
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(mocked.pollTurn).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(mocked.pollTurn).toHaveBeenCalledTimes(3);
+    expect(store.turns[0].tasks[0].answer).toBe('好了');
+    expect(store.unread).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mocked.pollTurn).toHaveBeenCalledTimes(3);
+  });
+
+  it('换了对话就不再看原来的后台任务；停止后跟着变', async () => {
+    const store = useAssistantStore();
+    const task = {
+      id: 'k1',
+      goal: 'g',
+      status: 'QUEUED' as const,
+      status_label: '排队中',
+      active: true,
+      steps: [{ title: '一', state: 'WAITING' as const }],
+      answer: '',
+      error: '',
+      links: {},
+      created_at: '',
+      finished_at: null
+    };
+    mocked.fetchConversation.mockResolvedValue({
+      id: 'c1',
+      title: 't',
+      last_turn_at: '',
+      active: false,
+      turns: [done({ tasks: [task] })]
+    });
+    await store.openConversation('c1');
+    mocked.stopTask.mockResolvedValue({
+      ...task,
+      status: 'STOPPED',
+      active: false
+    });
+    await store.stopTask('t1', 'k1');
+    expect(store.turns[0].tasks[0].status).toBe('STOPPED');
+    await store.openConversation('c1');
+    store.newConversation();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocked.pollTurn).not.toHaveBeenCalled();
+  });
 
   it('去掉的附件从服务器删掉，还在传的传完也删', async () => {
     const store = useAssistantStore();

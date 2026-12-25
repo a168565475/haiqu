@@ -40,7 +40,7 @@ def _due(now: datetime) -> datetime:
 
 def _to_assign(actor, check: Check) -> list[tuple]:
     """能派的活：（没有现成单据，标题，参数）。开单的人不在他能派的名单里就不派，留给他自己看着办。"""
-    if actor.tester_id is not None or getattr(actor, "background", False) or not can_assign(actor):
+    if actor.tester_id is not None or "assign_work" in actor.disabled or not can_assign(actor):  # 后台任务里不给派活的工具，也就不出卡
         return []
     people = {str(pk) for pk in assignees(actor).filter(pk__in={item.assignee_id for item in check.advice if item.assignee_id}).values_list("pk", flat=True)}
     due = _due(timezone.localtime()).isoformat()

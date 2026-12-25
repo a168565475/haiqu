@@ -34,6 +34,8 @@ const answered: AssistantTurn = {
   exports: [],
   drafts: [],
   proposals: [],
+  tasks: [],
+  unfinished: false,
   reported: false,
   report_note: '',
   created_at: '2026-12-24T06:00:00Z',
@@ -72,6 +74,7 @@ async function mountPanel(status = {}) {
     remembers: true,
     reads_files: true,
     reads_originals: false,
+    runs_tasks: false,
     reason: '',
     ...status
   });
@@ -133,6 +136,90 @@ describe('对话栏', () => {
     await flushPromises();
     expect(wrapper.text()).toContain('生产领料单新建 HT90001：已保存');
     expect(wrapper.text()).not.toContain('CLSH-1'); // 领料单号是 ERP 自己编的，员工不认
+  });
+
+  it('后台任务：做到第几步、能停止；做完在这里显示结果，单号能点', async () => {
+    const { wrapper, assistant } = await mountPanel();
+    const task = {
+      id: 'k1',
+      goal: '下周要交的单一张张细看',
+      status: 'RUNNING' as const,
+      status_label: '处理中',
+      active: true,
+      steps: [
+        { title: '查 HT90001', state: 'DONE' as const },
+        { title: '查 HT90002', state: 'PART' as const },
+        { title: '查 HT90003', state: 'WAITING' as const }
+      ],
+      answer: '',
+      error: '',
+      links: { HT90001: '/production-tasks/1' },
+      created_at: '2026-12-25T06:00:00Z',
+      finished_at: null
+    };
+    assistant.conversationId = 'c1';
+    assistant.turns = [{ ...answered, tasks: [task] }];
+    await flushPromises();
+    const card = () => wrapper.get('section[aria-label="后台任务"]');
+    expect(card().text()).toContain('处理中 2 / 3');
+    expect(card().text()).toContain('查 HT90002（没有查完）');
+    expect(card().text()).toContain('可以先关掉页面');
+    mocked.stopTask.mockResolvedValue({
+      ...task,
+      status: 'STOPPED',
+      status_label: '已停止',
+      active: false,
+      error: '你点了停止。'
+    });
+    await card()
+      .findAll('button')
+      .find(button => button.text() === '停止')!
+      .trigger('click');
+    await flushPromises();
+    expect(mocked.stopTask).toHaveBeenCalledWith('k1');
+    expect(card().text()).toContain('你点了停止。');
+    expect(card().find('button').exists()).toBe(false);
+    assistant.turns = [
+      {
+        ...answered,
+        tasks: [
+          {
+            ...task,
+            status: 'DONE',
+            status_label: '做完了',
+            active: false,
+            answer: 'HT90001 还差 200 支。'
+          }
+        ]
+      }
+    ];
+    await flushPromises();
+    expect(card().get('a[data-reference]').attributes('href')).toBe('/production-tasks/1');
+  });
+
+  it('没查完的最后一问，开了后台任务才给“转到后台接着查完”', async () => {
+    const { wrapper, assistant } = await mountPanel({ runs_tasks: true });
+    const find = () => wrapper.findAll('button').find(button => button.text() === '转到后台接着查完');
+    assistant.conversationId = 'c1';
+    assistant.turns = [{ ...answered, unfinished: true }];
+    await flushPromises();
+    mocked.askAssistant.mockResolvedValue({
+      ...answered,
+      id: 't2',
+      number: 2,
+      question: '转到后台接着查完'
+    });
+    await find()!.trigger('click');
+    await flushPromises();
+    expect(mocked.askAssistant.mock.calls[0][0]).toMatchObject({
+      question: '转到后台接着查完',
+      conversation_id: 'c1'
+    });
+    expect(find()).toBeUndefined(); // 已经不是最后一问
+    assistant.turns = [{ ...answered, unfinished: true }];
+    assistant.status = { ...assistant.status!, runs_tasks: false };
+    await flushPromises();
+    expect(find()).toBeUndefined();
   });
 
   it('记住了什么可以当场撤销；没撤销成功就还在', async () => {

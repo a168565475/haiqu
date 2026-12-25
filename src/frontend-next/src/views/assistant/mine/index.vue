@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { deleteFile, downloadFile, fetchFiles, fetchMine, forget, proposeAlias, proposeHabit } from '@/api/assistant';
 import { useAssistantStore } from '@/store/modules/assistant';
@@ -32,6 +33,19 @@ const roleTexts: Record<AssistantRoleNoteStatus, string> = {
   DISABLED: '管理员已停用'
 };
 const assistant = useAssistantStore();
+const route = useRoute();
+const router = useRouter();
+/** 从“做完了”的通知点进来：打开那个对话，地址里不留编号 */
+watch(
+  () => route.query.conversation,
+  id => {
+    if (typeof id !== 'string' || !id) return;
+    assistant.opened = true;
+    assistant.openConversation(id);
+    router.replace({ name: 'assistant-mine' });
+  },
+  { immediate: true }
+);
 const mine = ref<AssistantMine | null>(null);
 const files = ref<AssistantFile[]>([]);
 const loading = ref(false);

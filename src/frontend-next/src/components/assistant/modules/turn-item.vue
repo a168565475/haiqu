@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheck, CircleClose, CopyDocument, Loading, Right } from '@element-plus/icons-vue';
 import { useAssistantStore } from '@/store/modules/assistant';
@@ -10,10 +11,12 @@ import type { AssistantDraft, AssistantRemembered, AssistantTurn } from '@/types
 import { usePageOpener } from '../use-page-opener';
 import FileChip from './file-chip.vue';
 import ProposalCard from './proposal-card.vue';
+import TaskCard from './task-card.vue';
 import TodoCard from './todo-card.vue';
 
 const props = defineProps<{ turn: AssistantTurn }>();
 const assistant = useAssistantStore();
+const route = useRoute();
 const openPage = usePageOpener();
 
 const waitingText = computed(() => {
@@ -42,6 +45,14 @@ const buttons = computed(() =>
   props.turn.actions.filter(
     (action, index, all) => !action.todos && all.findIndex(other => other.path === action.path) === index
   )
+);
+/** 次数用完没查完的，可以转到后台接着查；只给最后一问 */
+const canGoOn = computed(
+  () =>
+    props.turn.unfinished &&
+    !props.turn.tasks.length &&
+    Boolean(assistant.status?.runs_tasks) &&
+    assistant.turns.at(-1)?.id === props.turn.id
 );
 const answered = computed(() => !props.turn.active && Boolean(props.turn.answer));
 
@@ -121,6 +132,11 @@ async function report() {
     </p>
 
     <ProposalCard v-for="card in turn.proposals" :key="card.id" :proposal="card" :turn-id="turn.id" />
+
+    <TaskCard v-for="task in turn.tasks" :key="task.id" :task="task" :turn-id="turn.id" />
+    <ElButton v-if="canGoOn" class="self-start" @click="assistant.send('转到后台接着查完', route.path)">
+      转到后台接着查完
+    </ElButton>
 
     <div v-if="turn.exports.length" class="flex flex-wrap gap-8px" aria-label="导出的文件">
       <FileChip v-for="file in turn.exports" :key="file.id" :file="file" />

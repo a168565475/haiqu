@@ -1,6 +1,6 @@
 from django.db import migrations
 
-NAMES = ["run_flow"]
+NAMES = ["run_flow", "start_task"]
 
 
 def turn_off(apps, schema_editor):

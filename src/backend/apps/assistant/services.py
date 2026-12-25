@@ -41,9 +41,9 @@ def spending(employee=None) -> Decimal:
         total=Sum("cost_usd"))["total"] or Decimal(0)
 
 
-def record_usage(employee_id, cost) -> None:
+def record_usage(employee_id, cost, *, questions: int = 1) -> None:
     day, _ = DailyUsage.objects.get_or_create(employee_id=employee_id, day=timezone.localdate())
-    DailyUsage.objects.filter(pk=day.pk).update(questions=F("questions") + 1, cost_usd=F("cost_usd") + (cost or 0), updated_at=timezone.now())
+    DailyUsage.objects.filter(pk=day.pk).update(questions=F("questions") + questions, cost_usd=F("cost_usd") + (cost or 0), updated_at=timezone.now())
 
 
 def worker_alive() -> bool:
@@ -327,6 +327,7 @@ def clean_up(now=None) -> None:
     """结果原文保留 30 天，对话保留 180 天。"""
     now = now or timezone.now()
     Step.objects.filter(created_at__lt=now - timedelta(days=RESULT_DAYS), result__isnull=False).update(result=None)
-    Conversation.objects.filter(last_turn_at__lt=now - timedelta(days=CONVERSATION_DAYS)).exclude(turns__status__in=ACTIVE_STATUSES).delete()
+    Conversation.objects.filter(last_turn_at__lt=now - timedelta(days=CONVERSATION_DAYS)).exclude(turns__status__in=ACTIVE_STATUSES).exclude(
+        turns__tasks__status__in=["QUEUED", "RUNNING"]).delete()
     Draft.objects.filter(expires_at__lt=now).exclude(content={}).update(content={})
     files.clean_up(now)  # 放最后：上面删掉的对话，它们的文件也在这里从磁盘上清掉

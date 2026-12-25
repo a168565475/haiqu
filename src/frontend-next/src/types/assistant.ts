@@ -10,6 +10,8 @@ export interface AssistantStatus {
   reads_files: boolean;
   /** 可以上传 PDF 和图片（原样发给模型公司） */
   reads_originals: boolean;
+  /** 可以转到后台慢慢查 */
+  runs_tasks: boolean;
   /** 关着时的说明 */
   reason: string;
 }
@@ -172,6 +174,25 @@ export interface AssistantProposal {
 
 export type AssistantTurnStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'STOPPED' | 'FAILED' | 'INTERRUPTED';
 
+export type AssistantTaskStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'STOPPED' | 'FAILED';
+
+/** 转到后台慢慢做的活 */
+export interface AssistantTask {
+  id: string;
+  goal: string;
+  status: AssistantTaskStatus;
+  status_label: string;
+  active: boolean;
+  /** PART 是这一步没查完 */
+  steps: Array<{ title: string; state: 'WAITING' | 'DONE' | 'PART' }>;
+  answer: string;
+  /** 没做完的原因 */
+  error: string;
+  links: Record<string, string>;
+  created_at: string;
+  finished_at: string | null;
+}
+
 export interface AssistantTurn {
   id: string;
   conversation_id: string;
@@ -195,6 +216,9 @@ export interface AssistantTurn {
   drafts: AssistantDraft[];
   /** 确认卡 */
   proposals: AssistantProposal[];
+  tasks: AssistantTask[];
+  /** 查询次数用完了，还没查完 */
+  unfinished: boolean;
   reported: boolean;
   report_note: string;
   created_at: string;

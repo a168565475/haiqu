@@ -90,10 +90,11 @@ class AgentRunner:
     def __init__(self, client: ChatClient, employee_id, *, redactor: Redactor, limits: RunLimits = RunLimits(),
                  cost: Callable[[int, int, int], Decimal | None] | None = None, task: str = "assistant.chat",
                  tester_id=None, disabled_tools=(), observer: Observer | None = None, turn_id=None, conversation_id=None,
-                 attachments=(), role_notes: bool = False):
+                 attachments=(), role_notes: bool = False, not_here=()):
         self.client, self.employee_id, self.redactor = client, employee_id, redactor
         self.limits, self.cost, self.task = limits, cost, task
-        self.tester_id, self.disabled, self.observer = tester_id, frozenset(disabled_tools), observer or Observer()
+        self.tester_id, self.closed, self.observer = tester_id, frozenset(disabled_tools), observer or Observer()
+        self.disabled = self.closed | frozenset(not_here)  # not_here：管理员开着，但这种场合不给用的
         self.turn_id, self.conversation_id, self.said = turn_id, conversation_id, None
         self.attachments = tuple(attachments)  # 这个对话里上传过的，按编号
         self.role_notes = role_notes  # 带不带本岗位的约定和叫法
@@ -114,7 +115,7 @@ class AgentRunner:
             page = describe_page(actor, page_path) if page_path else ""
             self.said = replace(self.said, page=page, meanings=tuple(meaning for _, meaning in remembered.aliases))
             system = self.redactor.mask(system_prompt(
-                actor, blocked=blocked_topics(tools, self.disabled), closed=closed_topics(self.disabled), page=page, recall=remembered,
+                actor, blocked=blocked_topics(tools, self.disabled), closed=closed_topics(self.closed), page=page, recall=remembered,
                 todos="my_todos" in tools))
             specs, note = tuple(tool.spec for tool in tools.values()), self.redactor.mask(reminder(remembered))
             while True:

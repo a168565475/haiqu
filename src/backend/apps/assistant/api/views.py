@@ -24,11 +24,11 @@ from apps.core.api.exceptions import Conflict
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.organizations.models import RoleProfile
 
-from .. import files, forms, proposals, role_notes, services
+from .. import files, forms, proposals, role_notes, services, tasks
 from ..actions import supported_actions
 from ..actor import ActorDenied, actor_for
 from ..memory import MAX_ITEMS
-from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, DailyUsage, Draft, FileKind, Memory, Proposal, RoleNote, RoleNoteStatus, Turn
+from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, BackgroundTask, Conversation, DailyUsage, Draft, FileKind, Memory, Proposal, RoleNote, RoleNoteStatus, Turn
 from ..permissions import MANAGE, USE
 from ..tools import TOOLS
 from .serializers import (
@@ -36,11 +36,11 @@ from .serializers import (
     ConversationDetailSerializer, ConversationSerializer, DraftContentSerializer, DraftSerializer, FileSerializer, FileUploadSerializer, IssueSerializer,
     IssueUpdateSerializer, MemorySerializer, MineSerializer, OwnAliasSerializer, PollQuerySerializer, PricesInputSerializer, ProposalSerializer, RoleNoteCreateSerializer, RoleNoteInputSerializer,
     RoleNoteListSerializer, RoleNoteSerializer,
-    ProposeSerializer, ReportSerializer, SettingsSerializer, StatusSerializer, TurnSerializer,
+    ProposeSerializer, ReportSerializer, SettingsSerializer, StatusSerializer, TaskSerializer, TurnSerializer,
 )
 
 PERMISSIONS = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
-TURN_PARTS = ("steps", "memories", "aliases", "files", "drafts", "proposals__items", "proposals__reversals")
+TURN_PARTS = ("steps", "memories", "aliases", "files", "drafts", "tasks", "proposals__items", "proposals__reversals")
 
 
 def acting_admin(request):
@@ -70,7 +70,8 @@ class AssistantStatusView(APIView):
             "can_use": can_use, "can_manage": has_permission(request, MANAGE), "enabled": config.enabled,
             "testing": acting_admin(request) is not None, "reason": reason,
             "remembers": can_use and "remember" not in config.disabled_tools, "reads_files": can_use and "read_file" not in config.disabled_tools,
-            "reads_originals": can_use and "read_file" not in config.disabled_tools and config.raw_files_enabled}).data})
+            "reads_originals": can_use and "read_file" not in config.disabled_tools and config.raw_files_enabled,
+            "runs_tasks": can_use and "start_task" not in config.disabled_tools}).data})
 
 
 class ConversationViewSet(viewsets.GenericViewSet):
@@ -250,6 +251,25 @@ class DraftViewSet(viewsets.GenericViewSet):
         draft = self._own(pk)
         forms.mark_saved(self._actor(), draft)
         return Response({"data": DraftSerializer(draft).data})
+
+
+class TaskViewSet(viewsets.GenericViewSet):
+    """后台任务只能停。进度和结果跟着那一问一起取。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {"stop": USE}
+    serializer_class = TaskSerializer
+    queryset = BackgroundTask.objects.none()
+    lookup_value_converter = "uuid"
+
+    @extend_schema(request=None, responses=TaskSerializer)
+    @action(detail=True, methods=["post"])
+    def stop(self, request, pk=None):
+        rows = BackgroundTask.objects.filter(turn__conversation__in=services.own_conversations(request.employee, acting_admin(request)))
+        task = get_object_or_404(rows, pk=pk)
+        tasks.stop(task)
+        task.refresh_from_db()
+        return Response({"data": TaskSerializer(task).data})
 
 
 class ProposalViewSet(viewsets.GenericViewSet):

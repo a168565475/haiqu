@@ -32,6 +32,8 @@ const asking = {
   exports: [],
   drafts: [],
   proposals: [],
+  tasks: [],
+  unfinished: false,
   created_at: '2026-12-25T06:00:00Z',
   finished_at: null
 } as unknown as AssistantTurn;
@@ -54,6 +56,7 @@ async function open(status = {}) {
     remembers: false,
     reads_files: false,
     reads_originals: false,
+    runs_tasks: false,
     reason: '',
     ...status
   });

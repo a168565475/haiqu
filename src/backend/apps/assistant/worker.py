@@ -18,7 +18,7 @@ from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.registry import get_chat_client
 from apps.ai_gateway.services import estimate_cost
 
-from . import records
+from . import records, task_runner, tasks
 from .history import build_history
 from .models import AssistantSettings, Conversation, FileKind, Step, Turn, TurnStatus
 from .prompts import PROMPT_VERSION
@@ -190,11 +190,13 @@ def answer(turn: Turn, owner: UUID, stopping: threading.Event, *, client=None) -
 
 
 class Worker:
+    """聊天和后台任务各用各的线程，后台任务再多也不挤占聊天。"""
+
     def __init__(self, *, threads: int = THREADS, client=None):
         self.threads, self.client = threads, client
         self.owner = uuid4()
         self.stopping = threading.Event()
-        self._busy = 0
+        self._busy = self._tasks = 0
         self._lock = threading.Lock()
 
     def _run(self, turn: Turn) -> None:
@@ -222,9 +224,34 @@ class Worker:
             started += 1
         return started
 
+    def _work(self, task) -> None:
+        try:
+            close_old_connections()
+            task_runner.run(task, self.owner, self.stopping, client=self.client)
+        finally:
+            connection.close()
+            with self._lock:
+                self._tasks -= 1
+
+    def dispatch_tasks(self, pool: ThreadPoolExecutor) -> int:
+        started = 0
+        while not self.stopping.is_set():
+            with self._lock:
+                if self._tasks >= tasks.THREADS:
+                    break
+            task = tasks.claim(self.owner)
+            if task is None:
+                break
+            with self._lock:
+                self._tasks += 1
+            pool.submit(self._work, task)
+            started += 1
+        return started
+
     def run(self) -> None:
         listener, cleaned_at = None, 0.0
-        with ThreadPoolExecutor(max_workers=self.threads, thread_name_prefix="assistant") as pool:
+        with ThreadPoolExecutor(max_workers=self.threads, thread_name_prefix="assistant") as pool, ThreadPoolExecutor(
+                max_workers=tasks.THREADS, thread_name_prefix="assistant-task") as slow:
             while not self.stopping.is_set():
                 try:
                     close_old_connections()
@@ -234,8 +261,11 @@ class Worker:
                             self.stopping.wait(2)
                             continue
                         expire_leases(left_by_others_than=self.owner)
+                        tasks.take_back(left_by_others_than=self.owner)
                     expire_leases()
+                    tasks.take_back()
                     self.dispatch(pool)
+                    self.dispatch_tasks(slow)
                     if time.monotonic() - cleaned_at > CLEAN_EVERY or not cleaned_at:
                         clean_up()
                         cleaned_at = time.monotonic()

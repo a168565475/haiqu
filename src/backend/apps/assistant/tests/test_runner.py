@@ -108,6 +108,8 @@ class RunnerTests(DemoCase):
                 self.assertIn("不管页面", text)
                 self.assertIn("先把能查的查了", text)
                 self.assertEqual(hint in text, instead)
+                # 库存是另一个查询、另一项权限：只有真查不了库存的人，这一行里才能出现“库存”
+                self.assertEqual("库存" in text, "find_stock" not in {tool.name for tool in self.client_.calls[0].tools})
         self.assertIn("没调用过，不要说他没有权限打开", self.client_.calls[0].system)
 
     def test_unverified_numbers_and_references(self):

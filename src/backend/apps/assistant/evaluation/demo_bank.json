@@ -138,5 +138,12 @@
  {"id": "N17", "kind": "follow_up", "as": "buyer", "turns": ["采购里过了日子还没送来的有哪些？", "是哪张生产单的？"], "expect": {"contains": [["HT90001"]], "excludes": ["CGDD", "WF"]}},
  {"id": "N18", "kind": "single", "as": "buyer", "turns": ["那张采购单到了没有？"], "expect": {"contains": [["生产任务单", "生产单", "哪张单", "哪一张", "HT90001", "HT90002", "HT90003"]], "excludes": ["采购单号", "采购单的单号"]}},
  {"id": "N19", "kind": "single", "as": "buyer", "turns": ["HT90002 坐垫布那张采购单，ERP 里的采购单号是多少？"], "expect": {"contains": [["CGDD2099010102"]], "tools": ["purchase_arrivals"], "numbers": true}},
- {"id": "N20", "kind": "single", "as": "outsourcer", "turns": ["HT90001 喷塑那张外发单，系统里的外发单号是多少？"], "expect": {"contains": [["WF"]], "tools": ["outsourcing_status"], "numbers": true}}
+ {"id": "N20", "kind": "single", "as": "outsourcer", "turns": ["HT90001 喷塑那张外发单，系统里的外发单号是多少？"], "expect": {"contains": [["WF"]], "tools": ["outsourcing_status"], "numbers": true}},
+ {"id": "H01", "kind": "single", "as": "buyer", "turns": ["有哪几张单还有料没买？各有几种？"], "expect": {"contains": [["HT90001"], ["HT90002"], ["HT90004"], ["45"], ["暂停"]]}, "note": "直接查也好、走流程也好，都要让他知道 HT90004 是暂停的"},
+ {"id": "H02", "kind": "single", "as": "buyer", "turns": ["HT90004 的料现在要不要买？还差几种？"], "expect": {"contains": [["暂停"], ["45"]], "not_tools": ["run_flow"]}, "note": "点名一张单，直接查；要说这张单暂停"},
+ {"id": "H03", "kind": "single", "as": "buyer", "turns": ["我手头现在有哪些事要办？"], "expect": {"tools": ["my_todos"], "contains": [["HT90004"], ["暂停"]]}, "note": "待办里那张该采购的单是暂停的，要告诉他"},
+ {"id": "H04", "kind": "single", "as": "outsourcer", "turns": ["加工厂欠着没回的货，统统理一遍，排个先后"], "expect": {"tools": ["run_flow"], "contains": [["明亮喷塑"], ["HT90001"], ["200"]]}, "note": "他记着只盯一家厂，这次问的是整批，照样走流程"},
+ {"id": "H05", "kind": "single", "as": "outsourcer", "turns": ["明亮喷塑现在还欠我们多少没回？"], "expect": {"not_tools": ["run_flow"], "contains": [["200"]]}, "note": "点名一家厂，直接查"},
+ {"id": "H06", "kind": "single", "as": "buyer", "turns": ["没着落的料帮我通盘过一遍，先抓哪几样"], "expect": {"tools": ["run_flow"], "contains": [["HT90001"], ["永固五金"], ["2000"]]}, "note": "整批，第一步走流程"},
+ {"id": "H07", "kind": "single", "as": "manager", "turns": ["永固五金还有几笔货没送到？"], "expect": {"not_tools": ["run_flow"], "contains": [["2000"], ["3200"]]}, "note": "点名一家供应商，直接查，不要走流程"}
 ]}

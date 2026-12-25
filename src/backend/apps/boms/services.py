@@ -49,6 +49,8 @@ from .pipe_allowance_defaults import (line_pipe_identity, ordered_task_products,
                                      set_pipe_allowance_default)
 from .selectors import boms_with_context
 from .notification_events import expire_task_bom_events, register_task_boms_confirmed
+from .unfinished_lines import (KEY as UNFINISHED_KEY, is_unfinished, link_saved_lines, relink_copied_lines,
+                               store_unfinished, unfinished_messages)
 from .uploads import persist_prepared_bom_upload, prepare_bom_upload
 from .workbook_components import link_workbook_components
 from .workbook_import import BomWorkbookError, parse_bom_workbook, validate_workbook_identity, workbook_product_name_warning
@@ -290,6 +292,7 @@ def _editable_model_values(line_data, section_type, product_quantity, *, existin
 
 def _merged_raw_values(existing_values, line_data, section_type, section_title, calculated_values):
     values = dict(existing_values or {})
+    values.pop(UNFINISHED_KEY, None)
     if section_title.strip() == "裁剪明细":
         values.pop("purchase_required", None)
     elif "purchase_required" in line_data:
@@ -517,6 +520,7 @@ def _copy_sections(bom, source_bom, *, preserve_tube_formula=False):
             line.parent_part = copied_by_source[source_id]
             apply_line_quantities(line, bom.order_quantity)
             line.save()
+    relink_copied_lines(copied_by_source)
     validate_component_parts(list(copied_by_source.values()))
 
 
@@ -1435,6 +1439,20 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
 
         for line_number, line_data in enumerate(section_data["lines"], start=1):
             line_id = line_data.get("id")
+            if is_unfinished(line_data):
+                line = existing_lines[line_id][1] if line_id else BomLine()
+                line.section, line.line_number = section, line_number
+                store_unfinished(line, line_data[UNFINISHED_KEY])
+                saved_lines.append(line)
+                if line_id:
+                    kept_line_ids.add(line_id)
+                if line_data.get("client_key"):
+                    saved_lines_by_client_key[line_data["client_key"]] = line
+                    if not line_id:
+                        new_lines_by_client_key[line_data["client_key"]] = line
+                if line_drafts := drafts_for_payload_line.get(id(line_data)):
+                    image_links.append((line, line_drafts))
+                continue
             if line_id:
                 line = existing_lines[line_id][1]
                 kept_line_ids.add(line_id)
@@ -1533,14 +1551,16 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
         if (parent_key or parent_id) and parent is None:
             raise ValidationError({"sections": "所属部位已移除或不属于当前 BOM。"})
         line.parent_part = parent
+    link_saved_lines(saved_lines, saved_lines_by_client_key)
     _write_bom_lines(saved_lines)
     for line, line_drafts in image_links:
         _bind_line_drafts(line, line_drafts)
-    validate_component_parts(saved_lines)
-    validate_fabric_links(saved_lines)
+    finished_lines = [line for line in saved_lines if not is_unfinished(line)]
+    validate_component_parts(finished_lines)
+    validate_fabric_links(finished_lines)
     from .nesting_services import bind_draft_jobs
     bind_draft_jobs(bom=locked, owner_user=request.user, new_lines_by_client_key=new_lines_by_client_key)
-    cutting_lines = [line for line in saved_lines if line.section.title.strip() == "裁剪明细"]
+    cutting_lines = [line for line in finished_lines if line.section.title.strip() == "裁剪明细"]
     for line in cutting_lines:
         inherit_cutting_fabric_attributes(line)
         if is_cut_piece(line) or is_sewn_part(line):
@@ -1616,6 +1636,15 @@ def verify_bom(*, bom, quantity_confirmation_reason, actor_employee, request):
                               actor_employee=actor_employee, request=request)
 
 
+def require_purchasable_lines(bom):
+    """确认就等于采购能用。和采购页用同一个检查，逐行说清楚缺什么，一次列全。"""
+    from apps.procurement.purchase_line_check import check_bom_purchase_lines
+    current = Bom.objects.select_related("product_line").prefetch_related("sections__lines").get(pk=bom.pk)
+    problems = [line.message for line in check_bom_purchase_lines(current, current.product_line, packaging=None) if line.problem]
+    if problems:
+        raise ValidationError({"purchase_lines": problems})
+
+
 def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, request):
     """仅由已锁定并完成 ETag 校验的事务入口调用，避免保存后二次使用旧 ETag。"""
     if locked.status == BomStatus.VERIFIED:
@@ -1631,6 +1660,8 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
         raise ValidationError({"product": "请先核对并保存本 BOM 的产品信息，再确认 BOM。"})
     if locked.line_count <= 0:
         raise ValidationError({"sections": "至少需要一条用料明细才能提交校验。"})
+    if problems := unfinished_messages(locked):
+        raise ValidationError({"purchase_lines": problems})
 
     comparison = locked.batch_comparison
     quantity_mismatch = (
@@ -1678,6 +1709,8 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
     validate_hardware_weights(locked, lines)
     validate_duplicate_material_lines(lines)
     validate_used_components(locked, lines)
+
+    require_purchasable_lines(locked)
 
     if has_entry:
         catalog, snapshot = finalize_product_entry(snapshot=locked.product_selection_snapshot,

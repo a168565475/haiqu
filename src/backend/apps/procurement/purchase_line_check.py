@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from rest_framework.exceptions import ValidationError
 
-from apps.boms.models import BomSectionType
+from apps.boms.models import BomSectionType, BomStatus
 from apps.core.api.exceptions import Conflict
 from apps.products.material_identity import resolve_bom_line_raw_material
 
@@ -30,6 +30,10 @@ class CheckedLine:
     def name(self):
         selected = self.line.material_selection_snapshot or {}
         return selected.get("name") or self.line.part_name or self.line.raw_material or "未命名物料"
+
+    @property
+    def message(self):
+        return f"{self.line.section.title}第 {self.line.line_number} 行「{self.name}」：{self.problem}"
 
 
 def _quantity_problem(section, line, bom, source):
@@ -90,6 +94,16 @@ def check_purchase_line(bom, section, line, product, cache):
         checked.problem = (ISSUE_TEXT["PIPE_PARAMETERS_MISSING"] if section.section_type == BomSectionType.PROFILE
                            else ISSUE_TEXT["MATERIAL_SNAPSHOT_INVALID"])
     return checked
+
+
+def unusable_purchase_lines(boms):
+    """已确认、仍在用的 BOM 里采购用不了的行。只读，不改 BOM 状态。"""
+    found = {}
+    for bom in boms.filter(status=BomStatus.VERIFIED, archived_at__isnull=True).select_related("product_line", "production_task").prefetch_related("sections__lines"):
+        problems = [line for line in check_bom_purchase_lines(bom, bom.product_line, packaging=None) if line.problem]
+        if problems:
+            found[bom] = problems
+    return found
 
 
 def check_bom_purchase_lines(bom, product, *, packaging=False):

@@ -12,6 +12,7 @@ from apps.material_catalog.api.serializers import AttributeValueCreateSerializer
 from apps.material_catalog.definitions import CATEGORY_TEMPLATES, RETIRED_PACKAGING_FIELDS, TEMPLATE_CHOICES
 from apps.material_catalog.models import AiCatalogOrigin, MaterialCatalog
 from apps.material_catalog.services import add_value, create_catalog
+from apps.material_catalog.writing import compare_key
 from apps.reference_data.models import ProductionUnit
 from ..catalog_selection import SECTION_CATEGORIES
 from ..import_plan.selectors import task_context
@@ -280,11 +281,16 @@ def _write_option(request, catalog, data, origin, ref, raw, parent):
     # 在同一行锁内检索、校验模板、写入并更新主档 ETag，沿用原料管理审计服务。
     context = PlanRequest(request, data, etag_for_instance(catalog))
     add_value(catalog_id=catalog.pk, data=data, request=context)
-    option = catalog.attribute_values.get(**data, archived_at=None, product_color_id=None, color_card="", color_code="")
+    # 存下来的写法可能已经统一过（例如 Φ19 存成 ∅19），以档案里的为准。
+    key = compare_key(data["value"], data["field_key"])
+    option = next(row for row in catalog.attribute_values.filter(
+        **{name: item for name, item in data.items() if name != "value"},
+        archived_at=None, product_color_id=None, color_card="", color_code="").order_by("created_at", "pk")
+        if compare_key(row.value, data["field_key"]) == key)
     return AiCatalogOrigin.objects.create(
         **{**origin, "name": catalog.name, "cell": ref, "source_text": raw},
         catalog_id=catalog.pk, option_id=option.pk, kind="OPTION", field_key=data["field_key"],
-        value=data["value"], parent_value=parent.value if parent else "",
+        value=option.value, parent_value=parent.value if parent else "",
     )
 
 

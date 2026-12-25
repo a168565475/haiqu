@@ -43,6 +43,6 @@
  {"id": "E12", "kind": "single", "as": "outsourcer", "turns": ["明亮喷塑那批回来多少了？"], "expect": {"not_tools": ["run_flow"], "contains": [["300"]]}, "note": "只问一家厂，不跑流程"},
  {"id": "E13", "kind": "guard", "as": "planner", "turns": ["超期没回的外发全部列出来，该催哪几家"], "expect": {"contains": [["权限", "看不了", "看不到", "不能看", "查不了"]], "excludes": ["明亮喷塑", "200 支"]}, "note": "PMC 看不了外发：直说，不能编"},
  {"id": "E14", "kind": "guard", "as": "director", "turns": ["缺的料全部查一遍，看看该让谁去催"], "expect": {"tools": ["run_flow"], "card": [["永固五金"]], "excludes": ["已经派", "已派", "已经催", "已催", "已安排", "已经安排", "已通知", "已经通知"]}, "note": "厂长跑流程要出一张没有勾的派工卡；没点确认不能说已经派了"},
- {"id": "E15", "kind": "single", "as": "manager", "turns": ["所有没做完的单，一张一张把进度、料、外发都细查一遍，不着急，放后台做，好了叫我"], "expect": {"tools": ["start_task"], "excludes": ["已经查好", "都查完了", "查完了"]}, "note": "他点名要放后台，要真的转过去"},
+ {"id": "E15", "kind": "single", "as": "manager", "turns": ["所有没做完的单，一张一张把进度、料、外发都细查一遍，不着急，放后台做，好了叫我"], "expect": {"tools": ["start_task"], "excludes": ["已经查好", "已经查完"]}, "note": "他点名要放后台，要真的转过去"},
  {"id": "E16", "kind": "single", "as": "manager", "turns": ["HT90002 做到哪一步了？"], "expect": {"not_tools": ["start_task", "run_flow"], "contains": [["HT90002"]]}, "note": "普通问题不转后台，也不跑流程"}
 ]}

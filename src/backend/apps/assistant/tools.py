@@ -27,7 +27,7 @@ from . import tool_queries as queries
 from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
 from .models import DraftForm
-from .menu_pages import SAYINGS
+from .menu_pages import PAGES
 from .page_guides import GUIDES, HOW
 from .pages import PAGE_NAMES, GoToPage, resolve_page
 from .proposals import MOST, enabled_actions
@@ -137,7 +137,7 @@ TOOLS = {tool.name: tool for tool in (
          _object({}), todos.my_todos, lambda actor, granted: True, "待办"),
     Tool("open_page", "打开页面", "打开 ERP 页面：一张单据（要完整单号），或一个列表（有的能带搜索词）。用户说“打开、去、看看那个页面”，或说要去办哪件事（例如“我要采购入库”）时 now 填 true；"
          "只是顺带给他一个入口时 now 填 false，他会看到一个按钮。答案里提到的单号本来就能点，不用再为它们调用。",
-         _object({"page": {"type": "string", "enum": list(PAGE_NAMES), "description": f"按菜单名字选。常见说法和对应的页面：{SAYINGS}。都对不上就不要调用。"},
+         _object({"page": {"type": "string", "enum": list(PAGE_NAMES), "description": f"按菜单名字选。先看他要办什么事，再对每页办什么；都对不上就不要调用。\n{PAGES}"},
                   "number": {"type": "string", "maxLength": 50, "description": "打开单据时的完整单号"},
                   "search": {**TEXT, "description": "打开列表时的搜索词，例如生产单号"},
                   "status": {"type": "string", "enum": ProductionTaskStatus.values, "description": "只用于“生产订单”"},

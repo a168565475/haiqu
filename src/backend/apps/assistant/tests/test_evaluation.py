@@ -173,10 +173,12 @@ class BankTests(SimpleTestCase):
         self.assertEqual([(page, say) for page, row in data["pages"].items() for say in row["asks"] if short(page) in short(say)], [])
         self.assertGreaterEqual(sum(len(row["asks"]) for row in data["pages"].values()) + len(data["others"]), 140)
         # 只能看、不能办事的页面，“要办什么事”查出来回答也是对的，算不清对错，只出点名句
-        for page in ("采购跟踪", "喷塑收发", "外协收发", "布面跟踪单", "材料跟踪", "生产总览"):
+        for page in ("采购跟踪", "退货明细", "喷塑收发", "外协收发", "布面跟踪单", "材料跟踪", "生产总览"):
             self.assertEqual(data["pages"][page]["asks"], [], page)
         told = {word for page in LIST_PAGES.values() for word in page.says}
         self.assertEqual(told & set(says), set())  # 题目不能照抄给它的说法，不然量不出来
+        about = " ".join(short(page.about) for page in LIST_PAGES.values())
+        self.assertEqual([say for row in data["pages"].values() for say in row["asks"] if short(say) in about], [])
         cases = load_nav_bank(command.NAV_BANK).cases
         self.assertEqual(len({item.id for item in cases}), len(cases))
         self.assertTrue(all(item.stop_at_page for item in cases if item.opens))

@@ -210,6 +210,8 @@ class PurchaseGroup(ArchivableModel):
         related_name="manually_completed_purchase_groups",
     )
     manual_completion_remark = models.TextField(blank=True, default="")
+    # 整张任务不在系统里下单。同时写手动完成时间，沿用已有的“人工完成”口径；只有这一种可以撤销。
+    ordered_offline = models.BooleanField(default=False, db_default=False)
     created_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT,
         related_name="created_purchase_groups",
@@ -235,6 +237,21 @@ class PurchaseGroupBomSource(TimeStampedModel):
         ]
 
 
+class PurchaseSkipReason(models.TextChoices):
+    IN_STOCK = "IN_STOCK", "有库存"
+    SUPPLIED = "SUPPLIED", "客供或外供"
+    BOUGHT_OFFLINE = "BOUGHT_OFFLINE", "线下已买"
+    OTHER = "OTHER", "其他"
+
+
+class PurchaseTodoStart(models.Model):
+    """从哪天起确认的 BOM 自动出现在“待下单”。迁移时写入上线当天，更早的收在开关后面。"""
+    started_on = models.DateField()
+
+    class Meta:
+        db_table = "procurement_purchase_todo_start"
+
+
 class PurchaseGroupLine(TimeStampedModel):
     purchase_group = models.ForeignKey(PurchaseGroup, on_delete=models.PROTECT, related_name="lines")
     line_number = models.PositiveIntegerField()
@@ -245,6 +262,9 @@ class PurchaseGroupLine(TimeStampedModel):
     # 保存可复制到原采购明细的来源字段；不依赖最新 BOM，也不包含供应商或实际采购金额。
     source_snapshot = models.JSONField(default=dict)
     compatibility_issues = models.JSONField(default=list, blank=True)
+    # 采购员填到一半的供应商、数量、单价、交期；下单后清空，不代表已采购。
+    order_terms = models.JSONField(default=dict, db_default={}, blank=True)
+    skip_reason = models.CharField(max_length=20, choices=PurchaseSkipReason.choices, blank=True, default="", db_default="")
 
     class Meta:
         db_table = "procurement_purchase_group_line"

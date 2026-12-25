@@ -94,6 +94,8 @@ def _sync_combined_group(group, bom, choices, previous_group_id):
                 state.active.remove(snapshot)
                 state.external.append(snapshot)
         elif line.purchase_required:
+            if group.purchase_scope == PurchaseScope.STANDARD:
+                continue  # 新增的行由 task_ordering 按最新 BOM 补进采购单，有问题的行不会挡住确认
             snapshot = bom_group_line_snapshot(_source_line(bom, line.section, line, bom.product_line))
             if pk in previous_lines:
                 snapshot["previous_group_line_id"] = str(previous_lines[pk])
@@ -189,7 +191,7 @@ def sync_external_supply(bom, bom_lines, *, actor_employee, request):
             prior_id = prior_ids.get(line.component_identity)
             source = sources.get(pk) or sources.get(prior_id)
             if source is None:
-                if not line.purchase_required:
+                if not line.purchase_required or scope == PurchaseScope.STANDARD:
                     continue
                 next_number += 1
                 save_bom_group_line(group, next_number, _source_line(bom, line.section, line, bom.product_line))

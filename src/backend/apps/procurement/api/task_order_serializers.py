@@ -1,0 +1,137 @@
+from rest_framework import serializers
+
+from ..models import PurchaseSkipReason
+from .group_serializers import PurchaseGroupProgressLineSerializer
+from .serializers import PurchaseSetPricingSerializer
+
+
+class TaskOrderLineInputSerializer(serializers.Serializer):
+    """采购员填到哪算哪，不要求填全；填错格式的不收。"""
+    id = serializers.UUIDField()
+    supplier_id = serializers.UUIDField(required=False, allow_null=True)
+    delivery_date = serializers.DateField(required=False, allow_null=True)
+    actual_purchase_quantity = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=0, required=False, allow_null=True)
+    actual_bar_count = serializers.IntegerField(min_value=1, max_value=99999999999999, required=False, allow_null=True)
+    unit_price = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=0, required=False, allow_null=True)
+    set_pricing = PurchaseSetPricingSerializer(required=False, allow_null=True)
+    extra = serializers.BooleanField(required=False)
+
+
+class TaskOrderSaveSerializer(serializers.Serializer):
+    lines = TaskOrderLineInputSerializer(many=True, max_length=5000)
+
+    def validate_lines(self, lines):
+        if len({line["id"] for line in lines}) != len(lines):
+            raise serializers.ValidationError("同一行不能重复提交。")
+        return lines
+
+
+class TaskOrderPlaceSerializer(TaskOrderSaveSerializer):
+    request_id = serializers.UUIDField()
+    currency_id = serializers.UUIDField()
+    line_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, max_length=5000)
+    # 不发布就是“先看采购表再下单”，之后在采购表编辑页里发布。
+    publish = serializers.BooleanField(default=True)
+
+
+class TaskOrderSkipSerializer(serializers.Serializer):
+    line_id = serializers.UUIDField()
+    reason = serializers.ChoiceField(choices=PurchaseSkipReason.choices, allow_blank=True)
+
+
+class TaskOrderOfflineSerializer(serializers.Serializer):
+    offline = serializers.BooleanField()
+
+
+class TaskOrderQuerySerializer(serializers.Serializer):
+    tab = serializers.ChoiceField(choices=["todo", "ordered", "done"], default="todo")
+    older = serializers.BooleanField(default=False)
+    search = serializers.CharField(default="", allow_blank=True, max_length=100)
+
+
+class TaskOrderRowProductSerializer(serializers.Serializer):
+    product_name = serializers.CharField()
+    color_name = serializers.CharField()
+    quantity = serializers.DecimalField(max_digits=18, decimal_places=4)
+
+
+class TaskOrderRowSerializer(serializers.Serializer):
+    production_task_id = serializers.UUIDField()
+    task_number = serializers.CharField()
+    order_number = serializers.CharField()
+    delivery_date = serializers.DateField(allow_null=True)
+    products = TaskOrderRowProductSerializer(many=True)
+    pending_line_count = serializers.IntegerField()
+    problem_line_count = serializers.IntegerField()
+    ordered_supplier_count = serializers.IntegerField()
+    waiting_suppliers = serializers.ListField(child=serializers.CharField())
+    bom_confirmed_at = serializers.DateTimeField(allow_null=True)
+    is_older = serializers.BooleanField()
+    ordered_offline = serializers.BooleanField()
+
+
+class TaskOrderLastPurchaseSerializer(serializers.Serializer):
+    supplier_id = serializers.UUIDField()
+    supplier_name = serializers.CharField()
+    unit_price = serializers.DecimalField(max_digits=18, decimal_places=4, allow_null=True)
+    ordered_on = serializers.DateField()
+    same_specification = serializers.BooleanField()
+
+
+class TaskOrderLineSerializer(PurchaseGroupProgressLineSerializer):
+    terms = serializers.JSONField()
+    skip_reason = serializers.CharField()
+    is_ordered = serializers.BooleanField()
+    blocked_reason = serializers.CharField()
+    last_purchase = TaskOrderLastPurchaseSerializer(allow_null=True)
+
+
+class TaskOrderProductSerializer(serializers.Serializer):
+    product_line_id = serializers.UUIDField()
+    product_name = serializers.CharField()
+    color_name = serializers.CharField()
+    quantity = serializers.DecimalField(max_digits=18, decimal_places=4)
+    unit_name = serializers.CharField()
+    bom_id = serializers.UUIDField(allow_null=True)
+    blocked_reason = serializers.CharField()
+
+
+class TaskOrderProblemSerializer(serializers.Serializer):
+    bom_id = serializers.UUIDField()
+    bom_line_id = serializers.UUIDField()
+    section_title = serializers.CharField()
+    line_number = serializers.IntegerField()
+    name = serializers.CharField()
+    product_name = serializers.CharField()
+    reason = serializers.CharField()
+
+
+class TaskOrderSupplierSerializer(serializers.Serializer):
+    purchase_order_id = serializers.UUIDField()
+    order_number = serializers.CharField()
+    supplier_id = serializers.UUIDField(allow_null=True)
+    supplier_name = serializers.CharField()
+    line_count = serializers.IntegerField()
+    total_amount = serializers.DecimalField(max_digits=22, decimal_places=4, allow_null=True)
+    ordered_at = serializers.DateTimeField()
+    delivery_date = serializers.DateField(allow_null=True)
+    waiting_line_count = serializers.IntegerField()
+    sheet_id = serializers.UUIDField(allow_null=True)
+    sheet_status = serializers.CharField()
+
+
+class TaskOrderPageSerializer(serializers.Serializer):
+    production_task_id = serializers.UUIDField()
+    task_number = serializers.CharField()
+    order_number = serializers.CharField()
+    delivery_date = serializers.DateField(allow_null=True)
+    group_id = serializers.UUIDField(allow_null=True)
+    group_number = serializers.CharField()
+    closed = serializers.ChoiceField(choices=["OFFLINE", "COMPLETED"], allow_blank=True)
+    can_order = serializers.BooleanField()
+    bom_confirmed_at = serializers.DateTimeField(allow_null=True)
+    products = TaskOrderProductSerializer(many=True)
+    lines = TaskOrderLineSerializer(many=True)
+    problem_lines = TaskOrderProblemSerializer(many=True)
+    suppliers = TaskOrderSupplierSerializer(many=True)
+    placed_order_id = serializers.UUIDField(required=False)

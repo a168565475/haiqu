@@ -25,7 +25,9 @@ _NUMBER = r"[0-9]{1,6}(?:\.[0-9]{1,6})?"
 _RIVET_SPEC = re.compile(rf"(?:GB/?T?873(?:[-—](?:1986|86))?)?[ΦØФ∅⌀]?({_NUMBER})[X×*\-—－]({_NUMBER})(?:MM)?")
 # 普通平垫的 M6/Φ6 默认按 GB/T 97.1-2002 A 级尺寸表；其他标准仍应填三项实际尺寸。
 _WASHER_SPEC = re.compile(rf"(?:GB/?T?97\.1[-—]2002)?[MΦØФ∅⌀]({_NUMBER})(?:MM)?")
-_WASHER_SIZE = re.compile(rf"({_NUMBER})[X×*]({_NUMBER})[X×*]({_NUMBER})(?:MM)?")
+# 三个数的写法：两个直径在前、厚度在后。两个直径可带 Φ 或“外”“内”，先后都行。
+_WASHER_DIAMETER = rf"(?:[外内]径?)?[ΦØФ∅⌀]?({_NUMBER})(?:MM)?"
+_WASHER_SIZE = re.compile(rf"{_WASHER_DIAMETER}[X×*]{_WASHER_DIAMETER}[X×*](?:厚度?)?({_NUMBER})(?:MM)?厚?")
 _CARBON_STEEL_NAMES = {
     "碳钢", "碳素钢", "低碳钢", "普通碳钢", "铁", "铁制", "钢", "钢制",
     "Q195", "Q215", "Q235", "Q235A", "Q235B", "Q235C", "Q235D", "CARBONSTEEL",
@@ -132,6 +134,14 @@ def _estimate_rivet_weight(diameter, length, density):
     return grams.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), geometry
 
 
+def _washer_size(match):
+    """外径一定大于内径，所以 5×9×0.8 和 9×5×0.8 是同一个垫片；厚度不是最小的说明写的不是平垫。"""
+    first, second, thickness = (Decimal(value) for value in match.groups())
+    if first == second or thickness >= min(first, second):
+        return None
+    return max(first, second), min(first, second), thickness
+
+
 def _washer_dimensions(data, specification):
     standard_dimensions = None
     size_dimensions = []
@@ -139,7 +149,8 @@ def _washer_dimensions(data, specification):
     for part in parts:
         compact = re.sub(r"\s+", "", part).upper()
         match = _WASHER_SPEC.fullmatch(compact)
-        size = _WASHER_SIZE.fullmatch(compact)
+        written = _WASHER_SIZE.fullmatch(compact)
+        size = _washer_size(written) if written else None
         if match:
             nominal = _compact(Decimal(match.group(1)))
             dimensions = WASHER_DIMENSIONS_MM.get(nominal)
@@ -150,7 +161,7 @@ def _washer_dimensions(data, specification):
                 raise ValidationError({"specification": "平垫规格属性中的标准尺寸不一致。"})
             standard_dimensions = dimensions
         elif size:
-            size_dimensions.append(tuple(Decimal(value) for value in size.groups()))
+            size_dimensions.append(size)
         elif len(parts) > 1:
             raise ValidationError({"specification": "平垫规格属性包含无法核对的尺寸或标准，请核实规格和尺寸。"})
     provided = [_provided(data, field) for field in _WASHER_FIELDS]
@@ -162,14 +173,16 @@ def _washer_dimensions(data, specification):
             raise ValidationError({"specification": "输入尺寸与指定的 GB/T 97.1-2002 标准尺寸不一致。"})
     elif standard_dimensions:
         dimensions = standard_dimensions
+    elif size_dimensions:
+        dimensions = tuple(_positive_decimal(value, field) for field, value in zip(_WASHER_FIELDS, size_dimensions[0], strict=True))
     else:
-        raise ValidationError({"outer_diameter_mm": "请填写普通 M6/Φ6 或完整标准规格；加大、异形及非标垫片请分别填写外径、内径和厚度。"})
-    # 单独三数字不猜顺序；已有标准或明确输入后才核对外径×内径×厚度。
+        raise ValidationError({"outer_diameter_mm": "规格认不出尺寸，请写成外径×内径×厚度，例如 9×5×0.8，或分别填写外径、内径和厚度。"})
     if any(size != dimensions for size in size_dimensions):
         raise ValidationError({"specification": "平垫尺寸属性与标准或输入的外径、内径、厚度不一致。"})
     if dimensions[0] <= dimensions[1]:
         raise ValidationError({"outer_diameter_mm": "平垫外径必须大于内径。"})
-    return dimensions, "GB/T 97.1-2002" if standard_dimensions else ""
+    source = "STANDARD_TABLE" if standard_dimensions else "SPECIFICATION" if size_dimensions else "EXPLICIT"
+    return dimensions, "GB/T 97.1-2002" if standard_dimensions else "", source
 
 
 def calculate_hardware_weight(data):
@@ -213,7 +226,7 @@ def calculate_hardware_weight(data):
                 extra = {"geometry": geometry, "comparison_source_url": RIVET_CALCULATOR_URL}
                 notes.append("尺寸估算按杆身和球冠钉头体积扣除尾孔，孔底按 90° 锥尖近似，单重取到 0.01 克。")
         else:
-            dimensions, standard = _washer_dimensions(data, specification)
+            dimensions, standard, dimensions_source = _washer_dimensions(data, specification)
             parameters = {field: _compact(value) for field, value in zip(_WASHER_FIELDS, dimensions, strict=True)}
             explicit_density = _provided(data, "density_g_cm3")
             if explicit_density:
@@ -237,7 +250,7 @@ def calculate_hardware_weight(data):
                 "density_source": "EXPLICIT" if explicit_density else "MATERIAL_REFERENCE",
                 "reference_density_g_cm3": _compact(reference_density) if reference_density is not None else "",
                 "density_reference_url": DENSITY_REFERENCE_URLS.get(material_kind, DENSITY_REFERENCE_URLS.get("CARBON_STEEL", "")),
-                "dimensions_source": "STANDARD_TABLE" if standard else "EXPLICIT",
+                "dimensions_source": dimensions_source,
             }
             if not specification.upper().replace(" ", "").startswith("GB/T97.1-2002"):
                 notes.append("未标注其他标准时，按普通平垫 GB/T 97.1-2002 A 级尺寸表解释。")

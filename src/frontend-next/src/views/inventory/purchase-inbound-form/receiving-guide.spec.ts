@@ -23,8 +23,8 @@ vi.mock('@/stores/auth', () => ({
   })
 }));
 vi.mock('@/api/inventory', () => ({
-  fetchDirectReceivingLines: vi.fn(),
-  createDirectMaterialReceiving: vi.fn(),
+  fetchDeliveryLines: vi.fn(),
+  createDelivery: vi.fn(),
   fetchMaterialReceivingOptions: vi.fn(),
   fetchEligibleMaterialPurchaseOrders: vi.fn(),
   fetchEligibleMaterialLinesWithVersion: vi.fn(),
@@ -99,46 +99,82 @@ afterEach(() => {
 });
 
 describe('教我收货', () => {
-  it('按任务收：到了的填数量，补供应商，几样一起选库区，核对后由用户提交', async () => {
-    Object.assign(route, {
-      name: 'material-purchase-direct-inbound',
-      params: { taskId: 'task' },
-      query: { material_section: 'HARDWARE' }
-    });
-    vi.mocked(api.fetchDirectReceivingLines).mockResolvedValue({
+  const ordered = (supplierId: string, name: string, quantity: string) => ({
+    supplier_totals: [
+      {
+        supplier_id: supplierId,
+        supplier_name: name,
+        purchased_quantity: quantity,
+        received_quantity: '0',
+        remaining_quantity: quantity
+      }
+    ]
+  });
+  function task(lines: object[], pending: { id: string; supplier_name: string }[]) {
+    Object.assign(route, { name: 'material-purchase-direct-inbound', params: { taskId: 'task' }, query: {} });
+    vi.mocked(api.fetchDeliveryLines).mockResolvedValue({
       etag: '"v1"',
       data: {
         task_number: 'HT1',
         order_number: '',
-        material_section_display: '五金',
         inbounds: [],
         warnings: [],
         suppliers: [{ id: 's', supplier_name: '五金厂', supplier_categories: ['HARDWARE'] }],
-        lines: [line('a', '螺丝', { supplier_id: 's' }), line('b', '铆钉'), line('c', '垫片', { supplier_id: 's' })]
+        pending_suppliers: pending,
+        lines
       }
     } as never);
+  }
+
+  it('按任务收：先说是哪家送的，数量已经带出只改对不上的，几样一起选库区，核对后由用户提交', async () => {
+    task(
+      [
+        line('a', '螺丝', ordered('s', '五金厂', '200')),
+        line('b', '铆钉', ordered('s', '五金厂', '50')),
+        line('c', '垫片', ordered('t', '垫片厂', '30'))
+      ],
+      [
+        { id: 's', supplier_name: '五金厂' },
+        { id: 't', supplier_name: '垫片厂' }
+      ]
+    );
     const said = vi.spyOn(ElNotification, 'success').mockImplementation(() => ({ close: vi.fn() }));
     await open();
-    expect(bubble().text()).toContain('这次到了哪几样？到了的，把数量填上');
-    await fill('第 1 项到货数量', '100');
-    await fill('第 2 项到货数量', '50');
-    expect(bubble().text()).toContain('已填 2 样');
-    await guideAction('都填好了');
-    await sayGuide('「铆钉」是哪家供应商送的？');
-    await choose('第 2 项供应商', 's');
+    expect(bubble().text()).toContain('这车货是哪家供应商送的？');
+    await choose('送货供应商', 's');
+    await sayGuide('数量已经按还没到的带出来了');
+    expect(bubble().text()).toContain('现在填了 2 样');
+    await fill('第 2 项到货数量', '40');
+    await guideAction('数目都对了');
     await sayGuide('有 2 样还没说放哪');
     await choose('批量材料仓', 'w');
     await sayGuide('放在哪个库区？');
     await choose('批量库区', 'z2');
     await guideAction('帮我填上');
     await sayGuide('对了就点「提交收货」');
-    expect(guideList()).toEqual(['螺丝：100 个', '铆钉：50 个']);
+    expect(guideList()).toEqual(['螺丝：200 个', '铆钉：40 个']);
     expect(bubble().text()).toContain('放在 五金仓 / 二楼');
-    vi.mocked(api.createDirectMaterialReceiving).mockResolvedValue({} as never);
+    vi.mocked(api.createDelivery).mockResolvedValue({ sections: [] });
     await submit();
-    expect(vi.mocked(api.createDirectMaterialReceiving).mock.lastCall![0].items).toHaveLength(2);
+    const sent = vi.mocked(api.createDelivery).mock.lastCall![0].items;
+    expect(sent.map(item => [item.line_key, item.supplier_id, item.received_quantity])).toEqual([
+      ['a', 's', '200'],
+      ['b', 's', '40']
+    ]);
     expect(said).toHaveBeenCalledWith(expect.objectContaining({ title: '收货办好了' }));
     expect(bubble().exists()).toBe(false);
+  });
+
+  it('按任务收没下采购单的货：再问实际是哪家送的，到了的一样一样填数量', async () => {
+    task([line('a', '螺丝', { purchased_quantity: '', suggested_supplier_category: 'HARDWARE' })], []);
+    await open();
+    expect(bubble().text()).toContain('实际是哪家送的？');
+    await choose('实际送货的供应商', 's');
+    await sayGuide('这次到了哪几样？到了的，把数量填上');
+    await fill('第 1 项到货数量', '100');
+    expect(bubble().text()).toContain('已填 1 样');
+    await guideAction('都填好了');
+    await sayGuide('「螺丝」放在哪个仓？');
   });
 
   it('打样的料要全部到齐才能收，不让去掉勾', async () => {

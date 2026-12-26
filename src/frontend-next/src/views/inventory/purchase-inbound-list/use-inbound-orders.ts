@@ -77,20 +77,21 @@ export function useInboundOrders() {
 
   function openReceiving(row: ProcurementInboundOrder, section?: string, guided = false) {
     if (!canOpenReceiving(row)) return;
-    const query = { material_section: section };
     const state = guided ? { state: guideState } : {};
-    if (!row.task_receipts) {
-      const params = { purchaseOrderId: row.id };
-      router.push({ name: 'material-purchase-inbound', params, ...(section ? { query } : {}), ...state });
-    } else if (row.receiving_sections?.some(item => item.id === section)) {
-      router.push({ name: 'material-purchase-direct-inbound', params: { taskId: row.id }, query, ...state });
+    if (row.task_receipts) {
+      // 生产任务按任务收：各类材料在一张表上，进去再选是哪家送的货
+      router.push({ name: 'material-purchase-direct-inbound', params: { taskId: row.id }, ...state });
+      return;
     }
+    const query = section ? { query: { material_section: section } } : {};
+    router.push({ name: 'material-purchase-inbound', params: { purchaseOrderId: row.id }, ...query, ...state });
   }
 
-  /** 打样单点行直接收货；生产任务要先选分区，点行只看详情 */
+  /** 点行去办最常办的事：还有供应商没到齐的任务单、没收完的打样单直接去收货，其余看详情 */
   function rowClicked(row: ProcurementInboundOrder) {
-    if (row.source_type !== 'SAMPLE' || row.workflow_status === 'COMPLETED') openDetails(row);
-    else openReceiving(row);
+    const waiting = row.task_receipts ? Boolean(row.pending_suppliers?.length) : row.source_type === 'SAMPLE';
+    if (waiting && row.workflow_status !== 'COMPLETED' && canOpenReceiving(row)) openReceiving(row);
+    else openDetails(row);
   }
 
   function runAction(row: ProcurementInboundOrder, key: string) {

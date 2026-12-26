@@ -11,7 +11,7 @@ from apps.procurement.tracking_selectors import VALID_PURCHASE_STATUSES
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
 
 from .direct_receipt_sources import add_saved_sources, sources_by_task
-from .direct_receipt_totals import _identity
+from .direct_receipt_totals import _identity, expected_quantity, resupply_line_ids
 from .direct_receiving import _by_roots
 from .models import MaterialInboundLine, PURCHASE_RECEIVING_SECTION_NAMES
 from .pipe_receipt_basis import is_root_receipt, root_receipt_line_ids
@@ -108,6 +108,26 @@ def _progress(materials, recorded):
     return remaining, percent
 
 
+def _pending_suppliers(materials, recorded, resupply):
+    """还有货没到齐的供应商。仓管看这一列就知道这张单还在等谁的货；采购已经结案的单不再等。"""
+    names = {}
+    for item in materials:
+        if not item['purchased']:
+            continue
+        ordered, received, labels = defaultdict(Decimal), defaultdict(Decimal), {}
+        for line in item['lines']:
+            arrived = recorded.get(line.pk, 0)
+            if line.purchase_order.status != DIRECT:
+                quantity = line.actual_bar_count if item['roots'] else line.actual_purchase_quantity
+                ordered[line.supplier_id] += expected_quantity(line, quantity, arrived, resupply)
+                labels[line.supplier_id] = line.supplier_name_snapshot
+            received[line.supplier_id] += arrived
+        for supplier, target in ordered.items():
+            if received[supplier] < target:
+                names.setdefault(supplier, labels[supplier])
+    return list(names.values())
+
+
 def _products(materials, products):
     ids = set()
     for item in materials:
@@ -122,7 +142,7 @@ def _products(materials, products):
             for p in products if str(p.pk) in ids]
 
 
-def _summary(task, orders, materials, products, recorded, totals, returns, activity):
+def _summary(task, orders, materials, products, recorded, totals, returns, activity, resupply):
     remaining, percent = _progress(materials, recorded)
     supplier_lines = [line for item in materials for line in item['lines'] if line.purchase_order.status != DIRECT]
     known = {line.supplier_id for line in supplier_lines}
@@ -163,7 +183,8 @@ def _summary(task, orders, materials, products, recorded, totals, returns, activ
         id=task.pk, task_receipts=True, production_task_number=task.task_number, source_number=task.task_number,
         source_type='PRODUCTION', sales_order_number=task.order_number, order_number='', batch_number=None,
         product_summary=_products(materials, products), supplier_summary=suppliers,
-        supplier_names=[s['supplier_name'] for s in suppliers], currency_code=next(iter(currencies)) if len(currencies)==1 else '',
+        supplier_names=[s['supplier_name'] for s in suppliers], pending_suppliers=_pending_suppliers(materials, recorded, resupply),
+        currency_code=next(iter(currencies)) if len(currencies)==1 else '',
         line_count=len(materials), remaining_line_count=remaining, receipt_progress_percent=percent,
         receiving_sections=[{'id': key, 'name': label} for key, label in PURCHASE_RECEIVING_SECTION_NAMES.items() if key in available],
         receipt_batch_count=activity["count"] if activity else 0,
@@ -187,6 +208,7 @@ def inbound_task_rows(task_ids, sections, keyword='', *, detail=False):
     roots = root_receipt_line_ids(lines)
     add_saved_sources(sources, lines, roots)
     recorded = recorded_material_totals([line.pk for line in lines])
+    resupply = resupply_line_ids(lines)
     products = defaultdict(list)
     for product in ProductionTaskProduct.objects.filter(production_task_id__in=ids).order_by('line_number'):
         products[product.production_task_id].append(product)
@@ -209,7 +231,7 @@ def inbound_task_rows(task_ids, sections, keyword='', *, detail=False):
         items = _materials(sources[task.pk], orders, roots)
         if not items and not issues[task.pk]:
             continue
-        row = _summary(task, orders, items, products[task.pk], recorded, totals, returns, updates.get(task.pk))
+        row = _summary(task, orders, items, products[task.pk], recorded, totals, returns, updates.get(task.pk), resupply)
         if detail:
             from .inbound_task_detail import task_detail
             row.update(materials=items, warnings=issues[task.pk])

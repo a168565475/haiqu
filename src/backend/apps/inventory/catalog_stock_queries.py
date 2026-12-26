@@ -3,9 +3,7 @@ from decimal import Decimal
 
 from apps.material_catalog.definitions import CATEGORY_CHOICES
 from apps.material_catalog.saved_selection import validate_saved_material
-from apps.material_catalog.snapshots import material_identity_key
-
-from .catalog_stock_identity import build_catalog_stock_identity
+from .catalog_stock_identity import build_catalog_stock_identity, raw_tube_material_key
 from .models import PublicStockBalance
 from .public_stock_services import _database_identity, _uuid, stock_warehouse_filter
 from .pipe_weight_quantities import issued_pipe_weight
@@ -22,7 +20,7 @@ def available_catalog_balances(*, material_catalog_id, material_selection_snapsh
         if selected["unit_name"] != "根":
             raise InventoryStockValidationError("原管可用库存按根及实际批次原长查询。", code="UNIT_MISMATCH")
         identity = {"stock_kind": "CATALOG_RAW", "unit_id": selected["unit_id"]}
-        identity_filter = {"identity_snapshot__material_key": material_identity_key(selected)}
+        identity_filter = {"identity_snapshot__material_key": raw_tube_material_key(selected)}
     else:
         identity = _database_identity(build_catalog_stock_identity(material_catalog_id=material_catalog_id,
             material_selection_snapshot=selected, raw_bar_length_m=raw_bar_length_m))

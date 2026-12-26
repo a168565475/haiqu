@@ -103,6 +103,13 @@ def _quantity(value):
     return "" if value is None else format(Decimal(value), "f")
 
 
+def _remaining(group):
+    """这家订了还没到的量；没下过单的没有“未到”一说，采购已经结案的单也不再等。"""
+    if group["purchased_quantity"] is None:
+        return ""
+    return _quantity(max(group["expected_quantity"] - group["received_quantity"], Decimal(0)))
+
+
 def _row(line, source, groups, suppliers, number, warehouse, print_files):
     section = source["receiving_section"]
     hardware = is_hardware_weight(line)
@@ -122,7 +129,8 @@ def _row(line, source, groups, suppliers, number, warehouse, print_files):
         "received_quantity": _quantity(sum(g["received_quantity"] for g in groups)),
         "supplier_totals": [{"supplier_id": g["supplier_id"], "supplier_name": g["supplier_name"],
                              "purchased_quantity": _quantity(g["purchased_quantity"]),
-                             "received_quantity": _quantity(g["received_quantity"])} for g in groups],
+                             "received_quantity": _quantity(g["received_quantity"]),
+                             "remaining_quantity": _remaining(g)} for g in groups],
         "material_catalog_id": line.material_catalog_id, "material_selection_snapshot": line.material_selection_snapshot,
         "material_attributes_snapshot": line.material_attributes_snapshot, "suggested_warehouse_id": warehouse,
         "unit": line.source_unit_text, "weight_unit": line.source_unit_text in {"KG", "kg", "千克"},
@@ -138,34 +146,45 @@ def _row(line, source, groups, suppliers, number, warehouse, print_files):
     }
 
 
-def receiving_details(request, production_task_id, material_section):
+def _section_page(task, section):
+    """一个分区的可收明细：行、本分区可选的供应商、BOM 提示、版本号和采购行。"""
     from apps.procurement.packaging_print_files import print_file_list
-    task = _get_task(request, production_task_id, material_section)
     warnings = []
-    sources, totals, etag, purchase_lines = _sources(task, material_section, warnings=warnings)
-    if not sources and not warnings:
-        raise NotFound("该任务在本分区没有有效的 BOM 收货明细。")
+    sources, totals, etag, purchase_lines = _sources(task, section, warnings=warnings)
     lines = [_receipt_line(snapshot) for snapshot in sources.values()]
     suggestions = material_receiving_warehouse_suggestions(lines)
-    suppliers = {str(row["id"]): row for row in _suppliers(material_section).values("id", "supplier_name", "supplier_categories")}
+    suppliers = {str(row["id"]): row for row in _suppliers(section).values("id", "supplier_name", "supplier_categories")}
     print_files = {}
-    if material_section == "PACKAGING":
+    if section == "PACKAGING":
         ids = [pk for groups in totals.values() for g in groups.values() for pk in g["purchase_ids"]]
         for item in print_file_list(ids):
             print_files.setdefault(str(item["purchase_line_id"]), []).append(item)
     rows = [_row(line, source, list(totals[key].values()), suppliers, number, suggestions.get(line.pk), print_files)
             for number, (line, (key, source)) in enumerate(zip(lines, sources.items()), 1)]
-    if material_section == "FABRIC":
+    if section == "FABRIC":
         rows.sort(key=lambda r: (r["material"], r["specification"], r["part_name"]))
+    return {"rows": rows, "suppliers": suppliers, "warnings": warnings, "etag": etag,
+            "purchase_lines": purchase_lines, "has_sources": bool(sources)}
+
+
+def _history(task, sections, purchase_lines):
     visible = with_receiving_section(MaterialInboundLine.objects.filter(
-        inbound__purchase_order__production_task=task)).filter(receiving_section=material_section)
+        inbound__purchase_order__production_task=task)).filter(receiving_section__in=sections)
     history = MaterialInbound.objects.filter(pk__in=visible.values("inbound_id")).select_related(
         "received_by_employee", "quality_confirmed_by_employee").prefetch_related(
         Prefetch("lines", queryset=visible.select_related("zone__warehouse", "location")))
-    return {"task_number": task.task_number, "order_number": task.order_number, "warnings": warnings,
+    return task_receipt_history(history, purchase_lines)
+
+
+def receiving_details(request, production_task_id, material_section):
+    task = _get_task(request, production_task_id, material_section)
+    page = _section_page(task, material_section)
+    if not page["has_sources"] and not page["warnings"]:
+        raise NotFound("该任务在本分区没有有效的 BOM 收货明细。")
+    return {"task_number": task.task_number, "order_number": task.order_number, "warnings": page["warnings"],
             "material_section_display": PURCHASE_RECEIVING_SECTION_NAMES[material_section],
-            "lines": rows, "suppliers": list(suppliers.values()),
-            "inbounds": task_receipt_history(history, purchase_lines)}, etag
+            "lines": page["rows"], "suppliers": list(page["suppliers"].values()),
+            "inbounds": _history(task, [material_section], page["purchase_lines"])}, page["etag"]
 
 
 def _save_source(source, supplier, order, number):
@@ -187,32 +206,46 @@ def _save_source(source, supplier, order, number):
     return line
 
 
-@stock_write_transaction
-def receive_directly(request, *, production_task_id, material_section, client_request_id, inbound_date, remark, items):
-    task = _get_task(request, production_task_id, material_section, lock=True)
-    actor = request.employee
-    lock_manual_request(client_request_id)
-    fingerprint = _digest([production_task_id, material_section,
-                           inbound_request_snapshot(inbound_date=inbound_date, remark=remark, items=items)])
+def _fingerprint(task_id, section, inbound_date, remark, items):
+    return _digest([task_id, section, inbound_request_snapshot(inbound_date=inbound_date, remark=remark, items=items)])
+
+
+def _replayed(task, actor, client_request_id, fingerprint):
+    """同一个提交标识已经收过：内容一样返回原入库单，不一样报冲突；没收过返回 None。"""
     existing = MaterialInbound.objects.select_related("purchase_order").filter(client_request_id=client_request_id).first()
-    if existing:
-        order = existing.purchase_order
-        if order and order.production_task_id == task.pk and existing.received_by_employee_id == actor.pk:
-            if order.status == PurchaseOrderStatus.RECEIPT_ONLY and order.batch_request_fingerprint == fingerprint:
-                return existing, False
-            if AuditLog.objects.filter(object_type="MATERIAL_INBOUND", object_id=existing.pk,
-                    action="SUBMITTED_FOR_QUALITY", after_data__task_receipt_fingerprint=fingerprint).exists():
-                return existing, False
-        raise Conflict("该提交标识已用于其他收货，请先核对入库记录。")
-    if not request.headers.get("If-Match"):
-        raise PreconditionRequired()
-    sources, _, etag, _ = _sources(task, material_section)
-    if request.headers["If-Match"] != etag:
-        raise PreconditionFailed("任务材料、采购或实收数量已变化，请刷新后核对再提交。")
+    if not existing:
+        return None
+    order = existing.purchase_order
+    if order and order.production_task_id == task.pk and existing.received_by_employee_id == actor.pk:
+        if order.status == PurchaseOrderStatus.RECEIPT_ONLY and order.batch_request_fingerprint == fingerprint:
+            return existing
+        if AuditLog.objects.filter(object_type="MATERIAL_INBOUND", object_id=existing.pk,
+                action="SUBMITTED_FOR_QUALITY", after_data__task_receipt_fingerprint=fingerprint).exists():
+            return existing
+    raise Conflict("该提交标识已用于其他收货，请先核对入库记录。")
+
+
+def _receipt_suppliers(section, items, totals):
+    """本分区可选的供应商。已经向它下过单的供应商，就算档案里没勾这一类，货到了也要能收；停用的照旧不收。"""
     supplier_ids = {item["supplier_id"] for item in items}
-    suppliers = {row.pk: row for row in _suppliers(material_section).select_for_update(no_key=True).filter(pk__in=supplier_ids)}
+    suppliers = {row.pk: row for row in _suppliers(section).select_for_update(no_key=True).filter(pk__in=supplier_ids)}
+    missing = supplier_ids - suppliers.keys()
+    if missing:
+        def ordered(item):
+            return (totals.get(item["line_key"], {}).get(item["supplier_id"]) or {}).get("purchased_quantity")
+        if all(ordered(item) for item in items if item["supplier_id"] in missing):
+            usable = active_suppliers().filter(is_disabled=False, supplier_type=SupplierType.MATERIAL)
+            suppliers.update({row.pk: row for row in usable.select_for_update(no_key=True).filter(pk__in=missing)})
     if supplier_ids != suppliers.keys():
         raise ValidationError({"items": "供应商不存在、已停用或不属于所选材料类别。"})
+    return suppliers
+
+
+def _create_section(request, task, section, *, sources, totals, etag, client_request_id, fingerprint,
+                    inbound_date, remark, items, task_receipt_id=None):
+    """登记一个分区的到货，返回生成的入库单。版本和重复提交由调用方先核对。"""
+    actor = request.employee
+    suppliers = _receipt_suppliers(section, items, totals)
     for number, item in enumerate(items, 1):
         source = sources.get(item["line_key"])
         if not source:
@@ -222,19 +255,18 @@ def receive_directly(request, *, production_task_id, material_section, client_re
         if expected not in item:
             raise ValidationError({"items": f"第 {number} 行到货计量方式与材料不一致。"})
     # 原采购行保留结算、套价、质检及退货关系。未采购和超出部分沿用直收。
-    groups, extra = plan_task_receipt(task, material_section, items)
+    groups, extra = plan_task_receipt(task, section, items)
     combined = len(groups) + bool(extra) > 1
-    first = None
+    shared = task_receipt_id or (client_request_id if combined else None)
+    receipts = []
     for group in groups:
-        receipt = create_material_inbound(
+        receipts.append(create_material_inbound(
             inbound_date=inbound_date, remark=remark, items=group, actor_employee=actor, request=request,
-            material_section=material_section, client_request_id=client_request_id if first is None else None,
-            task_receipt_id=client_request_id if combined else None, task_fingerprint=fingerprint,
-        )
-        if first is None:
-            first = receipt
+            material_section=section, client_request_id=None if receipts else client_request_id,
+            task_receipt_id=shared, task_fingerprint=fingerprint,
+        ))
     if not extra:
-        return first, True
+        return receipts
     currency = Currency.objects.filter(code="CNY", status=ReferenceStatus.ACTIVE, archived_at__isnull=True).first()
     if not currency:
         raise Conflict("人民币币种不可用，请先核对币种档案。")
@@ -253,9 +285,29 @@ def receive_directly(request, *, production_task_id, material_section, client_re
         supplier = suppliers[data.pop("supplier_id")]
         line = _save_source(source, supplier, order, number)
         prepared.append({**data, "purchase_order_line_id": line.pk})
-    receipt = create_material_inbound(
+    receipts.append(create_material_inbound(
         inbound_date=inbound_date, remark=remark, items=prepared, actor_employee=actor, request=request,
-        material_section=material_section, client_request_id=client_request_id if first is None else None, direct_source=order,
-        task_receipt_id=client_request_id if combined else None,
+        material_section=section, client_request_id=None if receipts else client_request_id, direct_source=order,
+        task_receipt_id=shared,
+    ))
+    return receipts
+
+
+@stock_write_transaction
+def receive_directly(request, *, production_task_id, material_section, client_request_id, inbound_date, remark, items):
+    task = _get_task(request, production_task_id, material_section, lock=True)
+    lock_manual_request(client_request_id)
+    fingerprint = _fingerprint(production_task_id, material_section, inbound_date, remark, items)
+    existing = _replayed(task, request.employee, client_request_id, fingerprint)
+    if existing:
+        return existing, False
+    if not request.headers.get("If-Match"):
+        raise PreconditionRequired()
+    sources, totals, etag, _ = _sources(task, material_section)
+    if request.headers["If-Match"] != etag:
+        raise PreconditionFailed("任务材料、采购或实收数量已变化，请刷新后核对再提交。")
+    receipts = _create_section(
+        request, task, material_section, sources=sources, totals=totals, etag=etag, client_request_id=client_request_id,
+        fingerprint=fingerprint, inbound_date=inbound_date, remark=remark, items=items,
     )
-    return first or receipt, True
+    return receipts[0], True

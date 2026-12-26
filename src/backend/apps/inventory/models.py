@@ -24,7 +24,7 @@ class WarehouseType(models.TextChoices):
 
 
 class MaterialInboundStatus(models.TextChoices):
-    PENDING_QUALITY = "PENDING_QUALITY", "待品质确认"
+    PENDING_QUALITY = "PENDING_QUALITY", "已入库 · 待质检"
     CONFIRMED = "CONFIRMED", "已入库"
 
 

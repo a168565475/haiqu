@@ -13,14 +13,6 @@ export function directQuantityText(line: ReceivingLine, value?: string): string 
   return `${formatNumber(value)} ${line.receipt_quantity_mode === 'ROOTS' ? '根' : measured}`;
 }
 
-/** 供应商选项后面的小字：同一物料向这家买了多少、已收多少 */
-export function supplierTotals(line: ReceivingLine, supplierId: string): string {
-  const totals = line.supplier_totals?.find(item => item.supplier_id === supplierId);
-  if (!totals) return '';
-  const purchased = directQuantityText(line, totals.purchased_quantity);
-  return `采购 ${purchased} · 已收 ${directQuantityText(line, totals.received_quantity)}`;
-}
-
 export function purchaseQuantityText(line: ReceivingLine, mode: ReceivingMode): string {
   if (mode === 'DIRECT') return directQuantityText(line, line.purchased_quantity);
   if (line.receipt_quantity_mode === 'ROOTS') return `${formatNumber(String(line.actual_bar_count))} 根`;

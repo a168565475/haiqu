@@ -1,16 +1,12 @@
 import { computed, ref, shallowRef } from 'vue';
 import { useRoute } from 'vue-router';
 import {
-  fetchDirectReceivingLines,
+  fetchDeliveryLines,
   fetchEligibleMaterialLinesWithVersion,
   fetchEligibleMaterialPurchaseOrders,
   fetchMaterialReceivingOptions
 } from '@/api/inventory';
-import type {
-  DirectReceivingDetails,
-  EligibleMaterialPurchaseOrder,
-  MaterialReceivingOptions
-} from '@/types/inventory';
+import type { DeliveryDetails, EligibleMaterialPurchaseOrder, MaterialReceivingOptions } from '@/types/inventory';
 import type { ReceivingLine, ReceivingMode } from './receiving-line';
 
 export interface LoadedLines {
@@ -21,22 +17,19 @@ export interface LoadedLines {
 
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 
-/** 收货的来源：采购单，或直接按生产任务单和材料分区 */
+/** 收货的来源：采购单，或按生产任务单收一车货（各类材料在一张表上） */
 export function useReceivingSource() {
   const route = useRoute();
-  // 每个任务及分区都有独立页签。切至其他页签时，未完成的请求仍属于打开时的任务
+  // 每个任务都有独立页签。切至其他页签时，未完成的请求仍属于打开时的任务
   const isDirect = route.name === 'material-purchase-direct-inbound';
   const taskId = isDirect ? textOf(route.params.taskId) : '';
-  const directSection = isDirect ? textOf(route.query.material_section) : '';
 
-  const directDetails = shallowRef<DirectReceivingDetails>();
+  const directDetails = shallowRef<DeliveryDetails>();
   const purchaseOrders = ref<EligibleMaterialPurchaseOrder[]>([]);
   const selectedPurchaseOrderId = ref('');
   const options = ref<MaterialReceivingOptions>({ warehouses: [], zones: [] });
 
-  const materialSection = computed(() =>
-    isDirect ? directSection : textOf(route.query?.material_section) || undefined
-  );
+  const materialSection = computed(() => (isDirect ? undefined : textOf(route.query?.material_section) || undefined));
   const selectedOrder = computed(() => purchaseOrders.value.find(item => item.id === selectedPurchaseOrderId.value));
   const isSample = computed(() => selectedOrder.value?.source_type === 'SAMPLE');
   const mode = computed<ReceivingMode>(() => {
@@ -45,30 +38,26 @@ export function useReceivingSource() {
   });
   const sourceId = computed(() => (isDirect ? taskId : selectedPurchaseOrderId.value));
 
-  /** 草稿只属于同一张采购单，或同一任务的同一分区 */
+  /** 草稿只属于同一张采购单，或同一张任务单 */
   const draftSource = computed((): Record<string, string> => {
-    if (isDirect) return { taskId, materialSection: directSection };
+    if (isDirect) return { taskId };
     return { purchaseOrderId: selectedPurchaseOrderId.value };
   });
   const draftKey = computed(() => {
-    if (isDirect) return `direct-material-receiving-draft:v1:${taskId}:${directSection}`;
+    if (isDirect) return `delivery-receiving-draft:v1:${taskId}`;
     const section = materialSection.value ? `:${materialSection.value}` : '';
     return `material-receiving-draft:v2:${selectedPurchaseOrderId.value}${section}`;
   });
 
   /** 读不到来源时返回要显示的原因；assertCurrent 在读完后确认仍是同一个人、页面还开着 */
   async function loadDirect(assertCurrent: () => void): Promise<LoadedLines | string> {
-    if (!taskId || !directSection) return '请选择生产任务单和材料分区。';
-    const [optionData, response] = await Promise.all([
-      fetchMaterialReceivingOptions(),
-      fetchDirectReceivingLines(taskId, directSection)
-    ]);
+    if (!taskId) return '请从采购入库列表选一张生产任务单。';
+    const [optionData, response] = await Promise.all([fetchMaterialReceivingOptions(), fetchDeliveryLines(taskId)]);
     assertCurrent();
     if (!response.etag) return '未能核对入库明细版本，请刷新重试。';
     options.value = optionData;
     directDetails.value = response.data;
-    const { lines, material_section_display: materialSectionDisplay } = response.data;
-    return { data: lines, materialSectionDisplay, etag: response.etag };
+    return { data: response.data.lines, etag: response.etag };
   }
 
   async function loadOrder(assertCurrent: () => void): Promise<LoadedLines | string> {

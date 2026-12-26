@@ -19,7 +19,7 @@ def purchase_inbound_workflow_status(
     if return_status == "QUALITY_GENERATED":
         return "PENDING_PROCUREMENT_CONFIRMATION", "等待确认退货"
     if pending_quality_count:
-        return "PENDING_QUALITY", "待品质确认"
+        return "PENDING_QUALITY", "已入库 · 待质检"
     if return_status == "PROCUREMENT_CONFIRMED":
         return "PENDING_RETURN", "等待退货完成"
     if received_quantity > Decimal("0") and has_remaining_lines:

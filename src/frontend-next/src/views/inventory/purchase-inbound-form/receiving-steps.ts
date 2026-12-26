@@ -38,9 +38,37 @@ function rowViews({ materialTables, selectedRows }: InboundForm): RowView[] {
     });
 }
 
-/** 到了哪几样、各多少：采购单已经带出剩余量，只改对不上的；直接入库要逐样填 */
+/** 按任务收货先说清是谁送的货：订过货的选供应商，没下采购单的再选实际是哪家 */
+function supplierSteps({ delivery }: InboundForm): GuideStep[] {
+  const { choice, unordered, actualSupplierId, pending } = delivery;
+  const steps: GuideStep[] = [
+    {
+      key: 'supplier',
+      phase: 1,
+      text: '这车货是哪家供应商送的？',
+      tip: pending.value.length
+        ? '看送货单上的名字。没下过采购单的货，选「没下采购单的到货」。'
+        : '这张单没有等着到货的采购单，选「没下采购单的到货」。',
+      target: selectBox('送货供应商'),
+      done: Boolean(choice.value)
+    }
+  ];
+  if (unordered.value) {
+    steps.push({
+      key: 'actual-supplier',
+      phase: 1,
+      text: '实际是哪家送的？',
+      tip: '可以直接打名字找。找不到就先请采购添加。',
+      target: selectBox('实际送货的供应商'),
+      done: Boolean(actualSupplierId.value)
+    });
+  }
+  return steps;
+}
+
+/** 到了哪几样、各多少：数量已经带出来的只改对不上的；没下采购单的到货要逐样填 */
 function countSteps(form: InboundForm, views: RowView[], guide: GuideContext): GuideStep[] {
-  const { mode, rows } = form;
+  const { mode, rows, delivery } = form;
   const table = find(receivingArea);
   if (mode.value === 'SAMPLE') {
     return [
@@ -52,6 +80,19 @@ function countSteps(form: InboundForm, views: RowView[], guide: GuideContext): G
         target: table,
         done: guide.settled.has(COUNTED),
         action: { label: '都到齐了', run: () => guide.settle(COUNTED) }
+      }
+    ];
+  }
+  if (mode.value === 'DIRECT' && !delivery.unordered.value) {
+    return [
+      {
+        key: COUNTED,
+        phase: 1,
+        text: '数量已经按还没到的带出来了。一样一样点数，对不上的改成实际收到的数。',
+        tip: `没到的那样，把数量清掉就不入库。现在填了 ${views.length} 样。`,
+        target: views[0] ? quantityField(views[0]) : table,
+        done: guide.settled.has(COUNTED) && views.length > 0,
+        action: views.length ? { label: '数目都对了', run: () => guide.settle(COUNTED) } : undefined
       }
     ];
   }
@@ -93,7 +134,7 @@ function countSteps(form: InboundForm, views: RowView[], guide: GuideContext): G
 
 /** 每一行还差什么，一样一样补 */
 function rowSteps(form: InboundForm, view: RowView): GuideStep[] {
-  const { mode, isDirect, validSupplier, supplierOptions } = form;
+  const { mode } = form;
   const { row, name, number } = view;
   const over = missingOverReceiptRemark(row, mode.value);
   const quantity: GuideStep = {
@@ -106,14 +147,6 @@ function rowSteps(form: InboundForm, view: RowView): GuideStep[] {
     hold: 'typing',
     autoFocus: true
   };
-  const supplier: GuideStep = {
-    key: `supplier:${number}`,
-    phase: 1,
-    text: `「${name}」是哪家供应商送的？`,
-    tip: supplierOptions(row.line).length ? '可以直接打名字找。' : '没有能选的供应商，先请采购添加。',
-    target: rowField(view, '.supplier-cell input', '.el-select'),
-    done: validSupplier(row)
-  };
   const remark: GuideStep = {
     key: `remark:${number}`,
     phase: 1,
@@ -124,7 +157,7 @@ function rowSteps(form: InboundForm, view: RowView): GuideStep[] {
     hold: 'typing',
     autoFocus: true
   };
-  return [quantity, ...(isDirect ? [supplier] : []), remark];
+  return [quantity, remark];
 }
 
 /** 还没选库区的，几样一起选；一起选不了的逐行选 */
@@ -186,11 +219,18 @@ function placeText({ options }: InboundForm, views: RowView[]) {
 
 /** 采购收货的每一步，全部由表单当前的内容推出 */
 export function receivingSteps(form: InboundForm, submitText: string, guide: GuideContext): GuideStep[] {
-  const { loadError, rows, isSample, form: inbound } = form;
+  const { loadError, rows, isSample, isDirect, form: inbound } = form;
   if (loadError.value) return [blockedStep('这张单现在不能收货。', loadError.value, guide.changeDoc)];
-  if (!rows.value.length) return [blockedStep('这张单没有要收的货。', '采购的都收完了。', guide.changeDoc)];
+  const suppliers = isDirect ? supplierSteps(form) : [];
+  // 还没说清是谁送的货，表上是空的，先把供应商选了
+  if (suppliers.some(step => !step.done)) return suppliers;
+  if (!rows.value.length) {
+    const reason = isDirect ? '这家供应商在这张单上没有要收的货，换一家看看。' : '采购的都收完了。';
+    return [blockedStep('这张单没有要收的货。', reason, guide.changeDoc)];
+  }
   const views = rowViews(form);
   return [
+    ...suppliers,
     ...countSteps(form, views, guide),
     ...views.flatMap(view => rowSteps(form, view)),
     ...zoneSteps(form, views),

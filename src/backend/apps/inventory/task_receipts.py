@@ -123,6 +123,9 @@ def task_receipt_history(receipts, purchase_lines):
             for part in batches for line in part["lines"]
         ]
         row["material_lines"], row["material_count"] = _warehouse_materials(row["lines"], sources)
+        # 一车货可以跨几类材料，分区写全，不只写第一张入库单的
+        sections = dict.fromkeys(part["material_section_display"] for part in batches if part["material_section_display"])
+        row["material_section_display"] = "、".join(sections)
         inspectors = dict.fromkeys(part["quality_confirmed_by_name"] for part in batches if part["quality_confirmed_by_name"])
         row["quality_confirmed_by_name"] = "、".join(inspectors)
         row["quality_confirmed_at"] = max((p["quality_confirmed_at"] for p in batches if p["quality_confirmed_at"]), default=None)

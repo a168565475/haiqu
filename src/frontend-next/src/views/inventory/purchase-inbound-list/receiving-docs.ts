@@ -12,7 +12,7 @@ import {
 
 export interface ReceivingTarget {
   row: ProcurementInboundOrder;
-  /** 生产任务按材料分区收，打样单整单收 */
+  /** 只有旧的按采购单收货才分区；生产任务各类材料在一张表上，打样单整单收 */
   section?: string;
 }
 
@@ -21,12 +21,28 @@ const productNames = (row: ProcurementInboundOrder) =>
 
 function targetsOf(row: ProcurementInboundOrder) {
   const whole = { key: 'all', label: receivingActionLabel(row), value: { row } as ReceivingTarget };
+  if (row.task_receipts) return [whole];
   const sections = (row.receiving_sections ?? []).map(section => ({
     key: section.id,
     label: section.name,
     value: { row, section: section.id } as ReceivingTarget
   }));
   return row.source_type === 'SAMPLE' ? [whole, ...sections] : sections;
+}
+
+/** 名单太长时只写前几家，其余用总数带过 */
+const NAMED_SUPPLIERS = 3;
+
+/** 这张单还在等谁的货：按任务收货的行直接说供应商的名字 */
+function waitingNote(row: ProcurementInboundOrder): string {
+  const pending = row.pending_suppliers ?? [];
+  if (pending.length > NAMED_SUPPLIERS) {
+    return `还在等：${pending.slice(0, NAMED_SUPPLIERS).join('、')}等 ${pending.length} 家`;
+  }
+  if (pending.length) return `还在等：${pending.join('、')}`;
+  return row.task_receipts
+    ? supplierText(row)
+    : joinNote([supplierText(row), `还有 ${row.remaining_line_count} 样没到`]);
 }
 
 /** 供应商送货来时收货 */
@@ -45,7 +61,7 @@ export const receivingGuide: DocGuide<ReceivingTarget> = {
       .map(row => ({
         key: row.id,
         title: sourceNumber(row),
-        note: joinNote([productNames(row), supplierText(row), `还有 ${row.remaining_line_count} 样没到`]),
+        note: joinNote([productNames(row), waitingNote(row)]),
         choices: targetsOf(row)
       }))
       .filter(doc => doc.choices.length)

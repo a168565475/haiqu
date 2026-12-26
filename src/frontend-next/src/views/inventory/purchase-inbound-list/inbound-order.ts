@@ -85,6 +85,13 @@ export function canOpenReturns(row: ProcurementInboundOrder): boolean {
   return Boolean(row.task_receipts || row.workflow_status !== 'COMPLETED') && Boolean(returnActionLabel(row));
 }
 
+/** 这张任务单还在等哪几家的货：只有一家写名字，多了写共几家，名单放在悬停提示里 */
+export function pendingSupplierText(row: ProcurementInboundOrder): string {
+  const names = row.pending_suppliers ?? [];
+  if (names.length > 1) return `共 ${names.length} 家`;
+  return names[0] || '—';
+}
+
 /** 收货本身是否还能办；账号权限由页面另行判断 */
 export function acceptsReceiving(row: ProcurementInboundOrder): boolean {
   if (row.task_receipts) return Boolean(row.receiving_sections?.length);
@@ -92,14 +99,22 @@ export function acceptsReceiving(row: ProcurementInboundOrder): boolean {
   return row.workflow_status !== 'COMPLETED' && row.remaining_line_count > 0 && !returning;
 }
 
-/** 收货是来这页的主要目的，排在查看详情前面；分区入库的操作键写成 receive:分区，点击后按冒号取回分区 */
+/**
+ * 收货是来这页的主要目的，排在查看详情前面。
+ * 生产任务一张单只有一个入库按钮，各类材料进去后在一张表上收；
+ * 旧的按采购单收货仍分区办理，操作键写成 receive:分区，点击后按冒号取回分区。
+ */
 export function rowActions(row: ProcurementInboundOrder, receivable: boolean): RowAction[] {
   const actions: RowAction[] = [];
   if (receivable) {
-    if (row.source_type === 'SAMPLE') actions.push({ key: 'receive', label: receivingActionLabel(row) });
-    row.receiving_sections?.forEach(section => {
-      actions.push({ key: `receive:${section.id}`, label: `${section.name}入库` });
-    });
+    if (row.task_receipts || row.source_type === 'SAMPLE') {
+      actions.push({ key: 'receive', label: receivingActionLabel(row) });
+    }
+    if (!row.task_receipts) {
+      row.receiving_sections?.forEach(section => {
+        actions.push({ key: `receive:${section.id}`, label: `${section.name}入库` });
+      });
+    }
   }
   actions.push({ key: 'detail', label: '查看详情' });
   if (canOpenReturns(row)) actions.push({ key: 'returns', label: returnActionLabel(row) });

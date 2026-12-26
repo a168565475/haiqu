@@ -368,6 +368,27 @@ class DirectReceivingInputSerializer(MaterialInboundInputSerializer, DirectRecei
         return items
 
 
+class DeliveryQuerySerializer(serializers.Serializer):
+    production_task_id = serializers.UUIDField()
+
+
+class DeliveryReceivingInputSerializer(DeliveryQuerySerializer):
+    """一车货一张表：不分类别提交，后端按材料各自归到所属类别。"""
+    client_request_id = serializers.UUIDField()
+    inbound_date = serializers.DateField(default=timezone.localdate)
+    remark = serializers.CharField(max_length=3000, required=False, allow_blank=True, trim_whitespace=True, default="")
+    items = DirectReceivingItemSerializer(many=True, allow_empty=False, max_length=100)
+
+    def validate_items(self, items):
+        if len({row["line_key"] for row in items}) != len(items):
+            raise serializers.ValidationError("同一合并材料只能提交一次。")
+        return items
+
+
+class DeliveryReceivingResponseSerializer(serializers.Serializer):
+    data = serializers.DictField(help_text="各类别收了几行、生成了哪几张入库单。")
+
+
 class DirectReceivingTasksResponseSerializer(serializers.Serializer):
     data = serializers.ListField(child=serializers.DictField())
 
@@ -546,6 +567,8 @@ class ProcurementInboundOrderSerializer(serializers.Serializer):
     supplier_summary = ProcurementInboundSupplierSerializer(many=True)
     currency_code = serializers.CharField(allow_blank=True)
     supplier_names = serializers.ListField(child=serializers.CharField())
+    pending_suppliers = serializers.ListField(child=serializers.CharField(), required=False,
+                                              help_text="按任务收货的行才有：还有货没到齐的供应商。")
     line_count = serializers.IntegerField()
     remaining_line_count = serializers.IntegerField()
     receiving_sections = ProcurementReceivingSectionSerializer(many=True)

@@ -44,17 +44,22 @@ const {
   unfinishedCount,
   readyToSubmit,
   allSelected,
+  delivery,
+  canFillAll,
+  fillAll,
+  clearAll,
   loadBase,
   saveDraft,
   submitReceiving
 } = inbound;
+const { unordered } = delivery;
 
 const texts = {
   DIRECT: {
     selected: '已填',
-    quantity: '到货数量留空的物料不入库',
-    waiting: '直接入库',
-    done: '已收货，待质检',
+    quantity: '到货数量已按还没到的带出，没到的清空就不入库',
+    waiting: '待收货',
+    done: '已入库 · 待质检',
     submit: '提交收货'
   },
   SAMPLE: {
@@ -68,21 +73,27 @@ const texts = {
     selected: '已勾选',
     quantity: '到货数量按采购剩余数量带入',
     waiting: '待收货',
-    done: '已收货，待质检',
+    done: '已入库 · 待质检',
     submit: '提交收货'
   }
 };
-const text = computed(() => texts[mode.value]);
+const text = computed(() => {
+  // 没下采购单的到货没有“还没到”的数可带，要一样一样填
+  if (isDirect && unordered.value) return { ...texts.DIRECT, quantity: '到货数量留空的物料不入库' };
+  return texts[mode.value];
+});
 const effect = computed(() =>
   isSample.value
     ? '确认剩余采购材料已全部到齐后，按剩余采购量全部入库，无需品质确认。'
-    : '提交收货后按实收计入可用库存并生成待核价应付，入库记录进入待质检。'
+    : '提交收货后按实收计入可用库存并生成待核价应付，入库单显示「已入库 · 待质检」。'
 );
 
 const status = computed<{ label: string; tone: StatusTone } | undefined>(() => {
   if (!directDetails.value && !selectedOrder.value) return undefined;
-  if (!receiptCreated.value) return { label: text.value.waiting, tone: 'waiting' };
-  return { label: text.value.done, tone: isSample.value ? 'done' : 'active' };
+  if (receiptCreated.value) return { label: text.value.done, tone: isSample.value ? 'done' : 'active' };
+  // 这张任务单以前到过货，和列表上的说法保持一致
+  if (directDetails.value?.inbounds.length) return { label: '部分到货', tone: 'active' };
+  return { label: text.value.waiting, tone: 'waiting' };
 });
 const facts = computed(() => {
   if (directDetails.value) {
@@ -112,12 +123,7 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
   </section>
   <section v-else class="h-full min-h-0 flex-col" data-testid="material-purchase-inbound-page">
     <div class="min-h-0 flex-col flex-1 gap-12px overflow-auto pb-12px">
-      <DetailHeader
-        class="shrink-0"
-        :title="`${materialSectionLabel}${isDirect ? '直接入库' : '采购入库'}`"
-        :status="status"
-        :facts="facts"
-      >
+      <DetailHeader class="shrink-0" :title="`${materialSectionLabel}采购入库`" :status="status" :facts="facts">
         <template #actions>
           <ElButton v-if="!guiding" :icon="Guide" :disabled="locked" @click="guiding = true">教我填</ElButton>
           <ElButton :icon="Refresh" :loading="loading" :disabled="locked" @click="loadBase">刷新</ElButton>
@@ -139,6 +145,10 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
           >
             全选物料
           </ElCheckbox>
+          <template v-if="canFillAll">
+            <ElButton :disabled="locked" title="每一样都按还没到的数量填上" @click="fillAll">全部到齐</ElButton>
+            <ElButton :disabled="locked" title="把到货数量都清掉，再填到了的那几样" @click="clearAll">清空</ElButton>
+          </template>
         </template>
         <BatchSettings />
         <LineTables />

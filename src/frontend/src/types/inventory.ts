@@ -180,6 +180,8 @@ export interface ProcurementInboundOrder {
   production_task_number: string
   batch_number: number | null
   supplier_names: string[]; line_count: number; remaining_line_count: number
+  /** 按任务收货的行才有：订了货还没到齐的供应商 */
+  pending_suppliers?: string[]
   receiving_sections?: { id: PurchaseReceivingSection; name: string }[]
   supplier_summary: { supplier_id: string | null; supplier_name: string; total_amount: string | null }[]
   currency_code: string
@@ -227,8 +229,13 @@ export interface DirectReceivingLine extends Omit<EligibleMaterialLine, 'remaini
   demand_quantity: string
   received_quantity: string
   supplier_id: string | null
-  supplier_totals: { supplier_id: string; supplier_name: string; purchased_quantity: string; received_quantity: string }[]
+  /** 每家供应商订了多少、到了多少、还差多少；没下过单的 remaining_quantity 为空 */
+  supplier_totals: { supplier_id: string; supplier_name: string; purchased_quantity: string; received_quantity: string; remaining_quantity?: string }[]
   suggested_supplier_category: import('./supplier').SupplierCategory | null
+  /** 一车货一张表时，每行带着自己的材料类别 */
+  material_section?: WarehouseMaterialSection
+  /** 这个人上次在这个仓库用的库区 */
+  suggested_zone_id?: string | null
 }
 export interface DirectReceivingDetails {
   warnings?: string[]
@@ -255,6 +262,17 @@ export interface DirectMaterialReceivingPayload {
     received_bar_count?: string
     raw_bar_length_m?: string
   }[]
+}
+/** 一车货一张表：一张任务单各类别的可收材料，各行自带类别 */
+export interface DeliveryDetails extends Omit<DirectReceivingDetails, 'material_section_display'> {
+  /** 订了货还没到齐的供应商 */
+  pending_suppliers: { id: string; supplier_name: string }[]
+}
+/** 一车货一次提交：不分类别，后端按材料各自归类 */
+export type DeliveryReceivingPayload = Omit<DirectMaterialReceivingPayload, 'material_section'>
+/** 一车货提交后：各类材料收了几样、生成了哪几张入库单 */
+export interface DeliveryReceivingResult {
+  sections: { material_section: WarehouseMaterialSection; material_section_display: string; line_count: number; inbound_numbers: string[] }[]
 }
 export type PurchaseReceiptStatus = 'PENDING_QUALITY' | 'CONFIRMED' | 'RETURNED'
 export type ReceiptRecordSource = 'PURCHASE' | 'TRANSFER'

@@ -21,9 +21,9 @@ import {
   materialTitle,
   purchaseQuantityText,
   receivedQuantityText,
-  remainingQuantityText,
-  supplierTotals
+  remainingQuantityText
 } from '../receiving-text';
+import { supplierTotalsOf } from '../use-delivery-supplier';
 
 /** 收货明细的一行；列的条件和顺序与 receiving-columns.ts 一致 */
 /** 直接改这一行的内容，不会替换整行 */
@@ -45,7 +45,8 @@ const {
   mode,
   locked,
   allRowsByRoots,
-  supplierOptions,
+  delivery,
+  overOrdered,
   validSupplier,
   rowWarehouses,
   warehouseZones,
@@ -54,8 +55,24 @@ const {
   readyRow
 } = useInboundFormContext();
 
+const { unordered } = delivery;
 const line = computed(() => row.value.line);
-/** 直接入库没填数量的行不收货，不必标红 */
+/** 按任务收货选了订过货的供应商时，采购、已收、未到都只看这一家的数 */
+const ordered = computed(() =>
+  isDirect && !unordered.value ? supplierTotalsOf(line.value, row.value.supplierId) : undefined
+);
+const purchaseText = computed(() =>
+  ordered.value
+    ? directQuantityText(line.value, ordered.value.purchased_quantity)
+    : purchaseQuantityText(line.value, mode.value)
+);
+const receivedText = computed(() =>
+  ordered.value
+    ? directQuantityText(line.value, ordered.value.received_quantity)
+    : receivedQuantityText(line.value, mode.value)
+);
+const over = computed(() => overOrdered(row.value));
+/** 按任务收货没填数量的行不收货，不必标红 */
 const checked = computed(() => !isDirect || hasArrivalQuantity(row.value));
 const invalid = computed(() => ({
   supplier: checked.value && !validSupplier(row.value),
@@ -76,8 +93,6 @@ const pipeNote = computed(() => {
   if (isSample.value || !length || !isWeightPipe(line.value)) return '';
   return `${materialSpecificationValue(line.value)} · 单根长度 ${formatNumber(length)} 米`;
 });
-const supplierName = (id: string) => supplierOptions(line.value).find(item => item.id === id)?.supplier_name;
-
 function focusQuantity(event: FocusEvent) {
   const input = event.target as HTMLInputElement;
   emit('focusQuantity', input.closest<HTMLElement>('.quantity-input') ?? input);
@@ -102,47 +117,24 @@ function focusQuantity(event: FocusEvent) {
         {{ materialSpecificationValue(line) }}
       </BomAttributesTooltip>
     </td>
-    <td v-if="isDirect" class="supplier-cell">
-      <ElSelect
-        v-model="row.supplierId"
-        filterable
-        clearable
-        :persistent="false"
-        value-on-clear=""
-        :aria-label="`第 ${number} 项供应商`"
-        placeholder="请选择供应商"
-        no-data-text="暂无匹配供应商"
-        :disabled="locked"
-        :class="{ 'invalid-field': invalid.supplier }"
-        :aria-invalid="invalid.supplier"
-      >
-        <template #label="{ value, label }">{{ supplierName(value) || label }}</template>
-        <ElOption
-          v-for="supplier in supplierOptions(line)"
-          :key="supplier.id"
-          :label="supplier.supplier_name"
-          :value="supplier.id"
-        >
-          {{ supplier.supplier_name }}
-          <small class="text-secondary">{{ supplierTotals(line, supplier.id) }}</small>
-        </ElOption>
-      </ElSelect>
-    </td>
-    <td v-else class="supplier-cell" :title="line.supplier_name">{{ line.supplier_name || '—' }}</td>
+    <td v-if="!isDirect" class="supplier-cell" :title="line.supplier_name">{{ line.supplier_name || '—' }}</td>
     <template v-if="!isSample">
       <td v-for="label in attributeLabels" :key="label">{{ attributes.get(label) ?? '—' }}</td>
     </template>
-    <td v-if="isDirect" class="num purchase-quantity-cell">{{ directQuantityText(line, line.demand_quantity) }}</td>
-    <td class="num purchase-quantity-cell" :title="purchaseQuantityText(line, mode)">
-      {{ purchaseQuantityText(line, mode) }}
+    <td v-if="isDirect && unordered" class="num purchase-quantity-cell">
+      {{ directQuantityText(line, line.demand_quantity) }}
     </td>
+    <td class="num purchase-quantity-cell" :title="purchaseText">{{ purchaseText }}</td>
     <td class="num">
-      {{ receivedQuantityText(line, mode) }}
+      {{ receivedText }}
       <small v-if="line.receipt_quantity_mode === 'ROOTS' && !allRowsByRoots" class="block text-12px text-secondary">
         合格及待检
       </small>
     </td>
-    <td v-if="!isSample && !isDirect" class="num purchase-quantity-cell">{{ remainingQuantityText(line) }}</td>
+    <td v-if="ordered" class="num purchase-quantity-cell" data-testid="unarrived-quantity">
+      {{ directQuantityText(line, ordered.remaining_quantity) }}
+    </td>
+    <td v-else-if="!isSample && !isDirect" class="num purchase-quantity-cell">{{ remainingQuantityText(line) }}</td>
     <td v-if="isSample" class="num" data-testid="sample-receiving-quantity">{{ remainingQuantityText(line) }}</td>
     <td v-else>
       <ElInput
@@ -203,8 +195,11 @@ function focusQuantity(event: FocusEvent) {
     </td>
     <td>
       <span v-if="!checked" class="text-secondary">未填写</span>
-      <StatusTag v-else-if="readyRow(row)" tone="done" label="已完善" />
-      <StatusTag v-else tone="waiting" label="待完善" />
+      <StatusTag v-else-if="!readyRow(row)" tone="waiting" label="待完善" />
+      <ElTooltip v-else-if="over" placement="top" :content="`比订单多 ${over}，多的记成没下采购单的到货`">
+        <StatusTag tone="active" label="多收" />
+      </ElTooltip>
+      <StatusTag v-else tone="done" label="已完善" />
     </td>
   </tr>
 </template>

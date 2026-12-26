@@ -1,0 +1,151 @@
+"""仓管按“谁送的货”收一车货。一张表列出这张任务各类别的材料，提交后仍按类别各生成入库单。"""
+from collections import defaultdict
+from decimal import Decimal
+from uuid import uuid5
+
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+
+from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired
+from apps.core.api.exceptions import Conflict
+
+from .catalog_manual_receipts import lock_manual_request
+from .direct_receiving import (
+    _create_section, _digest, _fingerprint, _history, _replayed, _section_page, _sources, _tasks,
+)
+from .models import MaterialInbound, MaterialInboundLine, PURCHASE_RECEIVING_SECTION_NAMES
+from .public_stock_cutover import stock_write_transaction
+from .purchase_receiving_sections import assigned_receiving_sections, with_receiving_section
+
+
+def _sections(request):
+    """这个人有权收的类别，按固定顺序。"""
+    allowed = assigned_receiving_sections(request)
+    sections = [key for key in PURCHASE_RECEIVING_SECTION_NAMES if allowed is None or key in allowed]
+    if not sections:
+        raise PermissionDenied("当前账号无权办理材料入库。")
+    return sections
+
+
+def _task(request, task_id, *, lock=False):
+    tasks = _tasks(request)
+    if lock:
+        tasks = tasks.select_for_update(of=("self",))
+    task = tasks.filter(pk=task_id).first()
+    if task is None:
+        raise NotFound("生产任务单不存在、已结束或无权收货。")
+    return task
+
+
+def _etag(tags):
+    """各类别的版本合成一个：任何一类的材料、采购或实收变了，整张表都要刷新。"""
+    return f'"{_digest(sorted(tags.items()))}"'
+
+
+def _last_placements(employee):
+    """这个人最近收货放过的位置：每类材料最后用的仓库，每个仓库最后用的库区。"""
+    rows = with_receiving_section(MaterialInboundLine.objects.filter(
+        inbound__received_by_employee=employee, zone__isnull=False,
+    )).order_by("-inbound__created_at", "-pk").values_list("receiving_section", "zone__warehouse_id", "zone_id")[:300]
+    warehouses, zones = {}, {}
+    for section, warehouse_id, zone_id in rows:
+        warehouses.setdefault(section, str(warehouse_id))
+        zones.setdefault(str(warehouse_id), str(zone_id))
+    return warehouses, zones
+
+
+def _pending_suppliers(lines):
+    """还有货没到齐的供应商，按第一次出现的顺序。"""
+    pending = {}
+    for line in lines:
+        for group in line["supplier_totals"]:
+            if group["remaining_quantity"] and Decimal(group["remaining_quantity"]) > 0:
+                pending.setdefault(group["supplier_id"], group["supplier_name"])
+    return [{"id": key, "supplier_name": name} for key, name in pending.items()]
+
+
+def delivery_details(request, production_task_id):
+    sections = _sections(request)
+    task = _task(request, production_task_id)
+    pages = {section: _section_page(task, section) for section in sections}
+    pages = {section: page for section, page in pages.items() if page["has_sources"] or page["warnings"]}
+    if not pages:
+        raise NotFound("这张任务单没有可以收货的材料。")
+    warehouses, zones = _last_placements(request.employee)
+    lines, suppliers, warnings, purchase_lines = [], {}, [], {}
+    for section, page in pages.items():
+        name = PURCHASE_RECEIVING_SECTION_NAMES[section]
+        for row in page["rows"]:
+            # 档案上设了原料仓的用档案的，没设就用这个人上次给这类材料选的仓库；库区用他上次在这个仓库选的。
+            warehouse = row["suggested_warehouse_id"] or warehouses.get(section)
+            lines.append({**row, "material_section": section, "material_section_display": name,
+                          "suggested_warehouse_id": warehouse, "suggested_zone_id": zones.get(warehouse)})
+        suppliers.update(page["suppliers"])
+        warnings.extend(page["warnings"])
+        purchase_lines.update({line.pk: line for line in page["purchase_lines"]})
+    tags = {section: page["etag"] for section, page in pages.items() if page["has_sources"]}
+    return {"task_number": task.task_number, "order_number": task.order_number, "warnings": warnings,
+            "lines": lines, "suppliers": list(suppliers.values()), "pending_suppliers": _pending_suppliers(lines),
+            "inbounds": _history(task, list(pages), list(purchase_lines.values()))}, _etag(tags)
+
+
+def _summary(plans, receipts):
+    """各类别收了几行、生成了哪几张入库单。"""
+    return {"sections": [{
+        "material_section": section, "material_section_display": PURCHASE_RECEIVING_SECTION_NAMES[section],
+        "line_count": len(items), "inbound_numbers": [receipt.inbound_number for receipt in receipts[section]],
+    } for section, items, *_ in plans]}
+
+
+def _submitted_receipts(first, marks):
+    """重复提交时找回上一次生成的入库单：一个类别拆成几张时，后面几张靠提交标识找。"""
+    ids = set(MaterialInboundLine.objects.filter(
+        calculation_snapshot__task_receipt_id__in=[str(mark) for mark in marks],
+        inbound__purchase_order__production_task_id=first.purchase_order.production_task_id,
+        inbound__material_section=first.material_section,
+    ).values_list("inbound_id", flat=True))
+    ids.add(first.pk)
+    return list(MaterialInbound.objects.filter(pk__in=ids).order_by("created_at", "inbound_number"))
+
+
+@stock_write_transaction
+def receive_delivery(request, *, production_task_id, client_request_id, inbound_date, remark, items):
+    sections = _sections(request)
+    task = _task(request, production_task_id, lock=True)
+    actor = request.employee
+    lock_manual_request(client_request_id)
+    pages = {section: _sources(task, section) for section in sections}
+    grouped = defaultdict(list)
+    for item in items:
+        section = next((key for key, (sources, *_) in pages.items() if item["line_key"] in sources), None)
+        if section is None:
+            raise ValidationError({"items": "有材料不属于这张任务单，或当前账号无权收这一类，请刷新后重新填写。"})
+        grouped[section].append(item)
+    plans = []
+    for section in sections:
+        if section not in grouped:
+            continue
+        # 每个类别各用一个由本次提交派生的标识，重复提交时各自找回原入库单。
+        request_id = uuid5(client_request_id, section)
+        fingerprint = _fingerprint(production_task_id, section, inbound_date, remark, grouped[section])
+        plans.append((section, grouped[section], request_id, fingerprint,
+                      _replayed(task, actor, request_id, fingerprint)))
+    replayed = [plan[4] for plan in plans]
+    marks = [client_request_id, *(plan[2] for plan in plans)]
+    if all(replayed):
+        return _summary(plans, {section: _submitted_receipts(first, marks) for section, *_, first in plans}), False
+    if any(replayed):
+        raise Conflict("该提交标识已用于其他收货，请先核对入库记录。")
+    if not request.headers.get("If-Match"):
+        raise PreconditionRequired()
+    tags = {section: etag for section, (sources, _, etag, _) in pages.items() if sources}
+    if request.headers["If-Match"] != _etag(tags):
+        raise PreconditionFailed("任务材料、采购或实收数量已变化，请刷新后核对再提交。")
+    shared = client_request_id if len(plans) > 1 else None
+    receipts = {}
+    for section, rows, request_id, fingerprint, _ in plans:
+        sources, totals, etag, _ = pages[section]
+        receipts[section] = _create_section(
+            request, task, section, sources=sources, totals=totals, etag=etag, client_request_id=request_id,
+            fingerprint=fingerprint, inbound_date=inbound_date, remark=remark, items=rows, task_receipt_id=shared,
+        )
+    return _summary(plans, receipts), True

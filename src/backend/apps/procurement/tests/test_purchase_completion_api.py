@@ -264,11 +264,11 @@ class PurchaseCompletionApiTests(APITestCase):
 
         self.assertEqual(inbound_status(), ("PENDING_RECEIPT", "等待入库"))
         first = self.receive("4.2500")
-        self.assertEqual(inbound_status(), ("PENDING_QUALITY", "待品质确认"))
+        self.assertEqual(inbound_status(), ("PENDING_QUALITY", "已入库 · 待质检"))
         self.assertEqual(self.confirm_quality(first).status_code, 200)
         self.assertEqual(inbound_status(), ("PARTIAL_RECEIVED", "部分入库"))
         second = self.receive("6.2500", "6.2500")
-        self.assertEqual(inbound_status(), ("PENDING_QUALITY", "待品质确认"))
+        self.assertEqual(inbound_status(), ("PENDING_QUALITY", "已入库 · 待质检"))
         self.assertEqual(self.confirm_quality(second).status_code, 200)
         self.assertEqual(inbound_status(), ("COMPLETED", "已完成"))
 

@@ -414,7 +414,8 @@ function confirmBuyMore(ids: string[]) {
   }
 }
 
-.task-card :deep(.el-table) {
+// 采购明细有合并的格子，每行第一格不一定是第一列，它自己定左边距
+.task-card :deep(.el-table:not(.pending-table)) {
   th:first-child .cell,
   td:first-child .cell {
     padding-left: 16px;

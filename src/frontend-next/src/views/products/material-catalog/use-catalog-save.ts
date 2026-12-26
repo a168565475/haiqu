@@ -8,6 +8,7 @@ import {
   saveMaterialCatalog
 } from '@/api/materialCatalog';
 import { createClientUuid } from '@/utils/clientUuid';
+import { fixedCategoryUnits } from '@/components/products/materialSelection';
 import { draftPayload } from './draft';
 import type { CatalogDetail } from './use-catalog-detail';
 import type { CatalogList } from './use-catalog-list';
@@ -29,6 +30,12 @@ export function useCatalogSave(detail: CatalogDetail, list: CatalogList) {
     if ([412, 428].includes(materialCatalogErrorStatus(issue) ?? 0)) versionWarning.value = saveError.value;
   }
 
+  /** 新建面料先带上“米”，新建管材先带上“根”，BOM 里只认这两个单位 */
+  function initialUnits() {
+    const unit = fixedCategoryUnits[list.category.value];
+    return unit ? [{ id: createClientUuid(), scope: 'BASE' as const, unit_id: '', unit_name: unit }] : [];
+  }
+
   async function startName() {
     const definition = categoryDefinition.value;
     if (!detail.canAdd.value || list.listLoading.value || list.optionsLoading.value || !definition) return;
@@ -45,7 +52,7 @@ export function useCatalogSave(detail: CatalogDetail, list: CatalogList) {
       base_warehouse_id: null,
       semi_warehouse_id: null,
       values: [],
-      units: [],
+      units: initialUnits(),
       updated_at: ''
     };
   }
@@ -57,7 +64,7 @@ export function useCatalogSave(detail: CatalogDetail, list: CatalogList) {
     const filled = item.values.length || item.units.length || detail.hasPendingEditors.value;
     if (filled && !(await detail.confirmAction('切换模板会清除当前草稿的属性和单位，是否继续？', '切换模板', '切换')))
       return;
-    Object.assign(item, { template_key: nextTemplate, values: [], units: [], spray_enabled: false });
+    Object.assign(item, { template_key: nextTemplate, values: [], units: initialUnits(), spray_enabled: false });
     detail.editorGeneration.value += 1;
   }
 

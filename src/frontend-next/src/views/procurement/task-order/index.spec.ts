@@ -128,8 +128,9 @@ describe('打开采购单', () => {
     expect(sections.map(row => row.findAll('td')[0].text())).toEqual(['五金类2', '面料类1']);
     expect(rows()[0].findAll('td')[0].text()).toBe('螺丝1');
     const heads = wrapper.findAll('[data-testid="pending-lines"] .el-table__header th').map(cell => cell.text());
-    expect(heads.slice(0, 9)).toEqual([
+    expect(heads.slice(0, 10)).toEqual([
       '分类 / 物料',
+      '材质',
       '规格',
       '颜色',
       '建议采购量',
@@ -137,7 +138,7 @@ describe('打开采购单', () => {
       '实际采购数量',
       '采购单价',
       '采购交期',
-      '采购金额（元）'
+      '金额（元）'
     ]);
     await input(1, 'purchase-line-quantity').trigger('keydown', { key: 'ArrowDown' });
     await flushPromises();
@@ -295,7 +296,6 @@ describe('按分类填供应商和交期', () => {
       .findAllComponents({ name })
       .find(item => item.props('ariaLabel') === label || item.attributes('aria-label') === label)!;
   const openTwo = () => open(pageFixture({ lines: [lineFixture(1), lineFixture(2), fabric(3)] }));
-  const suppliers = () => rows().map(row => row.get('[data-testid="purchase-line-supplier"]').text());
 
   it('每个分类行各有供应商和交期，只填自己这一类；顶上不再有批量填写', async () => {
     await openTwo();
@@ -309,11 +309,11 @@ describe('按分类填供应商和交期', () => {
     control('ElDatePicker', '统一设置五金类交期').vm.$emit('update:modelValue', '2099-01-05');
     control('ElDatePicker', '统一设置面料类交期').vm.$emit('update:modelValue', '2099-02-08');
     await flushPromises();
-    expect(suppliers().map(text => text.includes('乙五金厂'))).toEqual([true, true, false]);
-    expect([0, 1, 2].map(row => input(row, 'purchase-line-delivery-date').element.value)).toEqual([
-      '2099-01-05',
-      '2099-01-05',
-      '2099-02-08'
+    await click('保存');
+    expect(vi.mocked(api.saveTaskOrder).mock.lastCall![1].map(line => [line.supplier_id, line.delivery_date])).toEqual([
+      ['supplier-2', '2099-01-05'],
+      ['supplier-2', '2099-01-05'],
+      [null, '2099-02-08']
     ]);
     expect(control('ElSelect', '统一设置五金类供应商').props('modelValue')).toBe('supplier-2');
   });
@@ -322,6 +322,7 @@ describe('按分类填供应商和交期', () => {
     await openTwo();
     control('ElSelect', '统一设置五金类供应商').vm.$emit('update:modelValue', 'supplier-1');
     await flushPromises();
+    await rows()[0].get('[aria-label="这 2 行分开选供应商"]').trigger('click');
     rows()[0]
       .get('[data-testid="purchase-line-supplier"]')
       .getComponent({ name: 'ElSelect' })
@@ -429,6 +430,150 @@ describe('标有问题', () => {
   });
 });
 
+describe('相同的合成一格', () => {
+  /** 三样五金：1、3 材质和规格都一样，2 只有材质一样；第 4 样在别的分区 */
+  const alike = () => {
+    const lines = [1, 2, 3, 4].map(number => lineFixture(number));
+    lines.forEach((line, index) => {
+      line.source_snapshot.material_snapshot = '碳钢';
+      line.source_snapshot.specification_snapshot = ['M6', 'M8', 'M6', 'M6'][index];
+    });
+    lines[3].source_snapshot.section_title_snapshot = '塑料件类';
+    return pageFixture({ lines });
+  };
+  const heads = () => wrapper.findAll('[data-testid="pending-lines"] .el-table__header th').map(cell => cell.text());
+  /** 某一列从上到下：内容、占几行，括住左边几行的加 }，分到右边几行的加 { */
+  const column = (label: string) => {
+    const className = wrapper
+      .findAll('[data-testid="pending-lines"] .el-table__header th')
+      [heads().indexOf(label)].classes()
+      .find(name => /^el-table_\d+_column_\d+$/.test(name))!;
+    return rows().flatMap(row => {
+      const cell = row.find<HTMLTableCellElement>(`td.${className}`);
+      if (!cell.exists()) return [];
+      const brace = cell.find('.right-brace');
+      const mark = brace.exists() && brace.classes('is-reverse') ? '{' : '}';
+      return `${cell.text()} ${cell.element.rowSpan}${brace.exists() ? mark : ''}`;
+    });
+  };
+  const saved = async () => {
+    await click('保存');
+    return vi.mocked(api.saveTaskOrder).mock.lastCall![1].map(line => [line.id, line.supplier_id]);
+  };
+  const supplierCells = () => wrapper.findAll('[data-testid="purchase-line-supplier"]');
+  const pick = async (cell: number, supplier: string) => {
+    const select = supplierCells()[cell].getComponent({ name: 'ElSelect' });
+    select.vm.$emit('update:modelValue', supplier);
+    select.vm.$emit('change', supplier);
+    await flushPromises();
+  };
+
+  /** 每行：品名、材质、规格、颜色 */
+  const section = (title: string, contents: string[][]) =>
+    contents.map(([name, material, specification, color], index) => {
+      const line = lineFixture(index + 1);
+      Object.assign(line.source_snapshot, {
+        section_title_snapshot: title,
+        part_name_snapshot: name,
+        material_snapshot: material,
+        specification_snapshot: specification,
+        color_snapshot: color
+      });
+      return line;
+    });
+
+  it('五金和管材：品名、规格各行写各行的，材质一样的合成一格', async () => {
+    await open(alike());
+    expect(column('分类 / 物料')).toEqual(['螺丝1 1', '螺丝3 1', '螺丝2 1', '螺丝4 1']);
+    expect(column('材质')).toEqual(['碳钢 3}', '碳钢 1']);
+    expect(column('规格')).toEqual(['M6 1', 'M6 1', 'M8 1', 'M6 1']);
+  });
+
+  it('塑料件：材质各行写各行的，规格一样的排到一起合成一格；规格未知的不算一样', async () => {
+    const contents = [
+      ['内塞', 'PP', '配 25 管'],
+      ['垫片', 'PP', '未知'],
+      ['脚塞', 'PE', '配 25 管'],
+      ['垫柱', 'PP', '未知']
+    ];
+    await open(pageFixture({ lines: section('塑料件类', contents) }));
+    expect(column('分类 / 物料')).toEqual(['内塞 1', '脚塞 1', '垫片 1', '垫柱 1']);
+    expect(column('材质')).toEqual(['PP 1', 'PE 1', 'PP 1', 'PP 1']);
+    expect(column('规格')).toEqual(['配 25 管 2}', '未知 1', '未知 1']);
+  });
+
+  it('面料：品名、材质、规格从左往右越分越细，括号朝右；颜色各行写各行的', async () => {
+    const contents = [
+      ['布料', 'PE', '1.6'],
+      ['布料', 'PU', '1.5'],
+      ['布料', 'PE', '1.5'],
+      ['布料', 'PE', '1.6']
+    ];
+    await open(pageFixture({ lines: section('面料类', contents) }));
+    expect(column('分类 / 物料')).toEqual(['布料 4{']);
+    expect(column('材质')).toEqual(['PE 3{', 'PU 1']);
+    expect(column('规格')).toEqual(['1.6 2{', '1.5 1', '1.5 1']);
+    expect(column('颜色')).toHaveLength(4);
+  });
+
+  it('两种材质的料配成一套，放在两种材质的交界处，合好的材质不会拆散', async () => {
+    const lines = section('五金类', [
+      ['长铁片', '铁', 'M1'],
+      ['短铁片', '铁', 'M2'],
+      ['三角铁', '铁', 'M3'],
+      ['螺母', '碳钢', 'M4'],
+      ['螺丝', '碳钢', 'M5']
+    ]);
+    const pricing = { anchor_id: 'line-1', quantity: 100, unit_price: '1.0000' };
+    for (const index of [0, 4]) lines[index].terms = { supplier_id: 'supplier-1', set_pricing: pricing };
+    await open(pageFixture({ lines }));
+    expect(column('分类 / 物料')).toEqual(['短铁片 1', '三角铁 1', '长铁片 1', '螺丝 1', '螺母 1']);
+    expect(column('材质')).toEqual(['铁 3}', '碳钢 2}']);
+    expect(wrapper.get('[data-testid="set-price"]').element.closest('td')!.rowSpan).toBe(2);
+  });
+
+  it('材质规格一样的，供应商选一次就填好每一样；填的一样就再合起来', async () => {
+    await open(alike());
+    expect(supplierCells()).toHaveLength(3);
+    await pick(0, 'supplier-1');
+    expect(await saved()).toEqual([
+      ['line-1', 'supplier-1'],
+      ['line-3', 'supplier-1'],
+      ['line-2', null],
+      ['line-4', null]
+    ]);
+    await pick(1, 'supplier-1');
+    expect(supplierCells()).toHaveLength(2);
+    expect(supplierCells()[0].element.closest('td')!.rowSpan).toBe(3);
+  });
+
+  it('点“分开选”后各填各的，用分类统一设置又合回来', async () => {
+    await open(alike());
+    await wrapper.get('[aria-label="这 2 行分开选供应商"]').trigger('click');
+    expect(supplierCells()).toHaveLength(4);
+    await pick(1, 'supplier-2');
+    expect((await saved()).map(([, supplier]) => supplier)).toEqual([null, 'supplier-2', null, null]);
+    wrapper
+      .findAllComponents({ name: 'ElSelect' })
+      .find(item => item.props('ariaLabel') === '统一设置五金类供应商')!
+      .vm.$emit('update:modelValue', 'supplier-1');
+    await flushPromises();
+    expect(supplierCells()).toHaveLength(2);
+  });
+
+  it('在供应商上一直按回车，一格一格往下填，光标留在合并的格子里', async () => {
+    await open(alike());
+    await pick(0, 'supplier-1');
+    await input(0, 'purchase-line-supplier').trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(supplierCells()[0].element.closest('td')!.rowSpan).toBe(3);
+    expect(document.activeElement).toBe(input(0, 'purchase-line-supplier').element);
+    await input(0, 'purchase-line-supplier').trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect((await saved()).map(([, supplier]) => supplier)).toEqual(Array.from({ length: 4 }, () => 'supplier-1'));
+  });
+});
+
 describe('按套计价', () => {
   const plastic = (number: number, changes: Parameters<typeof lineFixture>[1] = {}) => {
     const line = lineFixture(number, changes);
@@ -438,10 +583,12 @@ describe('按套计价', () => {
   const pricing = { anchor_id: 'line-2', quantity: 1200, unit_price: '1.6100' };
   const inSet = { terms: { supplier_id: 'supplier-1', actual_purchase_quantity: '100', set_pricing: pricing } };
   /** 三样五金、两样塑料件；第 2、4 样是一套，由第 2 样发起 */
-  const withSet = () =>
-    pageFixture({
-      lines: [lineFixture(1), lineFixture(2, inSet), lineFixture(3), plastic(4, inSet), plastic(5)]
-    });
+  const withSet = () => {
+    const lines = [lineFixture(1), lineFixture(2, inSet), lineFixture(3), plastic(4, inSet), plastic(5)];
+    // 规格各不相同，除了这一套，别的行不会合并
+    for (const line of lines) line.source_snapshot.specification_snapshot = `M${line.line_number}`;
+    return pageFixture({ lines });
+  };
   const outline = () =>
     wrapper
       .findAll('[data-testid="pending-lines"] .el-table__body tbody tr')
@@ -456,7 +603,7 @@ describe('按套计价', () => {
   it('一套的料排到一起用右括号括住，单价、交期、金额合成一格；跨分区的写明原来的分区', async () => {
     await open(withSet());
     expect(outline()).toEqual(['五金类4', '螺丝1', '螺丝2', '螺丝4 塑料件类', '螺丝3', '塑料件类1', '螺丝5']);
-    expect(wrapper.findAll('.set-brace')).toHaveLength(1);
+    expect(wrapper.findAll('.right-brace:has(+ [data-testid="set-price"])')).toHaveLength(1);
     const price = wrapper.get('[data-testid="set-price"]');
     expect(price.text()).toBe('1.61 元/套× 1,200 套');
     expect(price.element.closest('td')!.rowSpan).toBe(2);
@@ -489,7 +636,7 @@ describe('按套计价', () => {
     await flushPromises();
     await click('拆开计价');
     expect(outline()).toEqual(original);
-    expect(wrapper.find('.set-brace').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="set-price"]').exists()).toBe(false);
   });
 
   it.each([

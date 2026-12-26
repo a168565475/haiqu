@@ -7,7 +7,7 @@ import { useTaskOrderContext } from '../task-order-context';
 
 /** 分类标题行：选一次，填到这个分类的每一行。各行一样时显示这个值，不一样就空着 */
 const props = defineProps<{ section: SectionRow; field: 'supplier_id' | 'delivery_date' }>();
-const { canWriteLines, options, supplierName } = useTaskOrderContext();
+const { canWriteLines, options, supplierName, rejoinTerm } = useTaskOrderContext();
 
 const value = computed({
   get: () => {
@@ -16,6 +16,7 @@ const value = computed({
   },
   set: next => {
     if (!next) return;
+    rejoinTerm(props.field, props.section.lines);
     for (const line of props.section.lines) line[props.field] = next;
   }
 });

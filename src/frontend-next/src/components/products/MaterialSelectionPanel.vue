@@ -322,6 +322,18 @@ async function createName(name: string) {
     loading.value = false
   }
 }
+/** 面料固定按米、管材固定按根：品名还没有这个单位时直接补上，不用人再去原料管理里填 */
+async function withFixedUnit<Result extends { data: MaterialCatalog }>(result: Result): Promise<Result | VersionedMaterialCatalog> {
+  const unit = props.fixedUnit
+  const item = result.data
+  const etag = 'etag' in result && typeof result.etag === 'string' ? result.etag : ''
+  if (!unit || !etag || !isBomDropdown.value || !props.canEditCatalogAttributes
+    || item.units.some(row => row.scope === 'BASE' && row.unit_name === unit)) return result
+  const saved = await addMaterialAllowedUnit(item.id, { scope: 'BASE', unit_name: unit }, etag)
+  emit('catalog-attribute-added', item.id, item.updated_at, saved.data.updated_at)
+  ElMessage.info(`“${item.name}”还没有单位，已补上“${unit}”`)
+  return saved
+}
 async function pickName(id: string, preserve = false, created?: VersionedMaterialCatalog) {
   if (disposed || props.disabled) return
   const line = props.line
@@ -337,9 +349,11 @@ async function pickName(id: string, preserve = false, created?: VersionedMateria
   publicSprayOptions.value = undefined
   emit('public-options', undefined)
   try {
-    const result = created ?? await selectionApi.value.detail(id)
+    const read = created ?? await selectionApi.value.detail(id)
     if (token !== requestId || line !== props.line || (props.componentReference && kind !== line.component_kind)) return
-    if (result.data.id !== id) throw new Error('读取的品名与当前选择不一致，请重新读取。')
+    if (read.data.id !== id) throw new Error('读取的品名与当前选择不一致，请重新读取。')
+    const result = await withFixedUnit(read)
+    if (token !== requestId || line !== props.line) return
     if (props.componentReference && (result.data.category_key !== 'FABRIC_SEMI' || result.data.template_key !== 'FABRIC_SEMI')) throw new Error('请选择部位或裁片品名。')
     const query = { category_key: result.data.category_key, template_key: result.data.template_key }
     const cacheKey = JSON.stringify([query.category_key, query.template_key])
@@ -410,6 +424,7 @@ async function pickName(id: string, preserve = false, created?: VersionedMateria
         product_color_id: saved.product_color_id, color_card: saved.color_card, color_code: saved.color_code, color_name: saved.color_name,
       }
       craftId.value = saved?.completed_craft?.id || ''
+      if (result !== read && !props.line.unit) syncLine()
     }
   } catch (issue) { if (token === requestId) error.value = materialCatalogError(issue) }
   finally { if (token === requestId) loading.value = false }
@@ -648,7 +663,7 @@ onMounted(() => { if (!props.lazy && !props.disabled) void initialize() })
   <section class="material-selection" :class="{ 'material-selection--dropdown': isDropdown }" :aria-label="usesOwnOptions ? sectionTitle + '品名及属性选择' : '品名及公共属性选择'" :aria-busy="loading" @keydown.esc="closeOnEscape">
     <div v-if="error" class="selection-error" role="alert">{{ error }} <button type="button" @click="reloadCurrent">重新读取</button></div>
     <div v-else-if="line.material_catalog_archived" class="selection-error" role="status">这个品名已停用，请重新选品名和规格</div>
-    <div v-else-if="lacksFixedUnit" class="selection-error" role="status">请在原料管理中为该品名维护基础单位“{{ fixedUnit }}”。</div>
+    <div v-else-if="lacksFixedUnit" class="selection-error" role="status">“{{ catalog?.name }}”还没有单位“{{ fixedUnit }}”，请到原料管理的“可用单位”里加上。</div>
     <aside class="catalog-names">
       <header><strong>品名</strong>
         <form @submit.prevent="submitNameSearch">

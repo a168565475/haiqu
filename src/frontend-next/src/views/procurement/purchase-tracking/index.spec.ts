@@ -244,12 +244,12 @@ describe('采购跟踪', () => {
     }
     expect(cellUnder('采购单价', 1).text()).toMatch(/^15\.80? 元\/套\s*× 1,000 套$/);
     expect(cellUnder('采购金额', 1).text()).toBe('15,800.00');
-    expect(cellUnder('采购单价', 1).find('.set-brace').exists()).toBe(true);
+    expect(cellUnder('采购单价', 1).find('.right-brace').exists()).toBe(true);
     // 被合并的三格不再出现，状态和操作仍是一行一个
     expect(bodyRows()[2].findAll('td')).toHaveLength(headers().length - 3);
     expect(wrapper.findAll('[data-testid="tracking-status"]')).toHaveLength(4);
     // 一套里只剩一样没到时不画括号，仍写明是整套的价
-    expect(cellUnder('采购单价', 3).find('.set-brace').exists()).toBe(false);
+    expect(cellUnder('采购单价', 3).find('.right-brace').exists()).toBe(false);
     expect(cellUnder('采购单价', 3).text()).toContain('元/套');
   });
 

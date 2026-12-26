@@ -10,6 +10,7 @@ import { isPipeCuttingLine, normalizeTubeCutPieceCount } from './cutting-lines';
 import { useBomDocument } from './use-bom-document';
 import { useBomLoading } from './use-bom-loading';
 import { useBomSave } from './use-bom-save';
+import { useChangeReason } from './use-change-reason';
 import { useConfirmedProblems } from './use-confirmed-problems';
 import { useEditingLine } from './use-editing-line';
 import { useFabricSources } from './use-fabric-sources';
@@ -51,6 +52,7 @@ export function useBomEditor() {
   const specification = useMissingSpecification();
   const errors = useLineErrors({ document, validation, tubes, specification });
   const problems = useLineProblems({ document, validation, specification, errors });
+  const reason = useChangeReason();
   useUnsavedChanges(
     () => document.hasUnsavedLines(),
     () => document.bom.value !== null
@@ -73,11 +75,12 @@ export function useBomEditor() {
     ...hardware,
     ...errors,
     ...problems,
+    ...reason,
     ...useConfirmedProblems(document, problems),
     rememberTemplate: specification.rememberTemplate,
     ...useLineCopy(document, tubes, hardware),
     ...useSectionLines({ document, editing, images, references }),
-    ...useBomSave({ document, sources, catalog, retired, product, tubes, problems }),
+    ...useBomSave({ document, sources, catalog, retired, product, tubes, problems, reason }),
     structureMessage: computed(() => componentStructureMessage(document.bom.value, document.sections.value)),
     catalogRefreshKey,
     blankLine,

@@ -171,6 +171,7 @@ class Command(BaseCommand):
                 verify_bom(
                     bom=updated,
                     quantity_confirmation_reason="修复流程模拟数据的稳定库存原料 ID。",
+                    change_reason="修复流程模拟数据的稳定库存原料 ID。",
                     actor_employee=actor,
                     request=_EtagRequest(updated),
                 )

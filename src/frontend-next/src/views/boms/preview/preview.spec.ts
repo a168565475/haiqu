@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fetchBomChanges } from '@/api/bomChanges';
 import { fetchBom } from '@/api/boms';
 import BomPreview from './index.vue';
 
@@ -11,6 +12,7 @@ vi.mock('vue-router', () => ({
 }));
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => false }) }));
 vi.mock('@/api/boms', () => ({ fetchBom: vi.fn() }));
+vi.mock('@/api/bomChanges', () => ({ fetchBomChanges: vi.fn(() => Promise.resolve([])) }));
 
 const capLine = {
   id: 'l1',
@@ -169,6 +171,43 @@ describe('BOM 预览', () => {
     expect(view.text()).not.toContain('加载失败');
     expect(view.text()).toContain('暂无用料分区');
     expect(view.find('table').exists()).toBe(false);
+  });
+
+  it('确认后改过的列出修改记录，点开看改前改后；没改过不显示', async () => {
+    await open();
+    expect(view.text()).not.toContain('修改记录');
+    view.unmount();
+    vi.mocked(fetchBomChanges).mockResolvedValueOnce([
+      {
+        id: 'change-1',
+        bom_id: 'bom-1',
+        product_line_id: 'p1',
+        product_name: '折叠椅',
+        confirmed_at: '2026-12-27T09:00:00+08:00',
+        recorded_at: '2026-12-27T09:00:00+08:00',
+        employee_name: '张工',
+        reason: '客户改结构',
+        changes: [
+          {
+            kind: 'USAGE',
+            component: 'c1',
+            bom_line_id: 'l1',
+            section: '塑料件类',
+            name: '脚套',
+            material: '脚套 M6',
+            packaging: false,
+            before: '每件 2 个',
+            after: '每件 4 个'
+          }
+        ]
+      }
+    ]);
+    await open();
+    expect(view.findAll('nav button').map(item => item.text())).toEqual(['塑料件类1', '面料类0', '修改记录1']);
+    const records = view.get('[data-testid="bom-change-records"]').text();
+    for (const text of ['2026-12-27 09:00', '张工', '客户改结构', '1 处', '改用量', '每件 2 个', '每件 4 个'])
+      expect(records).toContain(text);
+    expect(records).not.toContain('已下单');
   });
 
   it('滚到底部时目录选中最后一个分区', async () => {

@@ -13,6 +13,7 @@ import TaskPipeDialog from '../modules/task-pipe-dialog.vue';
 import EditorTabs from './modules/editor-tabs.vue';
 import LineDialog from './modules/line-dialog.vue';
 import MaterialPanel from './modules/material-panel.vue';
+import ChangeReasonDialog from './modules/change-reason-dialog.vue';
 import ProblemDialog from './modules/problem-dialog.vue';
 import ProductPanel from './modules/product-panel.vue';
 import QuantityBar from './modules/quantity-bar.vue';
@@ -177,6 +178,7 @@ function printPage() {
       />
       <LineDialog />
       <ProblemDialog />
+      <ChangeReasonDialog />
       <BomLineImageManager
         v-model="imageManagerVisible"
         :line="editingLineDraft"

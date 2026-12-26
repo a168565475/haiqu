@@ -415,6 +415,23 @@ class BomLine(TimeStampedModel):
         return f"{self.section.bom.bom_number} - {self.part_name}"
 
 
+class BomConfirmation(TimeStampedModel):
+    """每次确认留一份底：当时会影响采购的内容，和上一次确认比改了什么。只增不改。"""
+    bom = models.ForeignKey(Bom, on_delete=models.CASCADE, related_name="confirmations")
+    confirmed_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT, related_name="bom_confirmations",
+    )
+    confirmed_at = models.DateTimeField()
+    # 为什么改。和 Bom.confirmation_reason（数量对不上的原因）不是一回事。
+    reason = models.CharField(max_length=500, blank=True, default="")
+    content = models.JSONField(default=dict)
+    changes = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        db_table = "bom_confirmation"
+        ordering = ["-created_at", "-id"]
+
+
 class BomLineImage(TimeStampedModel):
     bom_line = models.ForeignKey(BomLine, on_delete=models.CASCADE, related_name="images")
     business_file = models.ForeignKey(

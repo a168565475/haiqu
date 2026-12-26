@@ -212,6 +212,8 @@ class PurchaseGroup(ArchivableModel):
     manual_completion_remark = models.TextField(blank=True, default="")
     # 整张标为已采购（在系统外买的）。同时写手动完成时间，沿用已有的“人工完成”口径；只有这一种可以撤销。
     ordered_offline = models.BooleanField(default=False, db_default=False)
+    # 采购看过的最后一条 BOM 修改记录的时间；比它新的才提示。
+    bom_changes_seen_at = models.DateTimeField(null=True, blank=True)
     created_by_employee = models.ForeignKey(
         "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT,
         related_name="created_purchase_groups",

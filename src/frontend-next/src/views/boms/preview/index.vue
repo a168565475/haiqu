@@ -2,14 +2,17 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Printer } from '@element-plus/icons-vue';
+import { fetchBomChanges } from '@/api/bomChanges';
 import { fetchBom } from '@/api/boms';
 import { apiErrorMessage } from '@/utils/api-error';
 import { formatQuantity } from '@/utils/format';
+import BomChangeRecords from '@/components/boms/bom-change-records.vue';
 import DetailHeader from '@/components/page/detail-header.vue';
 import PagePanel from '@/components/page/page-panel.vue';
 import PageState from '@/components/page/page-state.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { BomDetail } from '@/types/bom';
+import type { BomChangeRecord } from '@/types/bomChange';
 import BomPrint from '../modules/bom-print.vue';
 import { sortSections } from '../section-order';
 import SectionTable from './modules/section-table.vue';
@@ -21,6 +24,7 @@ const auth = useAuthStore();
 const loading = ref(true);
 const errorMessage = ref('');
 const bom = ref<BomDetail | null>(null);
+const changes = ref<BomChangeRecord[]>([]);
 const canEdit = computed(() => auth.hasPermission('boms.change_bom'));
 const bomId = computed(() => String(route.params.bomId || ''));
 
@@ -31,7 +35,7 @@ const quantityChanged = computed(() => Number(bom.value?.order_quantity) !== Num
 const documentScroller = ref<HTMLElement | null>(null);
 const { activeSectionIndex, scrollToSection, updateActiveSection } = useSectionOutline(
   documentScroller,
-  computed(() => sections.value.length)
+  computed(() => sections.value.length + (changes.value.length ? 1 : 0))
 );
 
 const status = computed(() =>
@@ -57,6 +61,11 @@ const facts = computed(() => {
   ];
 });
 
+/** 只是补充资料，读不到不影响看 BOM */
+async function loadChanges() {
+  changes.value = await fetchBomChanges(bomId.value).catch(() => []);
+}
+
 async function loadPage() {
   loading.value = true;
   errorMessage.value = '';
@@ -77,7 +86,10 @@ function printPage() {
   window.print();
 }
 
-onMounted(loadPage);
+onMounted(() => {
+  loadPage();
+  loadChanges();
+});
 </script>
 
 <template>
@@ -110,6 +122,16 @@ onMounted(loadPage);
             <span>{{ section.title }}</span>
             <span class="text-secondary">{{ section.lines.length }}</span>
           </button>
+          <button
+            v-if="changes.length"
+            type="button"
+            :class="{ 'is-active': activeSectionIndex === sections.length }"
+            :aria-current="activeSectionIndex === sections.length ? 'location' : undefined"
+            @click="scrollToSection(sections.length)"
+          >
+            <span>修改记录</span>
+            <span class="text-secondary">{{ changes.length }}</span>
+          </button>
           <p class="outline-total">
             <span>合计</span>
             <span>{{ totalLines }} 条</span>
@@ -132,6 +154,16 @@ onMounted(loadPage);
             flush
           >
             <SectionTable :section="section" :sections="sections" :order-quantity="bom.order_quantity" />
+          </PagePanel>
+          <PagePanel
+            v-if="changes.length"
+            :id="sectionAnchor(sections.length)"
+            class="shrink-0"
+            title="修改记录"
+            :note="`${changes.length} 次`"
+            flush
+          >
+            <BomChangeRecords :records="changes" />
           </PagePanel>
           <p v-if="!sections.length" class="py-40px text-center text-secondary">暂无用料分区</p>
         </div>

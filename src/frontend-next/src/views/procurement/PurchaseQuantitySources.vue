@@ -5,6 +5,7 @@ import { compactDecimal } from '@/utils/compactDecimal'
 
 const props = defineProps<{
   contributions: NonNullable<PurchaseGroupSourceSnapshot['source_contributions']>
+  note?: string
 }>()
 
 const products = computed(() => {
@@ -32,6 +33,7 @@ const products = computed(() => {
       <span>{{ product.label }}</span>
       <span>{{ product.displayQuantity }} {{ product.unit }}</span>
     </div>
+    <p v-if="note" class="quantity-source-note">{{ note }}</p>
   </ElPopover>
 </template>
 
@@ -39,4 +41,5 @@ const products = computed(() => {
 .quantity-source-trigger { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: var(--erp-color-brand); text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 .quantity-source-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 6px; }
 .quantity-source-row > span:last-child { white-space: nowrap; }
+.quantity-source-note { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--erp-color-border); }
 </style>

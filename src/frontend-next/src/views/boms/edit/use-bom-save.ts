@@ -7,6 +7,7 @@ import { apiError, isTemporaryBomRequestError, lineProblemTexts } from './bom-re
 import { normalizeTubeCutPieceCount, syncCuttingValues } from './cutting-lines';
 import { quantityMismatchMessage } from './quantity-mismatch';
 import type { BomDocument } from './use-bom-document';
+import type { ChangeReason } from './use-change-reason';
 import type { FabricSources } from './use-fabric-sources';
 import type { PendingCatalog } from './use-pending-catalog';
 import type { ProductConfirm } from './use-product-confirm';
@@ -40,12 +41,14 @@ export function useBomSave(parts: {
   product: ProductConfirm;
   tubes: TubeRows;
   problems: LineProblems;
+  reason: ChangeReason;
 }) {
   const { document } = parts;
   const { syncCuttingSourceAttributes } = parts.sources;
   const { pendingCatalogLines, pendingCatalogOpen, canReviewCatalog } = parts.catalog;
   const { openProductConfirmDialog } = parts.product;
   const { settleTubes } = parts.tubes;
+  const { withChangeReason } = parts.reason;
   const { lineProblem, problemAt, showProblems, showServerProblems } = parts.problems;
   const { bom, etag, sections, pendingDeletedLineIds, quantityReason, canEdit, canVerify, selectedLineIndex } =
     document;
@@ -116,7 +119,13 @@ export function useBomSave(parts: {
   async function writeMaterialSave(pending: PendingBomSave, confirmationToken?: string) {
     try {
       const options = { ...pending.options, ...(confirmationToken ? { confirmation_token: confirmationToken } : {}) };
-      const result = await saveBomDraft(pending.bomId, pending.sections, pending.etag, options);
+      const result = await withChangeReason(reason =>
+        saveBomDraft(pending.bomId, pending.sections, pending.etag, {
+          ...options,
+          ...(reason ? { change_reason: reason } : {})
+        })
+      );
+      if (!result) return false;
       applyVersioned(result);
       if (pending.showMessage) ElMessage.success(savedMessage(pending));
       return true;
@@ -282,7 +291,11 @@ export function useBomSave(parts: {
     const bomId = bom.value.id;
     verifying.value = true;
     try {
-      applyVersioned(await verifyBom(bomId, quantityReason.value.trim(), etag.value));
+      const result = await withChangeReason(reason =>
+        verifyBom(bomId, quantityReason.value.trim(), etag.value, reason)
+      );
+      if (!result) return;
+      applyVersioned(result);
       ElMessage.success('BOM 已提交。');
     } catch (error) {
       await reportBomWriteError(error, bomId, true);

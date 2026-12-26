@@ -12,11 +12,11 @@ from apps.production_tasks.selectors import accessible_production_tasks
 
 from ..task_order_selectors import present_task_rows, task_order_page, task_order_rows, task_order_states, todo_task_ids
 from ..task_ordering import (
-    open_task_order, place_task_order, save_task_order, set_task_ordered_offline, skip_task_order_line,
+    mark_bom_changes_seen, open_task_order, place_task_order, save_task_order, set_task_ordered_offline, skip_task_order_line,
 )
 from .group_views import PurchaseGroupViewSet
 from .task_order_serializers import (
-    TaskOrderOfflineSerializer, TaskOrderPageSerializer, TaskOrderPlaceSerializer, TaskOrderQuerySerializer,
+    TaskOrderBomChangesSeenSerializer, TaskOrderOfflineSerializer, TaskOrderPageSerializer, TaskOrderPlaceSerializer, TaskOrderQuerySerializer,
     TaskOrderRowSerializer, TaskOrderSaveSerializer, TaskOrderSkipSerializer,
 )
 
@@ -35,6 +35,7 @@ class TaskOrderViewSet(viewsets.GenericViewSet):
         "list": "procurement.view_purchaseorder", "retrieve": "procurement.view_purchaseorder",
         "open": "procurement.add_purchaseorder", "save": "procurement.add_purchaseorder",
         "skip": "procurement.add_purchaseorder", "offline": "procurement.submit_purchaseorder",
+        "bom_changes_seen": "procurement.add_purchaseorder",
         "place": "procurement.submit_purchaseorder",
     }
 
@@ -110,4 +111,10 @@ class TaskOrderViewSet(viewsets.GenericViewSet):
     @action(detail=True, methods=["post"])
     def offline(self, request, pk=None):
         set_task_ordered_offline(task_id=pk, offline=self._input(TaskOrderOfflineSerializer)["offline"], **self._actor())
+        return self._page(pk)
+
+    @extend_schema(request=TaskOrderBomChangesSeenSerializer, responses=page_response)
+    @action(detail=True, methods=["post"], url_path="bom-changes-seen")
+    def bom_changes_seen(self, request, pk=None):
+        mark_bom_changes_seen(task_id=pk, until=self._input(TaskOrderBomChangesSeenSerializer)["until"], **self._actor())
         return self._page(pk)

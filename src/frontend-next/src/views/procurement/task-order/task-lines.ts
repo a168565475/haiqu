@@ -100,6 +100,12 @@ export const demandText = (line: TaskOrderLine) => `${compactDecimal(line.requir
 export const remainingText = (line: TaskOrderLine) =>
   `${compactDecimal(line.remaining_purchase_quantity ?? line.required_quantity)} ${unitText(line)}`;
 
+/** 下过单又回到采购明细的行，在建议采购量的气泡里说明差额怎么来的 */
+export const orderedNote = (line: TaskOrderLine) =>
+  Number(line.purchased_quantity) > 0
+    ? `已下单 ${compactDecimal(line.purchased_quantity)} ${unitText(line)}，BOM 一共要 ${demandText(line)}`
+    : '';
+
 /** 填供应商或单价时的气泡：上次跟谁买的、多少钱、哪天 */
 export function lastPurchaseFields(line: TaskLineDraft, priceUnit: string) {
   const last = line.task_line.last_purchase;

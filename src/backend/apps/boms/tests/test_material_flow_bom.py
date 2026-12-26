@@ -85,7 +85,7 @@ class MaterialFlowBomTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         return response
 
-    def verify(self):
+    def verify(self, **data):
         # 本组测试材料流转，先通过真实服务完成产品核对，避免产品门禁掩盖目标校验。
         color, _ = ProductColor.objects.get_or_create(
             color_card="BOM_FLOW", color_code="BOM_FLOW", color_name="材料流转测试色",
@@ -93,7 +93,7 @@ class MaterialFlowBomTests(TestCase):
         self.bom = confirm_bom_product(bom=self.bom, product=self.product, product_color=color,
                                       color_code=color.color_code, actor_employee=self.employee)
         response = self.get()
-        return self.client.post(f"/api/v1/boms/{self.bom.pk}/verify/", {"quantity_confirmation_reason": "测试批次数量差异"},
+        return self.client.post(f"/api/v1/boms/{self.bom.pk}/verify/", {"quantity_confirmation_reason": "测试批次数量差异", **data},
             format="json", HTTP_IF_MATCH=response["ETag"])
 
     def test_save_calculates_roots_meters_and_ignores_derived_input(self):

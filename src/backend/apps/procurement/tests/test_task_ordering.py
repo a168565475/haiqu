@@ -6,6 +6,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.audit.models import AuditLog
+from apps.boms.confirmations import keep_confirmed_content, record_confirmation
 from apps.boms.models import BomSectionType, BomStatus
 from apps.boms.services import delete_locked_boms
 from apps.core.menu_todos import _purchases_to_order
@@ -72,10 +73,21 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
         return bom.sections.get().lines.create(line_number=number, part_name=name, category="五金件", unit="PCS",
             budget_quantity=quantity, material_catalog=catalog, material_selection_snapshot=selected)
 
-    def confirm_again(self, *boms):
+    def confirm_again(self, *boms, reason="改用量"):
         for bom in boms:
             bom.refresh_from_db()
+            record_confirmation(bom, reason=reason, actor_employee=self.employee, confirmed_at=timezone.now())
             refresh_after_bom_confirmed(bom, actor_employee=self.employee, request=None)
+
+    def change_red(self, quantity):
+        """红款螺钉改总数再确认，走的是确认 BOM 时的同两步。"""
+        keep_confirmed_content(self.red_bom)
+        self.red_screw.budget_quantity = quantity
+        self.red_screw.save(update_fields=["budget_quantity", "updated_at"])
+        self.confirm_again(self.red_bom)
+
+    def note(self, page):
+        return page["bom_changes"][0]["changes"][0].get("note")
 
     # ---- 列表和打开 ----
     def test_confirmed_task_appears_without_creating_anything_and_opens_into_one_order(self):
@@ -127,15 +139,201 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
         self.assertEqual(current["terms"]["supplier_id"], str(self.supplier.pk))
         self.assertNotIn("actual_purchase_quantity", current["terms"], "需求变了，旧数量不能留着")
 
-    def test_ordered_line_does_not_move_when_bom_changes(self):
+    def test_finished_line_follows_the_bom_and_only_the_difference_is_bought(self):
+        """已下完单的料：BOM 加量就回到待下单，建议量是差额；补完又是已采购。"""
         line = self.open()["lines"][0]
         self.ok(self.place([self.terms(line)]))
-        self.red_screw.budget_quantity = "1000"
-        self.red_screw.save(update_fields=["budget_quantity", "updated_at"])
+        self.assertEqual(self.row()["status"], "DONE")
+        self.change_red("1800")
+        self.assertEqual(self.row(status="OPEN")["status"], "PURCHASING")
+        request = type("Request", (), {"user": self.user, "employee": self.employee})()
+        self.assertEqual(self.meta["total"], self.meta["open_count"])
+        self.assertEqual(_purchases_to_order(request, timezone.localdate()), self.meta["open_count"])
+
+        page = self.open()
+        current, = page["lines"]
+        self.assertEqual((current["id"], current["is_ordered"]), (line["id"], False))
+        self.assertEqual(Decimal(current["required_quantity"]), 2200)
+        self.assertEqual(Decimal(current["remaining_purchase_quantity"]), 200)
+        self.assertEqual(self.note(page), "2000 PCS，还差 200 PCS")
+        self.ok(self.place([self.terms(current, actual_purchase_quantity="200")]))
+        self.assertEqual(self.row()["status"], "DONE")
+
+    def test_less_in_the_bom_leaves_the_order_alone_and_says_how_much_is_extra(self):
+        line = self.open()["lines"][0]
+        self.ok(self.place([self.terms(line)]))
+        self.change_red("1000")
+        page = self.open()
+        self.assertTrue(page["lines"][0]["is_ordered"])
+        self.assertEqual(self.note(page), "2000 PCS，比 BOM 多 600 PCS")
+        self.assertEqual(self.row()["status"], "DONE")
+        self.assertEqual(PurchaseOrderLine.objects.get().actual_purchase_quantity, 2000)
+
+    def test_finished_material_replaced_in_bom_stays_ordered_and_new_one_is_offered(self):
+        self.blue_bom.sections.get().lines.all().delete()
+        self.add_hardware("蓝款垫片", self.blue_bom, number=1)
+        self.open()
+        lines = {line["source_snapshot"]["part_name_snapshot"]: line for line in self.open()["lines"]}
+        old = lines[self.red_screw.part_name]
+        self.ok(self.place([self.terms(old, actual_purchase_quantity="1600")]))
+        keep_confirmed_content(self.red_bom)
+        replacement = self.add_hardware("红款新螺丝", self.red_bom, number=9)
+        kept = {key: getattr(self.red_screw, key) for key in ("material_catalog", "material_selection_snapshot", "part_name")}
+        for key in kept:
+            setattr(self.red_screw, key, getattr(replacement, key))
+        replacement.delete()
+        self.red_screw.budget_quantity = "1600"
+        self.red_screw.save()
+        self.confirm_again(self.red_bom, reason="换料")
+        page = self.open()
+        current = {line["id"]: line for line in page["lines"]}
+        self.assertTrue(current[old["id"]]["is_ordered"])
+        self.assertEqual(self.note(page), "1600 PCS，BOM 已不用")
+        self.assertEqual(len([line for line in page["lines"] if not line["is_ordered"]]), 2)
+
+        # 又换回来：认回原来那一行，不能按全量再买一遍。
+        for key, value in kept.items():
+            setattr(self.red_screw, key, value)
+        self.red_screw.budget_quantity = "1700"
+        self.red_screw.save()
+        self.confirm_again(self.red_bom, reason="换回来")
+        page = self.open()
+        line = next(line for line in page["lines"] if line["id"] == old["id"])
+        self.assertEqual(Decimal(line["remaining_purchase_quantity"]), 100)
+        self.assertEqual(len(page["lines"]), 2)
+
+    def test_shared_material_dropped_by_one_product_says_how_much_is_extra(self):
+        line = self.open()["lines"][0]
+        self.ok(self.place([self.terms(line)]))
+        keep_confirmed_content(self.blue_bom)
+        self.blue_bom.sections.get().lines.all().delete()
+        self.confirm_again(self.blue_bom)
+        page = self.open()
+        self.assertEqual(page["bom_changes"][0]["changes"][0]["kind"], "REMOVED")
+        self.assertEqual(self.note(page), "2000 PCS，比 BOM 多 400 PCS")
+        self.assertTrue(page["lines"][0]["is_ordered"])
+
+    def test_material_deleted_and_added_back_is_not_bought_twice(self):
+        line = self.open()["lines"][0]
+        self.ok(self.place([self.terms(line)]))
+        for screw in type(self.red_screw).objects.filter(section__bom__in=[self.red_bom, self.blue_bom]):
+            screw.component_identity = uuid4()
+            screw.save(update_fields=["component_identity"])
+        self.confirm_again(self.red_bom, self.blue_bom)
+        current, = self.open()["lines"]
+        self.assertEqual((current["id"], current["is_ordered"]), (line["id"], True))
+        self.assertEqual(self.row()["status"], "DONE")
+
+    def test_old_order_without_its_source_list_is_left_alone_but_the_gap_is_shown(self):
+        line = self.open()["lines"][0]
+        self.ok(self.place([self.terms(line)]))
+        saved = PurchaseOrderLine.objects.get()
+        saved.calculation_snapshot.pop("group_source_contributions")
+        saved.save(update_fields=["calculation_snapshot"])
+        self.change_red("1800")
+        page = self.open()
+        self.assertTrue(page["lines"][0]["is_ordered"])
+        self.assertEqual(self.note(page), "2000 PCS，还差 200 PCS，点“再买一些”补")
+
+    def rename_red(self, quantity):
+        """红款螺钉的品名归档，BOM 改用新品名；属性一样，还是同一种料。"""
+        old = self.red_screw.material_catalog
+        new = MaterialCatalog.objects.create(category_key="HARDWARE", template_key="HARDWARE", name="十字平头螺钉")
+        new.allowed_units.create(scope="BASE", unit=self.inventory_material.unit)
+        for value in old.attribute_values.all():
+            new.attribute_values.create(scope=value.scope, field_key=value.field_key, value=value.value)
+        MaterialCatalog.objects.filter(pk=old.pk).update(archived_at=timezone.now(), replacement_catalog=new)
+        selected = self.red_screw.material_selection_snapshot
+        keep_confirmed_content(self.red_bom)
+        self.red_screw.material_catalog = new
+        self.red_screw.material_selection_snapshot = build_material_snapshot(
+            catalog=new, scope="BASE", processing_state="RAW", attributes=selected["attributes"], unit_id=selected["unit_id"],
+            required_fields=list(selected["attributes"]))
+        self.red_screw.budget_quantity = quantity
+        self.red_screw.save()
         self.confirm_again(self.red_bom)
-        current = self.open()["lines"][0]
-        self.assertTrue(current["is_ordered"])
-        self.assertEqual(Decimal(current["required_quantity"]), 2000)
+
+    def test_renamed_material_already_bought_is_not_bought_again(self):
+        line = self.open()["lines"][0]
+        self.ok(self.place([self.terms(line)]))
+        self.rename_red("1600")
+        page = self.open()
+        self.assertEqual([(row["id"], row["is_ordered"]) for row in page["lines"]], [(line["id"], True)])
+        self.assertEqual(page["bom_changes"], [], "只是品名档案换了，不算改动")
+        self.assertEqual(self.row()["status"], "DONE")
+
+    def test_renamed_material_with_more_needed_buys_the_difference_under_the_ordered_name(self):
+        line = self.open()["lines"][0]
+        self.ok(self.place([self.terms(line)]))
+        self.rename_red("1800")
+        current, = self.open()["lines"]
+        self.assertEqual((current["id"], current["compatibility_issues"]), (line["id"], []))
+        self.assertEqual(Decimal(current["remaining_purchase_quantity"]), 200)
+        self.ok(self.place([self.terms(current, actual_purchase_quantity="200")]))
+        first, second = PurchaseOrderLine.objects.order_by("created_at")
+        self.assertEqual(first.material_catalog_id, second.material_catalog_id)
+        self.assertEqual(self.open()["lines"][0]["compatibility_issues"], [])
+        self.assertEqual(self.row()["status"], "DONE")
+
+    def test_old_order_still_offers_the_new_material_when_the_bom_changes_it(self):
+        self.blue_bom.sections.get().lines.all().delete()
+        self.add_hardware("蓝款垫片", self.blue_bom, number=1)
+        page = self.open()
+        old = next(row for row in page["lines"] if row["source_snapshot"]["part_name_snapshot"] == self.red_screw.part_name)
+        self.ok(self.place([self.terms(old, actual_purchase_quantity="1600")]))
+        saved = PurchaseOrderLine.objects.get()
+        saved.calculation_snapshot.pop("group_source_contributions")
+        saved.save(update_fields=["calculation_snapshot"])
+        keep_confirmed_content(self.red_bom)
+        other = self.add_hardware("尼龙螺母", self.red_bom, number=9)
+        for key in ("material_catalog", "material_selection_snapshot", "part_name"):
+            setattr(self.red_screw, key, getattr(other, key))
+        other.delete()
+        self.red_screw.save()
+        self.confirm_again(self.red_bom)
+        page = self.open()
+        state = {row["source_snapshot"]["part_name_snapshot"]: row for row in page["lines"]}
+        self.assertTrue(state[old["source_snapshot"]["part_name_snapshot"]]["is_ordered"])
+        self.assertFalse(state["尼龙螺母"]["is_ordered"])
+        self.assertEqual(self.note(page), "1600 PCS，BOM 已不用")
+        # 新料能照常下单，再打开也不会变样。
+        self.ok(self.place([self.terms(state["尼龙螺母"], actual_purchase_quantity="1600")]))
+        self.confirm_again(self.red_bom)
+        state = {row["source_snapshot"]["part_name_snapshot"]: row for row in self.open()["lines"]}
+        self.assertTrue(state["尼龙螺母"]["is_ordered"])
+        self.assertEqual([row["compatibility_issues"] for row in state.values()], [[], [], []])
+
+    # ---- BOM 修改提示 ----
+    def test_bom_change_is_announced_until_seen_and_again_after_the_next_one(self):
+        self.change_red("1700")
+        self.assertEqual([item["is_new"] for item in self.open()["bom_changes"]], [False], "打开以前改过的不提示")
+        self.change_red("1800")
+        page = self.open()
+        self.assertEqual([item["is_new"] for item in page["bom_changes"]], [True, False])
+        latest = page["bom_changes"][0]
+        self.assertEqual((latest["reason"], latest["employee_name"]), ("改用量", self.employee.display_name))
+        self.assertEqual((latest["changes"][0]["before"], latest["changes"][0]["after"]), ("共 1700 PCS", "共 1800 PCS"))
+        etag = self.etag
+        page = self.ok(self.client.post(f"{self.url}bom-changes-seen/", {"until": latest["recorded_at"]}, format="json"))
+        self.assertFalse(any(item["is_new"] for item in page["bom_changes"]))
+        self.assertEqual(self.etag, etag, "收起提示不算改采购单")
+        self.change_red("1900")
+        self.assertTrue(self.open()["bom_changes"][0]["is_new"])
+
+    def test_order_marked_offline_still_announces_changes(self):
+        self.open()
+        self.ok(self.client.post(f"{self.url}offline/", {"offline": True}, format="json"))
+        self.change_red("1800")
+        page = self.open()
+        self.assertTrue(page["bom_changes"][0]["is_new"])
+        self.assertNotIn("note", page["bom_changes"][0]["changes"][0])
+        self.assertEqual(Decimal(page["lines"][0]["required_quantity"]), 2000)
+
+    def test_skipped_material_says_so_when_the_bom_needs_more(self):
+        line = self.open()["lines"][0]
+        self.ok(self.post("skip", {"line_id": line["id"], "reason": "IN_STOCK"}))
+        self.change_red("1800")
+        self.assertEqual(self.note(self.open()), "不买（有库存）")
 
     def test_partly_ordered_line_recalculates_only_what_is_left(self):
         line = self.open()["lines"][0]

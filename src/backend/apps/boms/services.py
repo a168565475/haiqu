@@ -25,6 +25,7 @@ from .material_flow_bom import apply_line_quantities, inherit_cutting_fabric_att
 from .import_policy import import_confirmation_paused, is_import_draft, require_manual_confirmation
 from .import_quantity_policy import apply_workbook_policy, per_unit_import, unit_evidence
 from .material_flow_calculations import CUTTING_QUANTITY_FIELDS, pipe_plan, MaterialFlowValueError
+from .confirmations import keep_confirmed_content, record_confirmation
 from .duplicate_lines import validate_duplicate_material_lines
 from .hardware_weight_bom import validate_hardware_weights
 from .component_parts import COMPONENT_FIELDS, is_cut_piece, is_sewn_part, validate_component_parts
@@ -1281,7 +1282,7 @@ def _bind_line_drafts(line, line_drafts):
 
 @transaction.atomic
 def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", confirmation_token="",
-                     quantity_confirmation_reason="", defer_import_material_matching=False):
+                     quantity_confirmation_reason="", change_reason="", defer_import_material_matching=False):
     # 导入来源由服务端创建后固定。先锁设置再锁任务，与导入保存顺序一致。
     if intent == "verify":
         require_manual_confirmation(bom, request, lock=True)
@@ -1298,6 +1299,7 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
         validated.is_valid(raise_exception=True)
         sections = validated.validated_data["sections"]
     before_data = _edit_snapshot(locked)
+    keep_confirmed_content(locked)
     existing_sections = {
         section.id: section
         for section in locked.sections.prefetch_related("lines").all()
@@ -1619,20 +1621,20 @@ def update_bom_lines(*, bom, sections, actor_employee, request, intent="draft", 
     expire_task_bom_events(locked.production_task_id)
     if intent == "verify":
         _verify_locked_bom(locked=refreshed, quantity_confirmation_reason=quantity_confirmation_reason,
-                           actor_employee=actor_employee, request=request)
+                           change_reason=change_reason, actor_employee=actor_employee, request=request)
         return boms_with_context(Bom.objects.all(), include_lines=True).get(pk=locked.pk)
     return refreshed
 
 
 @transaction.atomic
-def verify_bom(*, bom, quantity_confirmation_reason, actor_employee, request):
+def verify_bom(*, bom, quantity_confirmation_reason, actor_employee, request, change_reason=""):
     # 导入来源由服务端创建后固定。先锁设置再锁任务，与导入保存顺序一致。
     require_manual_confirmation(bom, request, lock=True)
     ProductionTask.objects.select_for_update().get(pk=bom.production_task_id)
     locked = Bom.objects.select_for_update().get(pk=bom.pk)
     require_matching_etag(request, locked)
     return _verify_locked_bom(locked=locked, quantity_confirmation_reason=quantity_confirmation_reason,
-                              actor_employee=actor_employee, request=request)
+                              change_reason=change_reason, actor_employee=actor_employee, request=request)
 
 
 def require_purchasable_lines(bom):
@@ -1644,7 +1646,7 @@ def require_purchasable_lines(bom):
         raise ValidationError({"purchase_lines": problems})
 
 
-def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, request):
+def _verify_locked_bom(*, locked, quantity_confirmation_reason, change_reason, actor_employee, request):
     """仅由已锁定并完成 ETag 校验的事务入口调用，避免保存后二次使用旧 ETag。"""
     if locked.status == BomStatus.VERIFIED:
         raise Conflict("该 BOM 版本已经确认。")
@@ -1710,6 +1712,8 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
     validate_hardware_weights(locked, lines)
     validate_duplicate_material_lines(lines)
     validate_used_components(locked, lines)
+    confirmed_at = timezone.now()
+    record_confirmation(locked, reason=change_reason, actor_employee=actor_employee, confirmed_at=confirmed_at)
 
     if has_entry:
         catalog, snapshot = finalize_product_entry(snapshot=locked.product_selection_snapshot,
@@ -1726,7 +1730,7 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, actor_employee, 
     locked.status = BomStatus.VERIFIED
     locked.updated_by_employee = actor_employee
     locked.confirmed_by_employee = actor_employee
-    locked.confirmed_at = timezone.now()
+    locked.confirmed_at = confirmed_at
     locked.confirmation_reason = reason
     locked.save(
         update_fields=[

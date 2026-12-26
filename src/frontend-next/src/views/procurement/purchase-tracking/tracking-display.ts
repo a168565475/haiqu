@@ -10,6 +10,20 @@ import type {
 
 export type TrackingItem = PurchaseTrackingArrival | PurchaseTrackingCoverage;
 
+/** 归属的上一级：一张任务单的一款产品，它的材料挂在下面 */
+export interface TaskRow {
+  id: string;
+  materials: TrackingItem[];
+}
+export type MaterialRow = TrackingItem & {
+  id: string;
+  isLast: boolean;
+  /** 单价、金额、交期这几格往下合并几行：一套的料合成一格，第一行写行数，其余写 0 */
+  setRows: number;
+};
+export type TrackingTableRow = TaskRow | MaterialRow;
+export const isTaskRow = (row: TrackingTableRow): row is TaskRow => 'materials' in row;
+
 export interface RiskTag {
   tone: StatusTone;
   /** 同一颜色里最急的几种加粗加深，例如只剩一天 */
@@ -85,20 +99,36 @@ export function hasReturn(row: PurchaseTrackingArrival): boolean {
   return row.return_pending || (row.return_quantity !== null && !/^0(?:\.0+)?$/.test(row.return_quantity));
 }
 
-/** 同一任务、同一产品的相邻行合并首列；产品或 BOM 时间不同就分开，不能藏掉归属 */
-export function taskGroupKey(row: TrackingItem): string {
-  const source = row.products?.length
-    ? row.products.map(item => [item.name, item.specification, item.color, item.material])
-    : row.product_line_id || row.row_key;
-  return JSON.stringify([
-    row.purchase_scope,
-    row.production_task_id,
-    source,
-    row.product_name,
-    'bom_created_at' in row ? row.bom_created_at : null
-  ]);
+/** 同一张任务单的同一款产品归到一起，颜色另有一列；认不出产品的行各自单列，不能藏掉归属 */
+function taskKey(row: TrackingItem): string {
+  const source = row.products?.length ? '' : row.product_line_id || row.row_key;
+  return JSON.stringify([row.production_task_id, row.product_name, source]);
 }
 
-export function orderGroupKey(row: PurchaseTrackingArrival): string {
-  return JSON.stringify([row.purchase_order_no, row.supplier_name, row.batch_number]);
+const setKey = (row?: TrackingItem) => (row && 'set_pricing' in row && row.set_pricing?.key) || '';
+
+function setRows(materials: TrackingItem[], index: number): number {
+  const key = setKey(materials[index]);
+  if (!key) return 1;
+  if (setKey(materials[index - 1]) === key) return 0;
+  const end = materials.findIndex((row, position) => position > index && setKey(row) !== key);
+  return (end < 0 ? materials.length : end) - index;
+}
+
+/** 接口给的是一行一个材料，这里按任务单归好，每组前面加一行任务单 */
+export function trackingRows(items: TrackingItem[]): TrackingTableRow[] {
+  const groups = new Map<string, TrackingItem[]>();
+  for (const item of items) {
+    const key = taskKey(item);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  return [...groups].flatMap(([key, materials]) => [
+    { id: `task:${key}`, materials },
+    ...materials.map((item, index) => ({
+      ...item,
+      id: item.row_key,
+      isLast: index === materials.length - 1,
+      setRows: setRows(materials, index)
+    }))
+  ]);
 }

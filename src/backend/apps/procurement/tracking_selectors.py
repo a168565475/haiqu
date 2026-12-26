@@ -27,6 +27,7 @@ from .material_attribute_snapshot import build_material_attribute_snapshot
 from .services import _hardware_weight_data, _is_purchasable_bom_section, _source_quantity
 from .tracking_rules import BEIJING, arrival_risks, beijing_today, coverage_risks, decimal_value, quantity_text, root_count_value
 from .tracking_deadlines import coverage_timing
+from .set_pricing import line_set_pricing
 from .tracking_groups import task_tracking_rows
 from .tracking_policy import get_tracking_policy
 
@@ -182,6 +183,16 @@ def _receipt_summaries(line_ids):
     for record in records:
         result[record['purchase_order_line_id']].append(record)
     return result
+
+
+def _set_pricing(line):
+    """按套买的料整套一个价。同一张采购单里 key 相同的行是一套，amount 是整套的钱。"""
+    pricing = line_set_pricing(line)
+    if not pricing:
+        return None
+    quantity, unit_price = Decimal(pricing['quantity']), Decimal(pricing['unit_price'])
+    return {'key': f"{line.purchase_order_id}:{pricing['anchor_id']}", 'quantity': quantity_text(quantity),
+            'unit_price': quantity_text(unit_price), 'amount': quantity_text(quantity * unit_price)}
 
 
 def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_scope=PurchaseScope.STANDARD, by_task=False):
@@ -358,6 +369,7 @@ def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_s
                 scope_query = '&purchase_scope=PACKAGING' if purchase_scope == PurchaseScope.PACKAGING else ''
                 row['actions'].append({'kind': 'view_return', 'label': '查看退货', 'path': f'/purchase-return-records?purchase_order_id={order.pk}&from=orders{scope_query}'})
             if by_task:
+                row["set_pricing"] = _set_pricing(line)
                 row["_supplier_id"] = line.supplier_id
                 row["_source"] = {**snapshot, "required_quantity": line.required_quantity,
                                   "material_attributes_snapshot": row["material_attributes_snapshot"],

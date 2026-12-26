@@ -126,6 +126,11 @@ async function open(path = '/purchase-tracking') {
       { path: '/purchase-tracking', name: 'purchase-tracking', component: blank },
       { path: '/purchase-alerts', name: 'purchase-alerts', component: blank },
       { path: '/purchase-orders/:id/details', name: 'purchase-order-detail', component: blank },
+      { path: '/purchase-orders/tasks/:taskId', name: 'purchase-task-order', component: blank },
+      { path: '/purchase-groups/:id', name: 'purchase-group-detail', component: blank },
+      { path: '/purchase-groups/:id/batches/new', name: 'purchase-batch-create', component: blank },
+      { path: '/packaging-purchases/:id', name: 'packaging-purchase-detail', component: blank },
+      { path: '/purchase-return-records', name: 'purchase-return-records', component: blank },
       { path: '/:pathMatch(.*)*', name: 'not-found', component: blank }
     ]
   });
@@ -135,7 +140,14 @@ async function open(path = '/purchase-tracking') {
 }
 
 const headers = () => wrapper.findAll('thead th').map(cell => cell.text());
-const bodyRows = () => wrapper.findAll('.el-table__body tbody tr');
+/** 材料行，不含任务单行 */
+const bodyRows = () => wrapper.findAll('.el-table__body tbody tr:not(.is-task)');
+const taskRows = () => wrapper.findAll('.el-table__body tbody tr.is-task');
+/** 从上到下每一行第一格的字，任务单行前面带 # */
+const outline = () =>
+  wrapper
+    .findAll('.el-table__body tbody tr')
+    .map(row => `${row.classes('is-task') ? '#' : ''}${row.findAll('td')[0].text()}`);
 const firstCells = () => bodyRows().map(row => row.findAll('td')[0]);
 const cellUnder = (label: string, row = 0) => bodyRows()[row].findAll('td')[headers().indexOf(label)];
 const tooltip = () =>
@@ -155,70 +167,90 @@ beforeEach(() => {
 afterEach(() => wrapper.unmount());
 
 describe('采购跟踪', () => {
-  it('列出没到齐的料的产品、供应商、批次、数量和交期', async () => {
+  it('任务单占一整行，材料挂在下面，每格只放一样内容', async () => {
     await open();
     expect(wrapper.get('h1').text()).toBe('采购跟踪');
-    expect(wrapper.get('[data-testid="tracking-order"]').text()).toBe('SC-1测试产品');
-    expect(cellUnder('供应商 / 第几次下单').text()).toBe('测试供应商第 1 次');
-    expect(cellUnder('材料 / 规格').text()).toBe('管材20×20');
+    expect(outline()).toEqual(['#SC-1测试产品', '管材']);
+    expect(taskRows()[0].findAll('td')).toHaveLength(1);
+    expect(taskRows()[0].get('td').attributes('colspan')).toBe(String(headers().length));
+    expect(headers()).toEqual([
+      '生产订单 / 材料',
+      '规格',
+      '供应商',
+      '采购数量',
+      '实际收货',
+      '合格数量',
+      '待检数量',
+      '退货数量',
+      '未到数量',
+      '采购单价',
+      '采购金额',
+      '采购交期',
+      '状态',
+      '操作'
+    ]);
+    expect(cellUnder('规格').text()).toBe('20×20');
+    expect(cellUnder('供应商').text()).toBe('测试供应商');
     expect(cellUnder('采购数量').text()).toBe('600 米');
     expect(cellUnder('实际收货').text()).toBe('360 米');
     expect(cellUnder('合格数量').text()).toBe('280 米');
     expect(cellUnder('待检数量').text()).toBe('80 米');
     expect(cellUnder('退货数量').text()).toBe('0');
     expect(cellUnder('未到数量').text()).toBe('240 米');
-    expect(cellUnder('采购交期 / 状态').text()).toBe('2026-11-03逾期2天');
-    expect(wrapper.get('tbody').text()).not.toContain('CG-1');
+    expect(cellUnder('采购交期').text()).toBe('2026-11-03');
+    expect(cellUnder('状态').text()).toBe('逾期2天');
+    expect(wrapper.get('tbody').text()).not.toMatch(/CG-1|第|批/);
     expect(fetchCoverage).not.toHaveBeenCalled();
   });
 
-  it('同生产订单同产品跨采购单连续合并，供应商仍按采购单分组合并', async () => {
+  it('同一张任务单跨几张采购单的料归到一起，任务单号只写一次', async () => {
     fetchArrivals.mockResolvedValue(
-      page(
-        [
-          arrival(),
-          arrival({ row_key: 'arrival:line-2', purchase_order_line_id: 'line-2' }),
-          arrival({
-            row_key: 'arrival:line-3',
-            purchase_order_id: 'order-2',
-            purchase_order_no: 'CG-2',
-            supplier_name: '供应商二'
-          }),
-          arrival({
-            row_key: 'arrival:line-4',
-            production_task_id: 'task-2',
-            task_number: 'SC-2',
-            purchase_order_no: 'CG-3'
-          }),
-          arrival({ row_key: 'arrival:line-5', production_task_id: 'task-3', purchase_order_no: 'CG-4' })
-        ],
-        25,
-        2
-      )
+      page([
+        arrival(),
+        arrival({ row_key: 'line-2', material_name: '铆钉' }),
+        arrival({ row_key: 'line-4', production_task_id: 'task-2', task_number: 'SC-2', material_name: '布料' }),
+        arrival({ row_key: 'line-3', purchase_order_no: 'CG-2', supplier_name: '供应商二', material_name: '织带' })
+      ])
     );
-    await open('/purchase-tracking?page=2');
-    const rows = bodyRows();
-    const cells = rows[0].findAll('td');
-    expect(cells[0].text()).toContain('SC-1');
-    expect(cells[0].attributes('rowspan')).toBe('3');
-    expect(cells[1].attributes('rowspan')).toBe('2');
-    expect(rows[1].text()).not.toContain('SC-1');
-    expect(rows[2].text()).not.toContain('SC-1');
-    expect(rows[2].text()).toContain('供应商二');
-    expect(rows[3].findAll('td')[0].attributes('rowspan')).toBe('1');
-    expect(rows[4].findAll('td')[0].attributes('rowspan')).toBe('1');
-    expect(rows[4].findAll('td')[0].text()).toContain('SC-1');
+    await open();
+    expect(outline()).toEqual(['#SC-1测试产品', '管材', '铆钉', '织带', '#SC-2测试产品', '布料']);
+    expect(wrapper.findAll('.branch').map(line => line.classes('is-last'))).toEqual([false, false, true, true]);
+    expect(cellUnder('供应商', 2).text()).toBe('供应商二');
   });
 
   it.each([
     { label: '不同产品ID', first: {}, second: { product_line_id: 'product-2' } },
     { label: '产品名称不同', first: {}, second: { product_name: '另一产品' } },
     { label: '缺少产品ID', first: { product_line_id: null }, second: { product_line_id: null } }
-  ])('同订单$label时保留各行产品归属', async ({ first, second }) => {
+  ])('同订单$label时各自归属，不混在一起', async ({ first, second }) => {
     fetchArrivals.mockResolvedValue(page([arrival(first), arrival({ row_key: 'arrival:line-2', ...second })]));
     await open();
-    expect(firstCells().map(cell => cell.attributes('rowspan'))).toEqual(['1', '1']);
-    expect(firstCells()[1].text()).toBe(`SC-1${second.product_name || '测试产品'}`);
+    expect(outline()).toEqual(['#SC-1测试产品', '管材', `#SC-1${second.product_name || '测试产品'}`, '管材']);
+  });
+
+  it('一套的料用右括号括在一起，单价、金额、交期合成一格', async () => {
+    const pricing = { key: 'order-1:a', quantity: '1000', unit_price: '15.8000', amount: '15800.0000' };
+    fetchArrivals.mockResolvedValue(
+      page([
+        arrival({ row_key: 'p0', unit_price: '2.0000', amount: '100.0000' }),
+        arrival({ row_key: 'p1', unit_price: null, amount: '0.0000', set_pricing: pricing }),
+        arrival({ row_key: 'p2', unit_price: null, amount: '15800.0000', set_pricing: pricing }),
+        arrival({ row_key: 'p3', unit_price: null, amount: '0.0000', set_pricing: { ...pricing, key: 'order-1:b' } })
+      ])
+    );
+    await open();
+    for (const label of ['采购单价', '采购金额', '采购交期']) {
+      expect(cellUnder(label, 1).attributes('rowspan')).toBe('2');
+    }
+    expect(cellUnder('采购单价', 1).text()).toMatch(/^15\.80? 元\/套\s*× 1,000 套$/);
+    expect(cellUnder('采购金额', 1).text()).toBe('15,800.00');
+    expect(cellUnder('采购单价', 1).find('.set-brace').exists()).toBe(true);
+    // 被合并的三格不再出现，状态和操作仍是一行一个
+    expect(bodyRows()[2].findAll('td')).toHaveLength(headers().length - 3);
+    expect(wrapper.findAll('[data-testid="tracking-status"]')).toHaveLength(4);
+    // 一套里只剩一样没到时不画括号，仍写明是整套的价
+    expect(cellUnder('采购单价', 3).find('.set-brace').exists()).toBe(false);
+    expect(cellUnder('采购单价', 3).text()).toContain('元/套');
   });
 
   it.each([
@@ -275,9 +307,10 @@ describe('采购跟踪', () => {
       ])
     );
     await open();
-    expect(cellUnder('采购金额 / 单价').text()).toContain('1,250.00');
-    expect(cellUnder('采购金额 / 单价').text()).toContain('12.5');
-    expect(bodyRows()[1].text()).toContain('——');
+    expect(cellUnder('采购金额').text()).toBe('1,250.00');
+    expect(cellUnder('采购单价').text()).toContain('12.5');
+    expect(cellUnder('采购金额', 1).text()).toBe('—');
+    expect(cellUnder('采购单价', 1).text()).toBe('—');
   });
 
   it('只允许跳转到真实本地动作', async () => {
@@ -294,10 +327,29 @@ describe('采购跟踪', () => {
       ])
     );
     await open();
-    expect(cellUnder('操作').text()).toBe('查看到货');
-    await button(wrapper, '查看到货').trigger('click');
+    expect(cellUnder('操作').text()).toBe('去采购');
+    await button(wrapper, '去采购').trigger('click');
     await flushPromises();
-    expect(router.currentRoute.value.name).toBe('purchase-order-detail');
+    expect(router.currentRoute.value.fullPath).toBe('/purchase-orders/tasks/task-1');
+  });
+
+  it('包材去自己的采购页；有退货时另给查看退货', async () => {
+    fetchArrivals.mockResolvedValue(
+      page([
+        arrival({
+          purchase_scope: 'PACKAGING',
+          actions: [
+            { kind: 'view_order', label: '查看到货', path: '/purchase-orders/order-1/details' },
+            { kind: 'view_return', label: '查看退货', path: '/purchase-return-records?purchase_order_id=order-1' }
+          ]
+        })
+      ])
+    );
+    await open();
+    expect(cellUnder('操作').text()).toBe('去采购查看退货');
+    await button(wrapper, '去采购').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe('/packaging-purchases/group-1');
   });
 });
 
@@ -339,7 +391,7 @@ describe('采购提醒', () => {
     );
     await open('/purchase-alerts');
     expect(cellUnder('最晚采购日').text()).toBe('2026-11-04');
-    expect(bodyRows()[0].text()).toContain('紧急订单');
+    expect(taskRows()[0].text()).toContain('紧急订单');
     wrapper.findAllComponents(ElSelect)[1].vm.$emit('update:modelValue', 'BOM_PURCHASE_TIMEOUT');
     await flushPromises();
     expect(fetchCoverage).toHaveBeenLastCalledWith(
@@ -478,22 +530,43 @@ describe('采购提醒', () => {
     expect(cellUnder('排产材料入库日').text()).toBe('未排产');
   });
 
-  it('按同任务同产品同BOM时间合并当前页相邻行', async () => {
+  it('材料挂在任务单下面，任务单行写订单交期', async () => {
     fetchCoverage.mockResolvedValue(
       page([
         coverage(),
-        coverage({ row_key: 'coverage:product-1:line-2' }),
-        coverage({ row_key: 'coverage:other:line-3', production_task_id: 'task-2', task_number: 'SC-2' })
+        coverage({ row_key: 'coverage:product-1:line-2', material_name: '布料' }),
+        coverage({
+          row_key: 'coverage:other:line-3',
+          production_task_id: 'task-2',
+          task_number: 'SC-2',
+          order_delivery_date: '2026-11-20'
+        })
       ])
     );
     await open('/purchase-alerts');
-    expect(firstCells()[0].attributes('rowspan')).toBe('2');
-    expect(bodyRows()[1].text()).not.toContain('SC-1');
-    expect(firstCells()[2].text()).toContain('SC-2');
-    expect(firstCells()[2].attributes('rowspan')).toBe('1');
+    expect(taskRows()).toHaveLength(2);
+    expect(firstCells().map(cell => cell.text())).toEqual(['管材', '布料', '管材']);
+    expect(taskRows()[0].text()).toContain('缺订单交期');
+    expect(taskRows()[1].text()).toContain('SC-2');
+    expect(taskRows()[1].text()).toContain('订单交期：2026-11-20');
   });
 
-  it('BOM创建时间不同时分开显示，悬停给出确认时间和提醒起点', async () => {
+  it('查看和下单都去同一张采购单，只留一个“去采购”', async () => {
+    fetchCoverage.mockResolvedValue(
+      page([
+        coverage({
+          actions: [
+            { kind: 'view_group', label: '查看采购单', path: '/purchase-groups/group-1' },
+            { kind: 'create_batch', label: '去下单', path: '/purchase-groups/group-1/batches/new' }
+          ]
+        })
+      ])
+    );
+    await open('/purchase-alerts');
+    expect(cellUnder('操作').text()).toBe('去采购');
+  });
+
+  it('几份BOM时间不同时写最早的，悬停给出每份的确认时间和提醒起点', async () => {
     fetchCoverage.mockResolvedValue(
       page([
         coverage({ bom_created_at: '2026-11-01T09:20:30+08:00', bom_confirmed_at: '2026-11-03T08:00:00+08:00' }),
@@ -501,10 +574,10 @@ describe('采购提醒', () => {
       ])
     );
     await open('/purchase-alerts');
-    expect(firstCells().map(cell => cell.attributes('rowspan'))).toEqual(['1', '1']);
-    expect(firstCells()[0].text()).toContain('BOM创建：2026-11-01 09:20');
-    expect(firstCells()[1].text()).toContain('BOM创建：2026-11-02 10:30');
-    expect(firstCells()[0].html()).toContain('BOM确认：2026-11-03 08:00；采购提醒起点：');
+    expect(taskRows()).toHaveLength(1);
+    expect(taskRows()[0].text()).toContain('BOM创建：2026-11-01 09:20');
+    expect(taskRows()[0].html()).toContain('BOM确认：2026-11-03 08:00；采购提醒起点：');
+    expect(taskRows()[0].html()).toContain('BOM创建：2026-11-02 10:30');
   });
 
   it('提醒设置只对有管理权限的采购提醒页显示，未打开不读取规则', async () => {
@@ -554,9 +627,9 @@ describe('材料属性浮层', () => {
   });
 
   it.each([
-    { path: '/purchase-tracking', name: '材料 / 规格', quantity: '实际收货' },
-    { path: '/purchase-alerts', name: '品名 / 规格', quantity: '待采购' }
-  ])('$path 从材料和数量显示完整属性，合并列不显示', async item => {
+    { path: '/purchase-tracking', name: '生产订单 / 材料', quantity: '实际收货' },
+    { path: '/purchase-alerts', name: '规格', quantity: '待采购' }
+  ])('$path 从材料和数量显示完整属性，任务单行不显示', async item => {
     fetchArrivals.mockResolvedValue(
       page([
         arrival({ material_attributes_snapshot: snapshot('1.5 mm') }),
@@ -594,7 +667,10 @@ describe('材料属性浮层', () => {
     await vi.waitFor(() => expect(popper()).toContain('2.0 mm'));
     expect(popper()).not.toContain('1.5 mm');
     // 只验证事件过滤，避免 jsdom 缺少布局测量而触发组件库的截断提示
-    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('cell-mouse-enter', common(), {}, firstCells()[0].element);
+    const heading = { id: 'task', materials: [common()] };
+    wrapper
+      .findComponent({ name: 'ElTable' })
+      .vm.$emit('cell-mouse-enter', heading, {}, taskRows()[0].get('td').element);
     await flushPromises();
     expect(tooltip().props('visible')).toBe(false);
     await next.trigger('mouseenter');
@@ -627,7 +703,7 @@ describe('材料属性浮层', () => {
       ])
     );
     await open();
-    await cellUnder('材料 / 规格').trigger('mouseenter');
+    await cellUnder('规格').trigger('mouseenter');
     await vi.waitFor(() => expect(popper()).toContain('冻结Q235'));
     expect(popper()).toContain('1.5 mm');
     expect(popper()).not.toContain('不应覆盖冻结属性');

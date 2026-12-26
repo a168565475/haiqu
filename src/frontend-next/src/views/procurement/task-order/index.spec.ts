@@ -365,6 +365,105 @@ describe('标有问题', () => {
   });
 });
 
+describe('按套计价', () => {
+  const plastic = (number: number, changes: Parameters<typeof lineFixture>[1] = {}) => {
+    const line = lineFixture(number, changes);
+    line.source_snapshot.section_title_snapshot = '塑料件类';
+    return line;
+  };
+  const pricing = { anchor_id: 'line-2', quantity: 1200, unit_price: '1.6100' };
+  const inSet = { terms: { supplier_id: 'supplier-1', actual_purchase_quantity: '100', set_pricing: pricing } };
+  /** 三样五金、两样塑料件；第 2、4 样是一套，由第 2 样发起 */
+  const withSet = () =>
+    pageFixture({
+      lines: [lineFixture(1), lineFixture(2, inSet), lineFixture(3), plastic(4, inSet), plastic(5)]
+    });
+  const outline = () =>
+    wrapper
+      .findAll('[data-testid="pending-lines"] .el-table__body tbody tr')
+      .map(row => row.findAll('td')[0].text().replaceAll(/\s+/g, ' '));
+  const tick = async (name: string) => {
+    [...document.querySelectorAll<HTMLElement>('.materials .el-checkbox')]
+      .find(item => item.textContent?.includes(name))!
+      .click();
+    await flushPromises();
+  };
+
+  it('一套的料排到一起用右括号括住，单价、交期、金额合成一格；跨分区的写明原来的分区', async () => {
+    await open(withSet());
+    expect(outline()).toEqual(['五金类4', '螺丝1', '螺丝2', '螺丝4 塑料件类', '螺丝3', '塑料件类1', '螺丝5']);
+    expect(wrapper.findAll('.set-brace')).toHaveLength(1);
+    const price = wrapper.get('[data-testid="set-price"]');
+    expect(price.text()).toBe('1.61 元/套× 1,200 套');
+    expect(price.element.closest('td')!.rowSpan).toBe(2);
+    expect(rows()[1].get('[data-testid="purchase-line-amount"]').text()).toBe('1,932.00');
+    expect(rows()[1].get('[data-testid="purchase-line-delivery-date"]').element.closest('td')!.rowSpan).toBe(2);
+    expect(rows()[2].find('[data-testid="purchase-line-delivery-date"]').exists()).toBe(false);
+    expect(rows()[2].find('[data-testid="purchase-line-quantity"]').exists()).toBe(true);
+  });
+
+  it('选了下面的料，应用后挪到发起的那一行旁边；拆开后回到原来的位置', async () => {
+    await open(pageFixture({ lines: [lineFixture(1), lineFixture(2), lineFixture(3), plastic(4), plastic(5)] }));
+    const original = outline();
+    await rows()[1].get('.pricing-unit').trigger('click');
+    await vi.waitFor(() => document.querySelector<HTMLElement>('[data-testid="purchase-pricing-by-set"]')!.click());
+    await flushPromises();
+    await tick('螺丝5');
+    const price = document.querySelector<HTMLInputElement>('input[aria-label="每套单价"]')!;
+    price.value = '2.5';
+    price.dispatchEvent(new Event('input', { bubbles: true }));
+    await flushPromises();
+    await click('应用套价');
+    expect(outline()).toEqual(['五金类4', '螺丝1', '螺丝2', '螺丝5 塑料件类', '螺丝3', '塑料件类1', '螺丝4']);
+    await wrapper.get('[data-testid="set-price"]').trigger('click');
+    await flushPromises();
+    await click('拆开计价');
+    expect(outline()).toEqual(original);
+    expect(wrapper.find('.set-brace').exists()).toBe(false);
+  });
+
+  it('键盘上下移动把合并的交期当一格', async () => {
+    await open(withSet());
+    const move = async (row: number, key: string) => {
+      await input(row, 'purchase-line-delivery-date').trigger('keydown', { key });
+      await flushPromises();
+    };
+    await move(0, 'ArrowDown');
+    expect(document.activeElement).toBe(input(1, 'purchase-line-delivery-date').element);
+    await move(1, 'ArrowDown');
+    expect(document.activeElement).toBe(input(3, 'purchase-line-delivery-date').element);
+    await move(3, 'ArrowUp');
+    expect(document.activeElement).toBe(input(1, 'purchase-line-delivery-date').element);
+  });
+
+  it('一套里有一样标了有问题，剩下的那样也退回自己的单价', async () => {
+    await open(withSet());
+    const flagged = lineFixture(2, { problem_reason: 'QUANTITY', problem_text: '用量不对' });
+    const left = [lineFixture(1), flagged, lineFixture(3), plastic(4), plastic(5)];
+    vi.mocked(api.flagTaskOrderLine).mockResolvedValue(respond(pageFixture({ lines: left }), 'v2'));
+    await rowButton(1, '有问题').trigger('click');
+    await flushPromises();
+    await click('确定');
+    expect(outline()).toEqual(['五金类2', '螺丝1', '螺丝3', '塑料件类2', '螺丝4', '螺丝5']);
+    expect(wrapper.find('[data-testid="set-price"]').exists()).toBe(false);
+  });
+
+  it('一套里只剩一样要买时，退回自己的单价', async () => {
+    await open(withSet());
+    const left = [lineFixture(1), lineFixture(2, { skip_reason: 'IN_STOCK' }), lineFixture(3), plastic(4), plastic(5)];
+    vi.mocked(api.skipTaskOrderLine).mockResolvedValue(respond(pageFixture({ lines: left }), 'v2'));
+    await rowButton(1, '不买').trigger('click');
+    await flushPromises();
+    [...document.querySelectorAll<HTMLElement>('.el-radio')]
+      .find(item => item.textContent?.includes('有库存'))!
+      .click();
+    await click('确定不买');
+    expect(outline()).toEqual(['五金类2', '螺丝1', '螺丝3', '塑料件类2', '螺丝4', '螺丝5']);
+    expect(wrapper.find('[data-testid="set-price"]').exists()).toBe(false);
+    expect(input(2, 'purchase-line-unit-price').element.value).toBe('');
+  });
+});
+
 describe('下单', () => {
   const twoLines = () => pageFixture({ lines: [complete(1), lineFixture(2)] });
   const placed = () =>

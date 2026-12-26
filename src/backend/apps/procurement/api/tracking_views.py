@@ -172,6 +172,7 @@ class PurchaseTrackingViewSet(viewsets.GenericViewSet):
                 row.get('purchase_order_no') or '9999',
                 row.get('delivery_date') or '9999-12-31',
                 row.get('supplier_name') or '',
+                (row.get('set_pricing') or {}).get('key', ''),
                 row['row_key'],
             ))
         else:

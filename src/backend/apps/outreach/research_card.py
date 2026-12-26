@@ -269,6 +269,10 @@ def _reason(key: str, checks: dict, findings: list[dict]) -> str:
         return "这家公司的分级是「排除」。"
     if key == "risk":
         return next(item["text"] for item in findings if item["severity"] == "HIGH" and item["same_company"])
+    if not key:  # 值得做：没有哪一项卡住，照核对结果写
+        confirmed = "、".join(label for name, label in CHECKS.items() if checks[name]["answer"] == "yes")
+        missing = "、".join(f"「{label}」" for name, label in CHECKS.items() if checks[name]["answer"] != "yes")
+        return f"{confirmed}都已确认" + (f"，还没确认{missing}" if missing else "")
     why = checks[key]["why_zh"]
     if checks[key]["answer"] == "no" and why:
         return why

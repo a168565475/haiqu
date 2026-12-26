@@ -6,7 +6,7 @@ const emit = defineEmits<{ open: [action: PurchaseTrackingAction] }>();
 </script>
 
 <template>
-  <div class="flex flex-wrap gap-x-8px">
+  <div class="flex gap-x-8px">
     <template v-for="choices in groups" :key="choices[0].kind">
       <ElButton v-if="choices.length === 1" link type="primary" @click="emit('open', choices[0])">
         {{ choices[0].label }}

@@ -62,6 +62,8 @@ export interface PurchaseTrackingArrival extends PurchaseTrackingRow {
   ordered_quantity: string | null
   unit_price?: string | null
   amount?: string | null
+  /** 按套买的料：key 相同的行是一套，单价和金额是整套的 */
+  set_pricing?: { key: string; quantity: string; unit_price: string; amount: string } | null
   received_quantity: string | null
   accepted_quantity: string | null
   pending_quality_quantity: string | null

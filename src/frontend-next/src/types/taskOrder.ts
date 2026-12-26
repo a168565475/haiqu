@@ -7,6 +7,8 @@ import type { PageMeta } from './referenceData';
 export type TaskOrderStatus = 'PENDING' | 'PURCHASING' | 'DONE';
 /** OPEN：还没下完单的，等于待采购加采购中，和菜单角标同一批 */
 export type TaskOrderFilter = TaskOrderStatus | 'OPEN';
+/** 采购说这行有问题的原因 */
+export type PurchaseProblemReason = 'QUANTITY' | 'SPECIFICATION' | 'MATERIAL' | 'OTHER';
 export type PurchaseSkipReason = 'IN_STOCK' | 'SUPPLIED' | 'BOUGHT_OFFLINE' | 'OTHER';
 
 /** 采购单列表的一行：一张生产任务单 */
@@ -56,6 +58,9 @@ export interface TaskOrderLastPurchase {
 export interface TaskOrderLine extends PurchaseGroupProgressLine {
   terms: TaskOrderTerms;
   skip_reason: PurchaseSkipReason | '';
+  problem_reason: PurchaseProblemReason | '';
+  /** 原因加采购写的一句话 */
+  problem_text: string;
   is_ordered: boolean;
   blocked_reason: string;
   last_purchase: TaskOrderLastPurchase | null;

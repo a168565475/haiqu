@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { fetchPurchaseOrderOptions } from '@/api/purchaseOrders';
 import {
   fetchTaskOrder,
+  flagTaskOrderLine,
   markBomChangesSeen,
   openTaskOrder,
   saveTaskOrder,
@@ -16,7 +17,13 @@ import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { formatQuantity } from '@/utils/format';
 import { useAuthStore } from '@/stores/auth';
 import { usePageTabsStore } from '@/stores/pageTabs';
-import type { PurchaseSkipReason, TaskOrderLine, TaskOrderPage, VersionedTaskOrder } from '@/types/taskOrder';
+import type {
+  PurchaseProblemReason,
+  PurchaseSkipReason,
+  TaskOrderLine,
+  TaskOrderPage,
+  VersionedTaskOrder
+} from '@/types/taskOrder';
 import { formatScaled } from '../purchaseAmounts';
 import { applySetPricing } from '../purchaseSetPricing';
 import type { SetPricingChange } from '../purchaseSetPricing';
@@ -93,8 +100,9 @@ export function useTaskOrder(taskId: string) {
   const rows = computed(() => page.value?.lines ?? []);
   const skippedLines = computed(() => rows.value.filter(line => line.skip_reason));
   const blockedLines = computed(() =>
-    rows.value.filter(line => line.blocked_reason && !line.is_ordered && !line.skip_reason)
+    rows.value.filter(line => line.blocked_reason && !line.is_ordered && !line.skip_reason && !line.problem_reason)
   );
+  const flaggedLines = computed(() => rows.value.filter(line => line.problem_reason && !line.is_ordered));
   const orderedLines = computed(() =>
     rows.value.filter(line => line.is_ordered && !lines.value.some(draft => draft.purchase_group_line_id === line.id))
   );
@@ -202,8 +210,8 @@ export function useTaskOrder(taskId: string) {
     if (saved) ElMessage.success('已保存，没填完的下次打开还在。');
   }
 
-  async function skip(line: TaskOrderLine, reason: PurchaseSkipReason | '') {
-    const request = () => skipTaskOrderLine(taskId, { line_id: line.id, reason }, etag.value);
+  /** 拿走一行（不买、有问题）或放回来：一套里只剩一样时退回自己的单价，再重新排 */
+  async function moveLine(request: () => Promise<VersionedTaskOrder>) {
     const done = await run(request, '操作失败，请重试。', true);
     if (done) {
       dropBrokenSets(lines.value);
@@ -211,6 +219,12 @@ export function useTaskOrder(taskId: string) {
     }
     return done;
   }
+
+  const skip = (line: TaskOrderLine, reason: PurchaseSkipReason | '') =>
+    moveLine(() => skipTaskOrderLine(taskId, { line_id: line.id, reason }, etag.value));
+
+  const flag = (line: TaskOrderLine, reason: PurchaseProblemReason | '', note = '') =>
+    moveLine(() => flagTaskOrderLine(taskId, { line_id: line.id, reason, note }, etag.value));
 
   async function setOffline(offline: boolean) {
     if (offline) {
@@ -319,6 +333,7 @@ export function useTaskOrder(taskId: string) {
     canPlace,
     skippedLines,
     blockedLines,
+    flaggedLines,
     orderedLines,
     ready,
     readyTotal,
@@ -338,6 +353,7 @@ export function useTaskOrder(taskId: string) {
     recover,
     save,
     skip,
+    flag,
     setOffline,
     hideBomChanges,
     buyMore,

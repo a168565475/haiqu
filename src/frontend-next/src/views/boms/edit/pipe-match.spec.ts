@@ -14,6 +14,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() })
 }));
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true, moduleCan: () => true }) }));
+vi.mock('@/api/bomPurchasing', () => ({ fetchBomPurchaseFlags: vi.fn(() => Promise.resolve({})) }));
 vi.mock('@/api/boms', async original => ({
   ...(await original<typeof import('@/api/boms')>()),
   fetchBomForEdit: vi.fn(),

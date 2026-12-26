@@ -26,7 +26,7 @@ const columnsByTitle: Record<string, Component> = {
 
 const editor = injectBomEditor();
 const { activeSection, selectedLineIndex, canEdit, editorReferenceOptionsLoading, removeLine, copyToNextLine } = editor;
-const { choosingNameIndex, revealedLineIndex, isMissing } = editor;
+const { choosingNameIndex, revealedLineIndex, isMissing, flagText } = editor;
 
 const table = ref<TableInstance>();
 const columns = computed(() => {
@@ -100,7 +100,8 @@ onBeforeUnmount(() => {
       <template #default="{ row, $index }">
         <span class="line-number">
           {{ $index + 1 }}
-          <i v-if="isMissing(row)" class="missing-dot" role="img" aria-label="还没填完" />
+          <i v-if="flagText(row)" class="missing-dot" role="img" :title="flagText(row)" :aria-label="flagText(row)" />
+          <i v-else-if="isMissing(row)" class="missing-dot" role="img" aria-label="还没填完" />
         </span>
       </template>
     </ElTableColumn>

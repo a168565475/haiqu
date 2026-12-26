@@ -42,7 +42,7 @@ const { rows, total, loading, error, draft, state, hasFilters } = list;
 const { tableKey, defaultSort, handleSortChange, reset } = useTableOrder(list);
 const { options, loading: optionsLoading, error: optionsError, load: loadOptions } = useFilterOptions();
 
-const purchaseProblems = usePurchaseProblems(rows);
+const { noticeOf } = usePurchaseProblems(rows);
 
 const deletingId = ref('');
 const pipePreviewBomId = ref('');
@@ -51,6 +51,8 @@ const pipePreviewBomId = ref('');
 const asBom = (row: unknown) => row as Bom;
 
 const bomRoute = (name: 'bom-preview' | 'bom-edit', row: Bom) => ({ name, params: { bomId: row.id } });
+/** 采购标了问题的，点一下直接到那一行去改 */
+const flaggedLineRoute = (row: Bom) => ({ ...bomRoute('bom-edit', row), query: { line: noticeOf(row).lineId } });
 
 async function remove(row: Bom) {
   if (deletingId.value) return;
@@ -242,12 +244,15 @@ onPageReturn(loadOptions);
       <ElTableColumn label="确认状态" width="128">
         <template #default="{ row }">
           <StatusTag v-bind="bomStatus(asBom(row))" />
-          <div
-            v-if="purchaseProblems[row.id]?.length"
-            class="ellipsis-text text-danger"
-            :title="purchaseProblems[row.id]!.join('\n')"
-          >
-            {{ purchaseProblems[row.id]!.length }} 行采购用不了
+          <div v-if="noticeOf(asBom(row)).text" class="ellipsis-text text-danger" :title="noticeOf(asBom(row)).detail">
+            <RouterLink
+              v-if="noticeOf(asBom(row)).lineId && auth.hasPermission('boms.change_bom')"
+              class="text-danger"
+              :to="flaggedLineRoute(asBom(row))"
+            >
+              {{ noticeOf(asBom(row)).text }}
+            </RouterLink>
+            <template v-else>{{ noticeOf(asBom(row)).text }}</template>
           </div>
         </template>
       </ElTableColumn>

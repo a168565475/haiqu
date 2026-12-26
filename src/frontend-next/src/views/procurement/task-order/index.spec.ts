@@ -71,6 +71,10 @@ async function click(text: string) {
 const dialog = () => document.querySelector('.app-window-dialog')?.textContent ?? '';
 /** 物料行，不含分区标题 */
 const rows = () => wrapper.findAll('[data-testid="pending-lines"] .el-table__body tbody tr:not(.is-section)');
+const rowButton = (row: number, text: string) =>
+  rows()
+    [row].findAll('button')
+    .find(item => item.text() === text)!;
 const input = (row: number, testId: string) => rows()[row].get<HTMLInputElement>(`[data-testid="${testId}"] input`);
 const bubble = () => [...document.querySelectorAll('.material-attributes-popper')].at(-1)?.textContent ?? '';
 const summary = () => wrapper.get('[data-testid="order-summary"]').text().replaceAll(/\s+/g, '');
@@ -313,7 +317,7 @@ describe('填写和保存', () => {
     await open();
     const skipped = pageFixture({ lines: [lineFixture(1, { skip_reason: 'BOUGHT_OFFLINE' }), lineFixture(2)] });
     vi.mocked(api.skipTaskOrderLine).mockResolvedValue(respond(skipped, 'v2'));
-    await rows()[0].findAll('button').at(-1)!.trigger('click');
+    await rowButton(0, '不买').trigger('click');
     [...document.querySelectorAll<HTMLElement>('.el-radio')]
       .find(item => item.textContent?.includes('线下已买'))!
       .click();
@@ -326,6 +330,38 @@ describe('填写和保存', () => {
     expect(rows()).toHaveLength(1);
     await click('撤销');
     expect(api.skipTaskOrderLine).toHaveBeenLastCalledWith('task-1', { line_id: 'line-1', reason: '' }, 'v2');
+  });
+});
+
+describe('标有问题', () => {
+  it('选原因、可以补一句，标完移到先不能下单的物料，其他照常；撤销后回来', async () => {
+    await open();
+    const line = lineFixture(1, { problem_reason: 'SPECIFICATION', problem_text: '规格没法下单。没有这个长度' });
+    vi.mocked(api.flagTaskOrderLine).mockResolvedValue(respond(pageFixture({ lines: [line, lineFixture(2)] }), 'v2'));
+    await rowButton(0, '有问题').trigger('click');
+    await flushPromises();
+    expect(dialog()).toContain('有问题：螺丝1');
+    [...document.querySelectorAll<HTMLElement>('.el-radio')]
+      .find(item => item.textContent?.includes('规格没法下单'))!
+      .click();
+    const note = document.querySelector<HTMLInputElement>('.app-window-dialog input[aria-label="说明"]')!;
+    note.value = ' 没有这个长度 ';
+    note.dispatchEvent(new Event('input'));
+    await flushPromises();
+    await click('确定');
+    expect(api.flagTaskOrderLine).toHaveBeenLastCalledWith(
+      'task-1',
+      { line_id: 'line-1', reason: 'SPECIFICATION', note: '没有这个长度' },
+      'v1'
+    );
+    expect(rows()).toHaveLength(1);
+    const problems = wrapper.get('[data-testid="problem-lines"]').text();
+    expect(problems).toContain('采购标记：规格没法下单。没有这个长度');
+
+    vi.mocked(api.flagTaskOrderLine).mockResolvedValue(respond(pageFixture(), 'v3'));
+    await click('撤销');
+    expect(api.flagTaskOrderLine).toHaveBeenLastCalledWith('task-1', { line_id: 'line-1', reason: '', note: '' }, 'v2');
+    expect(rows()).toHaveLength(2);
   });
 });
 
@@ -424,11 +460,23 @@ describe('按套计价', () => {
     expect(document.activeElement).toBe(input(1, 'purchase-line-delivery-date').element);
   });
 
+  it('一套里有一样标了有问题，剩下的那样也退回自己的单价', async () => {
+    await open(withSet());
+    const flagged = lineFixture(2, { problem_reason: 'QUANTITY', problem_text: '用量不对' });
+    const left = [lineFixture(1), flagged, lineFixture(3), plastic(4), plastic(5)];
+    vi.mocked(api.flagTaskOrderLine).mockResolvedValue(respond(pageFixture({ lines: left }), 'v2'));
+    await rowButton(1, '有问题').trigger('click');
+    await flushPromises();
+    await click('确定');
+    expect(outline()).toEqual(['五金类2', '螺丝1', '螺丝3', '塑料件类2', '螺丝4', '螺丝5']);
+    expect(wrapper.find('[data-testid="set-price"]').exists()).toBe(false);
+  });
+
   it('一套里只剩一样要买时，退回自己的单价', async () => {
     await open(withSet());
     const left = [lineFixture(1), lineFixture(2, { skip_reason: 'IN_STOCK' }), lineFixture(3), plastic(4), plastic(5)];
     vi.mocked(api.skipTaskOrderLine).mockResolvedValue(respond(pageFixture({ lines: left }), 'v2'));
-    await rows()[1].findAll('button').at(-1)!.trigger('click');
+    await rowButton(1, '不买').trigger('click');
     await flushPromises();
     [...document.querySelectorAll<HTMLElement>('.el-radio')]
       .find(item => item.textContent?.includes('有库存'))!

@@ -7,13 +7,14 @@ import StatusTag from '@/components/list/status-tag.vue';
 import SupplierCreateDrawer from '@/components/procurement/SupplierCreateDrawer.vue';
 import { canOpenPage } from '@/router/pageAccess';
 import { useAuthStore } from '@/stores/auth';
-import type { PurchaseSkipReason } from '@/types/taskOrder';
+import type { PurchaseProblemReason, PurchaseSkipReason, TaskOrderLine } from '@/types/taskOrder';
 import PurchaseSetPricingDialog from '../PurchaseSetPricingDialog.vue';
-import { purchaseMaterialName } from '../purchaseMaterialDisplay';
+import { purchaseMaterialName, purchaseMaterialSpecification } from '../purchaseMaterialDisplay';
 import ProductCell from '../order-list/modules/product-cell.vue';
 import BulkFill from './modules/bulk-fill.vue';
 import BomChangesDialog from './modules/bom-changes-dialog.vue';
 import BuyMoreDialog from './modules/buy-more-dialog.vue';
+import FlagDialog from './modules/flag-dialog.vue';
 import PendingTable from './modules/pending-table.vue';
 import PlaceDialog from './modules/place-dialog.vue';
 import SkipDialog from './modules/skip-dialog.vue';
@@ -46,6 +47,7 @@ const {
   taskLines,
   skippedLines,
   blockedLines,
+  flaggedLines,
   orderedLines,
   ready,
   readyTotal,
@@ -73,6 +75,7 @@ const stopWaiting = watch(page, value => {
 });
 
 const skipping = ref<TaskLineDraft | null>(null);
+const flagging = ref<TaskLineDraft | null>(null);
 const buyingMore = ref(false);
 const supplierCreateVisible = ref(false);
 const bomChangesOpen = ref(false);
@@ -88,21 +91,31 @@ const bomChangeNotice = computed(() => {
 const canEditBom = computed(
   () => canOpenPage('bom-edit', auth) && (auth.user?.is_superuser || auth.hasPermission('boms.change_bom'))
 );
-/** BOM 有问题的行，加上因为 BOM 在改先不能下的行 */
+/** BOM 有问题的行，加上采购自己标的，和因为 BOM 在改先不能下的行 */
 const problems = computed(() => [
+  ...flaggedLines.value.map(line => ({
+    key: line.id,
+    name: purchaseMaterialName(line.source_snapshot),
+    note: [purchaseMaterialSpecification(line.source_snapshot), demandText(line)].filter(Boolean).join(' · '),
+    reason: `采购标记：${line.problem_text}`,
+    bomId: null,
+    flagged: line as TaskOrderLine | null
+  })),
   ...(page.value?.problem_lines ?? []).map(line => ({
     key: line.bom_line_id,
     name: line.name,
     note: `${line.product_name} · ${line.section_title}第 ${line.line_number} 行`,
     reason: line.reason,
-    bomId: line.bom_id as string | null
+    bomId: line.bom_id as string | null,
+    flagged: null
   })),
   ...blockedLines.value.map(line => ({
     key: line.id,
     name: purchaseMaterialName(line.source_snapshot),
     note: demandText(line),
     reason: line.blocked_reason,
-    bomId: null
+    bomId: null,
+    flagged: null
   }))
 ]);
 const leftCount = computed(() => taskLines.value.length - ready.value.length);
@@ -119,6 +132,11 @@ async function hideBomChanges() {
 async function confirmSkip(reason: PurchaseSkipReason) {
   const line = skipping.value;
   if (line && (await order.skip(line.task_line, reason))) skipping.value = null;
+}
+
+async function confirmFlag(reason: PurchaseProblemReason, note: string) {
+  const line = flagging.value;
+  if (line && (await order.flag(line.task_line, reason, note))) flagging.value = null;
 }
 
 function confirmBuyMore(ids: string[]) {
@@ -210,7 +228,7 @@ function confirmBuyMore(ids: string[]) {
           <span class="text-secondary">{{ taskLines.length }} 项</span>
           <BulkFill v-if="canEdit" class="ml-auto" />
         </header>
-        <PendingTable :cell-class="draftCellClass" @skip="skipping = $event" />
+        <PendingTable :cell-class="draftCellClass" @skip="skipping = $event" @flag="flagging = $event" />
         <p v-if="closedText" class="px-16px py-10px text-secondary">{{ closedText }}</p>
         <footer v-if="canEdit" class="card-foot">
           <p v-if="actionError" class="basis-full text-danger" role="alert">{{ actionError }}</p>
@@ -257,8 +275,17 @@ function confirmBuyMore(ids: string[]) {
           </ElTableColumn>
           <ElTableColumn width="170" align="right">
             <template #default="{ row }">
+              <ElButton
+                v-if="row.flagged && canEdit"
+                link
+                type="primary"
+                :disabled="busy"
+                @click="order.flag(row.flagged, '')"
+              >
+                撤销
+              </ElButton>
               <RouterLink
-                v-if="row.bomId && canEditBom"
+                v-else-if="row.bomId && canEditBom"
                 class="text-primary"
                 :to="{ name: 'bom-edit', params: { bomId: row.bomId }, query: { line: row.key } }"
               >
@@ -339,6 +366,13 @@ function confirmBuyMore(ids: string[]) {
       :can-hide="Boolean(bomChangeNotice) && order.canAdd.value"
       @close="bomChangesOpen = false"
       @hide="hideBomChanges"
+    />
+    <FlagDialog
+      v-if="flagging"
+      :name="purchaseMaterialName(flagging)"
+      :saving="busy"
+      @close="flagging = null"
+      @confirm="confirmFlag"
     />
     <BuyMoreDialog v-if="buyingMore" :lines="orderedLines" @close="buyingMore = false" @confirm="confirmBuyMore" />
     <SupplierCreateDrawer

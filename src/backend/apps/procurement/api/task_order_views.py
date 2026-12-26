@@ -12,11 +12,11 @@ from apps.production_tasks.selectors import accessible_production_tasks
 
 from ..task_order_selectors import present_task_rows, task_order_page, task_order_rows, task_order_states, todo_task_ids
 from ..task_ordering import (
-    mark_bom_changes_seen, open_task_order, place_task_order, save_task_order, set_task_ordered_offline, skip_task_order_line,
+    flag_task_order_line, mark_bom_changes_seen, open_task_order, place_task_order, save_task_order, set_task_ordered_offline, skip_task_order_line,
 )
 from .group_views import PurchaseGroupViewSet
 from .task_order_serializers import (
-    TaskOrderBomChangesSeenSerializer, TaskOrderOfflineSerializer, TaskOrderPageSerializer, TaskOrderPlaceSerializer, TaskOrderQuerySerializer,
+    TaskOrderBomChangesSeenSerializer, TaskOrderFlagSerializer, TaskOrderOfflineSerializer, TaskOrderPageSerializer, TaskOrderPlaceSerializer, TaskOrderQuerySerializer,
     TaskOrderRowSerializer, TaskOrderSaveSerializer, TaskOrderSkipSerializer,
 )
 
@@ -34,7 +34,7 @@ class TaskOrderViewSet(viewsets.GenericViewSet):
     action_permission_map = {
         "list": "procurement.view_purchaseorder", "retrieve": "procurement.view_purchaseorder",
         "open": "procurement.add_purchaseorder", "save": "procurement.add_purchaseorder",
-        "skip": "procurement.add_purchaseorder", "offline": "procurement.submit_purchaseorder",
+        "skip": "procurement.add_purchaseorder", "flag": "procurement.add_purchaseorder", "offline": "procurement.submit_purchaseorder",
         "bom_changes_seen": "procurement.add_purchaseorder",
         "place": "procurement.submit_purchaseorder",
     }
@@ -105,6 +105,12 @@ class TaskOrderViewSet(viewsets.GenericViewSet):
     def skip(self, request, pk=None):
         data = self._input(TaskOrderSkipSerializer)
         skip_task_order_line(task_id=pk, line_id=data["line_id"], reason=data["reason"], **self._actor())
+        return self._page(pk)
+
+    @extend_schema(request=TaskOrderFlagSerializer, parameters=[if_match], responses=page_response)
+    @action(detail=True, methods=["post"])
+    def flag(self, request, pk=None):
+        flag_task_order_line(task_id=pk, **self._input(TaskOrderFlagSerializer), **self._actor())
         return self._page(pk)
 
     @extend_schema(request=TaskOrderOfflineSerializer, responses=page_response)

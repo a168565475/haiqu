@@ -63,6 +63,13 @@ class TrackingRowSerializer(serializers.Serializer):
     evaluated_at = serializers.DateTimeField()
 
 
+class TrackingSetPricingSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    quantity = serializers.CharField()
+    unit_price = serializers.CharField()
+    amount = serializers.CharField()
+
+
 class ArrivalTrackingRowSerializer(TrackingRowSerializer):
     material_selection_snapshot = serializers.JSONField()
     material_attributes_snapshot = serializers.JSONField()
@@ -78,6 +85,7 @@ class ArrivalTrackingRowSerializer(TrackingRowSerializer):
     ordered_quantity = serializers.CharField(allow_null=True)
     unit_price = serializers.CharField(required=False, allow_null=True)
     amount = serializers.CharField(required=False, allow_null=True)
+    set_pricing = TrackingSetPricingSerializer(required=False, allow_null=True)
     received_quantity = serializers.CharField(allow_null=True)
     accepted_quantity = serializers.CharField(allow_null=True)
     pending_quality_quantity = serializers.CharField(allow_null=True)

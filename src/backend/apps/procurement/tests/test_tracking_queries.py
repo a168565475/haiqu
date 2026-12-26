@@ -35,6 +35,7 @@ class TrackingQueryTests(APITestCase):
     get_source = order_tests.PurchaseOrderApiTests.get_source
     batch = group_tests.PurchaseGroupApiTests.batch
     detail = group_tests.PurchaseGroupApiTests.detail
+    extra_set_component = group_tests.PurchaseGroupApiTests.extra_set_component
 
     def setUp(self):
         group_tests.PurchaseGroupApiTests.setUp(self)
@@ -326,6 +327,26 @@ class TrackingQueryTests(APITestCase):
         rows = response.data['data']
         self.assertEqual([row['purchase_order_id'] for row in rows], [first['id'], last['id'], middle['id']])
         self.assertEqual([row['production_task_id'] for row in rows], [str(self.task.pk), str(self.task.pk), str(other_task.pk)])
+
+    def test_arrival_api_gives_whole_set_price_and_keeps_set_lines_together(self):
+        member, separate = self.extra_set_component('套内配件'), self.extra_set_component('另购五金')
+        payload = self.batch_payload('20')
+        anchor = payload['lines'][0]
+        pricing = {'anchor_id': self.line_id, 'quantity': 3, 'unit_price': '5.5'}
+        payload['lines'] = [{**anchor, 'unit_price': None, 'set_pricing': pricing},
+                            {**anchor, 'purchase_group_line_id': separate},
+                            {**anchor, 'purchase_group_line_id': member, 'unit_price': None, 'set_pricing': pricing}]
+        created = self.client.post(f'/api/v1/purchase-groups/{self.group_id}/submit-supplier-batch/',
+            {**payload, 'batch_session_id': str(uuid4())}, format='json', HTTP_IF_MATCH=self.detail()['ETag'])
+        self.assertEqual(created.status_code, 201, created.data)
+
+        rows = self.client.get('/api/v1/purchase-tracking/arrivals/', {'by_task': 'true'}).data['data']
+        self.assertEqual([bool(row['set_pricing']) for row in rows], [False, True, True])
+        first, second = rows[1]['set_pricing'], rows[2]['set_pricing']
+        self.assertEqual(first, second)
+        # 价格记在发起的那一行，两行都给整套的钱，页面才能合成一格。
+        self.assertEqual([Decimal(first[key]) for key in ('quantity', 'unit_price', 'amount')],
+                         [Decimal('3'), Decimal('5.5'), Decimal('16.5')])
 
     def test_raw_completed_batch_history_does_not_stop_other_active_batch(self):
         first, second = self.batch('60'), self.batch('40')

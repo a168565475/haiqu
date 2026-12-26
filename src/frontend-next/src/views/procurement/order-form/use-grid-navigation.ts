@@ -7,7 +7,7 @@ import type { FormState } from './use-form-state';
 
 /** 可用键盘操作的四列，数字是从左到右的顺序；采购单页面和打样采购的列顺序不同 */
 const defaultColumns = { supplier: 0, delivery: 1, quantity: 2, price: 3 };
-export type GridColumns = typeof defaultColumns;
+type GridColumns = typeof defaultColumns;
 const LAST_COLUMN = 3;
 const supplierClipboardType = 'application/x-haiqu-supplier-id';
 
@@ -31,8 +31,16 @@ export function focusPipeQuantity(lineKey: string): void {
   editor?.querySelector<HTMLInputElement>('input')?.focus();
 }
 
+interface GridShape {
+  gridColumns: GridColumns;
+  /** 一格占第几行到第几行，没有合并的格子首尾是同一行 */
+  cellRows: (row: number, column: number) => { first: number; last: number };
+}
+const plainGrid: GridShape = { gridColumns: defaultColumns, cellRows: row => ({ first: row, last: row }) };
+
 /** 表格像电子表格一样用：回车向下填，方向键移动，供应商和交期可复制粘贴 */
-export function useGridNavigation(state: FormState, terms: BulkTerms, gridColumns: GridColumns = defaultColumns) {
+export function useGridNavigation(state: FormState, terms: BulkTerms, shape: GridShape = plainGrid) {
+  const { gridColumns, cellRows } = shape;
   const { lines, options, canWriteLines, sourceLoading, saving } = state;
   const { onLineSupplierChange, onLineDeliveryChange } = terms;
   const formPage = shallowRef<HTMLElement | null>(null);
@@ -91,9 +99,10 @@ export function useGridNavigation(state: FormState, terms: BulkTerms, gridColumn
   }
 
   function fillNextGridRow(rowIndex: number, columnIndex: number): void {
-    if (locked() || rowIndex < 0 || rowIndex >= lines.value.length - 1) return;
+    if (locked() || rowIndex < 0) return;
     const current = lines.value[rowIndex];
-    const next = lines.value[rowIndex + 1];
+    const next = lines.value[cellRows(rowIndex, columnIndex).last + 1];
+    if (!next) return;
     if (columnIndex === gridColumns.supplier && current.supplier_id) {
       next.supplier_id = current.supplier_id;
       onLineSupplierChange(next);
@@ -159,12 +168,13 @@ export function useGridNavigation(state: FormState, terms: BulkTerms, gridColumn
     }
     if (!step || caretInsideText(event.key, target.input)) return;
 
-    const targetRow = rowIndex + step[0];
+    const { first, last } = cellRows(rowIndex, columnIndex);
+    const targetRow = step[0] > 0 ? last + 1 : first + step[0];
     const targetColumn = columnIndex + step[1];
     if (!insideGrid(targetRow, targetColumn)) return;
     event.preventDefault();
     event.stopPropagation();
-    focusGridField(targetRow, targetColumn);
+    focusGridField(cellRows(targetRow, targetColumn).first, targetColumn);
   }
 
   return {

@@ -1,4 +1,6 @@
 <script setup lang="ts" generic="Row extends { id: string }">
+import { useTemplateRef } from 'vue';
+import type { TableInstance } from 'element-plus';
 import { PAGE_SIZES } from '@/hooks/use-list-page';
 
 /** 统一表格外框：加载、空数据、报错重试和分页。列由页面用 ElTableColumn 写在默认插槽 */
@@ -20,6 +22,10 @@ const emit = defineEmits<{
 }>();
 defineSlots<{ default: () => unknown; empty: () => unknown }>();
 defineOptions({ inheritAttrs: false });
+
+const table = useTemplateRef<TableInstance>('table');
+/** 占满整行的标题行要知道现在有几列 */
+defineExpose({ columnCount: () => table.value?.columns.length ?? 1 });
 </script>
 
 <template>
@@ -30,7 +36,15 @@ defineOptions({ inheritAttrs: false });
   </div>
   <template v-else>
     <div class="min-h-0 flex-1">
-      <ElTable v-loading="loading" :data="rows" row-key="id" height="100%" :aria-busy="loading" v-bind="$attrs">
+      <ElTable
+        ref="table"
+        v-loading="loading"
+        :data="rows"
+        row-key="id"
+        height="100%"
+        :aria-busy="loading"
+        v-bind="$attrs"
+      >
         <slot />
         <template #empty>
           <div v-if="!loading" class="flex-col-center gap-8px py-40px"><slot name="empty" /></div>

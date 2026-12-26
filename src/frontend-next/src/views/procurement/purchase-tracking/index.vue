@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import { materialAttributeFields } from '@/utils/materialAttributes';
 import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListTable from '@/components/list/list-table.vue';
-import { mergedSpan } from '@/components/list/merged-span';
 import type { PurchaseTrackingRow } from '@/types/purchaseTracking';
 import PurchaseTrackingPolicyDialog from '../PurchaseTrackingPolicyDialog.vue';
 import MaterialTooltip from '../modules/material-tooltip.vue';
 import ActionLinks from './modules/action-links.vue';
 import ArrivalColumns from './modules/arrival-columns.vue';
 import CoverageColumns from './modules/coverage-columns.vue';
+import OwnershipCell from './modules/ownership-cell.vue';
 import { riskOptions } from './risk-options';
-import { orderGroupKey, taskGroupKey } from './tracking-display';
-import type { TrackingItem } from './tracking-display';
+import { isTaskRow, trackingRows } from './tracking-display';
+import type { TrackingItem, TrackingTableRow } from './tracking-display';
 import { useTrackingAccess } from './use-tracking-access';
 import { useTrackingActions } from './use-tracking-actions';
 import { useTrackingList } from './use-tracking-list';
@@ -33,13 +33,14 @@ const { actionError, actionGroups, openAction } = useTrackingActions();
 
 const policyVisible = ref(false);
 const panel = ref<HTMLElement>();
+const listTable = useTemplateRef<{ columnCount: () => number }>('listTable');
 const materialTooltip = ref<InstanceType<typeof MaterialTooltip>>();
 
-const rows = computed(() => {
-  const source: TrackingItem[] = mode.value === 'arrival' ? arrivals.value : coverage.value;
-  return source.map(row => ({ ...row, id: row.row_key }));
-});
-const showColors = computed(() => rows.value.some(row => row.products?.length));
+const items = computed<TrackingItem[]>(() => (mode.value === 'arrival' ? arrivals.value : coverage.value));
+const rows = computed(() => trackingRows(items.value));
+const showColors = computed(() => items.value.some(row => row.products?.length));
+/** 有退货要处理的行多一个按钮，两个按钮也只占一行 */
+const actionWidth = computed(() => (items.value.some(row => actionGroups(row).length > 1) ? 136 : 66));
 
 const emptyMessage = computed(() => {
   if (rowKey.value) return '当前定位记录不可见、已结束或状态已变化，请清除定位后查看当前清单。';
@@ -50,14 +51,23 @@ const emptyMessage = computed(() => {
 /** ElTableColumn 的 row 没有类型，在模板里传给业务函数前标明 */
 const asRow = (row: unknown) => row as PurchaseTrackingRow;
 
-function rowClassName({ row }: { row: PurchaseTrackingRow }) {
+function rowClassName({ row }: { row: TrackingTableRow }) {
+  if (isTaskRow(row)) return 'is-task';
   return row.row_key === rowKey.value ? 'is-located' : '';
 }
 
-function spanMethod({ column, rowIndex }: { column: { property?: string }; rowIndex: number }) {
-  if (column.property === 'task_number') return mergedSpan<TrackingItem>(rows.value, rowIndex, taskGroupKey);
-  if (column.property === 'supplier_name') return mergedSpan(arrivals.value, rowIndex, orderGroupKey);
-  return undefined;
+interface CellScope {
+  row: TrackingTableRow;
+  column: { property?: string };
+  columnIndex: number;
+}
+const setColumns = ['unit_price', 'amount', 'delivery_date'];
+
+/** 任务单占满一整行；一套的料合并单价、金额、交期 */
+function spanMethod({ row, column, columnIndex }: CellScope): [number, number] {
+  if (isTaskRow(row)) return columnIndex ? [0, 0] : [1, listTable.value?.columnCount() ?? 1];
+  if (!setColumns.includes(column.property ?? '')) return [1, 1];
+  return row.setRows ? [row.setRows, 1] : [0, 0];
 }
 
 function hideMaterial() {
@@ -68,9 +78,9 @@ function showMaterial(row: TrackingItem, cell: HTMLElement) {
   materialTooltip.value?.show(materialAttributeFields(row), cell);
 }
 
-/** 合并列对应多行材料，日期和状态列有各自的提示，只有材料和数量列显示属性 */
-function enterCell(row: TrackingItem, _column: unknown, cell: HTMLElement) {
-  if (cell.classList.contains('material-cell')) showMaterial(row, cell);
+/** 任务单行和合并的格子对应多样材料，只有材料、规格和数量列显示属性 */
+function enterCell(row: TrackingTableRow, _column: unknown, cell: HTMLElement) {
+  if (!isTaskRow(row) && cell.classList.contains('material-cell')) showMaterial(row, cell);
   else hideMaterial();
 }
 
@@ -183,6 +193,7 @@ watch([mode, canView, canManagePolicy], () => {
 
     <div ref="panel" class="tracking-table min-h-0 flex-col flex-1" @scroll.capture="hideMaterial">
       <ListTable
+        ref="listTable"
         :key="mode"
         :rows="rows"
         :total="total"
@@ -199,19 +210,19 @@ watch([mode, canView, canManagePolicy], () => {
         @update:page="state.changePage"
         @update:page-size="state.changePageSize"
       >
-        <ElTableColumn v-if="purchaseScope === 'ALL'" label="采购范围" width="88" fixed="left">
+        <ElTableColumn label="生产订单 / 材料" width="180" fixed="left" class-name="material-cell">
+          <template #default="{ row }">
+            <OwnershipCell :row="row" @show="showMaterial(row, $event)" @hide="hideMaterial" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn v-if="purchaseScope === 'ALL'" label="采购范围" width="88">
           <template #default="{ row }">
             {{ row.purchase_scope === 'PACKAGING' ? '包材采购' : '普通采购' }}
           </template>
         </ElTableColumn>
-        <ArrivalColumns
-          v-if="mode === 'arrival'"
-          :show-colors="showColors"
-          @show-material="showMaterial"
-          @hide-material="hideMaterial"
-        />
-        <CoverageColumns v-else :show-colors="showColors" @show-material="showMaterial" @hide-material="hideMaterial" />
-        <ElTableColumn label="操作" width="84" fixed="right">
+        <ArrivalColumns v-if="mode === 'arrival'" :show-colors="showColors" />
+        <CoverageColumns v-else :show-colors="showColors" />
+        <ElTableColumn label="操作" :width="actionWidth" fixed="right">
           <template #default="{ row }">
             <ActionLinks
               :groups="actionGroups(asRow(row))"
@@ -234,19 +245,30 @@ watch([mode, canView, canManagePolicy], () => {
 
 <style scoped lang="scss">
 .tracking-table {
-  :deep(.el-table__body .cell) {
-    padding-block: 6px;
+  // 一行一个材料，每格只放一行字，放不下的悬停看全
+  :deep(.el-table .el-table__body td.el-table__cell) {
+    height: 40px;
+    padding: 4px 0;
+  }
+
+  :deep(.el-table .cell) {
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+
+  // 任务单行和 BOM 裁剪明细里的部位同一种样子：浅底色，上边一条线
+  :deep(.el-table .el-table__body .is-task > td.el-table__cell) {
+    height: 38px;
+    background: var(--erp-color-subtle);
+    box-shadow: inset 0 1px 0 var(--erp-color-control-border);
+  }
+
+  :deep(.is-task .cell) {
+    overflow: visible;
   }
 
   :deep(.is-located > td.el-table__cell) {
     background: var(--erp-color-selected);
-  }
-
-  // 提醒原因要完整看到，放不下就换行
-  :deep(.status-tag) {
-    height: auto;
-    padding-block: 1px;
-    white-space: normal;
   }
 
   :deep(.status-tag.is-urgent) {

@@ -1,84 +1,81 @@
 <script setup lang="ts">
+import { formatQuantity } from '@/utils/format';
+import { materialSpecificationValue } from '@/utils/materialAttributes';
 import { arrivalProgressQuantity, arrivalQuantity } from '@/utils/purchaseTrackingQuantities';
 import TaskColorSummary from '@/components/common/TaskColorSummary.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { PurchaseTrackingArrival } from '@/types/purchaseTracking';
+import SetBrace from '../../modules/set-brace.vue';
 import { formatMoney, formatUnitPrice } from '../../purchaseOrderDetailDisplay';
 import { arrivalTag, hasReturn, isDanger } from '../tracking-display';
-import type { TrackingItem } from '../tracking-display';
-import MaterialCell from './material-cell.vue';
+import type { MaterialRow } from '../tracking-display';
 
-/** 采购跟踪：没到齐的料 */
+/** 采购跟踪：没到齐的料，一格只放一样内容。按套买的料，单价、金额、交期合成一格 */
 defineProps<{ showColors: boolean }>();
-const emit = defineEmits<{ showMaterial: [row: TrackingItem, cell: HTMLElement]; hideMaterial: [] }>();
 
-const asArrival = (row: unknown) => row as PurchaseTrackingArrival;
+type Arrival = PurchaseTrackingArrival & Pick<MaterialRow, 'setRows'>;
+const asArrival = (row: unknown) => row as Arrival;
+
+const quantities: Array<{ label: string; width?: number; value: (row: Arrival) => string }> = [
+  { label: '采购数量', width: 82, value: row => arrivalQuantity(row, 'ordered') },
+  { label: '实际收货', value: row => arrivalQuantity(row, 'received') },
+  { label: '合格数量', value: row => arrivalProgressQuantity(row, 'accepted') },
+  { label: '待检数量', value: row => arrivalProgressQuantity(row, 'pending_quality') },
+  { label: '退货数量', value: row => (hasReturn(row) ? arrivalProgressQuantity(row, 'return') : '0') }
+];
 </script>
 
 <template>
-  <ElTableColumn prop="task_number" label="生产订单 / 产品" width="128" fixed="left">
-    <template #default="{ row }">
-      <div data-testid="tracking-order">
-        <div class="ellipsis-text font-500" :title="row.task_number">{{ row.task_number }}</div>
-        <div class="ellipsis-text text-secondary" :title="row.product_name || '产品待核对'">
-          {{ row.product_name || '产品待核对' }}
-        </div>
-      </div>
-    </template>
+  <ElTableColumn label="规格" min-width="100" class-name="material-cell">
+    <template #default="{ row }">{{ materialSpecificationValue(row) }}</template>
   </ElTableColumn>
-  <ElTableColumn prop="supplier_name" label="供应商 / 第几次下单" min-width="116">
-    <template #default="{ row }">
-      <div class="ellipsis-text" :title="row.supplier_name">{{ row.supplier_name || '供应商待核对' }}</div>
-      <div class="text-secondary">{{ row.batch_number === null ? '次数待核对' : `第 ${row.batch_number} 次` }}</div>
-    </template>
-  </ElTableColumn>
-  <ElTableColumn label="材料 / 规格" min-width="114" class-name="material-cell">
-    <template #default="{ row }">
-      <MaterialCell
-        :row="asArrival(row)"
-        @show="emit('showMaterial', asArrival(row), $event)"
-        @hide="emit('hideMaterial')"
-      />
-    </template>
-  </ElTableColumn>
-  <ElTableColumn v-if="showColors" label="产品颜色" min-width="76">
+  <ElTableColumn v-if="showColors" label="产品颜色" min-width="72">
     <template #default="{ row }">
       <TaskColorSummary :products="row.products" :quantity-label="row.quantity_label" />
     </template>
   </ElTableColumn>
-  <ElTableColumn label="采购数量" min-width="74" align="right" class-name="material-cell">
-    <template #default="{ row }">{{ arrivalQuantity(asArrival(row), 'ordered') }}</template>
-  </ElTableColumn>
-  <ElTableColumn label="实际收货" min-width="74" align="right" class-name="material-cell">
-    <template #default="{ row }">{{ arrivalQuantity(asArrival(row), 'received') }}</template>
-  </ElTableColumn>
-  <ElTableColumn label="合格数量" min-width="74" align="right" class-name="material-cell">
-    <template #default="{ row }">{{ arrivalProgressQuantity(asArrival(row), 'accepted') }}</template>
-  </ElTableColumn>
-  <ElTableColumn label="待检数量" min-width="74" align="right" class-name="material-cell">
-    <template #default="{ row }">{{ arrivalProgressQuantity(asArrival(row), 'pending_quality') }}</template>
-  </ElTableColumn>
-  <ElTableColumn label="退货数量" min-width="74" align="right" class-name="material-cell">
+  <ElTableColumn label="供应商" min-width="116">
     <template #default="{ row }">
-      {{ hasReturn(asArrival(row)) ? arrivalProgressQuantity(asArrival(row), 'return') : '0' }}
+      <span :title="row.supplier_name">{{ row.supplier_name || '供应商待核对' }}</span>
     </template>
   </ElTableColumn>
-  <ElTableColumn label="未到数量" min-width="74" align="right" class-name="material-cell">
+  <ElTableColumn
+    v-for="column in quantities"
+    :key="column.label"
+    :label="column.label"
+    :min-width="column.width ?? 72"
+    align="right"
+    class-name="material-cell"
+  >
+    <template #default="{ row }">{{ column.value(asArrival(row)) }}</template>
+  </ElTableColumn>
+  <ElTableColumn label="未到数量" min-width="82" align="right" class-name="material-cell">
     <template #default="{ row }">
       <span class="font-500" :class="{ 'text-danger': isDanger(asArrival(row)) }">
         {{ arrivalQuantity(asArrival(row), 'unreceived') }}
       </span>
     </template>
   </ElTableColumn>
-  <ElTableColumn label="采购金额 / 单价" min-width="114" align="right">
+  <ElTableColumn prop="unit_price" label="采购单价" width="96" align="right">
     <template #default="{ row }">
-      <div>{{ formatMoney(row.amount) }}</div>
-      <div class="text-secondary">{{ formatUnitPrice(row.unit_price) }}</div>
+      <template v-if="row.set_pricing">
+        <SetBrace v-if="row.setRows > 1" />
+        <span :title="`按套买，共 ${formatQuantity(row.set_pricing.quantity, '套')}`">
+          {{ formatUnitPrice(row.set_pricing.unit_price) }} 元/套
+        </span>
+        <div v-if="row.setRows > 1" class="text-secondary">× {{ formatQuantity(row.set_pricing.quantity, '套') }}</div>
+      </template>
+      <template v-else>{{ formatUnitPrice(row.unit_price) }}</template>
     </template>
   </ElTableColumn>
-  <ElTableColumn label="采购交期 / 状态" width="122" fixed="right">
+  <ElTableColumn prop="amount" label="采购金额" width="90" align="right">
+    <template #default="{ row }">{{ formatMoney(row.set_pricing ? row.set_pricing.amount : row.amount) }}</template>
+  </ElTableColumn>
+  <ElTableColumn prop="delivery_date" label="采购交期" width="92">
+    <template #default="{ row }">{{ row.delivery_date || '待核对' }}</template>
+  </ElTableColumn>
+  <ElTableColumn label="状态" width="92" fixed="right">
     <template #default="{ row }">
-      <div>{{ row.delivery_date || '待核对' }}</div>
       <StatusTag
         :tone="arrivalTag(asArrival(row)).tone"
         :label="arrivalTag(asArrival(row)).label"

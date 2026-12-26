@@ -131,7 +131,7 @@ def _archive(option, reason, operator):
 
 def _rename_catalog(row):
     from apps.boms.models import BomAttributeAlias
-    MaterialCatalog.objects.filter(pk=row["option_id"]).update(name=row["after"], updated_at=timezone.now())
+    MaterialCatalog.objects.filter(pk=row["option_id"], name=row["before"]).update(name=row["after"], updated_at=timezone.now())
     BomAttributeAlias.objects.filter(option__catalog_id=row["option_id"], catalog_name=row["before"]).update(catalog_name=row["after"])
 
 

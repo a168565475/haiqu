@@ -206,6 +206,20 @@ class ApplyTests(MultiProductPurchaseFixture, APITestCase):
         self.assertEqual(saved.content, after)
         self.assertEqual(compare_contents(saved.content, after), [])
 
+    def test_old_name_left_in_documents_after_the_catalog_was_renamed(self):
+        for line in BomLine.objects.filter(material_catalog=self.hardware):
+            line.material_selection_snapshot["name"] = "Ф5螺钉"
+            line.material_selection_snapshot["display_name"] = "Ф5螺钉 / 5×33 / 件"
+            BomLine.objects.filter(pk=line.pk).update(part_name="Ф5螺钉", material_selection_snapshot=line.material_selection_snapshot)
+        row = next(row for row in build_plan()["rows"] if row["batch"] == NAMES)
+        self.assertEqual((row["before"], row["after"]), ("Ф5螺钉", "∅5螺钉"))
+        with patch.object(writing_apply, "_purchases_after_refresh", return_value={}):  # 这里只改了 BOM，采购那边不是同一个名字
+            self.run_command("6")
+        self.red_screw.refresh_from_db()
+        self.hardware.refresh_from_db()
+        self.assertEqual((self.red_screw.part_name, self.red_screw.material_selection_snapshot["name"], self.hardware.name),
+                         ("∅5螺钉", "∅5螺钉", "十字螺钉"))
+
     def test_only_agreed_batches_change(self):
         self.hardware.attribute_values.create(scope="BASE", field_key="color", value="绿色（7771c）")
         self.run_command("1")

@@ -266,18 +266,22 @@ def cleanup_entries(options, uses):
 
 
 def name_entries(uses):
-    """品名本身的写法。已归档的品名，旧单据还在用的才改。"""
-    result = []
-    for catalog in MaterialCatalog.objects.order_by("created_at", "id"):
+    """品名本身的写法：(档案, 原来的, 改成, 说明)。已归档的品名，旧单据还在用的才改。"""
+    result, catalogs = [], {str(catalog.pk): catalog for catalog in MaterialCatalog.objects.order_by("created_at", "id")}
+    for catalog in catalogs.values():
         final = display_value(catalog.name)
         used = uses.get((str(catalog.pk), NAME, catalog.name))
         if final != catalog.name and (catalog.archived_at is None or used):
-            result.append((catalog, final, "已停用的品名，旧单据还在用" if catalog.archived_at else ""))
+            result.append((catalog, catalog.name, final, "已停用的品名，旧单据还在用" if catalog.archived_at else ""))
+    # 档案后来改过名的，单据里还是当时的老名字。只统一写法，不换成新名字。
+    for catalog, key, text in uses:
+        if key == NAME and catalog in catalogs and text != catalogs[catalog].name and display_value(text) != text:
+            result.append((catalogs[catalog], text, display_value(text), f"档案现在叫“{catalogs[catalog].name}”，旧单据里还是老名字"))
     return result
 
 
 def _name_clashes(names):
-    final = {catalog.pk: new for catalog, new, _ in names}
+    final = {catalog.pk: new for catalog, before, new, _ in names if before == catalog.name}
     found = defaultdict(list)
     for pk, category, name in MaterialCatalog.objects.filter(archived_at__isnull=True).values_list("pk", "category_key", "name"):
         found[category, final.get(pk, name)].append(name)
@@ -379,7 +383,7 @@ def build_plan():
     uses = document_uses()
     entries, names = cleanup_entries(options, uses), name_entries(uses)
     mapping = {(str(option.catalog_id), option.field_key, option.value): new for _, option, new, _ in entries if option.value != new}
-    mapping.update({(str(catalog.pk), NAME, catalog.name): new for catalog, new, _ in names})
+    mapping.update({(str(catalog.pk), NAME, before): new for catalog, before, new, _ in names})
     categories = dict(CATEGORY_CHOICES)
     from apps.boms.models import BomLine
     bom_of = {str(pk): str(bom) for pk, bom in BomLine.objects.values_list("pk", "section__bom_id")}
@@ -395,13 +399,13 @@ def build_plan():
             "leftover": bool(new and re.search(r"[×xX]\s*\d", new)),  # 规则只认数字之间的乘号，“5cmx27”这种还夹着 x
             "uses": {table: sorted(pks) for table, pks in sorted(tables.items())},
         })
-    for catalog, new, note in names:
-        tables = uses.get((str(catalog.pk), NAME, catalog.name), {})
+    for catalog, before, new, note in names:
+        tables = uses.get((str(catalog.pk), NAME, before), {})
         for table, pks in tables.items():
             documents[table] |= pks
         rows.append({
             "batch": NAMES, "option_id": str(catalog.pk), "category": categories.get(catalog.category_key, catalog.category_key),
-            "name": catalog.name, "field": "品名", "field_key": NAME, "before": catalog.name, "after": new, "note": note,
+            "name": catalog.name, "field": "品名", "field_key": NAME, "before": before, "after": new, "note": note,
             "catalog_id": str(catalog.pk), "boms": len({bom_of[pk] for pk in tables.get("boms.BomLine", ())}), "leftover": False,
             "uses": {table: sorted(pks) for table, pks in sorted(tables.items())},
         })

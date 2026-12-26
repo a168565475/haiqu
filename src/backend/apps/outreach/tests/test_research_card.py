@@ -113,6 +113,17 @@ class CardFlowTests(Base, TestCase):
         card, _ = self.run_card([item("RISK", "正在破产清算", severity="HIGH")])
         self.assertEqual((card.verdict, card.result["reason_zh"]), ("HOLD", "正在破产清算"))
 
+    def test_good_card_without_usable_ai_reason(self):
+        """程序判「值得做」，AI 判得不一样或没写理由：理由用核对结果拼，不能做不成。"""
+        for values in ({"verdict": "TRY", "reason_zh": "AI 觉得再看看"}, {"reason_zh": ""}, {"reason_zh": " "}):
+            with self.subTest(values):
+                card, _ = self.run_card(card=card_json(**values))
+                self.assertEqual((card.status, card.verdict, card.error), ("DONE", "GOOD", ""))
+                self.assertEqual(card.result["reason_zh"], "产品对口、自己采购、规模够、独立经营都已确认，还没确认「付款放心」")
+        safe = card_json(checks=checks(pays_safely="yes"), verdict="TRY")
+        card, _ = self.run_card(card=safe)
+        self.assertEqual((card.verdict, card.result["reason_zh"]), ("GOOD", "产品对口、自己采购、规模够、独立经营、付款放心都已确认"))
+
     def test_answers_without_proof_become_unknown(self):
         loose = card_json()
         loose["checks"]["buys_itself"]["ids"] = ["E99"]

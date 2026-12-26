@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import MaterialSelectionPanel from '@/components/products/MaterialSelectionPanel.vue';
+import { bomCatalogCategories, fixedCategoryUnits } from '@/components/products/materialSelection';
 import type { BomLineInput } from '@/types/bom';
 import { injectBomEditor } from '../../use-bom-editor';
 
@@ -10,7 +11,7 @@ const editor = injectBomEditor();
 const { activeSection, canEdit, catalogRefreshKey, canAddCatalogName, canEditCatalogAttributes } = editor;
 
 const title = computed(() => activeSection.value?.title ?? '');
-const fixedUnits: Record<string, '根' | '米'> = { 管材类: '根', 面料类: '米' };
+const fixedUnit = computed(() => fixedCategoryUnits[bomCatalogCategories[title.value]]);
 </script>
 
 <template>
@@ -19,7 +20,7 @@ const fixedUnits: Record<string, '根' | '米'> = { 管材类: '根', 面料类:
     lazy
     :title="line.part_name"
     :section-title="title"
-    :fixed-unit="fixedUnits[title]"
+    :fixed-unit="fixedUnit"
     :show-label="false"
     :disabled="!canEdit"
     :line="line"

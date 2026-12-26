@@ -514,6 +514,25 @@ describe('独立原料管理', () => {
     expect(api.saveMaterialCatalog).not.toHaveBeenCalled();
   });
 
+  it('新建管材已经带上“根”，直接保存就有单位；包材不带', async () => {
+    await open();
+    await wrapper.get('[data-testid="create-name"]').trigger('click');
+    await flushPromises();
+    expect(labels('unit')).toEqual(['根']);
+    await wrapper.get('[aria-label="新品名"]').setValue('椭圆管');
+    api.createMaterialCatalog.mockResolvedValue({ data: detail('c', '椭圆管'), etag: '"c-1"' });
+    await save();
+    expect(api.createMaterialCatalog.mock.lastCall![0].units).toEqual([
+      expect.objectContaining({ scope: 'BASE', unit_name: '根' })
+    ]);
+    await chooseCategory('包材');
+    await wrapper.get('[data-testid="create-name"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[aria-label="新品名"]').setValue('纸箱');
+    await save();
+    expect(api.createMaterialCatalog.mock.lastCall![0].units).toEqual([]);
+  });
+
   it('无查看权限不请求列表，只有查看权限时禁用编辑', async () => {
     auth.permissions.clear();
     await open();

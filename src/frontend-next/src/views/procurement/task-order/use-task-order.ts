@@ -130,8 +130,6 @@ export function useTaskOrder(taskId: string) {
       return [draft];
     });
     lines.value = arrange(drafts);
-    terms.refreshBulkSupplier();
-    terms.refreshBulkDeliveryDate();
     actionError.value = '';
     if (!keep) markSaved();
   }
@@ -285,8 +283,6 @@ export function useTaskOrder(taskId: string) {
     applySetPricing(lines.value, change);
     lines.value = arrange(lines.value);
     editingSetId.value = '';
-    terms.refreshBulkSupplier();
-    terms.refreshBulkDeliveryDate();
   }
 
   const products = computed(() =>

@@ -125,7 +125,7 @@ describe('打开采购单', () => {
     fabric.source_snapshot.section_title_snapshot = '面料类';
     await open(pageFixture({ lines: [lineFixture(1), lineFixture(2), fabric] }));
     const sections = wrapper.findAll('[data-testid="pending-lines"] .el-table__body tbody tr.is-section');
-    expect(sections.map(row => row.text())).toEqual(['五金类2', '面料类1']);
+    expect(sections.map(row => row.findAll('td')[0].text())).toEqual(['五金类2', '面料类1']);
     expect(rows()[0].findAll('td')[0].text()).toBe('螺丝1');
     const heads = wrapper.findAll('[data-testid="pending-lines"] .el-table__header th').map(cell => cell.text());
     expect(heads.slice(0, 9)).toEqual([
@@ -278,6 +278,70 @@ describe('BOM 改过', () => {
     expect(source.text()).toBe('20 个');
     await source.trigger('click');
     await vi.waitFor(() => expect(document.body.textContent).toContain('已下单 100 个，BOM 一共要 120 个'));
+  });
+});
+
+describe('按分类填供应商和交期', () => {
+  const fabric = (number: number) => {
+    const line = lineFixture(number);
+    line.source_snapshot.section_title_snapshot = '面料类';
+    line.source_snapshot.section_type_snapshot = 'FABRIC';
+    line.source_snapshot.category_snapshot = '面料';
+    line.source_snapshot.part_name_snapshot = '牛津布';
+    return line;
+  };
+  const control = (name: 'ElSelect' | 'ElDatePicker', label: string) =>
+    wrapper
+      .findAllComponents({ name })
+      .find(item => item.props('ariaLabel') === label || item.attributes('aria-label') === label)!;
+  const openTwo = () => open(pageFixture({ lines: [lineFixture(1), lineFixture(2), fabric(3)] }));
+  const suppliers = () => rows().map(row => row.get('[data-testid="purchase-line-supplier"]').text());
+
+  it('每个分类行各有供应商和交期，只填自己这一类；顶上不再有批量填写', async () => {
+    await openTwo();
+    expect(wrapper.text()).not.toContain('批量填写');
+    const headings = wrapper.findAll('[data-testid="pending-lines"] .is-section').map(row => row.text());
+    for (const [index, title] of ['五金类', '面料类'].entries()) {
+      expect(headings[index]).toContain(`统一设置${title}供应商`);
+      expect(headings[index]).toContain(`统一设置${title}交期`);
+    }
+    control('ElSelect', '统一设置五金类供应商').vm.$emit('update:modelValue', 'supplier-2');
+    control('ElDatePicker', '统一设置五金类交期').vm.$emit('update:modelValue', '2099-01-05');
+    control('ElDatePicker', '统一设置面料类交期').vm.$emit('update:modelValue', '2099-02-08');
+    await flushPromises();
+    expect(suppliers().map(text => text.includes('乙五金厂'))).toEqual([true, true, false]);
+    expect([0, 1, 2].map(row => input(row, 'purchase-line-delivery-date').element.value)).toEqual([
+      '2099-01-05',
+      '2099-01-05',
+      '2099-02-08'
+    ]);
+    expect(control('ElSelect', '统一设置五金类供应商').props('modelValue')).toBe('supplier-2');
+  });
+
+  it('同一类里各行不一样时空着，只列能供这个分类的供应商', async () => {
+    await openTwo();
+    control('ElSelect', '统一设置五金类供应商').vm.$emit('update:modelValue', 'supplier-1');
+    await flushPromises();
+    rows()[0]
+      .get('[data-testid="purchase-line-supplier"]')
+      .getComponent({ name: 'ElSelect' })
+      .vm.$emit('update:modelValue', 'supplier-2');
+    await flushPromises();
+    expect(control('ElSelect', '统一设置五金类供应商').props('modelValue')).toBe('');
+    const offered = async (label: string) => {
+      const select = control('ElSelect', label);
+      await select.get('.el-select__wrapper').trigger('click');
+      await flushPromises();
+      return select.findAllComponents({ name: 'ElOption' }).map(option => option.props('label'));
+    };
+    expect(await offered('统一设置五金类供应商')).toEqual(['甲五金厂', '乙五金厂']);
+    expect(await offered('统一设置面料类供应商')).toEqual([]);
+  });
+
+  it('只能看的人没有整类填写', async () => {
+    auth.denied.add('procurement.add_purchaseorder');
+    await openTwo();
+    expect(control('ElSelect', '统一设置五金类供应商')).toBeUndefined();
   });
 });
 

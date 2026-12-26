@@ -1,6 +1,7 @@
 import type { AxiosResponse } from 'axios';
 import type { DataResponse } from '@/types/referenceData';
 import type {
+  PurchaseProblemReason,
   PurchaseSkipReason,
   TaskOrderFilter,
   TaskOrderLineInput,
@@ -55,6 +56,13 @@ export const skipTaskOrderLine = (
   data: { line_id: string; reason: PurchaseSkipReason | '' },
   etag: string
 ) => post(`${taskId}/skip`, data, etag);
+
+/** 标“有问题”，等 BOM 改好；reason 为空就是撤销 */
+export const flagTaskOrderLine = (
+  taskId: string,
+  data: { line_id: string; reason: PurchaseProblemReason | ''; note?: string },
+  etag: string
+) => post(`${taskId}/flag`, data, etag);
 
 /** 收起看过的 BOM 修改提示；until 是页面上最新一条的时间 */
 export const markBomChangesSeen = (taskId: string, until: string) => post(`${taskId}/bom-changes-seen`, { until });

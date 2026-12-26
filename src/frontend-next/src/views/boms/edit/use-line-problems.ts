@@ -26,6 +26,8 @@ export function useLineProblems(parts: {
   const { lineFieldError, draftFieldError } = parts.validation;
   const problems = ref<LineProblem[]>([]);
   const problemsOpen = ref(false);
+  /** 弹窗标题；空着就是“还有几处要补” */
+  const problemsTitle = ref('');
   /** 表格要滚动到的行 */
   const revealedLineIndex = ref(-1);
 
@@ -65,9 +67,10 @@ export function useLineProblems(parts: {
     revealedLineIndex.value = lineIndex;
   }
 
-  function showProblems(found: LineProblem[]) {
+  function showProblems(found: LineProblem[], title = '') {
     parts.errors.showLineErrors();
     problems.value = found;
+    problemsTitle.value = title;
     problemsOpen.value = true;
     const first = found.find(item => item.lineIndex >= 0);
     if (first) reveal(first);
@@ -119,12 +122,13 @@ export function useLineProblems(parts: {
   return {
     problems,
     problemsOpen,
+    problemsTitle,
     revealedLineIndex,
     lineProblem,
     problemAt,
     findProblems,
     showProblems,
-    showServerProblems: (texts: string[]) => showProblems(texts.map(parseServerProblem)),
+    showServerProblems: (texts: string[], title = '') => showProblems(texts.map(parseServerProblem), title),
     openProblem,
     reveal,
     missingCounts,

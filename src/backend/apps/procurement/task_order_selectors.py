@@ -1,5 +1,6 @@
 """采购单列表和采购页的读取。列表、菜单角标和工作台都从 task_order_states 来，口径只有一份。"""
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
@@ -14,14 +15,15 @@ from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
 
 from .group_selectors import purchase_group_progress, purchase_groups_with_context
 from .models import (
-    PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, PurchaseScope, SupplierPurchaseSheet,
+    PurchaseGroup, PurchaseGroupLine, PurchaseOrder, PurchaseOrderLine, PurchaseOrderStatus, PurchaseScope,
+    PurchaseSkipReason, SupplierPurchaseSheet,
 )
 from .purchase_scope import is_packaging_snapshot, packaging_bom_lines, standard_order_lines
 from .selectors import production_tasks_with_purchase_sources
 from .services import NON_PURCHASABLE_BOM_SECTION_TITLES, purchasable_task_statuses
 from .task_ordering import (
-    ORDERED_STATUSES, blocked_products, follows_bom, fully_ordered, line_block, product_sources, renamed_materials, same_material,
-    _suggested_bars,
+    ORDERED_STATUSES, blocked_products, follows_bom, fully_ordered, line_block, problem_text, product_sources,
+    renamed_materials, same_material, _suggested_bars,
 )
 from .tracking_selectors import arrival_rows
 
@@ -278,30 +280,49 @@ def _problem_row(checked):
             "reason": checked.problem}
 
 
-def _quantity_text(value, unit):
+def quantity_text(value, unit):
     return f"{format(Decimal(value).quantize(Decimal('0.0001')).normalize(), 'f')} {'kg' if unit == 'KG' else unit}".strip()
 
 
-def _ordered_notes(group, rows, sources):
-    """下过单的料和 BOM 差多少，一个部件一句，放在“已下单”那一列里。没下过单的不用说，采购明细里已经是新的量。"""
+@dataclass
+class LineBalance:
+    """一行采购和现在的 BOM 比：BOM 要多少、买了多少。"""
+    parts: list  # 现在 BOM 里还用着它的部件（产品行，部件编号）
+    dropped: list  # 下过单、BOM 里已经不用的部件
+    required: Decimal | None
+    bars: int | None
+    bought: Decimal
+    bought_bars: int
+    unit: str
+    manual: bool  # 老采购单的行，不跟着 BOM 自动变
+
+    @property
+    def enough(self):
+        return fully_ordered(self.required, self.bars, self.bought, self.bought_bars)
+
+    @property
+    def extra(self):
+        """比 BOM 多买了多少。管材根数正好、公斤数不到 1 公斤的零头都不算。"""
+        more = self.bought - (self.required or 0)
+        if more <= 0 or (self.bars and self.bought_bars == int(self.bars)) or (self.unit == "KG" and more < 1):
+            return Decimal(0)
+        return more
+
+
+def line_balances(group, rows, sources):
+    """rows 是 purchase_group_progress 的行。来源算不清的不返回。"""
     lines = {line.pk: line for line in group.lines.prefetch_related("batch_lines__purchase_order")}
     ready = {str(item.product.pk) for item in sources if not item.blocked}
     fresh = {(str(item.product.pk), line.component): line for item in sources for line in item.lines if line.snapshot}
     renamed = renamed_materials([line for line in lines.values() if isinstance(line.source_snapshot, dict)], fresh.values())
-    notes = {}
+    result = {}
     for row in rows:
-        snapshot, unit = row["source_snapshot"], row["source_unit_text"]
+        if row["purchased_quantity"] is None:
+            continue
+        snapshot, line = row["source_snapshot"], lines[row["id"]]
         parts = [(part["product_line_id"], part["component_identity"]) for part in snapshot.get("source_contributions", [])]
-        if row["skip_reason"]:
-            for part in parts:
-                notes[part] = f"不买（{lines[row['id']].get_skip_reason_display()}）"
-            continue
-        bought = row["purchased_quantity"]
-        if not bought:
-            continue
         dropped = [tuple(part) for part in snapshot.get("dropped_components", [])]
         required, bars = row["required_quantity"], _suggested_bars(snapshot)
-        line = lines[row["id"]]
         manual = not follows_bom(line, line.batch_lines.all())
         if manual:
             # 老采购单的行不跟着变，这里现算差多少，由采购自己决定补不补。
@@ -311,20 +332,38 @@ def _ordered_notes(group, rows, sources):
             if parts and all(part in fresh for part in parts):
                 required = sum(Decimal(fresh[part].snapshot["required_quantity"]) for part in parts)
                 bars = sum(int(fresh[part].snapshot.get("suggested_bar_count") or 0) for part in parts) if bars else None
-        if not parts:
-            text = f"{_quantity_text(bought, unit)}，BOM 已不用"
-        elif required is None:
+        result[row["id"]] = LineBalance(parts, dropped, required, bars, row["purchased_quantity"], row["purchased_bar_count"] or 0,
+                                        row["source_unit_text"], manual)
+    return result
+
+
+def _ordered_notes(group, rows, sources):
+    """下过单的料和 BOM 差多少，一个部件一句，放在“已下单”那一列里。没下过单的不用说，采购明细里已经是新的量。"""
+    balances = line_balances(group, rows, sources)
+    notes = {}
+    for row in rows:
+        balance = balances.get(row["id"])
+        if row["skip_reason"]:
+            for part in row["source_snapshot"].get("source_contributions", []):
+                notes[part["product_line_id"], part["component_identity"]] = f"不买（{PurchaseSkipReason(row['skip_reason']).label}）"
             continue
-        elif not fully_ordered(required, bars, bought, row["purchased_bar_count"] or 0):
-            text = f"{_quantity_text(bought, unit)}，还差 {_quantity_text(required - bought, unit)}"
-            text += "，点“再买一些”补" if manual else ""
-        elif bought > required and not (bars and (row["purchased_bar_count"] or 0) == bars):
-            text = f"{_quantity_text(bought, unit)}，比 BOM 多 {_quantity_text(bought - required, unit)}"
+        if balance is None or not balance.bought:
+            continue
+        bought = quantity_text(balance.bought, balance.unit)
+        if not balance.parts:
+            text = f"{bought}，BOM 已不用"
+        elif balance.required is None:
+            continue
+        elif not balance.enough:
+            text = f"{bought}，还差 {quantity_text(balance.required - balance.bought, balance.unit)}"
+            text += "，点“再买一些”补" if balance.manual else ""
+        elif balance.extra:
+            text = f"{bought}，比 BOM 多 {quantity_text(balance.extra, balance.unit)}"
         else:
             continue
-        for part in dropped:
+        for part in balance.dropped:
             notes.setdefault(part, text)
-        for part in parts:
+        for part in balance.parts:
             notes[part] = text
     return notes
 
@@ -363,6 +402,7 @@ def task_order_page(task_id, visible_task_ids):
             suggested = _suggested_bars(row["source_snapshot"])
             unclear = bool(group.compatibility_issues or row["compatibility_issues"])
             row = {**row, "terms": line.order_terms, "skip_reason": line.skip_reason,
+                   "problem_reason": line.problem_reason, "problem_text": problem_text(line),
                    "is_ordered": not unclear and fully_ordered(
                        row["required_quantity"], suggested, row["purchased_quantity"], row["purchased_bar_count"] or 0),
                    "blocked_reason": "来源对不上，请联系管理员核对" if unclear else line_block(line, blocked)}

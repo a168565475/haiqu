@@ -2,6 +2,7 @@ import { type VueWrapper, flushPromises, shallowMount } from '@vue/test-utils';
 import ElementPlus, { ElMessage } from 'element-plus';
 import { AxiosError } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetchBomPurchaseFlags } from '@/api/bomPurchasing';
 import * as api from '@/api/boms';
 import { hasAnyUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import type { BomLineInput, BomSectionInput } from '@/types/bom';
@@ -22,6 +23,7 @@ vi.mock('@/stores/auth', () => ({
     moduleCan: () => true
   })
 }));
+vi.mock('@/api/bomPurchasing', () => ({ fetchBomPurchaseFlags: vi.fn(() => Promise.resolve({})) }));
 vi.mock('@/api/boms', async original => ({
   ...(await original<typeof import('@/api/boms')>()),
   fetchBomForEdit: vi.fn(),
@@ -88,6 +90,9 @@ interface Editor {
   changeRequest: { changes: unknown[] } | null;
   changeReason: string;
   answerChangeReason: (confirmed: boolean) => void;
+  flagText: (line: { id: string }) => string;
+  showPurchaseNotice: () => void;
+  problemsTitle: string;
   problems: LineProblem[];
   problemsOpen: boolean;
   selectedLineIndex: number;
@@ -486,6 +491,22 @@ describe('填一半也能存', () => {
     const { vm, wrapper: page, auxiliary } = await openLines([{ ...half, unfinished: false }], 'VERIFIED');
     expect(page.get('[data-testid="purchase-problem-notice"]').attributes('title')).toContain('有 1 行采购用不了');
     expect(vm.missingCounts[vm.sections.indexOf(auxiliary)]).toBe(0);
+  });
+
+  it('采购标了有问题的行，顶部写几行，那一行的红点上写原因，点开能看是哪几行', async () => {
+    vi.mocked(api.fetchBomPurchaseProblems).mockResolvedValue({});
+    vi.mocked(fetchBomPurchaseFlags).mockResolvedValue({
+      b1: [{ bom_line_id: 'half-1', message: '辅料类第 1 行「织带」：采购说用量不对。少算了（采购员）' }]
+    });
+    const { vm, wrapper: page } = await openLines([{ ...half, id: 'half-1', unfinished: false }], 'VERIFIED');
+    expect(page.get('[data-testid="purchase-problem-notice"]').attributes('title')).toBe(
+      '这张 BOM 采购标了 1 行有问题，改好后重新确认。'
+    );
+    expect(vm.flagText({ id: 'half-1' })).toBe('采购说用量不对。少算了（采购员）');
+    expect(vm.flagText({ id: 'other' })).toBe('');
+    vm.showPurchaseNotice();
+    expect(vm.problemsTitle).toBe('采购反映的问题');
+    expect(vm.problems[0]).toMatchObject({ lineIndex: 0, message: '采购说用量不对。少算了（采购员）' });
   });
 });
 

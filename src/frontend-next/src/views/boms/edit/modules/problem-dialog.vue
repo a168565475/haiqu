@@ -3,8 +3,8 @@ import { computed } from 'vue';
 import { injectBomEditor } from '../use-bom-editor';
 
 /** 确认没通过时一次列全：哪一行、缺什么，点一下跳过去 */
-const { problems, problemsOpen, openProblem } = injectBomEditor();
-const title = computed(() => `还有 ${problems.value.length} 处要补，补完才能确认`);
+const { problems, problemsOpen, problemsTitle, openProblem } = injectBomEditor();
+const title = computed(() => problemsTitle.value || `还有 ${problems.value.length} 处要补，补完才能确认`);
 </script>
 
 <template>
@@ -19,7 +19,7 @@ const title = computed(() => `还有 ${problems.value.length} 处要补，补完
       </li>
     </ul>
     <template #footer>
-      <ElButton type="primary" @click="problemsOpen = false">回去补</ElButton>
+      <ElButton type="primary" @click="problemsOpen = false">{{ problemsTitle ? '回去改' : '回去补' }}</ElButton>
     </template>
   </ElDialog>
 </template>

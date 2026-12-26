@@ -24,6 +24,7 @@ vi.mock('@/stores/auth', () => ({
     moduleCan: () => auth.editable
   })
 }));
+vi.mock('@/api/bomPurchasing', () => ({ fetchBomPurchaseFlags: vi.fn(() => Promise.resolve({})) }));
 vi.mock('@/api/boms', async original => ({
   ...(await original<typeof import('@/api/boms')>()),
   fetchBomForEdit: vi.fn(),

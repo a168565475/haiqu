@@ -2,8 +2,9 @@ from datetime import timedelta
 from decimal import Decimal
 from uuid import uuid4
 
+from django.contrib.auth.models import Permission
 from django.utils import timezone
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
 from apps.audit.models import AuditLog
 from apps.boms.confirmations import keep_confirmed_content, record_confirmation
@@ -12,6 +13,7 @@ from apps.boms.services import delete_locked_boms
 from apps.core.menu_todos import _purchases_to_order
 from apps.material_catalog.models import MaterialCatalog
 from apps.material_catalog.snapshots import build_material_snapshot
+from apps.organizations.models import Employee
 from apps.production_tasks.models import ProductionTask
 
 from ..models import (
@@ -76,8 +78,8 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
     def confirm_again(self, *boms, reason="改用量"):
         for bom in boms:
             bom.refresh_from_db()
-            record_confirmation(bom, reason=reason, actor_employee=self.employee, confirmed_at=timezone.now())
-            refresh_after_bom_confirmed(bom, actor_employee=self.employee, request=None)
+            saved = record_confirmation(bom, reason=reason, actor_employee=self.employee, confirmed_at=timezone.now())
+            refresh_after_bom_confirmed(bom, actor_employee=self.employee, request=None, changes=saved.changes)
 
     def change_red(self, quantity):
         """红款螺钉改总数再确认，走的是确认 BOM 时的同两步。"""
@@ -379,6 +381,114 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
         self.assertEqual(lines["蝶形螺母"]["blocked_reason"], "")
         self.assertEqual(self.place([self.terms(lines["十字螺钉"])]).status_code, 409)
         self.ok(self.place([self.terms(lines["蝶形螺母"], actual_purchase_quantity=nut.budget_quantity)]))
+
+    # ---- 采购标“有问题”，和给 BOM 看的采购情况 ----
+    def flag(self, line, reason="QUANTITY", note=""):
+        return self.post("flag", {"line_id": line["id"], "reason": reason, "note": note})
+
+    def bom_flags(self, *boms):
+        ids = ",".join(str(bom.pk) for bom in boms)
+        return self.bom_maker().get(f"/api/v1/boms/purchase-flags/?ids={ids}").data["data"]
+
+    def results(self, bom):
+        return self.bom_maker().get(f"/api/v1/boms/{bom.pk}/purchase-results/").data["data"]
+
+    def bom_maker(self):
+        """只有看 BOM 的权限就够，不用有采购权限。"""
+        users = type(self.user).objects
+        user = users.filter(username="bom-maker").first()
+        if user is None:
+            user = users.create_user(username="bom-maker", password=None)
+            Employee.objects.create(user=user, employee_code="BOMMAKER", display_name="做 BOM 的人")
+            user.user_permissions.set(Permission.objects.filter(
+                content_type__app_label="boms", codename__in=["view_bom", "view_all_bom"]))
+        client = APIClient()
+        client.force_authenticate(users.get(pk=user.pk))
+        return client
+
+    def test_flagged_line_cannot_be_ordered_but_the_rest_can_and_the_task_stays_open(self):
+        self.add_hardware("蝶形螺母", self.red_bom)
+        screw, nut = sorted(self.open()["lines"], key=lambda row: row["source_snapshot"]["part_name_snapshot"] == "蝶形螺母")
+        self.ok(self.post("save", {"lines": [self.terms(screw)]}))
+        page = self.ok(self.flag(screw, note="少算了两颗"))
+        flagged = next(row for row in page["lines"] if row["id"] == screw["id"])
+        self.assertEqual((flagged["problem_reason"], flagged["problem_text"]), ("QUANTITY", "用量不对。少算了两颗"))
+        self.assertEqual(flagged["terms"]["unit_price"], "0.03", "已填的内容留着")
+        self.assertEqual(self.place([self.terms(screw)]).status_code, 409)
+        self.ok(self.place([self.terms(nut, actual_purchase_quantity="800")]))
+        row = self.row(status="OPEN")
+        self.assertEqual((row["status"], row["progress_percent"]), ("PURCHASING", 50))
+        request = type("Request", (), {"user": self.user, "employee": self.employee})()
+        self.assertEqual(_purchases_to_order(request, timezone.localdate()), self.meta["total"])
+
+        # 两张 BOM 都用这种螺钉，各自那一行都标出来。
+        flags = self.bom_flags(self.red_bom, self.blue_bom)
+        self.assertEqual({pk: [item["bom_line_id"] for item in rows] for pk, rows in flags.items()},
+                         {str(self.red_bom.pk): [str(self.red_screw.pk)],
+                          str(self.blue_bom.pk): [str(self.blue_bom.sections.get().lines.get().pk)]})
+        self.assertEqual(flags[str(self.red_bom.pk)][0]["message"],
+                         f"配件类第 1 行「十字螺钉」：采购说用量不对。少算了两颗（{self.employee.display_name}）")
+
+        page = self.ok(self.flag(screw, reason=""))
+        self.assertEqual(next(row for row in page["lines"] if row["id"] == screw["id"])["problem_text"], "")
+        self.assertEqual(self.bom_flags(self.red_bom), {})
+        self.ok(self.place([self.terms(screw)]))
+        self.assertEqual(self.row()["status"], "DONE")
+
+    def test_flag_goes_away_only_when_the_bom_changes_that_line(self):
+        nut = self.add_hardware("蝶形螺母", self.red_bom)
+        lines = {row["source_snapshot"]["part_name_snapshot"]: row for row in self.open()["lines"]}
+        self.ok(self.flag(lines["十字螺钉"], "SPECIFICATION"))
+        keep_confirmed_content(self.red_bom)
+        nut.budget_quantity = "900"
+        nut.save(update_fields=["budget_quantity", "updated_at"])
+        self.confirm_again(self.red_bom)
+        self.assertEqual(PurchaseGroupLine.objects.exclude(problem_reason="").count(), 1, "没改到的行，标记留着")
+        self.change_red("1800")
+        self.assertFalse(PurchaseGroupLine.objects.exclude(problem_reason="").exists())
+        line = next(row for row in self.open()["lines"] if row["id"] == lines["十字螺钉"]["id"])
+        self.assertEqual((line["problem_text"], Decimal(line["required_quantity"])), ("", 2200))
+        self.assertTrue(AuditLog.objects.filter(action="LINE_FLAG_ANSWERED").exists())
+
+    def test_finished_or_skipped_line_cannot_be_flagged(self):
+        line = self.open()["lines"][0]
+        self.ok(self.post("skip", {"line_id": line["id"], "reason": "IN_STOCK"}))
+        self.assertEqual(self.flag(line).status_code, 409)
+        self.ok(self.post("skip", {"line_id": line["id"], "reason": ""}))
+        self.ok(self.place([self.terms(line)]))
+        self.assertEqual(self.flag(line).status_code, 409)
+
+    def test_bom_shows_only_lines_where_purchasing_differs(self):
+        self.assertEqual(self.results(self.red_bom), [], "还没开始采购")
+        line = self.open()["lines"][0]
+        self.ok(self.place([self.terms(line, actual_purchase_quantity="500")]))
+        self.assertEqual(self.results(self.red_bom), [], "买了一部分还在进行中，不算不一样")
+        self.ok(self.place([self.terms(line, actual_purchase_quantity="1700")]))
+        row, = self.results(self.red_bom)
+        self.assertEqual({key: row[key] for key in ("name", "required", "ordered", "result")},
+                         {"name": "十字螺钉", "required": "2000 PCS", "ordered": "2200 PCS", "result": "多下 200 PCS（和另外 1 款合并下单）"})
+        self.assertFalse({"supplier", "supplier_name", "unit_price"} & set(row))
+        self.assertEqual(self.results(self.blue_bom)[0]["result"], row["result"])
+
+    def test_bom_shows_skipped_and_flagged_lines_and_nothing_when_equal(self):
+        line = self.open()["lines"][0]
+        self.ok(self.post("skip", {"line_id": line["id"], "reason": "IN_STOCK"}))
+        self.assertEqual([(row["ordered"], row["result"]) for row in self.results(self.red_bom)],
+                         [("", "不买：有库存（和另外 1 款合并下单）")])
+        self.ok(self.post("skip", {"line_id": line["id"], "reason": ""}))
+        self.ok(self.flag(line, "MATERIAL"))
+        self.assertIn("采购说物料选错", self.results(self.red_bom)[0]["result"])
+        self.ok(self.flag(line, ""))
+        self.ok(self.place([self.terms(line)]))
+        self.assertEqual(self.results(self.red_bom), [])
+
+    def test_purchase_finished_by_hand_shows_what_was_not_bought(self):
+        line = self.open()["lines"][0]
+        self.ok(self.place([self.terms(line, actual_purchase_quantity="1500")]))
+        PurchaseGroup.objects.update(manual_completed_at=timezone.now())
+        self.assertIn("少下 500 PCS", self.results(self.red_bom)[0]["result"])
+        PurchaseGroup.objects.update(ordered_offline=True)
+        self.assertEqual(self.results(self.red_bom), [], "在系统外买的，买了多少不知道")
 
     # ---- 有问题的行 ----
     def test_one_bad_line_does_not_block_the_others(self):

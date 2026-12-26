@@ -23,7 +23,7 @@ const router = useRouter();
 const editor = useBomEditor();
 provideBomEditor(editor);
 const { bom, sections, loading, errorMessage, saving, verifying, canEdit, canVerify, structureMessage } = editor;
-const { activeEditorTab, editorReferenceOptions, purchaseProblems } = editor;
+const { activeEditorTab, editorReferenceOptions, purchaseNotice } = editor;
 const { productConfirmVisible, productConfirmItem, productConfirmLoading, productConfirmError, productInfoVisible } =
   editor;
 const { pendingCatalogOpen, pendingCatalogBusy, pendingCatalogLines, pendingCatalogIds, canReviewCatalog } = editor;
@@ -110,17 +110,17 @@ function printPage() {
         show-icon
       />
       <ElAlert
-        v-if="purchaseProblems.length"
+        v-if="purchaseNotice"
         class="shrink-0"
         data-testid="purchase-problem-notice"
-        :title="`这张 BOM 有 ${purchaseProblems.length} 行采购用不了，补全后重新确认。`"
+        :title="purchaseNotice"
         type="warning"
         :closable="false"
         show-icon
       >
         <template #title>
-          这张 BOM 有 {{ purchaseProblems.length }} 行采购用不了，补全后重新确认。
-          <ElButton link type="primary" @click="editor.showServerProblems(purchaseProblems)">看是哪几行</ElButton>
+          {{ purchaseNotice }}
+          <ElButton link type="primary" @click="editor.showPurchaseNotice">看是哪几行</ElButton>
         </template>
       </ElAlert>
       <QuantityBar />

@@ -2,6 +2,7 @@ import { flushPromises } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import { ElMessageBox, ElSelect } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetchBomPurchaseFlags } from '@/api/bomPurchasing';
 import * as api from '@/api/boms';
 import { button, mountListPage, rowActionKeys } from '@/test/list-page';
 import BomList from './index.vue';
@@ -10,6 +11,7 @@ const auth = vi.hoisted(() => ({ denied: [] as string[] }));
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ hasPermission: (key: string) => !auth.denied.includes(key) })
 }));
+vi.mock('@/api/bomPurchasing', () => ({ fetchBomPurchaseFlags: vi.fn(() => Promise.resolve({})) }));
 vi.mock('@/api/boms', async original => ({
   ...(await original<typeof import('@/api/boms')>()),
   fetchBoms: vi.fn(),
@@ -68,6 +70,32 @@ describe('BOM 列表', () => {
     await flushPromises();
     expect(wrapper.text()).toContain('BOM-02');
     expect(wrapper.text()).not.toContain('采购用不了');
+  });
+
+  it('采购标了有问题的行写在状态下面，点一下到那一行；没有修改权限的只看不能点', async () => {
+    const verified = { ...row, id: 'b2', status: 'VERIFIED' };
+    vi.mocked(api.fetchBoms).mockResolvedValue(page(1, [verified]));
+    vi.mocked(api.fetchBomPurchaseProblems).mockResolvedValue({});
+    vi.mocked(fetchBomPurchaseFlags).mockResolvedValue({
+      b2: [{ bom_line_id: 'line-9', message: '五金件第 1 行「铆钉」：采购说用量不对（采购员）' }]
+    });
+    await open();
+    await flushPromises();
+    const notice = wrapper.findAll('.text-danger').find(item => item.text() === '采购标了 1 行')!;
+    expect(notice.attributes('title')).toContain('采购说用量不对');
+    expect(notice.get('a').attributes('href')).toContain('line=line-9');
+    wrapper.unmount();
+    auth.denied = ['boms.change_bom'];
+    await open();
+    await flushPromises();
+    expect(
+      wrapper
+        .findAll('.text-danger')
+        .find(item => item.text() === '采购标了 1 行')!
+        .find('a')
+        .exists()
+    ).toBe(false);
+    vi.mocked(fetchBomPurchaseFlags).mockResolvedValue({});
   });
 
   it('新旧产品类别分别传参，切换和重置不残留另一来源', async () => {

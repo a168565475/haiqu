@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from apps.boms.api.serializers import BomChangeRecordSerializer
 
-from ..models import PurchaseSkipReason
+from ..models import PurchaseProblemReason, PurchaseSkipReason
 from .group_serializers import PurchaseGroupProgressLineSerializer
 from .serializers import PurchaseSetPricingSerializer
 
@@ -39,6 +39,12 @@ class TaskOrderPlaceSerializer(TaskOrderSaveSerializer):
 class TaskOrderSkipSerializer(serializers.Serializer):
     line_id = serializers.UUIDField()
     reason = serializers.ChoiceField(choices=PurchaseSkipReason.choices, allow_blank=True)
+
+
+class TaskOrderFlagSerializer(serializers.Serializer):
+    line_id = serializers.UUIDField()
+    reason = serializers.ChoiceField(choices=PurchaseProblemReason.choices, allow_blank=True)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=200, default="")
 
 
 class TaskOrderOfflineSerializer(serializers.Serializer):
@@ -87,6 +93,8 @@ class TaskOrderLastPurchaseSerializer(serializers.Serializer):
 class TaskOrderLineSerializer(PurchaseGroupProgressLineSerializer):
     terms = serializers.JSONField()
     skip_reason = serializers.CharField()
+    problem_reason = serializers.CharField()
+    problem_text = serializers.CharField()
     is_ordered = serializers.BooleanField()
     blocked_reason = serializers.CharField()
     last_purchase = TaskOrderLastPurchaseSerializer(allow_null=True)

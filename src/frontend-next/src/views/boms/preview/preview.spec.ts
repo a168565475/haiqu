@@ -3,6 +3,7 @@ import type { VueWrapper } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchBomChanges } from '@/api/bomChanges';
+import { fetchBomPurchaseResults } from '@/api/bomPurchasing';
 import { fetchBom } from '@/api/boms';
 import BomPreview from './index.vue';
 
@@ -12,6 +13,7 @@ vi.mock('vue-router', () => ({
 }));
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => false }) }));
 vi.mock('@/api/boms', () => ({ fetchBom: vi.fn() }));
+vi.mock('@/api/bomPurchasing', () => ({ fetchBomPurchaseResults: vi.fn(() => Promise.resolve([])) }));
 vi.mock('@/api/bomChanges', () => ({ fetchBomChanges: vi.fn(() => Promise.resolve([])) }));
 
 const capLine = {
@@ -208,6 +210,31 @@ describe('BOM 预览', () => {
     for (const text of ['2026-12-27 09:00', '张工', '客户改结构', '1 处', '改用量', '每件 2 个', '每件 4 个'])
       expect(records).toContain(text);
     expect(records).not.toContain('已下单');
+  });
+
+  it('采购实际和 BOM 不一样的列出来，一样的不显示这一块；读不到也不影响看 BOM', async () => {
+    vi.mocked(fetchBomPurchaseResults).mockResolvedValueOnce([
+      {
+        bom_line_id: 'l1',
+        section: '塑料件类',
+        name: '脚套',
+        specification: '20',
+        color: '',
+        required: '200 个',
+        ordered: '250 个',
+        result: '多下 50 个'
+      }
+    ]);
+    await open();
+    expect(view.findAll('nav button').at(-1)!.text()).toBe('采购情况1');
+    const panel = view.get('[data-testid="purchase-results"]').text();
+    for (const text of ['BOM 要', '实际', '200 个', '250 个', '多下 50 个', '—']) expect(panel).toContain(text);
+    expect(panel).not.toMatch(/供应商|单价/);
+    view.unmount();
+    vi.mocked(fetchBomPurchaseResults).mockRejectedValueOnce(new Error('失败'));
+    await open();
+    expect(view.text()).not.toContain('采购情况');
+    expect(view.text()).toContain('脚套');
   });
 
   it('滚到底部时目录选中最后一个分区', async () => {

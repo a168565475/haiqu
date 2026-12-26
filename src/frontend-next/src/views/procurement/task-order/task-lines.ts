@@ -1,7 +1,7 @@
 import { compactDecimal } from '@/utils/compactDecimal';
 import { pipeMeters } from '@/utils/pipeQuantities';
 import type { PurchaseSetPricing } from '@/types/purchaseOrder';
-import type { PurchaseSkipReason, TaskOrderLine, TaskOrderLineInput } from '@/types/taskOrder';
+import type { PurchaseProblemReason, PurchaseSkipReason, TaskOrderLine, TaskOrderLineInput } from '@/types/taskOrder';
 import { groupDraft } from '../order-form/group-lines';
 import { isPositiveDecimal, isWeightLine } from '../order-form/line-quantity';
 import type { PurchaseLineDraft } from '../order-form/types';
@@ -19,8 +19,16 @@ export const skipReasons: Record<PurchaseSkipReason, string> = {
   OTHER: '其他'
 };
 
-/** 待下单：没买够、没标不买、BOM 也没在改的行 */
-export const isPending = (line: TaskOrderLine) => !line.is_ordered && !line.skip_reason && !line.blocked_reason;
+export const problemReasons: Record<PurchaseProblemReason, string> = {
+  QUANTITY: '用量不对',
+  SPECIFICATION: '规格没法下单',
+  MATERIAL: '物料选错',
+  OTHER: '其他'
+};
+
+/** 待下单：没买够、没标不买、没标有问题、BOM 也没在改的行 */
+export const isPending = (line: TaskOrderLine) =>
+  !line.is_ordered && !line.skip_reason && !line.problem_reason && !line.blocked_reason;
 
 /** 用户能改的内容，用来判断有没有改过、刷新后要不要接着用 */
 export function editable(line: TaskLineDraft) {

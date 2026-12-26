@@ -46,6 +46,7 @@ function editorStub(title: string, lines: BomLineInput[], overrides: Record<stri
     choosingNameIndex: ref(-1),
     revealedLineIndex: ref(-1),
     isMissing: () => false,
+    flagText: () => '',
     rememberTemplate: vi.fn(),
     addPiece: vi.fn(),
     touchLine: vi.fn(),

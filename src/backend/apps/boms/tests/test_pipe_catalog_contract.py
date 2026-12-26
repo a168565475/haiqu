@@ -103,6 +103,7 @@ class PipeCatalogContractTests(SimpleTestCase):
         with patch("apps.boms.catalog_selection.MaterialCatalog.objects.filter") as catalogs, \
                 patch("apps.boms.catalog_selection.MaterialAttributeValue.objects.filter") as values, \
                 patch("apps.boms.catalog_selection.ProductionUnit.objects.filter") as units, \
+                patch("apps.boms.catalog_selection.settled_writing", side_effect=lambda catalog, scope, key, value, shape=None: value), \
                 patch("apps.boms.catalog_selection.ensure_public_value", return_value=None):
             catalogs.return_value.first.return_value = catalog
             values.return_value.first.return_value = SimpleNamespace(archived_at=None)

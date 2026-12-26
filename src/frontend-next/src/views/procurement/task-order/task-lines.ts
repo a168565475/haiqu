@@ -123,6 +123,46 @@ export function isOtherSpecificationPrice(line: TaskLineDraft): boolean {
   return line.unit_price === compactDecimal(last.unit_price, '');
 }
 
+const setOf = (line?: TaskLineDraft) => line?.set_pricing?.anchor_id ?? '';
+const isAnchor = (line: TaskLineDraft) => setOf(line) === line.purchase_group_line_id;
+
+/** 一套的料排到一起，挪到发起按套计价的那一行旁边；其余的顺序不动 */
+export function gatherSets(lines: TaskLineDraft[]): TaskLineDraft[] {
+  return lines.flatMap((line, index) => {
+    const id = setOf(line);
+    if (!id) return [line];
+    const members = lines.filter(item => setOf(item) === id);
+    const home = members.find(isAnchor) ?? members[0];
+    return lines.indexOf(home) === index ? members : [];
+  });
+}
+
+/** 一套里标了几样不买，剩下的凑不成一套就各自填单价，和后端同一条规则 */
+export function dropBrokenSets(lines: TaskLineDraft[]) {
+  const broken = lines.filter(line => {
+    const members = lines.filter(item => setOf(item) === setOf(line));
+    return setOf(line) && (members.length < 2 || !members.some(isAnchor));
+  });
+  for (const line of broken) line.set_pricing = null;
+}
+
+/** 排好以后，一套占连着的几行：从第几行起、共几行，哪一行带着整套的价 */
+export interface SetSpan {
+  start: number;
+  size: number;
+  anchor: TaskLineDraft;
+}
+export function setSpan(lines: TaskLineDraft[], index: number): SetSpan | null {
+  const id = setOf(lines[index]);
+  if (!id) return null;
+  const members = lines.filter(line => setOf(line) === id);
+  return {
+    start: lines.indexOf(members[0]),
+    size: members.length,
+    anchor: members.find(isAnchor) ?? members[0]
+  };
+}
+
 /** 表格里的行：每个分区一行标题，下面是这个分区的物料 */
 export interface SectionRow {
   key: string;
@@ -135,17 +175,29 @@ export interface MaterialRow {
   /** 在全部物料里排第几，键盘上下移动按它走 */
   index: number;
   isLast: boolean;
+  /** 跟着整套挪过来的物料，写明它本来的分区 */
+  movedFrom: string;
+  set: SetSpan | null;
 }
 export type PendingRow = SectionRow | MaterialRow;
 export const isSectionRow = (row: PendingRow): row is SectionRow => 'title' in row;
 
-/** 行已经按分区排好，每换一个分区插一行标题 */
+/** 行已经按分区排好，每换一个分区插一行标题。跨分区的一套整套归到发起那一行的分区 */
 export function sectionRows(lines: TaskLineDraft[]): PendingRow[] {
-  const titleOf = (line?: TaskLineDraft) => line && (line.section_title.trim() || '其他');
+  const ownTitle = (line: TaskLineDraft) => line.section_title.trim() || '其他';
+  const sets = lines.map((_, index) => setSpan(lines, index));
+  const titles = lines.map((line, index) => ownTitle(sets[index]?.anchor ?? line));
   return lines.flatMap((line, index) => {
-    const title = titleOf(line)!;
-    const row = { key: line.purchase_group_line_id!, line, index, isLast: titleOf(lines[index + 1]) !== title };
-    if (titleOf(lines[index - 1]) === title) return [row];
-    return [{ key: `section:${title}`, title, count: lines.filter(item => titleOf(item) === title).length }, row];
+    const title = titles[index];
+    const row = {
+      key: line.purchase_group_line_id!,
+      line,
+      index,
+      isLast: titles[index + 1] !== title,
+      movedFrom: ownTitle(line) === title ? '' : ownTitle(line),
+      set: sets[index]
+    };
+    if (titles[index - 1] === title) return [row];
+    return [{ key: `section:${title}`, title, count: titles.filter(item => item === title).length }, row];
   });
 }

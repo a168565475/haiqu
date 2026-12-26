@@ -22,7 +22,17 @@ import { useFormState } from '../order-form/use-form-state';
 import type { FormState } from '../order-form/use-form-state';
 import { useGridNavigation } from '../order-form/use-grid-navigation';
 import { useLineQuantity } from '../order-form/use-line-quantity';
-import { editable, formatError, isPending, lineInput, missingTerms, taskDraft } from './task-lines';
+import {
+  dropBrokenSets,
+  editable,
+  formatError,
+  gatherSets,
+  isPending,
+  lineInput,
+  missingTerms,
+  setSpan,
+  taskDraft
+} from './task-lines';
 import type { TaskLineDraft } from './task-lines';
 
 /** 表格从左到右的填写顺序 */
@@ -49,7 +59,12 @@ export function useTaskOrder(taskId: string) {
   };
   const quantity = useLineQuantity(state);
   const terms = useBulkTerms(state);
-  const grid = useGridNavigation(state, terms, gridColumns);
+  /** 一套的单价和交期合成一格，放在这一套的第一行 */
+  const cellRows = (row: number, column: number) => {
+    const set = column < gridColumns.price ? null : setSpan(state.lines.value as TaskLineDraft[], row);
+    return set ? { first: set.start, last: set.start + set.size - 1 } : { first: row, last: row };
+  };
+  const grid = useGridNavigation(state, terms, { gridColumns, cellRows });
 
   const etag = ref('');
   const loadError = ref('');
@@ -81,6 +96,9 @@ export function useTaskOrder(taskId: string) {
     () => Boolean(page.value) && !loading.value
   );
 
+  const arrange = (drafts: TaskLineDraft[]) =>
+    gatherSets(sortedBatchLines(drafts, (page.value?.products.length ?? 0) > 1) as TaskLineDraft[]);
+
   /** keep：刷新后需求量没变的行，接着用正在填的内容 */
   function apply(result: VersionedTaskOrder, keep: boolean) {
     const previous = new Map(keep ? lines.value.map(line => [line.purchase_group_line_id, line]) : []);
@@ -95,7 +113,7 @@ export function useTaskOrder(taskId: string) {
       if (old && old.required_quantity === line.required_quantity) Object.assign(draft, editable(old));
       return [draft];
     });
-    lines.value = sortedBatchLines(drafts, result.data.products.length > 1) as TaskLineDraft[];
+    lines.value = arrange(drafts);
     terms.refreshBulkSupplier();
     terms.refreshBulkDeliveryDate();
     actionError.value = '';
@@ -176,8 +194,15 @@ export function useTaskOrder(taskId: string) {
     if (saved) ElMessage.success('已保存，没填完的下次打开还在。');
   }
 
-  const skip = (line: TaskOrderLine, reason: PurchaseSkipReason | '') =>
-    run(() => skipTaskOrderLine(taskId, { line_id: line.id, reason }, etag.value), '操作失败，请重试。', true);
+  async function skip(line: TaskOrderLine, reason: PurchaseSkipReason | '') {
+    const request = () => skipTaskOrderLine(taskId, { line_id: line.id, reason }, etag.value);
+    const done = await run(request, '操作失败，请重试。', true);
+    if (done) {
+      dropBrokenSets(lines.value);
+      lines.value = arrange(lines.value);
+    }
+    return done;
+  }
 
   async function setOffline(offline: boolean) {
     if (offline) {
@@ -198,14 +223,13 @@ export function useTaskOrder(taskId: string) {
   /** 买够了又要再买：把这些物料放回采购明细，数量自己填 */
   function buyMore(ids: string[]) {
     const added = rows.value.filter(line => ids.includes(line.id)).map(line => reactive(taskDraft(line, true)));
-    lines.value = sortedBatchLines(
-      [...lines.value, ...added],
-      (page.value?.products.length ?? 0) > 1
-    ) as TaskLineDraft[];
+    lines.value = arrange([...lines.value, ...added]);
   }
 
   function removeExtra(line: TaskLineDraft) {
-    lines.value = lines.value.filter(item => item !== line);
+    const left = lines.value.filter(item => item !== line);
+    dropBrokenSets(left);
+    lines.value = arrange(left);
   }
 
   const editingSetId = ref('');
@@ -227,6 +251,7 @@ export function useTaskOrder(taskId: string) {
 
   function saveSet(change: SetPricingChange) {
     applySetPricing(lines.value, change);
+    lines.value = arrange(lines.value);
     editingSetId.value = '';
     terms.refreshBulkSupplier();
     terms.refreshBulkDeliveryDate();

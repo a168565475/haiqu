@@ -12,6 +12,7 @@ import SupplierCell from '../../order-form/modules/cells/supplier-cell.vue';
 import { isOtherSpecificationPrice, isSectionRow, lastPurchaseFields, remainingText, sectionRows } from '../task-lines';
 import type { MaterialRow, PendingRow, SectionRow, TaskLineDraft } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';
+import SetPriceCell from './set-price-cell.vue';
 
 /** 还没下单的物料，按分区归类，每个物料只占一行。每个可编辑格是独立组件，输入时只更新自己这一格 */
 const props = defineProps<{
@@ -30,6 +31,16 @@ const lineOf = (row: unknown) => asMaterial(row).line;
 const rowClassName = ({ row }: { row: unknown }) => (isSection(row) ? 'is-section' : '');
 const cellClassName = ({ row, column }: { row: unknown; column: { label?: string } }) =>
   isSection(row) ? '' : props.cellClass({ row: lineOf(row), column });
+
+/** 一套一个价：单价、交期、金额各合成一格，左边用右括号括住这一套的料 */
+const setColumns = ['采购单价', '采购交期', '采购金额（元）'];
+function spanMethod({ row, column }: { row: unknown; column: { label?: string } }): [number, number] {
+  const set = isSection(row) ? null : asMaterial(row).set;
+  if (!set || !setColumns.includes(column.label ?? '')) return [1, 1];
+  return set.start === asMaterial(row).index ? [set.size, 1] : [0, 0];
+}
+/** 整套的金额记在发起按套计价的那一行上 */
+const amountLine = (row: unknown) => asMaterial(row).set?.anchor ?? lineOf(row);
 
 /** 整张表共用一个气泡：鼠标移到或正在填供应商、单价时，显示上次的采购 */
 const tip = ref<InstanceType<typeof MaterialTooltip>>();
@@ -53,6 +64,7 @@ function leaveLast(event: Event) {
       class="pending-table"
       :row-class-name="rowClassName"
       :cell-class-name="cellClassName"
+      :span-method="spanMethod"
       data-testid="pending-lines"
     >
       <ElTableColumn label="分类 / 物料" min-width="190" fixed>
@@ -65,6 +77,9 @@ function leaveLast(event: Event) {
             <span class="branch" :class="{ 'is-last': asMaterial(row).isLast }" aria-hidden="true" />
             <span class="block truncate pl-20px font-500" :title="purchaseMaterialName(lineOf(row))">
               {{ purchaseMaterialName(lineOf(row)) }}
+              <span v-if="asMaterial(row).movedFrom" class="ml-4px text-12px text-secondary font-400">
+                {{ asMaterial(row).movedFrom }}
+              </span>
             </span>
           </template>
         </template>
@@ -102,8 +117,9 @@ function leaveLast(event: Event) {
       </ElTableColumn>
       <ElTableColumn label="采购单价" width="142" class-name="is-editable">
         <template #default="{ row }">
+          <SetPriceCell v-if="!isSection(row) && asMaterial(row).set" :set="asMaterial(row).set!" />
           <div
-            v-if="!isSection(row)"
+            v-else-if="!isSection(row)"
             :class="{ 'is-other-specification': isOtherSpecificationPrice(lineOf(row)) }"
             data-testid="price-with-last"
             @mouseenter="showLast(row, $event)"
@@ -121,7 +137,7 @@ function leaveLast(event: Event) {
         </template>
       </ElTableColumn>
       <ElTableColumn label="采购金额（元）" width="112" align="right">
-        <template #default="{ row }"><AmountCell v-if="!isSection(row)" :line="lineOf(row)" /></template>
+        <template #default="{ row }"><AmountCell v-if="!isSection(row)" :line="amountLine(row)" /></template>
       </ElTableColumn>
       <ElTableColumn v-if="canEdit" label="操作" width="54" align="center" fixed="right">
         <template #default="{ row }">

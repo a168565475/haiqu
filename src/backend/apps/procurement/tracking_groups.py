@@ -34,7 +34,7 @@ def _group_key(row, arrival):
     scope = (row["purchase_scope"], row["production_task_id"], material, row["unit"], row["is_history"])
     if arrival:
         return (*scope, row["purchase_order_id"], row["_supplier_id"], row["supplier_name"], row["delivery_date"],
-                decimal_value(row.get("unit_price")))
+                decimal_value(row.get("unit_price")), (row.get("set_pricing") or {}).get("key"))
     return scope
 
 

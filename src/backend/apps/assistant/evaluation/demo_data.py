@@ -327,6 +327,11 @@ class _Demo:
         TubeOutsourcingOrder.objects.filter(pk=order["id"]).update(expected_return_date=due, planned_dispatch_date=self.day(-9))
         TubeOutsourcingOrder.objects.get(pk=order["id"]).lines.update(expected_return_date=due)
 
+    def openers(self, people):
+        """采购单是采购开的，外发单是外协开的：厂长跑流程时，催办的活才派得到人。"""
+        PurchaseOrder.objects.update(created_by_employee=people["buyer"])
+        TubeOutsourcingOrder.objects.update(created_by_employee=people["outsourcer"])
+
     # ── 厂长安排的工作 ──
 
     def works(self, people):
@@ -381,6 +386,7 @@ def build_demo(*, actions: bool = False, directors: bool = False) -> dict[str, u
         demo.tasks()
         demo.purchases()
         demo.outsourcing()
+        demo.openers(people)
         demo.works(people)
         if actions:
             demo.to_schedule()

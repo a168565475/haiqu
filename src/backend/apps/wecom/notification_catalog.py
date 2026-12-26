@@ -16,6 +16,9 @@ FACTORY_INSPECTION = "FACTORY_INSPECTION"
 FACTORY_INSPECTION_NAME = "厂长巡检"
 FACTORY_WORK = "FACTORY_WORK"
 FACTORY_WORK_NAME = "厂长工作安排"
+# 企业智能体的后台任务做完了，只发给交代的人。
+ASSISTANT_TASK = "ASSISTANT_TASK"
+ASSISTANT_TASK_NAME = "企业智能体"
 # 已退役业务的历史通知仍保留在收件箱；事件定义已移除，只显示固定名称且不可打开。
 RETIRED_EVENT_NAME = "已停用的通知"
 

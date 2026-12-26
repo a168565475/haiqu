@@ -18,10 +18,11 @@ from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.registry import get_chat_client
 from apps.ai_gateway.services import estimate_cost
 
-from .grounding import normalize
+from . import library_tools, records, schedule_runner, task_runner, tasks, watch_runner
 from .history import build_history
 from .models import AssistantSettings, Conversation, FileKind, Step, Turn, TurnStatus
 from .prompts import PROMPT_VERSION
+from .proposals import made_card
 from .redactor import Redactor
 from .runner import AgentRunner, Observer, RunResult
 from .runner import Step as RunStep
@@ -30,10 +31,11 @@ from .services import CHANNEL, CLOSED, INTERRUPTED, WORKER_LOCK, clean_up, limit
 logger = logging.getLogger(__name__)
 
 THREADS = 6
-LEASE = timedelta(seconds=180)  # 比一问的最长时间（120 秒加最后作答）长
+LEASE = timedelta(seconds=180)  # 每做一步就续一次，要比最慢的一步（上网查 75 秒）长；一问可以更久，最长约 200 秒
 SAVE_EVERY = 0.5
 IDLE_CHECK = 5.0  # 没收到通知时隔多久自己看一眼，防止漏掉通知
 CLEAN_EVERY = 6 * 3600.0
+LOOKERS = (watch_runner, schedule_runner)
 UNUSABLE = {"NOT_CONFIGURED", "NOT_OPENAI", "AUTH_FAILED", "QUOTA_EXCEEDED", "KEY_DECRYPT_FAILED", "MODEL_NOT_FOUND", "REASONING_UNSUPPORTED"}
 _PARTIAL_CODE = re.compile(r"客户\s*#?\s*\d*$")
 
@@ -88,9 +90,18 @@ class TurnRecorder(Observer):
 
 def answer_links(text: str, links: dict[str, str]) -> dict[str, str]:
     """回答里出现、并且在这次对话的查询结果里见过的单号。"""
-    text = normalize(text).upper()
-    return {number: path for number, path in links.items()
-            if re.search(rf"(?<![A-Z0-9]){re.escape(number.upper())}(?![A-Z0-9]|-\d)", text)}
+    return {number: path for number, path in links.items() if records.mentions(text, number)}
+
+
+def _with_records(actions: list[dict], text: str, steps) -> list[dict]:
+    """在模型开的页面后面，补上回答里说到的采购单、外发单、工作的按钮。有确认卡的不补：卡上本来就能点开。"""
+    if any(made_card(step.result) for step in steps):
+        return actions
+    opened, titles = {action["path"] for action in actions}, {action["title"] for action in actions}
+    rows = [row for step in steps for row in step.records if f"{row.kind} {row.task}" not in titles]  # 整张采购单已经打开了，不再给其中一次下单的按钮
+    title, pages = library_tools.sources(text, steps)
+    return [*actions, *(entry for entry in records.buttons(text, rows) if entry["path"] not in opened),
+            *([{"title": title, "path": "", "now": False, "sources": pages}] if pages else [])]
 
 
 @transaction.atomic
@@ -147,7 +158,7 @@ def _save_result(turn: Turn, owner: UUID, recorder: TurnRecorder, result: RunRes
         # 花了钱就记账，哪怕租约已经过期、答案不再写回。管理员的测试只算在全公司里。
         if turn.conversation.tested_by_id is None:
             record_usage(turn.conversation.employee_id, result.cost_usd)
-        _finish(turn, owner, status=status, error=error, answer=text, links=answer_links(text, known), actions=turn.actions,
+        _finish(turn, owner, status=status, error=error, answer=text, links=answer_links(text, known), actions=_with_records(turn.actions, text, result.steps),
                 warnings=list(dict.fromkeys(warnings))[:20], unverified=result.unverified, stop_reason=result.stop_reason,
                 input_tokens=result.input_tokens, cached_tokens=result.cached_tokens, output_tokens=result.output_tokens,
                 cost_usd=result.cost_usd or 0, first_text_ms=result.first_text_ms, latency_ms=result.latency_ms)
@@ -183,11 +194,14 @@ def answer(turn: Turn, owner: UUID, stopping: threading.Event, *, client=None) -
 
 
 class Worker:
+    """聊天和后台任务各用各的线程，后台任务再多也不挤占聊天。"""
+
     def __init__(self, *, threads: int = THREADS, client=None):
         self.threads, self.client = threads, client
         self.owner = uuid4()
         self.stopping = threading.Event()
-        self._busy = 0
+        self._busy = self._tasks = 0
+        self._looking, self._rest_until = False, 0.0
         self._lock = threading.Lock()
 
     def _run(self, turn: Turn) -> None:
@@ -215,9 +229,56 @@ class Worker:
             started += 1
         return started
 
+    def _work(self, task) -> None:
+        try:
+            close_old_connections()
+            task_runner.run(task, self.owner, self.stopping, client=self.client)
+        finally:
+            connection.close()
+            with self._lock:
+                self._tasks -= 1
+
+    def dispatch_tasks(self, pool: ThreadPoolExecutor) -> int:
+        started = 0
+        while not self.stopping.is_set():
+            with self._lock:
+                if self._tasks >= tasks.THREADS:
+                    break
+            task = tasks.claim(self.owner)
+            if task is None:
+                break
+            with self._lock:
+                self._tasks += 1
+            pool.submit(self._work, task)
+            started += 1
+        return started
+
+    def _look(self) -> None:
+        began = time.monotonic()
+        try:
+            close_old_connections()
+            for runner in LOOKERS:
+                try:
+                    runner.run_due(self.stopping)
+                except Exception:  # 出错不能影响回答问题，也不耽误另一样
+                    logger.exception("%s 这一轮没有做完", runner.__name__)
+        finally:
+            connection.close()
+            self._rest_until = time.monotonic() + (time.monotonic() - began) / 2  # 看得久，下一轮就晚一点开始
+            self._looking = False
+
+    def look_at_watches(self, pool: ThreadPoolExecutor) -> bool:
+        """盯单和定时单独一个线程，不占回答和后台任务的。上一轮没看完就等它。"""
+        if self._looking or time.monotonic() < self._rest_until or not any(runner.due().exists() and runner.open_now() for runner in LOOKERS):
+            return False
+        self._looking = True
+        pool.submit(self._look)
+        return True
+
     def run(self) -> None:
         listener, cleaned_at = None, 0.0
-        with ThreadPoolExecutor(max_workers=self.threads, thread_name_prefix="assistant") as pool:
+        with ThreadPoolExecutor(max_workers=self.threads, thread_name_prefix="assistant") as pool, ThreadPoolExecutor(
+                max_workers=tasks.THREADS, thread_name_prefix="assistant-task") as slow, ThreadPoolExecutor(max_workers=1, thread_name_prefix="assistant-watch") as eyes:
             while not self.stopping.is_set():
                 try:
                     close_old_connections()
@@ -227,8 +288,12 @@ class Worker:
                             self.stopping.wait(2)
                             continue
                         expire_leases(left_by_others_than=self.owner)
+                        tasks.take_back(left_by_others_than=self.owner)
                     expire_leases()
+                    tasks.take_back()
                     self.dispatch(pool)
+                    self.dispatch_tasks(slow)
+                    self.look_at_watches(eyes)
                     if time.monotonic() - cleaned_at > CLEAN_EVERY or not cleaned_at:
                         clean_up()
                         cleaned_at = time.monotonic()

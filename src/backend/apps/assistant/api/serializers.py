@@ -5,12 +5,12 @@ from rest_framework import serializers
 
 from apps.outsourcing.models import PriceUnit
 
-from .. import proposals, role_notes
+from .. import proposals, role_notes, schedules
 from ..actions import ACTIONS, Wording
 from ..forms import draft_state
 from ..models import (
-    Alias, AliasStatus, AssistantFile, AssistantSettings, Conversation, Draft, FileKind, IssueKind, Memory, Proposal, ProposalItem, ProposalStatus, RoleNote,
-    RoleNoteKind, Step, Turn, TurnStatus,
+    Alias, AliasStatus, AssistantFile, AssistantSettings, BackgroundTask, Conversation, Draft, FileKind, IssueKind, Memory, Proposal, ProposalItem, ProposalStatus, RoleNote, Schedule,
+    RoleNoteKind, Step, Turn, TurnStatus, Watch,
 )
 from ..services import QUESTION_CHARS
 from ..tools import TOOLS
@@ -208,7 +208,57 @@ class ProposalSerializer(serializers.ModelSerializer):
                     and not any(row.status == ProposalStatus.DONE for row in obj.reversals.all()))
 
 
+class TaskStepSerializer(serializers.Serializer):
+    title = serializers.CharField()
+    state = serializers.ChoiceField(choices=["WAITING", "DONE", "PART"], help_text="PART 是这一步没查完")
+
+
+class TaskSerializer(serializers.ModelSerializer):
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    active = serializers.SerializerMethodField(help_text="还在排队或处理")
+    steps = TaskStepSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = BackgroundTask
+        fields = ["id", "goal", "status", "status_label", "active", "steps", "answer", "error", "links", "created_at", "finished_at"]
+        read_only_fields = fields
+
+    def get_active(self, obj) -> bool:
+        return obj.status in {"QUEUED", "RUNNING"}
+
+
+class WatchSerializer(serializers.ModelSerializer):
+    kind_label = serializers.CharField(source="get_kind_display", read_only=True)
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    active = serializers.SerializerMethodField(help_text="还在盯")
+
+    class Meta:
+        model = Watch
+        fields = ["id", "kind", "kind_label", "task_number", "what", "status", "status_label", "active", "result", "expires_at", "created_at", "finished_at"]
+        read_only_fields = fields
+
+    def get_active(self, obj) -> bool:
+        return obj.status == "ACTIVE"
+
+
+class ScheduleSerializer(serializers.ModelSerializer):
+    label = serializers.CharField(source="get_what_display", read_only=True)
+    when = serializers.SerializerMethodField(help_text="例如 每天 08:00")
+
+    class Meta:
+        model = Schedule
+        fields = ["id", "what", "label", "when", "active", "stopped_why", "next_at", "last_run_at", "created_at"]
+        read_only_fields = fields
+
+    def get_when(self, obj) -> str:
+        return schedules.when(obj)
+
+
 class TurnSerializer(serializers.ModelSerializer):
+    schedules = ScheduleSerializer(many=True, read_only=True)
+    tasks = TaskSerializer(many=True, read_only=True)
+    watches = WatchSerializer(many=True, read_only=True)
+    unfinished = serializers.SerializerMethodField(help_text="查询次数或时间用完了，还没查完；可以转到后台接着查")
     drafts = DraftSerializer(many=True, read_only=True)
     proposals = ProposalSerializer(many=True, read_only=True)
     uploads = serializers.SerializerMethodField(help_text="跟着这一问发来的文件")
@@ -223,7 +273,7 @@ class TurnSerializer(serializers.ModelSerializer):
     class Meta:
         model = Turn
         fields = ["id", "conversation_id", "number", "question", "status", "status_label", "active", "queue_ahead", "answer", "error",
-                  "links", "actions", "warnings", "steps", "memories", "uploads", "exports", "drafts", "proposals", "reported", "report_note", "created_at", "finished_at"]
+                  "links", "actions", "warnings", "steps", "memories", "uploads", "exports", "drafts", "proposals", "tasks", "watches", "schedules", "unfinished", "reported", "report_note", "created_at", "finished_at"]
         read_only_fields = fields
 
     @extend_schema_field(FileSerializer(many=True))
@@ -242,6 +292,9 @@ class TurnSerializer(serializers.ModelSerializer):
 
     def get_active(self, obj) -> bool:
         return obj.status in {TurnStatus.QUEUED, TurnStatus.RUNNING}
+
+    def get_unfinished(self, obj) -> bool:
+        return obj.stop_reason == "limit" and obj.status == TurnStatus.DONE
 
     def get_reported(self, obj) -> bool:
         return obj.reported_at is not None
@@ -291,6 +344,7 @@ class StatusSerializer(serializers.Serializer):
     remembers = serializers.BooleanField(help_text="开放了“记住习惯和叫法”")
     reads_files = serializers.BooleanField(help_text="可以上传文件")
     reads_originals = serializers.BooleanField(help_text="可以上传 PDF 和图片")
+    runs_tasks = serializers.BooleanField(help_text="可以转到后台慢慢查")
     reason = serializers.CharField(allow_blank=True)
 
 

@@ -1,10 +1,13 @@
+import re
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.ai_gateway.kb.obsidian import ObsidianKnowledgeBaseClient
 from apps.outreach import sequences
+from apps.outreach.assistant import library, service
 
 from .test_sequences import Fixture, fake_llm
 
@@ -90,3 +93,30 @@ class GenerationUsesKnowledgeBaseTests(Fixture, TestCase):
             sequence = sequences.generate_sequence(contact=self.contact, actor_employee=self.employee, llm=fake_llm())
         self.assertTrue(any("知识库读不了" in w for w in sequence.generation["warnings"]))
         self.assertEqual(sequence.drafts.count(), 5)
+
+
+class SameWordsAsBeforeTests(SimpleTestCase):
+    """分词搬到 ``ai_gateway/kb`` 和资料库共用以后，获客挑方法、挑页面的结果不能变。"""
+
+    QUESTIONS = ("客户说太贵了，要便宜 10%", "How to reply when buyer says price is too high?", "折叠椅 MOQ 和交期", "XY-118 适合推给谁", "样品寄不寄", "德国展会前怎么约客户", "", "a b 1 2")
+
+    @staticmethod
+    def before(text):
+        """搬之前的写法，原样留在这里对照。"""
+        tokens = set(re.findall(r"[a-zA-Z][a-zA-Z0-9_-]{2,}", str(text).lower()))
+        for run in re.findall(r"[一-鿿]+", str(text)):
+            tokens.update(run[i:i + 2] for i in range(len(run) - 1))
+        return tokens
+
+    def test_same_words_methods_and_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_vault(Path(tmp))
+            with override_settings(OUTREACH_KB_PROVIDER="obsidian", OUTREACH_KB_DIR=tmp, OUTREACH_KB_INCLUDE_DRAFTS=True):
+                def picked():
+                    return [([row["id"] for task in library.ROUTES for row in library.select(task, question)], service.knowledge(question)) for question in self.QUESTIONS]
+
+                now = picked()
+                with patch.object(library, "terms", self.before):
+                    self.assertEqual(now, picked())
+        for question in self.QUESTIONS:
+            self.assertEqual(library.terms(question), self.before(question))

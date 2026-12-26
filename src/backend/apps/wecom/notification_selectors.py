@@ -6,7 +6,7 @@ from apps.organizations.models import RoleProfile
 from .models import NotificationDelivery, NotificationRecipient, NotificationRule
 from .notification_access import EVENT_OBJECT_PERMISSIONS, UNAVAILABLE_EVENT_OBJECTS, event_object_accessible
 from .notification_catalog import (
-    FACTORY_INSPECTION, FACTORY_INSPECTION_NAME, FACTORY_WORK, FACTORY_WORK_NAME, RECIPIENT_SCOPES,
+    ASSISTANT_TASK, ASSISTANT_TASK_NAME, FACTORY_INSPECTION, FACTORY_INSPECTION_NAME, FACTORY_WORK, FACTORY_WORK_NAME, RECIPIENT_SCOPES,
     RETIRED_EVENT_NAME, all_events, current_body_template, get_event, registered_event,
 )
 from .notification_display import saved_notification_body
@@ -122,6 +122,9 @@ def content_accessible(recipient, user, *, permission_snapshots=None):
     if recipient.event.event_code == FACTORY_INSPECTION:
         from apps.assistant_api.inspection_notices import accessible
         return accessible(recipient, user, permission_snapshots)
+    if recipient.event.event_code == ASSISTANT_TASK:
+        from apps.assistant.task_notices import accessible
+        return accessible(recipient, user)
     if recipient.event.event_code == FACTORY_WORK:
         from apps.workflow.factory_notifications import work_recipient_accessible
         return work_recipient_accessible(recipient, user, cache=permission_snapshots)
@@ -165,7 +168,7 @@ def recipient_payload(recipient, user, *, permission_snapshots=None):
         from apps.procurement.tracking_notifications import tracking_recipient_payload
         return tracking_recipient_payload(recipient, user, qualification_cache=permission_snapshots)
     accessible = content_accessible(recipient, user, permission_snapshots=permission_snapshots)
-    special = {FACTORY_WORK: FACTORY_WORK_NAME, FACTORY_INSPECTION: FACTORY_INSPECTION_NAME}
+    special = {FACTORY_WORK: FACTORY_WORK_NAME, FACTORY_INSPECTION: FACTORY_INSPECTION_NAME, ASSISTANT_TASK: ASSISTANT_TASK_NAME}
     event = (get_event(recipient.event.event_code)
              if recipient.event.event_code not in special and registered_event(recipient.event.event_code) else None)
     if accessible:
@@ -212,7 +215,7 @@ def recipient_payload(recipient, user, *, permission_snapshots=None):
 
 def _unread_queryset(employee_id):
     from apps.boms.notification_events import TASK_BOM_EVENTS
-    tracking_codes = {'PURCHASE_TRACKING_RISK', 'PURCHASE_TRACKING_DIGEST', FACTORY_WORK, FACTORY_INSPECTION}
+    tracking_codes = {'PURCHASE_TRACKING_RISK', 'PURCHASE_TRACKING_DIGEST', FACTORY_WORK, FACTORY_INSPECTION, ASSISTANT_TASK}
     unread = _listed_recipients(employee_id).filter(read_at__isnull=True).exclude(
         event__event_code__in=TASK_BOM_EVENTS, event__status="STALE")  # 已过期的BOM确认没有内容可看，不计未读
     tracking = unread.filter(event__event_code__in=tracking_codes).select_related('event', 'employee__user')

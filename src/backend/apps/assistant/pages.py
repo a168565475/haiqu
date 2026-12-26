@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from urllib.parse import urlencode
 from uuid import UUID
 
+from django.db.models import F, Q
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.access_control.module_policy import has_permission
@@ -12,17 +13,19 @@ from apps.outsourcing.models import TubeOutsourcingOrder
 from apps.outsourcing.unified_selectors import unified_order_sources
 from apps.procurement.models import PurchaseOrder
 from apps.production_tasks.dashboard import source_context, source_permissions
-from apps.production_tasks.models import ProductionTaskStatus
+from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 from apps.production_tasks.selectors import accessible_production_tasks
 from apps.workflow.factory_access import is_manager, manager_work
 
+from .grounding import plain
 from .menu_pages import LIST_PAGES, can_open, denied_hint
+from .records import title, together
 
 TASK_VIEW = "production_tasks.view_productiontask"
 
 
 RECORD_PAGES = ("生产任务单", "外发单", "采购单")
-PAGE_NAMES = tuple(dict.fromkeys((*RECORD_PAGES, *LIST_PAGES)))  # “采购单”既是列表，也能按单号打开一张
+PAGE_NAMES = tuple(dict.fromkeys((*RECORD_PAGES, *LIST_PAGES)))  # “采购单”既是清单页也是一张单：给了单号开那张，没给开清单
 
 
 class GoToPage(ValidationError):
@@ -88,6 +91,14 @@ def _visible_purchases(actor):
     return PurchaseOrder.objects.filter(production_task_id__in=ids, archived_at__isnull=True)
 
 
+def purchase_tasks(actor):
+    """采购单页面看得到的生产任务。采购的人多半没有看生产订单的权限，不能拿 visible_tasks 判断。"""
+    from apps.procurement.api.task_order_views import TaskOrderViewSet
+
+    with as_page(actor, TaskOrderViewSet, "list", "本人没有查看采购单的权限。"):
+        return ProductionTask.objects.filter(pk__in=list(accessible_production_tasks(actor).filter(archived_at__isnull=True).order_by().values_list("pk", flat=True)))
+
+
 def _granted(actor, kind: str) -> bool:
     granted, _ = source_permissions(actor)
     if kind == "生产任务单":
@@ -99,25 +110,70 @@ def _granted(actor, kind: str) -> bool:
     return has_permission(actor, "procurement.view_purchaseorder")
 
 
+def _orders(actor, name: str) -> tuple:
+    """（本人看得到的单，生产任务单号在哪个字段，一张单 → 每种料或工艺的说法和厂家，地址）。"""
+    if name == "采购单":
+        return (_visible_purchases(actor).prefetch_related("lines"), "production_task__task_number", purchase_path,
+                lambda order: [(line.part_name_snapshot, line.specification_snapshot, line.supplier_name_snapshot) for line in order.lines.all()])
+    return (_visible_outsourcing(actor).select_related("craft").prefetch_related("lines__factory"), "product_line__production_task__task_number", outsourcing_path,
+            lambda order: [(order.craft.name, "", line.factory.name) for line in order.lines.all()] or [(order.craft.name, "", "")])
+
+
+def _find_order(actor, name: str, number: str, search: str) -> tuple[str, str]:
+    """按生产任务单号找它的采购单、外发单；有几张时靠料名、工艺、厂家分。给的是单据自己的编号也认。"""
+    rows, task, path, describe = _orders(actor, name)
+    found = []
+    for order in rows.annotate(of_task=F(task)).filter(
+            Q(of_task=number) | Q(of_task__startswith=f"{number}-") | Q(order_number=number)).order_by("created_at", "pk")[:50]:
+        lines = describe(order)
+        if all(plain(word) in plain(" ".join(map(" ".join, lines))) for word in search.split()):
+            who = "、".join(dict.fromkeys(filter(None, (line[2] for line in lines))))
+            found.append((title(name, order.of_task or "", together(line[0] for line in lines), who), who, path(order.pk)))
+    if not found:
+        about = f"（{search.strip()}）" if search.strip() else ""
+        raise ValidationError({"number": f"没有查到 {number} 的{name}{about}，可能单号不对、还没有开，或本人看不到。"})
+    if len(found) > 1:
+        listed = "；".join(f"{label.removeprefix('打开 ')}（{who}）" for label, who, _ in found[:8])
+        raise ValidationError({"search": f"{number} 有 {len(found)} 张{name}：{listed}。他说了是哪一张，就把料名、工艺或厂家填进 search；没说就先问他。"})
+    return found[0][0], found[0][2]
+
+
+def _purchase_page(actor, number: str) -> tuple[str, str] | None:
+    """一张生产任务单就是一张采购单，还没下过单的也有；有几张分单就开清单搜出来。"""
+    try:
+        tasks = dict(purchase_tasks(actor).filter(Q(task_number=number) | Q(task_number__startswith=f"{number}-")).values_list("task_number", "pk"))
+    except PermissionDenied:  # 只管包材的人没有这一页
+        return None
+    if len(tasks) > 1 and number not in tasks:
+        return resolve_page(actor, "采购单", search=number)
+    found = number if number in tasks else next(iter(tasks), None)
+    return (f"采购单 {found}", task_purchase_path(tasks[found])) if found else None
+
+
+def list_entry(actor, name: str) -> tuple[str, str] | None:
+    """这个清单页面的入口；他打不开就没有。"""
+    try:
+        return resolve_page(actor, name)
+    except PermissionDenied:
+        return None
+
+
 def resolve_page(actor, name: str, *, number: str = "", search: str = "", status: str = "") -> tuple[str, str]:
     """返回（按钮上的字，页面地址）。单据要本人看得到才给。"""
-    number = number.strip().upper()
-    if name in RECORD_PAGES and (number or name not in LIST_PAGES):
+    if name in RECORD_PAGES and (number.strip() or name not in LIST_PAGES):
+        number = number.strip().upper()
         if not number:
-            raise ValidationError({"number": f"打开{name}要给完整单号。"})
+            raise ValidationError({"number": f"打开{name}要给完整的生产任务单号。"})
         if not _granted(actor, name):
             raise PermissionDenied(f"本人没有查看{name}的权限。")
-        queryset, field, path = {
-            "生产任务单": (visible_tasks, "task_number", task_path),
-            "外发单": (_visible_outsourcing, "order_number", outsourcing_path),
-            "采购单": (_visible_purchases, "order_number", purchase_path),
-        }[name]
-        pk = queryset(actor).filter(**{field: number}).values_list("pk", flat=True).first()
-        if pk is None and name == "采购单":  # 员工说的多半是生产任务单号，一张任务就是一张采购单
-            pk, path = visible_tasks(actor).filter(task_number=number).values_list("pk", flat=True).first(), task_purchase_path
+        if name == "采购单" and not search.strip() and (page := _purchase_page(actor, number)):
+            return page  # 他还说了料名或厂家的，往下找那一次下单的明细
+        if name != "生产任务单":
+            return _find_order(actor, name, number, search)
+        pk = visible_tasks(actor).filter(task_number=number).values_list("pk", flat=True).first()
         if pk is None:
             raise ValidationError({"number": f"没有查到{name} {number}，可能单号不对，或本人看不到。"})
-        return f"{name} {number}", path(pk)
+        return f"{name} {number}", task_path(pk)
     page = LIST_PAGES[name]
     if not can_open(actor, page):
         raise PermissionDenied(f"本人没有打开“{name}”的权限。" + denied_hint(actor, name))
@@ -136,9 +192,9 @@ def resolve_page(actor, name: str, *, number: str = "", search: str = "", status
 
 _RECORD_PATHS = (
     (re.compile(r"^/production-tasks/([0-9a-f-]{36})(?:/edit)?$"), "生产任务单", visible_tasks, "task_number"),
-    (re.compile(r"^/(?:workshop|warehouse)/outsourcing/tube/([0-9a-f-]{36})$"), "外发单", _visible_outsourcing, "order_number"),
-    (re.compile(r"^/purchase-orders/([0-9a-f-]{36})/\w+$"), "采购单", _visible_purchases, "order_number"),
-    (re.compile(r"^/purchase-orders/tasks/([0-9a-f-]{36})$"), "任务采购单", visible_tasks, "task_number"),
+    (re.compile(r"^/(?:workshop|warehouse)/outsourcing/tube/([0-9a-f-]{36})$"), "外发单", _visible_outsourcing, "product_line__production_task__task_number"),
+    (re.compile(r"^/purchase-orders/([0-9a-f-]{36})/\w+$"), "采购单", _visible_purchases, "production_task__task_number"),
+    (re.compile(r"^/purchase-orders/tasks/([0-9a-f-]{36})$"), "采购单", purchase_tasks, "task_number"),
     (re.compile(r"^/factory-work/([0-9a-f-]{36})$"), "工作", manager_work, "task__task_number"),
     (re.compile(r"^/boms/([0-9a-f-]{36})/\w+$"), "BOM", None, "production_task__task_number"),
 )
@@ -163,6 +219,5 @@ def describe_page(actor, path: str) -> str:
             number = None
         if not number:
             return ""
-        of_task = {"BOM": " BOM", "任务采购单": "采购单"}.get(kind)
-        return f"生产任务单 {number} 的{of_task}" if of_task else f"{kind} {number}"
+        return f"生产任务单 {number} 的{' BOM' if kind == 'BOM' else kind}" if kind in ("BOM", "采购单", "外发单") else f"{kind} {number}"
     return next((f"“{name}”列表" for name, page in LIST_PAGES.items() if page.path == path), "")

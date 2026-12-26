@@ -43,6 +43,12 @@ class ProposalCredential:
         """整张卡在 ``confirm`` 里锁着，同一时间只有一个人能执行。"""
 
 
+def made_card(result) -> bool:
+    """这次查询的结果里带了一张确认卡。跑流程时有该派的活才有卡，不能只看是哪个工具。"""
+    data = (result or {}).get("data")
+    return isinstance(data, dict) and "card" in data
+
+
 def enabled_actions() -> list[str]:
     """管理员现在开放的操作；每次都从库里取，关掉马上生效。"""
     return open_actions(AssistantSettings.objects.values_list("enabled_actions", flat=True).first() or [])

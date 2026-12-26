@@ -18,6 +18,7 @@ from .batch import Entry, Target, check_one, check_together, names_number
 from .memory import plain
 from .pages import work_path
 from .prompts import as_material
+from .records import Record
 from .spoken import knows_person, knows_task, made_of_his_words, said_dates, said_times
 from .tool_queries import Found
 
@@ -62,7 +63,8 @@ def factory_work(actor, args) -> Found:
              "due_at": item["due_at"], "overdue": item["overdue"], "task_number": item["task_number"], "criteria": as_material(item["criteria"]),
              "result": as_material(item["result"]) if item["result"] else None, "blocker": as_material(item["blocker"]) if item["blocker"] else None,
              "assignee_available": item["assignee_available"]} for item in page["items"]]
-    return Found({"work": rows}, total=page["count"], truncated=page["count"] > len(rows), links={item["number"]: work_path(item["id"]) for item in page["items"]})
+    return Found({"work": rows}, total=page["count"], truncated=page["count"] > len(rows), links={item["number"]: work_path(item["id"]) for item in page["items"]},
+                 records=tuple(Record("工作", work_path(item["id"]), what=item["title"]) for item in page["items"]))
 
 
 # ── 核对是不是他说的 ──

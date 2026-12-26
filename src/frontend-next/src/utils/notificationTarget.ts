@@ -4,6 +4,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // 和后端固定事件登记表对应；target_key 是语义标识，不能当作路由名。
 const routes: Record<string, [string, string?]> = {
   FACTORY_WORK: ['factory-work-detail', 'id'],
+  ASSISTANT_TASK: ['assistant-mine'],
   OUTREACH_CUSTOMER_REPLIED: ['outreach-inbound'],
   PRODUCTION_TASK_CONFIRMED: ['production-task-detail', 'taskId'],
   BOM_CONFIRMED: ['bom-preview', 'bomId'],
@@ -105,6 +106,8 @@ export function notificationRoute(eventCode: string, target: NotificationTarget)
     if (eventCode === 'PACKAGING_BOMS_CONFIRMED' || (eventCode === 'PRODUCTION_TASK_BOMS_CONFIRMED' && allowed[0] === 'purchase-order-create')) {
       return { name: allowed[0], params: {}, query: { production_task_id: target.object_id } }
     }
+    // 企业智能体的后台任务做完了：打开“我的智能体”页，由它打开那个对话
+    if (eventCode === 'ASSISTANT_TASK') return { name: allowed[0], params: {}, query: { conversation: target.object_id } }
     if (eventCode === 'MATERIAL_RECEIPT_RECORDED' && allowed[0] === 'material-quality-confirmation') {
       return { name: allowed[0], params: {}, query: { receipt: target.object_id } }
     }

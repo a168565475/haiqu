@@ -5,6 +5,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from apps.ai_gateway.kb.matching import terms
+
 ASSETS = Path(__file__).resolve().parent / "assets"
 METHODS = ASSETS / "methods"
 HUNTER = ASSETS / "hunter"
@@ -95,13 +97,6 @@ def hunter_text(source_id: str) -> str:
 
 def inquiry_guide() -> str:
     return (ASSETS / "inquiry_reply_guide.md").read_text(encoding="utf-8").replace("&#x20;", "").strip()
-
-
-def terms(text: str) -> set[str]:
-    tokens = set(re.findall(r"[a-zA-Z][a-zA-Z0-9_-]{2,}", str(text).lower()))
-    for run in re.findall(r"[一-鿿]+", str(text)):
-        tokens.update(run[i:i + 2] for i in range(len(run) - 1))
-    return tokens
 
 
 def select(task: str, text: str = "", limit: int = 3) -> list[dict]:

@@ -10,6 +10,8 @@ export interface AssistantStatus {
   reads_files: boolean;
   /** 可以上传 PDF 和图片（原样发给模型公司） */
   reads_originals: boolean;
+  /** 可以转到后台慢慢查 */
+  runs_tasks: boolean;
   /** 关着时的说明 */
   reason: string;
 }
@@ -38,6 +40,26 @@ export interface AssistantAction {
   guide?: AssistantGuide;
   /** 有这一项的是待办卡，不是按钮 */
   todos?: AssistantTodoGroup[];
+  /** 有这一项的是资料来源：回答用到了资料库的哪几页 */
+  sources?: string[];
+  /** 有这一项的是写给客户的草稿，本人自己复制去发 */
+  draft?: AssistantLetter;
+  /** 有这一项的是上网查到的网页 */
+  pages?: Array<{ title: string; url: string }>;
+}
+
+/** 写给客户的草稿：程序检查过，只放出来，不发送 */
+export interface AssistantLetter {
+  kind: string;
+  language: string;
+  subject: string;
+  text: string;
+  /** 正文的中文意思 */
+  meaning: string;
+  /** 不能这样发、必须改的 */
+  must_fix: string[];
+  /** 发之前要核对的 */
+  look_at: string[];
 }
 
 /** 一类待办：条数和菜单角标是同一个数，只列前几条 */
@@ -46,7 +68,7 @@ export interface AssistantTodoGroup {
   count: number;
   /** “去办”打开的页面 */
   path: string;
-  /** 本人看不到的单据没有地址 */
+  /** number 是生产任务单号，没挂的是空的；本人看不到的单据没有地址 */
   rows: Array<{ number: string; title: string; note: string; path: string }>;
   /** 接着可以怎么说；本人不能在对话里办的是空的 */
   hint: string;
@@ -169,6 +191,58 @@ export interface AssistantProposal {
 
 export type AssistantTurnStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'STOPPED' | 'FAILED' | 'INTERRUPTED';
 
+export type AssistantTaskStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'STOPPED' | 'FAILED';
+
+/** 转到后台慢慢做的活 */
+export interface AssistantTask {
+  id: string;
+  goal: string;
+  status: AssistantTaskStatus;
+  status_label: string;
+  active: boolean;
+  /** PART 是这一步没查完 */
+  steps: Array<{ title: string; state: 'WAITING' | 'DONE' | 'PART' }>;
+  answer: string;
+  /** 没做完的原因 */
+  error: string;
+  links: Record<string, string>;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export type AssistantWatchStatus = 'ACTIVE' | 'DONE' | 'ENDED' | 'CANCELLED' | 'EXPIRED';
+
+/** 替他盯着的一件事 */
+export interface AssistantWatch {
+  id: string;
+  kind: string;
+  kind_label: string;
+  task_number: string;
+  what: string;
+  status: AssistantWatchStatus;
+  status_label: string;
+  active: boolean;
+  /** 结束时跟他说的那句话 */
+  result: string;
+  expires_at: string;
+  created_at: string;
+  finished_at: string | null;
+}
+
+/** 到点报一次的：每日简报或某个固定检查 */
+export interface AssistantSchedule {
+  id: string;
+  what: string;
+  label: string;
+  /** 例如 每天 08:00 */
+  when: string;
+  active: boolean;
+  stopped_why: string;
+  next_at: string;
+  last_run_at: string | null;
+  created_at: string;
+}
+
 export interface AssistantTurn {
   id: string;
   conversation_id: string;
@@ -192,6 +266,11 @@ export interface AssistantTurn {
   drafts: AssistantDraft[];
   /** 确认卡 */
   proposals: AssistantProposal[];
+  tasks: AssistantTask[];
+  watches: AssistantWatch[];
+  schedules: AssistantSchedule[];
+  /** 查询次数用完了，还没查完 */
+  unfinished: boolean;
   reported: boolean;
   report_note: string;
   created_at: string;

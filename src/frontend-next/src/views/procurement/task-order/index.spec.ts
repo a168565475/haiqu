@@ -366,24 +366,48 @@ describe('按套计价', () => {
     expect(rows()[2].find('[data-testid="purchase-line-quantity"]').exists()).toBe(true);
   });
 
-  it('选了下面的料，应用后挪到发起的那一行旁边；拆开后回到原来的位置', async () => {
-    await open(pageFixture({ lines: [lineFixture(1), lineFixture(2), lineFixture(3), plastic(4), plastic(5)] }));
-    const original = outline();
-    await rows()[1].get('.pricing-unit').trigger('click');
+  const openSetDialog = async (row: number) => {
+    await rows()[row].get('.pricing-unit').trigger('click');
     await vi.waitFor(() => document.querySelector<HTMLElement>('[data-testid="purchase-pricing-by-set"]')!.click());
     await flushPromises();
-    await tick('螺丝5');
+  };
+  const choices = () =>
+    [...document.querySelectorAll('.materials .part-description strong')].map(item => item.textContent);
+
+  it('选了下面的料，应用后挪到发起的那一行旁边；拆开后回到原来的位置', async () => {
+    await open(pageFixture({ lines: [lineFixture(1), lineFixture(2), lineFixture(3), lineFixture(4), plastic(5)] }));
+    const original = outline();
+    await openSetDialog(1);
+    await tick('螺丝4');
     const price = document.querySelector<HTMLInputElement>('input[aria-label="每套单价"]')!;
     price.value = '2.5';
     price.dispatchEvent(new Event('input', { bubbles: true }));
     await flushPromises();
     await click('应用套价');
-    expect(outline()).toEqual(['五金类4', '螺丝1', '螺丝2', '螺丝5 塑料件类', '螺丝3', '塑料件类1', '螺丝4']);
+    expect(outline()).toEqual(['五金类4', '螺丝1', '螺丝2', '螺丝4', '螺丝3', '塑料件类1', '螺丝5']);
     await wrapper.get('[data-testid="set-price"]').trigger('click');
     await flushPromises();
     await click('拆开计价');
     expect(outline()).toEqual(original);
     expect(wrapper.find('.set-brace').exists()).toBe(false);
+  });
+
+  it.each([
+    { row: 0, listed: ['螺丝1', '螺丝2'], title: '关联部件（五金类）', alone: false },
+    { row: 2, listed: ['螺丝4'], title: '关联部件（塑料件类）', alone: true }
+  ])('只列同一个分类的料：$title，只有一样时说明配不成一套', async ({ row, listed, title, alone }) => {
+    await open(pageFixture({ lines: [lineFixture(1), lineFixture(2), plastic(4)] }));
+    await openSetDialog(row);
+    expect(choices()).toEqual(listed);
+    expect(dialog()).toContain(title);
+    expect(dialog().includes('里只有这一样，配不成一套。')).toBe(alone);
+  });
+
+  it('以前跨分类配好的一套，打开时里面的料都在', async () => {
+    await open(withSet());
+    await wrapper.get('[data-testid="set-price"]').trigger('click');
+    await flushPromises();
+    expect(choices()).toEqual(['螺丝1', '螺丝2', '螺丝4', '螺丝3']);
   });
 
   it('键盘上下移动把合并的交期当一格', async () => {

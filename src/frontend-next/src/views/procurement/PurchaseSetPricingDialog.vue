@@ -10,7 +10,7 @@ interface Candidate extends SetPricingLine {
   eligible: boolean
 }
 
-const props = defineProps<{ source: Candidate; lines: Candidate[]; suppliers: PurchaseOrderSupplierOption[]; defaultQuantity: string }>()
+const props = defineProps<{ source: Candidate; lines: Candidate[]; suppliers: PurchaseOrderSupplierOption[]; defaultQuantity: string; category?: string }>()
 const emit = defineEmits<{ close: []; apply: [change: SetPricingChange] }>()
 const current = props.source.set_pricing
 const anchorId = current?.anchor_id ?? props.source.purchase_group_line_id!
@@ -49,7 +49,7 @@ function submit(split: boolean) {
     :close-on-click-modal="false" @update:model-value="value => { if (!value) emit('close') }">
     <div class="set-form">
       <section class="part-selection" aria-label="关联部件">
-        <div class="selection-heading"><strong>关联部件</strong><span>已选 {{ selected.length }} 项</span></div>
+        <div class="selection-heading"><strong>关联部件{{ category ? `（${category}）` : '' }}</strong><span>已选 {{ selected.length }} 项</span></div>
         <ElInput v-model="search" :prefix-icon="Search" aria-label="搜索本单部件" placeholder="搜索品名或规格" clearable />
         <ElCheckboxGroup v-model="members" class="materials" aria-label="可选部件">
           <ElCheckbox v-for="line in matching" :key="line.purchase_group_line_id!" :value="line.purchase_group_line_id!"
@@ -59,6 +59,7 @@ function submit(split: boolean) {
           </ElCheckbox>
           <div v-if="!matching.length" class="empty">没有匹配的材料</div>
         </ElCheckboxGroup>
+        <div v-if="category && lines.length < 2" class="chosen">{{ category }}里只有这一样，配不成一套。</div>
         <div v-if="search && selected.length" class="chosen">已选部件：{{ selected.map(materialName).join('、') }}</div>
       </section>
       <ElForm class="terms" label-position="top" @submit.prevent>

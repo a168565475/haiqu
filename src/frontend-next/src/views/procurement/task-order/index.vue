@@ -18,7 +18,7 @@ import PendingTable from './modules/pending-table.vue';
 import PlaceDialog from './modules/place-dialog.vue';
 import SkipDialog from './modules/skip-dialog.vue';
 import SupplierTable from './modules/supplier-table.vue';
-import { demandText, skipReasons } from './task-lines';
+import { categoryOf, demandText, skipReasons } from './task-lines';
 import type { TaskLineDraft } from './task-lines';
 import { provideTaskOrder } from './task-order-context';
 import { useDraftFill } from './use-draft-fill';
@@ -353,6 +353,7 @@ function confirmBuyMore(ids: string[]) {
       :lines="setCandidates"
       :suppliers="options.suppliers"
       :default-quantity="defaultSetQuantity"
+      :category="categoryOf(setSource)"
       @apply="order.saveSet"
       @close="editingSetId = ''"
     />

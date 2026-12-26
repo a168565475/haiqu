@@ -42,6 +42,8 @@ export function lineFixture(number: number, changes: Partial<TaskOrderLine> = {}
     },
     terms: {},
     skip_reason: '',
+    problem_reason: '',
+    problem_text: '',
     is_ordered: false,
     blocked_reason: '',
     last_purchase: null,

@@ -24,7 +24,7 @@ import { useTaskOrderContext } from '../task-order-context';
 const props = defineProps<{
   cellClass: (scope: { row: TaskLineDraft; column: { label?: string } }) => string;
 }>();
-const emit = defineEmits<{ skip: [line: TaskLineDraft] }>();
+const emit = defineEmits<{ skip: [line: TaskLineDraft]; flag: [line: TaskLineDraft] }>();
 const { taskLines, canEdit, busy, loading, purchasePriceUnit, removeExtra } = useTaskOrderContext();
 
 // 表格只需观察行的增减和顺序，格内仍绑定原来的响应式明细。
@@ -62,7 +62,7 @@ function leaveLast(event: Event) {
       :cell-class-name="cellClassName"
       data-testid="pending-lines"
     >
-      <ElTableColumn label="分类 / 物料" min-width="190" fixed>
+      <ElTableColumn label="分类 / 物料" min-width="184" fixed>
         <template #default="{ row }">
           <span v-if="isSection(row)" class="whitespace-nowrap">
             <strong class="font-600">{{ asSection(row).title }}</strong>
@@ -98,7 +98,7 @@ function leaveLast(event: Event) {
           </template>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="供应商" min-width="132" class-name="is-editable">
+      <ElTableColumn label="供应商" min-width="126" class-name="is-editable">
         <template #default="{ row }">
           <SupplierCell v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" />
         </template>
@@ -131,13 +131,18 @@ function leaveLast(event: Event) {
       <ElTableColumn label="采购金额（元）" width="112" align="right">
         <template #default="{ row }"><AmountCell v-if="!isSection(row)" :line="lineOf(row)" /></template>
       </ElTableColumn>
-      <ElTableColumn v-if="canEdit" label="操作" width="54" align="center" fixed="right">
+      <ElTableColumn v-if="canEdit" label="操作" width="94" align="center" fixed="right">
         <template #default="{ row }">
           <template v-if="!isSection(row)">
             <ElButton v-if="lineOf(row).extra" link type="primary" :disabled="busy" @click="removeExtra(lineOf(row))">
               取消
             </ElButton>
-            <ElButton v-else link type="primary" :disabled="busy" @click="emit('skip', lineOf(row))">不买</ElButton>
+            <div v-else class="flex justify-center gap-6px whitespace-nowrap">
+              <ElButton link type="primary" :disabled="busy" @click="emit('skip', lineOf(row))">不买</ElButton>
+              <ElButton class="ml-0!" link type="primary" :disabled="busy" @click="emit('flag', lineOf(row))">
+                有问题
+              </ElButton>
+            </div>
           </template>
         </template>
       </ElTableColumn>

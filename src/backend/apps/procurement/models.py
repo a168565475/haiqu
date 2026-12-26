@@ -246,6 +246,13 @@ class PurchaseSkipReason(models.TextChoices):
     OTHER = "OTHER", "其他"
 
 
+class PurchaseProblemReason(models.TextChoices):
+    QUANTITY = "QUANTITY", "用量不对"
+    SPECIFICATION = "SPECIFICATION", "规格没法下单"
+    MATERIAL = "MATERIAL", "物料选错"
+    OTHER = "OTHER", "其他"
+
+
 class PurchaseGroupLine(TimeStampedModel):
     purchase_group = models.ForeignKey(PurchaseGroup, on_delete=models.PROTECT, related_name="lines")
     line_number = models.PositiveIntegerField()
@@ -259,6 +266,12 @@ class PurchaseGroupLine(TimeStampedModel):
     # 采购员填到一半的供应商、数量、单价、交期；下单后清空，不代表已采购。
     order_terms = models.JSONField(default=dict, db_default={}, blank=True)
     skip_reason = models.CharField(max_length=20, choices=PurchaseSkipReason.choices, blank=True, default="", db_default="")
+    # 采购标的“有问题”，等做 BOM 的人改。和“不买”相反，它不算办完，也不能下单；BOM 改了这一行就自动清掉。
+    problem_reason = models.CharField(max_length=20, choices=PurchaseProblemReason.choices, blank=True, default="", db_default="")
+    problem_note = models.CharField(max_length=200, blank=True, default="", db_default="")
+    problem_by_employee = models.ForeignKey(
+        "organizations.Employee", null=True, blank=True, on_delete=models.PROTECT, related_name="flagged_purchase_lines")
+    problem_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "procurement_purchase_group_line"

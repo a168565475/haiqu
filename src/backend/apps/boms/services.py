@@ -1713,7 +1713,7 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, change_reason, a
     validate_duplicate_material_lines(lines)
     validate_used_components(locked, lines)
     confirmed_at = timezone.now()
-    record_confirmation(locked, reason=change_reason, actor_employee=actor_employee, confirmed_at=confirmed_at)
+    confirmation = record_confirmation(locked, reason=change_reason, actor_employee=actor_employee, confirmed_at=confirmed_at)
 
     if has_entry:
         catalog, snapshot = finalize_product_entry(snapshot=locked.product_selection_snapshot,
@@ -1759,7 +1759,7 @@ def _verify_locked_bom(*, locked, quantity_confirmation_reason, change_reason, a
     from apps.procurement.external_supply import sync_external_supply
     sync_external_supply(locked, lines, actor_employee=actor_employee, request=request)
     from apps.procurement.task_ordering import refresh_after_bom_confirmed
-    refresh_after_bom_confirmed(locked, actor_employee=actor_employee, request=request)
+    refresh_after_bom_confirmed(locked, actor_employee=actor_employee, request=request, changes=confirmation.changes)
     register_task_boms_confirmed(task_id=locked.production_task_id, actor_employee=actor_employee,
                                  confirmed_at=locked.confirmed_at)
     return locked

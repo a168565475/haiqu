@@ -2546,6 +2546,23 @@ class BomChangeRecordSerializer(serializers.Serializer):
     is_new = serializers.BooleanField(required=False)
 
 
+class BomPurchaseFlagSerializer(serializers.Serializer):
+    bom_line_id = serializers.UUIDField()
+    message = serializers.CharField()
+
+
+class BomPurchaseResultSerializer(serializers.Serializer):
+    """采购实际和 BOM 不一样的一行。不带供应商和单价。"""
+    bom_line_id = serializers.UUIDField()
+    section = serializers.CharField()
+    name = serializers.CharField()
+    specification = serializers.CharField(allow_blank=True)
+    color = serializers.CharField(allow_blank=True)
+    required = serializers.CharField(allow_blank=True)
+    ordered = serializers.CharField(allow_blank=True)
+    result = serializers.CharField()
+
+
 class BomVerifyInputSerializer(serializers.Serializer):
     change_reason = serializers.CharField(required=False, allow_blank=True, max_length=500)
     quantity_confirmation_reason = serializers.CharField(

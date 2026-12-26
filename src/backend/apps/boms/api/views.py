@@ -78,6 +78,8 @@ from .serializers import (
     BomMaterialSavePreviewResponseSerializer,
     BomPendingCatalogResponseSerializer,
     BomChangeRecordSerializer,
+    BomPurchaseFlagSerializer,
+    BomPurchaseResultSerializer,
     BomDetailSerializer,
     BomAccessoryMaterialOptionSerializer,
     BomAuxiliaryProductOptionSerializer,
@@ -146,6 +148,8 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         "stats": "boms.view_bom",
         "purchase_problems": "boms.view_bom",
         "changes": "boms.view_bom",
+        "purchase_flags": "boms.view_bom",
+        "purchase_results": "boms.view_bom",
         "export": "boms.view_bom",
         "options": "boms.view_bom",
         "material_selection_options": "boms.change_bom",
@@ -305,11 +309,34 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
     @action(detail=False, methods=["get"], url_path="purchase-problems")
     def purchase_problems(self, request):
         from apps.procurement.purchase_line_check import unusable_purchase_lines
-        ids = [value for value in request.query_params.get("ids", "").split(",") if value.strip()]
-        serializer = serializers.ListField(child=serializers.UUIDField(), max_length=100)
-        boms = accessible_boms(request, permission="boms.view_bom").filter(pk__in=serializer.run_validation(ids))
+        boms = self._listed_boms(request)
         return Response({"data": {str(bom.pk): [line.message for line in lines]
                                   for bom, lines in unusable_purchase_lines(boms).items()}})
+
+    @staticmethod
+    def _listed_boms(request):
+        ids = [value for value in request.query_params.get("ids", "").split(",") if value.strip()]
+        serializer = serializers.ListField(child=serializers.UUIDField(), max_length=100)
+        return accessible_boms(request, permission="boms.view_bom").filter(pk__in=serializer.run_validation(ids))
+
+    @extend_schema(
+        parameters=[OpenApiParameter("ids", str, required=True, description="逗号分隔的 BOM 编号，最多 100 个")],
+        responses=inline_serializer("BomPurchaseFlags", {
+            "data": serializers.DictField(child=BomPurchaseFlagSerializer(many=True))}),
+        description="采购标了“有问题”、还没解决的行，按 BOM 列出。",
+    )
+    @action(detail=False, methods=["get"], url_path="purchase-flags")
+    def purchase_flags(self, request):
+        from apps.procurement.bom_feedback import purchase_flags
+        return Response({"data": {str(pk): BomPurchaseFlagSerializer(rows, many=True).data
+                                  for pk, rows in purchase_flags(self._listed_boms(request)).items()}})
+
+    @extend_schema(responses=inline_serializer("BomPurchaseResults", {"data": BomPurchaseResultSerializer(many=True)}),
+                   description="采购实际和 BOM 不一样的行：多下、少下、不买、标了有问题。只列已经办完的，不带供应商和单价。")
+    @action(detail=True, methods=["get"], url_path="purchase-results")
+    def purchase_results(self, request, pk=None):
+        from apps.procurement.bom_feedback import purchase_results
+        return Response({"data": BomPurchaseResultSerializer(purchase_results(self.get_object()), many=True).data})
 
     @action(detail=False, methods=["get", "post"])
     def export(self, request):

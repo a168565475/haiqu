@@ -14,6 +14,7 @@ const route = reactive({ params: { bomId: 'b1' } });
 const router = { push: vi.fn(), replace: vi.fn() };
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => router }));
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true, moduleCan: () => true }) }));
+vi.mock('@/api/bomPurchasing', () => ({ fetchBomPurchaseFlags: vi.fn(() => Promise.resolve({})) }));
 vi.mock('@/api/boms', async original => ({
   ...(await original<typeof import('@/api/boms')>()),
   fetchBomForEdit: vi.fn(),

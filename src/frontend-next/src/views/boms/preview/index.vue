@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Printer } from '@element-plus/icons-vue';
 import { fetchBomChanges } from '@/api/bomChanges';
+import { fetchBomPurchaseResults } from '@/api/bomPurchasing';
 import { fetchBom } from '@/api/boms';
 import { apiErrorMessage } from '@/utils/api-error';
 import { formatQuantity } from '@/utils/format';
@@ -13,8 +14,10 @@ import PageState from '@/components/page/page-state.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { BomDetail } from '@/types/bom';
 import type { BomChangeRecord } from '@/types/bomChange';
+import type { BomPurchaseResult } from '@/types/bomPurchasing';
 import BomPrint from '../modules/bom-print.vue';
 import { sortSections } from '../section-order';
+import PurchaseResults from './modules/purchase-results.vue';
 import SectionTable from './modules/section-table.vue';
 import { sectionAnchor, useSectionOutline } from './use-section-outline';
 
@@ -25,6 +28,7 @@ const loading = ref(true);
 const errorMessage = ref('');
 const bom = ref<BomDetail | null>(null);
 const changes = ref<BomChangeRecord[]>([]);
+const purchases = ref<BomPurchaseResult[]>([]);
 const canEdit = computed(() => auth.hasPermission('boms.change_bom'));
 const bomId = computed(() => String(route.params.bomId || ''));
 
@@ -32,10 +36,23 @@ const sections = computed(() => sortSections(bom.value?.sections || []));
 const totalLines = computed(() => sections.value.reduce((sum, section) => sum + section.lines.length, 0));
 const quantityChanged = computed(() => Number(bom.value?.order_quantity) !== Number(bom.value?.current_order_quantity));
 
+/** 用料分区后面的补充内容，没有就不显示 */
+const extras = computed(() =>
+  [
+    {
+      key: 'purchases',
+      title: '采购情况',
+      count: purchases.value.length,
+      note: `${purchases.value.length} 处和 BOM 不一样`
+    },
+    { key: 'changes', title: '修改记录', count: changes.value.length, note: `${changes.value.length} 次` }
+  ].filter(item => item.count)
+);
+
 const documentScroller = ref<HTMLElement | null>(null);
 const { activeSectionIndex, scrollToSection, updateActiveSection } = useSectionOutline(
   documentScroller,
-  computed(() => sections.value.length + (changes.value.length ? 1 : 0))
+  computed(() => sections.value.length + extras.value.length)
 );
 
 const status = computed(() =>
@@ -62,8 +79,11 @@ const facts = computed(() => {
 });
 
 /** 只是补充资料，读不到不影响看 BOM */
-async function loadChanges() {
-  changes.value = await fetchBomChanges(bomId.value).catch(() => []);
+async function loadExtras() {
+  [purchases.value, changes.value] = await Promise.all([
+    fetchBomPurchaseResults(bomId.value).catch(() => []),
+    fetchBomChanges(bomId.value).catch(() => [])
+  ]);
 }
 
 async function loadPage() {
@@ -88,7 +108,7 @@ function printPage() {
 
 onMounted(() => {
   loadPage();
-  loadChanges();
+  loadExtras();
 });
 </script>
 
@@ -123,14 +143,15 @@ onMounted(() => {
             <span class="text-secondary">{{ section.lines.length }}</span>
           </button>
           <button
-            v-if="changes.length"
+            v-for="(extra, index) in extras"
+            :key="extra.key"
             type="button"
-            :class="{ 'is-active': activeSectionIndex === sections.length }"
-            :aria-current="activeSectionIndex === sections.length ? 'location' : undefined"
-            @click="scrollToSection(sections.length)"
+            :class="{ 'is-active': sections.length + index === activeSectionIndex }"
+            :aria-current="sections.length + index === activeSectionIndex ? 'location' : undefined"
+            @click="scrollToSection(sections.length + index)"
           >
-            <span>修改记录</span>
-            <span class="text-secondary">{{ changes.length }}</span>
+            <span>{{ extra.title }}</span>
+            <span class="text-secondary">{{ extra.count }}</span>
           </button>
           <p class="outline-total">
             <span>合计</span>
@@ -156,14 +177,16 @@ onMounted(() => {
             <SectionTable :section="section" :sections="sections" :order-quantity="bom.order_quantity" />
           </PagePanel>
           <PagePanel
-            v-if="changes.length"
-            :id="sectionAnchor(sections.length)"
+            v-for="(extra, index) in extras"
+            :id="sectionAnchor(sections.length + index)"
+            :key="extra.key"
             class="shrink-0"
-            title="修改记录"
-            :note="`${changes.length} 次`"
+            :title="extra.title"
+            :note="extra.note"
             flush
           >
-            <BomChangeRecords :records="changes" />
+            <PurchaseResults v-if="extra.key === 'purchases'" :rows="purchases" />
+            <BomChangeRecords v-else :records="changes" />
           </PagePanel>
           <p v-if="!sections.length" class="py-40px text-center text-secondary">暂无用料分区</p>
         </div>

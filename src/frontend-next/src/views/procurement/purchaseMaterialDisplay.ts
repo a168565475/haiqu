@@ -16,7 +16,7 @@ function distinct(values: (string | null | undefined)[], separator: string) {
   return [...new Set(values.map(present).filter(Boolean))].join(separator)
 }
 
-function categoryOf(source: PurchaseMaterial) {
+export function purchaseMaterialCategory(source: PurchaseMaterial) {
   const section = source.material_attributes_snapshot
   const sectionType = source.section_type || source.section_type_snapshot || section?.section_type
   const category = materialCategory({ ...source, section_type: sectionType,
@@ -28,15 +28,26 @@ function savedFields(source: PurchaseMaterial) {
   return new Map(materialAttributeFields(source).map(field => [field.key, present(field.value)]))
 }
 
-export function purchaseMaterialName(source: PurchaseMaterial, baseName = source.part_name || source.material || source.raw_material || '未命名物料') {
+function nameParts(source: PurchaseMaterial) {
   const fields = savedFields(source)
   const name = present(source.part_name || source.part_name_snapshot) || fields.get('part_name') || source.material_name
   const material = fields.get('material') || source.material || source.material_snapshot
-  const category = categoryOf(source)
+  const category = purchaseMaterialCategory(source)
   const detail = category === 'TUBE' ? fields.get('shape') || fields.get('tube_shape')
     : category === 'HARDWARE' ? fields.get('surface_finish')
     : category === 'FABRIC' ? fields.get('finish') || fields.get('fabric_coating') : ''
-  return distinct([name || source.raw_material || source.raw_material_snapshot, material, detail], ' + ') || baseName
+  return { name: name || source.raw_material || source.raw_material_snapshot, material, detail }
+}
+
+export function purchaseMaterialName(source: PurchaseMaterial, baseName = source.part_name || source.material || source.raw_material || '未命名物料') {
+  const { name, material, detail } = nameParts(source)
+  return distinct([name, material, detail], ' + ') || baseName
+}
+
+/** 品名和材质分两列时用：材质里带管材形状、五金表面处理、面料涂层 */
+export function purchaseMaterialColumns(source: PurchaseMaterial) {
+  const { name, material, detail } = nameParts(source)
+  return { name: present(name) || '未命名物料', material: distinct([material, detail], ' + ') || '—' }
 }
 
 function tubeSpecification(source: PurchaseMaterial, fields: Map<string, string>) {
@@ -74,7 +85,7 @@ function withWidth(specification: string, width: string, label: string) {
 
 export function purchaseMaterialSpecification(source: PurchaseMaterial) {
   const fields = savedFields(source)
-  const category = categoryOf(source)
+  const category = purchaseMaterialCategory(source)
   if (category === 'TUBE') return tubeSpecification(source, fields)
   const attributes = source.material_selection_snapshot?.attributes
   const projected = ['fabric_spec', 'specification', 'section_size', 'size', 'model', 'width']

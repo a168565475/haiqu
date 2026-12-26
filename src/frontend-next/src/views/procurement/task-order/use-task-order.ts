@@ -40,15 +40,16 @@ import {
   dropBrokenSets,
   editable,
   formatError,
-  gatherSets,
   isPending,
   lineInput,
   missingTerms,
   setChoices,
-  setSpan,
   taskDraft
 } from './task-lines';
 import type { TaskLineDraft } from './task-lines';
+import { arrangeLines } from './line-order';
+import { cellBounds } from './merged-cells';
+import { useSharedTerms } from './use-shared-terms';
 
 /** 表格从左到右的填写顺序 */
 const gridColumns = { supplier: 0, quantity: 1, price: 2, delivery: 3 };
@@ -74,10 +75,12 @@ export function useTaskOrder(taskId: string) {
   };
   const quantity = useLineQuantity(state);
   const terms = useBulkTerms(state);
-  /** 一套的单价和交期合成一格，放在这一套的第一行 */
+  const shared = useSharedTerms(state.lines as Ref<TaskLineDraft[]>);
+  /** 合并的格子放在第一行，键盘移动和填写都按整格算 */
   const cellRows = (row: number, column: number) => {
-    const set = column < gridColumns.price ? null : setSpan(state.lines.value as TaskLineDraft[], row);
-    return set ? { first: set.start, last: set.start + set.size - 1 } : { first: row, last: row };
+    if (column === gridColumns.supplier) return cellBounds(shared.termSizes.supplier_id.value, row);
+    if (column === gridColumns.delivery) return cellBounds(shared.termSizes.delivery_date.value, row);
+    return column === gridColumns.price ? cellBounds(shared.setSizes.value, row) : { first: row, last: row };
   };
   const grid = useGridNavigation(state, terms, { gridColumns, cellRows });
 
@@ -113,7 +116,14 @@ export function useTaskOrder(taskId: string) {
   );
 
   const arrange = (drafts: TaskLineDraft[]) =>
-    gatherSets(sortedBatchLines(drafts, (page.value?.products.length ?? 0) > 1) as TaskLineDraft[]);
+    arrangeLines(sortedBatchLines(drafts, (page.value?.products.length ?? 0) > 1) as TaskLineDraft[]);
+
+  /** 供应商和交期可能是几行合用一格，整格一起改 */
+  function editLine(line: PurchaseLineDraft, { supplier_id, delivery_date, ...rest }: Partial<PurchaseLineDraft>) {
+    if (supplier_id !== undefined) grid.setTerm(line, 'supplier_id', supplier_id);
+    if (delivery_date !== undefined) grid.setTerm(line, 'delivery_date', delivery_date);
+    Object.assign(line, rest);
+  }
 
   /** keep：刷新后需求量没变的行，接着用正在填的内容 */
   function apply(result: VersionedTaskOrder, keep: boolean) {
@@ -317,6 +327,7 @@ export function useTaskOrder(taskId: string) {
     ...quantity,
     ...terms,
     ...grid,
+    ...shared,
     taskId,
     page,
     etag,
@@ -340,7 +351,7 @@ export function useTaskOrder(taskId: string) {
     setCandidates,
     setSource,
     defaultSetQuantity,
-    editLine: (line: PurchaseLineDraft, changes: Partial<PurchaseLineDraft>) => Object.assign(line, changes),
+    editLine,
     amountOf,
     missingOf,
     firstFormatError,

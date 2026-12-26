@@ -140,8 +140,14 @@ export function isOtherSpecificationPrice(line: TaskLineDraft): boolean {
 /** 物料在 BOM 里的分类：管材类、五金件、塑料件类…… */
 export const categoryOf = (line: TaskLineDraft) => line.section_title.trim() || '其他';
 
-const setOf = (line?: TaskLineDraft) => line?.set_pricing?.anchor_id ?? '';
+export const setOf = (line?: TaskLineDraft) => line?.set_pricing?.anchor_id ?? '';
+export const isSameSet = (a: TaskLineDraft, b: TaskLineDraft) => Boolean(setOf(a)) && setOf(a) === setOf(b);
 const isAnchor = (line: TaskLineDraft) => setOf(line) === line.purchase_group_line_id;
+/** 和这一行配成一套的料，带上发起按套计价的那一行 */
+export function setMembers(lines: TaskLineDraft[], line: TaskLineDraft) {
+  const members = lines.filter(item => isSameSet(item, line));
+  return { members, anchor: members.find(isAnchor) ?? members[0] };
+}
 
 /** 按套计价时能选的料：只列同一个分类的；以前跨分类配好的那一套，里面的料照样列出来，好改 */
 export function setChoices(lines: TaskLineDraft[], id: string): TaskLineDraft[] {
@@ -150,17 +156,6 @@ export function setChoices(lines: TaskLineDraft[], id: string): TaskLineDraft[] 
   return lines.filter(
     line => categoryOf(line) === categoryOf(source) || (setOf(source) && setOf(line) === setOf(source))
   );
-}
-
-/** 一套的料排到一起，挪到发起按套计价的那一行旁边；其余的顺序不动 */
-export function gatherSets(lines: TaskLineDraft[]): TaskLineDraft[] {
-  return lines.flatMap((line, index) => {
-    const id = setOf(line);
-    if (!id) return [line];
-    const members = lines.filter(item => setOf(item) === id);
-    const home = members.find(isAnchor) ?? members[0];
-    return lines.indexOf(home) === index ? members : [];
-  });
 }
 
 /** 一套里标了几样不买，剩下的凑不成一套就各自填单价，和后端同一条规则 */
@@ -179,14 +174,9 @@ export interface SetSpan {
   anchor: TaskLineDraft;
 }
 export function setSpan(lines: TaskLineDraft[], index: number): SetSpan | null {
-  const id = setOf(lines[index]);
-  if (!id) return null;
-  const members = lines.filter(line => setOf(line) === id);
-  return {
-    start: lines.indexOf(members[0]),
-    size: members.length,
-    anchor: members.find(isAnchor) ?? members[0]
-  };
+  if (!setOf(lines[index])) return null;
+  const { members, anchor } = setMembers(lines, lines[index]);
+  return { start: lines.indexOf(members[0]), size: members.length, anchor };
 }
 
 /** 表格里的行：每个分区一行标题，下面是这个分区的物料 */
@@ -206,12 +196,16 @@ export interface MaterialRow {
   set: SetSpan | null;
 }
 export type PendingRow = SectionRow | MaterialRow;
+
+/** 每一行归在哪个分区标题下。跨分区的一套整套归到发起那一行的分区 */
+export const sectionTitles = (lines: TaskLineDraft[]) =>
+  lines.map((line, index) => categoryOf(setSpan(lines, index)?.anchor ?? line));
 export const isSectionRow = (row: PendingRow): row is SectionRow => 'title' in row;
 
-/** 行已经按分区排好，每换一个分区插一行标题。跨分区的一套整套归到发起那一行的分区 */
+/** 行已经按分区排好，每换一个分区插一行标题 */
 export function sectionRows(lines: TaskLineDraft[]): PendingRow[] {
   const sets = lines.map((_, index) => setSpan(lines, index));
-  const titles = lines.map((line, index) => categoryOf(sets[index]?.anchor ?? line));
+  const titles = sectionTitles(lines);
   return lines.flatMap((line, index) => {
     const title = titles[index];
     const row = {

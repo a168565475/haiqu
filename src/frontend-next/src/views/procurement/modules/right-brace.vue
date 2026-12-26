@@ -1,9 +1,11 @@
 <script setup lang="ts">
-/** 一套的料用右括号括在一起，尖角指向整套的价格。放在合并好的格子里，高度跟着格子走 */
+/** 右括号括住左边几行，尖角指向它们共用的内容：整套的价、相同的规格、同一家供应商。放在合并好的格子里，高度跟着格子走。
+ * reverse：反过来画在格子右边，由这一格分到右边几行 */
+defineProps<{ reverse?: boolean }>();
 </script>
 
 <template>
-  <span class="set-brace" aria-hidden="true">
+  <span class="right-brace" :class="{ 'is-reverse': reverse }" aria-hidden="true">
     <i />
     <i />
   </span>
@@ -14,7 +16,7 @@ $line: 1.5px solid var(--erp-color-border-strong);
 $arm: 6px;
 $bend: 7px;
 
-.set-brace {
+.right-brace {
   position: absolute;
   top: 9px;
   bottom: 9px;
@@ -23,6 +25,12 @@ $bend: 7px;
   width: $arm * 2;
   flex-direction: column;
   pointer-events: none;
+
+  &.is-reverse {
+    right: 0;
+    left: auto;
+    transform: scaleX(-1);
+  }
 
   // 上下两半各由两段圆弧拼成：靠外的一段拐向材料，靠中间的一段拐向价格
   i {

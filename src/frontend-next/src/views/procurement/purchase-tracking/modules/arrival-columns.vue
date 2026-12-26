@@ -5,7 +5,7 @@ import { arrivalProgressQuantity, arrivalQuantity } from '@/utils/purchaseTracki
 import TaskColorSummary from '@/components/common/TaskColorSummary.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { PurchaseTrackingArrival } from '@/types/purchaseTracking';
-import SetBrace from '../../modules/set-brace.vue';
+import RightBrace from '../../modules/right-brace.vue';
 import { formatMoney, formatUnitPrice } from '../../purchaseOrderDetailDisplay';
 import { arrivalTag, hasReturn, isDanger } from '../tracking-display';
 import type { MaterialRow } from '../tracking-display';
@@ -59,7 +59,7 @@ const quantities: Array<{ label: string; width?: number; value: (row: Arrival) =
   <ElTableColumn prop="unit_price" label="采购单价" width="96" align="right">
     <template #default="{ row }">
       <template v-if="row.set_pricing">
-        <SetBrace v-if="row.setRows > 1" />
+        <RightBrace v-if="row.setRows > 1" />
         <span :title="`按套买，共 ${formatQuantity(row.set_pricing.quantity, '套')}`">
           {{ formatUnitPrice(row.set_pricing.unit_price) }} 元/套
         </span>

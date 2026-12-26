@@ -129,6 +129,7 @@ from .serializers import (
     MaterialInboundInputSerializer,
     DirectTaskSearchSerializer, DirectReceivingQuerySerializer, DirectReceivingInputSerializer,
     DirectReceivingDetailsResponseSerializer, DirectReceivingTasksResponseSerializer,
+    DeliveryQuerySerializer, DeliveryReceivingInputSerializer, DeliveryReceivingResponseSerializer,
     MaterialInventorySectionQuerySerializer,
     SampleMaterialInboundInputSerializer,
     SampleMaterialInboundResponseSerializer,
@@ -594,6 +595,8 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         "direct_tasks": "inventory.receive_material",
         "direct_lines": "inventory.receive_material",
         "direct_receivings": "inventory.receive_material",
+        "delivery_lines": "inventory.receive_material",
+        "deliveries": "inventory.receive_material",
         "print_file": "inventory.receive_material",
         "manual_material_options": "inventory.receive_material",
         "manual_receipts": "inventory.receive_material",
@@ -1382,6 +1385,33 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         inbound, created = receive_directly(request, **serializer.validated_data)
         receipt = material_inbounds(MaterialInbound.objects.filter(pk=inbound.pk)).get()
         return Response({"data": MaterialInboundSerializer(receipt).data}, status=201 if created else 200)
+
+    @extend_schema(parameters=[DeliveryQuerySerializer,
+                               OpenApiParameter("ETag", str, OpenApiParameter.HEADER, response=[200])],
+                   responses={200: DirectReceivingDetailsResponseSerializer, 400: OpenApiTypes.OBJECT,
+                              403: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT})
+    @action(detail=False, methods=["get"], url_path="delivery-lines")
+    def delivery_lines(self, request):
+        """一张任务单各类别的可收材料，带每家供应商还没到的数量。"""
+        from ..delivery_receiving import delivery_details
+        query = DeliveryQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        data, etag = delivery_details(request, **query.validated_data)
+        return Response({"data": data}, headers={"ETag": etag})
+
+    @extend_schema(request=DeliveryReceivingInputSerializer,
+                   parameters=[OpenApiParameter("If-Match", str, OpenApiParameter.HEADER, required=True)],
+                   responses={200: DeliveryReceivingResponseSerializer, 201: DeliveryReceivingResponseSerializer,
+                              400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT,
+                              409: OpenApiTypes.OBJECT, 412: OpenApiTypes.OBJECT, 428: OpenApiTypes.OBJECT})
+    @action(detail=False, methods=["post"], url_path="deliveries")
+    def deliveries(self, request):
+        """一车货一次提交：几类材料要么都入库，要么都不入库。"""
+        from ..delivery_receiving import receive_delivery
+        serializer = DeliveryReceivingInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data, created = receive_delivery(request, **serializer.validated_data)
+        return Response({"data": data}, status=201 if created else 200)
 
     @extend_schema(parameters=[ReceivingSectionQuerySerializer])
     @action(detail=False, methods=["get"], url_path="eligible-lines")

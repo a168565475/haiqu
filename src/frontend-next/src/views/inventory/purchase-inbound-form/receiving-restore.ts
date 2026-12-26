@@ -42,8 +42,8 @@ function restoredQuantity(
 ): string {
   const savedQuantity = savedQuantityOf(saved);
   if (mode === 'DIRECT') {
-    // 旧草稿中取消勾选的数量不带入本次收货
-    return saved.included !== false && saved.quantityInputUnit === unit ? savedQuantity : '';
+    // 填过的（包括特意清空的）照原样带回；没填过的由页面按这家供应商还没到的数量带出
+    return saved.quantityInputUnit === unit ? savedQuantity : '';
   }
   if (mode === 'SAMPLE' || saved.receivedQuantity === undefined) return initialQuantity(line);
   if (line.receipt_quantity_mode === 'ROOTS') return saved.quantityInputUnit === '根' ? savedQuantity : '';

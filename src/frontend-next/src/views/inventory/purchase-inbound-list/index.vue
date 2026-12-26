@@ -12,6 +12,7 @@ import { useLocalPaging } from '../use-local-paging';
 import {
   displayProductField,
   pendingQualityText,
+  pendingSupplierText,
   productNote,
   receiptProgress,
   receivingStates,
@@ -54,7 +55,7 @@ const { page, pageSize, pageRows } = useLocalPaging(filteredRows);
   <ListPage v-else title="采购入库" data-testid="purchase-inbound-list-page">
     <template v-if="canReceive" #actions>
       <DocGuideEntry :guides="[receivingGuide]" @pick="openReceiving($event.row, $event.section, true)" />
-      <ElButton type="primary" title="没有采购单时，按生产任务单直接收货" @click="directPicker = true">
+      <ElButton type="primary" title="列表里找不到的任务单，在这里按单号找出来收货" @click="directPicker = true">
         直接入库
       </ElButton>
     </template>
@@ -63,8 +64,8 @@ const { page, pageSize, pageRows } = useLocalPaging(filteredRows);
         <ListSearch
           v-model="keyword"
           label="搜索采购入库"
-          placeholder="任务单号 / 采购单号 / 入库单号"
-          title="支持生产任务单号、采购单号、入库单号、销售单、打样单或供应商名称"
+          placeholder="供应商 / 任务单号 / 采购单号"
+          title="支持供应商名称、生产任务单号、采购单号、入库单号、销售单或打样单"
           maxlength="200"
           @search="loadRows"
         />
@@ -123,6 +124,16 @@ const { page, pageSize, pageRows } = useLocalPaging(filteredRows);
             :currency="row.currency_code"
           />
           <span v-else>{{ supplierText(row) }}</span>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="还没到齐的供应商" min-width="148">
+        <template #default="{ row }">
+          <ElTooltip placement="top" :show-after="200" :disabled="!row.pending_suppliers?.length">
+            <template #content>
+              <div v-for="name in row.pending_suppliers" :key="name">{{ name }}</div>
+            </template>
+            <span class="block ellipsis-text" data-testid="pending-suppliers">{{ pendingSupplierText(row) }}</span>
+          </ElTooltip>
         </template>
       </ElTableColumn>
       <ElTableColumn label="材料明细" width="92" align="right">

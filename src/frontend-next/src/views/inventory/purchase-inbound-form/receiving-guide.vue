@@ -26,7 +26,7 @@ function open({ row, section }: ReceivingTarget) {
   const query = section ? { material_section: section } : {};
   router.push(
     row.task_receipts
-      ? { name: 'material-purchase-direct-inbound', params: { taskId: row.id }, query, state: guideState }
+      ? { name: 'material-purchase-direct-inbound', params: { taskId: row.id }, state: guideState }
       : { name: 'material-purchase-inbound', params: { purchaseOrderId: row.id }, query, state: guideState }
   );
 }

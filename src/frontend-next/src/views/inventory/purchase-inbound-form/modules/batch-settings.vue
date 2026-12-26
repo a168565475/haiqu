@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { isFutureDay } from '../receiving-date';
 import { useInboundFormContext } from '../form-context';
+import { UNORDERED } from '../use-delivery-supplier';
 
-/** 到货日期，以及把同一个库区一次填到多行 */
+/** 谁送的货、到货日期，以及把同一个库区一次填到多行 */
 const {
+  isDirect,
+  delivery,
+  supplierChanged,
   form,
   locked,
   rows,
@@ -17,10 +21,39 @@ const {
   bulkWarehouseChanged,
   applyBulkZone
 } = useInboundFormContext();
+const { choice, actualSupplierId, pending, suppliers, unordered } = delivery;
 </script>
 
 <template>
   <div class="flex flex-wrap items-center gap-x-32px gap-y-8px px-16px py-10px">
+    <div v-if="isDirect" class="flex flex-wrap items-center gap-8px" role="group" aria-label="这次送货的供应商">
+      <span class="text-secondary">送货供应商</span>
+      <ElSelect
+        v-model="choice"
+        class="w-208px!"
+        aria-label="送货供应商"
+        placeholder="这次是哪家送的货"
+        filterable
+        :disabled="locked"
+        @change="supplierChanged"
+      >
+        <ElOption v-for="item in pending" :key="item.id" :label="item.supplier_name" :value="item.id" />
+        <ElOption label="没下采购单的到货" :value="UNORDERED" />
+      </ElSelect>
+      <ElSelect
+        v-if="unordered"
+        v-model="actualSupplierId"
+        class="w-208px!"
+        aria-label="实际送货的供应商"
+        placeholder="实际是哪家送的"
+        no-data-text="暂无匹配供应商"
+        filterable
+        :disabled="locked"
+        @change="supplierChanged"
+      >
+        <ElOption v-for="item in suppliers" :key="item.id" :label="item.supplier_name" :value="item.id" />
+      </ElSelect>
+    </div>
     <div class="flex-y-center gap-8px">
       <span class="text-secondary">到货日期</span>
       <ElDatePicker

@@ -3,9 +3,9 @@ import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { fetchDirectReceivingTasks } from '@/api/inventory';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
-import type { DirectReceivingTask, WarehouseMaterialSection } from '@/types/inventory';
+import type { DirectReceivingTask } from '@/types/inventory';
 
-/** 没有采购单时按生产任务单直接入库：选任务，再点材料分区进入收货页 */
+/** 列表里找不到的任务单在这里按单号找：选了任务就进收货页，各类材料在一张表上收 */
 const visible = defineModel<boolean>({ required: true });
 const router = useRouter();
 const tasks = ref<DirectReceivingTask[]>([]);
@@ -35,14 +35,10 @@ function chooseTask(id: string) {
   task.value = tasks.value.find(item => item.id === id);
 }
 
-function open(section: WarehouseMaterialSection) {
-  if (!task.value) return;
+function open() {
+  if (!task.value?.receiving_sections.length) return;
   visible.value = false;
-  router.push({
-    name: 'material-purchase-direct-inbound',
-    params: { taskId: task.value.id },
-    query: { material_section: section }
-  });
+  router.push({ name: 'material-purchase-direct-inbound', params: { taskId: task.value.id } });
 }
 
 onMounted(() => search(''));
@@ -71,22 +67,11 @@ onMounted(() => search(''));
       <ElAlert v-if="error" :title="error" type="error" :closable="false" show-icon>
         <ElButton link type="primary" @click="search('')">重试</ElButton>
       </ElAlert>
-      <ElFormItem v-if="task" label="这次收哪一类材料" required>
-        <div v-if="task.receiving_sections.length" class="flex flex-wrap gap-8px">
-          <ElButton
-            v-for="section in task.receiving_sections"
-            :key="section.id"
-            type="primary"
-            plain
-            class="ml-0!"
-            @click="open(section.id)"
-          >
-            {{ section.name }}
-          </ElButton>
-        </div>
-        <span v-else class="text-secondary">该任务暂无可入库材料。</span>
-      </ElFormItem>
+      <p v-if="task && !task.receiving_sections.length" class="text-secondary">该任务暂无可入库材料。</p>
     </ElForm>
-    <template #footer><ElButton @click="visible = false">取消</ElButton></template>
+    <template #footer>
+      <ElButton @click="visible = false">取消</ElButton>
+      <ElButton type="primary" :disabled="!task?.receiving_sections.length" @click="open">去收货</ElButton>
+    </template>
   </AppWindowDialog>
 </template>

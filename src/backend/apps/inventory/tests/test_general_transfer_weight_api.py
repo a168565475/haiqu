@@ -10,8 +10,10 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.material_catalog.models import MaterialCatalog
+from apps.material_catalog.snapshots import build_material_snapshot
 from apps.organizations.models import Employee
 from apps.reference_data.models import ProductionUnit
+from apps.inventory.catalog_stock_identity import build_catalog_stock_identity
 from apps.inventory.models import MaterialInboundLine, MaterialTransferLine, PublicStockBalance, PublicStockMovement, Warehouse, WarehouseZone
 
 
@@ -53,12 +55,40 @@ class GeneralTransferWeightApiTests(APITestCase):
         self.assertEqual((balance.quantity, balance.weight_quantity, balance.meter_quantity),
                          (Decimal('3'), None, Decimal('18')))
         self.assertIsNone(balance.bar_weight_kg)
-        self.assertEqual(line.material_selection_snapshot['attributes']['length'], '6000')
+        self.assertEqual(line.raw_bar_length_m, Decimal('6'))
         self.assertFalse(self.catalog.attribute_values.filter(field_key='length').exists())
         self.assertIsNone(response.data['data']['lines'][0]['weight_quantity'])
         movement = PublicStockMovement.objects.get()
         self.assertEqual(movement.snapshot['receipt_quantity_mode'], 'ROOTS')
         self.assertIsNone(movement.weight_quantity)
+
+    def test_manual_tube_counts_as_the_same_stock_as_a_purchased_tube_of_that_length(self):
+        self.assertEqual(self.post(self.payload()).status_code, 201)
+        line, balance = MaterialTransferLine.objects.get(), PublicStockBalance.objects.get()
+        # BOM 和采购入库的管材属性里不带长度，原长单独记；手工收的也要一样，否则同一种管会分成两份库存。
+        self.assertNotIn('length', line.material_selection_snapshot['attributes'])
+        self.assertEqual(line.raw_bar_length_m, Decimal('6'))
+        geometry = {'material': '铁', 'shape': '圆管', 'section_size': '20', 'thickness': '1'}
+        purchased = build_catalog_stock_identity(
+            material_catalog_id=self.catalog.pk, raw_bar_length_m=Decimal('6'),
+            material_selection_snapshot=build_material_snapshot(
+                catalog=self.catalog, scope='BASE', processing_state='RAW', attributes=geometry,
+                unit_id=self.unit.pk, required_fields=list(geometry)))
+        self.assertEqual(balance.identity_key, purchased['identity_key'])
+        other_length = build_catalog_stock_identity(
+            material_catalog_id=self.catalog.pk, raw_bar_length_m=Decimal('5.8'),
+            material_selection_snapshot=purchased['identity_snapshot']['material_selection_snapshot'])
+        self.assertNotEqual(balance.identity_key, other_length['identity_key'], '长度不同仍是不同库存')
+        # 打样和旧手工入库的选料会带一个名义长度，实际收到 6 米就和别的 6 米管是同一份库存。
+        self.catalog.attribute_values.create(scope='BASE', field_key='length', value='5800')
+        nominal = {**geometry, 'length': '5800'}
+        with_nominal = build_catalog_stock_identity(
+            material_catalog_id=self.catalog.pk, raw_bar_length_m=Decimal('6'),
+            material_selection_snapshot=build_material_snapshot(
+                catalog=self.catalog, scope='BASE', processing_state='RAW', attributes=nominal,
+                unit_id=self.unit.pk, required_fields=list(nominal)))
+        self.assertEqual(with_nominal['identity_key'], purchased['identity_key'])
+        self.assertEqual(with_nominal['identity_snapshot']['material_selection_snapshot']['attributes']['length'], '5800')
 
     def test_manual_length_is_taken_from_the_receipt_and_matches_outbound_stock(self):
         for direction in ('IN', 'OUT'):
@@ -69,7 +99,6 @@ class GeneralTransferWeightApiTests(APITestCase):
             response = self.post(payload)
             self.assertEqual(response.status_code, 201, response.data)
             line = MaterialTransferLine.objects.get(transfer__direction=direction)
-            self.assertEqual(line.material_selection_snapshot['attributes']['length'], '6053')
             self.assertEqual(line.raw_bar_length_m, Decimal('6.053'))
         self.assertEqual(PublicStockBalance.objects.get().quantity, 0)
         self.assertFalse(self.catalog.attribute_values.filter(field_key='length').exists())

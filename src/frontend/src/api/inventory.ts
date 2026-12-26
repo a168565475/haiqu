@@ -3,6 +3,7 @@ import type { FinishedStockScope } from '@/types/inventory'
 import { apiClient } from './request'
 import type { DataResponse } from '@/types/referenceData'
 import type { DirectMaterialReceivingPayload, DirectReceivingDetails, DirectReceivingTask } from '@/types/inventory'
+import type { DeliveryDetails, DeliveryReceivingPayload, DeliveryReceivingResult } from '@/types/inventory'
 import type { PurchaseReceiptRecordsPage, PurchaseReceiptStatus, ReceiptRecordDetail, ReceiptRecordSource } from '@/types/inventory'
 import type { EligibleMaterialLinesResponse, MaterialInventorySummary, MaterialOrderIssue, MaterialOrderPurchase, MaterialReceivingOptions, MaterialFilterOptions } from '@/types/inventory'
 import type { ManualMaterialReceivingPayload, MaterialTransferPayload, MaterialTransferRecord, SampleMaterialReceivingPayload } from '@/types/inventory'
@@ -65,6 +66,19 @@ export async function fetchDirectReceivingLines(taskId: string, section: string)
 }
 export async function createDirectMaterialReceiving(payload: DirectMaterialReceivingPayload, etag: string) {
   const { data } = await apiClient.post<DataResponse<MaterialInbound>>(`${root}material-inventory/direct-receivings/`, payload, {
+    headers: { 'If-Match': etag }, timeout: 20000,
+  })
+  return data.data
+}
+/** 一张任务单各类别的可收材料，带每家供应商还没到的数量 */
+export async function fetchDeliveryLines(taskId: string) {
+  return versioned(await apiClient.get<DataResponse<DeliveryDetails>>(`${root}material-inventory/delivery-lines/`, {
+    params: { production_task_id: taskId },
+  }))
+}
+/** 一车货一次提交：几类材料要么都入库，要么都不入库 */
+export async function createDelivery(payload: DeliveryReceivingPayload, etag: string) {
+  const { data } = await apiClient.post<DataResponse<DeliveryReceivingResult>>(`${root}material-inventory/deliveries/`, payload, {
     headers: { 'If-Match': etag }, timeout: 20000,
   })
   return data.data

@@ -20,15 +20,18 @@ const {
   selectedOrder,
   materialTables,
   allRowsByRoots,
+  delivery,
   setSelected
 } = useInboundFormContext();
+const { unordered, supplierId } = delivery;
 
 const groups = computed(() =>
   materialTables.value.map(table => {
     const columns = receivingColumns({
       mode: mode.value,
       attributes: table.columns,
-      allRowsByRoots: allRowsByRoots.value
+      allRowsByRoots: allRowsByRoots.value,
+      unordered: unordered.value
     });
     return { ...table, headers: columns, width: columns.reduce((total, column) => total + column.width, 0) };
   })
@@ -37,7 +40,10 @@ const stickyColumns = ['number', 'material'];
 const severalGroups = computed(() => groups.value.length > 1);
 const emptyText = computed(() => {
   if (loadError.value) return loadError.value;
-  if (isDirect) return '该任务当前分区暂无可入库材料。';
+  if (isDirect && !supplierId.value) {
+    return unordered.value ? '先在上面选实际送货的供应商。' : '先在上面选这次是哪家供应商送的货。';
+  }
+  if (isDirect) return unordered.value ? '这张任务单没有这家供应商做的材料。' : '这家供应商的货已经到齐。';
   return selectedOrder.value ? '该采购单暂无待收货明细。' : '正在读取采购明细…';
 });
 

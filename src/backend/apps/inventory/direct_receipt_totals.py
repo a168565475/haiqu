@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from rest_framework.exceptions import ValidationError
 
-from apps.procurement.models import PurchaseOrderLine, PurchaseOrderStatus
+from apps.procurement.models import PurchaseOrderLine, PurchaseOrderStatus, PurchaseReturnLine, PurchaseReturnStatus
 from apps.procurement.tracking_selectors import VALID_PURCHASE_STATUSES
 
 from .direct_receipt_sources import line_key_for_snapshot
@@ -40,10 +40,27 @@ def _received(row):
     return row.received_quantity if pending else row.accepted_quantity
 
 
+def resupply_line_ids(lines):
+    """采购已经结案的单里，退完货还能补收的那几行。"""
+    closed = [line.pk for line in lines if line.purchase_order.status == PurchaseOrderStatus.COMPLETED]
+    if not closed:
+        return set()
+    return set(PurchaseReturnLine.objects.filter(
+        inbound_line__purchase_order_line_id__in=closed, return_order__status=PurchaseReturnStatus.COMPLETED,
+    ).values_list("inbound_line__purchase_order_line_id", flat=True))
+
+
+def expected_quantity(line, ordered, received, resupply):
+    """这一行还该等多少货。采购结案后没到的不再等，只有退完货等补的行照旧等。"""
+    if line.purchase_order.status == PurchaseOrderStatus.COMPLETED and line.pk not in resupply:
+        return min(Decimal(ordered), Decimal(received))
+    return Decimal(ordered)
+
+
 def task_totals(task, keys, *, lines=None, roots=None):
     """先按单行汇总实收，再汇总采购，拆库位或多次到货均不重复加采购量。"""
     totals = defaultdict(dict)
-    by_line = {}
+    by_line, ordered = {}, {}
     if lines is None:
         lines = list(_lines([task.pk]))
         roots = root_receipt_line_ids(lines)
@@ -57,16 +74,23 @@ def task_totals(task, keys, *, lines=None, roots=None):
         group = totals[key].setdefault(line.supplier_id, {
             "supplier_id": str(line.supplier_id) if line.supplier_id else None,
             "supplier_name": line.supplier_name_snapshot, "purchased_quantity": None,
-            "received_quantity": Decimal(0), "purchase_ids": [],
+            "received_quantity": Decimal(0), "purchase_ids": [], "expected_quantity": Decimal(0),
         })
         if line.purchase_order.status != PurchaseOrderStatus.RECEIPT_ONLY:
             quantity = line.actual_bar_count if line.section_type_snapshot == "PROFILE" else line.actual_purchase_quantity
             if quantity is not None:
                 group["purchased_quantity"] = (group["purchased_quantity"] or 0) + Decimal(quantity)
                 group["purchase_ids"].append(str(line.pk))
+                ordered[line.pk] = (line, quantity)
         by_line[line.pk] = group
+    arrived = defaultdict(Decimal)
     for receipt in MaterialInboundLine.objects.filter(purchase_order_line_id__in=by_line).select_related("inbound"):
-        by_line[receipt.purchase_order_line_id]["received_quantity"] += _received(receipt)
+        amount = _received(receipt)
+        by_line[receipt.purchase_order_line_id]["received_quantity"] += amount
+        arrived[receipt.purchase_order_line_id] += amount
+    resupply = resupply_line_ids([line for line, _ in ordered.values()])
+    for line_id, (line, quantity) in ordered.items():
+        by_line[line_id]["expected_quantity"] += expected_quantity(line, quantity, arrived[line_id], resupply)
     return totals
 
 

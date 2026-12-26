@@ -45,8 +45,8 @@ export const inventoryRoutes: RouteRecordRaw[] = [
       requiresAuth: true,
       layout: 'erp',
       activeMenu: 'purchase-inbounds',
-      headerTitle: '仓库管理 / 采购入库 / 直接入库',
-      breadcrumbs: [{ label: '仓库管理' }, { label: '采购入库', to: '/purchase-inbound' }, { label: '直接入库' }]
+      headerTitle: '仓库管理 / 采购入库 / 仓库收货',
+      breadcrumbs: [{ label: '仓库管理' }, { label: '采购入库', to: '/purchase-inbound' }, { label: '仓库收货' }]
     }
   },
   {

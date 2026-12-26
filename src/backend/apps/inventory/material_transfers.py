@@ -49,18 +49,16 @@ def _json_value(value):
     return value
 
 
-def _record_tube_length(snapshot, raw_length, supplied_length):
-    # 实长由仓库按米填写；库存身份沿用单据快照中的毫米值。
-    millimeters = int(raw_length * 1000)
-    if supplied_length is not None:
-        try:
-            consistent = Decimal(supplied_length) == millimeters
-        except InvalidOperation:
-            consistent = False
-        if not consistent:
-            raise ValidationError({"raw_bar_length_m": "管材选料长度与填写的单根长度不一致。"})
-    snapshot["attributes"]["length"] = str(millimeters)
-    snapshot["display_name"] = " / ".join([snapshot["name"], *snapshot["attributes"].values(), snapshot["unit_name"]])
+def _check_tube_length(raw_length, supplied_length):
+    # 实长由仓库按米填写，单独记在原长上；属性里不再另存一份长度。
+    if supplied_length is None:
+        return
+    try:
+        consistent = Decimal(supplied_length) == int(raw_length * 1000)
+    except InvalidOperation:
+        consistent = False
+    if not consistent:
+        raise ValidationError({"raw_bar_length_m": "管材选料长度与填写的单根长度不一致。"})
 
 
 def _resolve_catalog(item, *, request, versions):
@@ -102,7 +100,7 @@ def _resolve_catalog(item, *, request, versions):
         if raw_count is None or raw_length is None:
             raise ValidationError({"items": "管材须填写根数和单根长度。"})
         pipe_meters(raw_count, raw_length, field="raw_bar_count")
-        _record_tube_length(selected, raw_length, supplied_length)
+        _check_tube_length(raw_length, supplied_length)
         quantity = Decimal(raw_count)
     else:
         if raw_count is not None or raw_length is not None or item.get("weight_quantity") is not None:

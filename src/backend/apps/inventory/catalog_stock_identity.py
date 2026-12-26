@@ -10,6 +10,15 @@ from apps.material_catalog.snapshots import material_identity_key
 CATALOG_STOCK_KINDS = ("CATALOG_RAW", "CATALOG_SEMI")
 
 
+def raw_tube_material_key(selected):
+    """原管只按实际原长分库存。打样和旧手工入库的选料里会带一个名义长度，它不参与区分，
+    否则同一种管、同样长，会因为从哪个入口收进来而分成两份库存。"""
+    attributes = selected.get("attributes")
+    if not isinstance(attributes, dict) or "length" not in attributes:
+        return material_identity_key(selected)
+    return material_identity_key({**selected, "attributes": {name: value for name, value in attributes.items() if name != "length"}})
+
+
 def build_catalog_stock_identity(*, material_catalog_id, material_selection_snapshot, raw_bar_length_m=None):
     selected = validate_saved_material(material_selection_snapshot, material_catalog_id=material_catalog_id)
     kind = "CATALOG_RAW" if selected["processing_state"] == "RAW" else "CATALOG_SEMI"
@@ -22,7 +31,7 @@ def build_catalog_stock_identity(*, material_catalog_id, material_selection_snap
         if selected["unit_name"] != "根":
             raise InventoryStockValidationError("原管库存沿用根制单位，请核对保存选料。", code="UNIT_MISMATCH")
         length = _positive_decimal(raw_bar_length_m, "raw_bar_length_m", places=3)
-        properties = {"material_key": key, "raw_bar_length_m": pipe_meters_text(length)}
+        properties = {"material_key": raw_tube_material_key(selected), "raw_bar_length_m": pipe_meters_text(length)}
         key = hashlib.sha256(json.dumps(properties, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if kind == "CATALOG_SEMI":
         from .public_stock_identity import _make_identity, validate_public_identity

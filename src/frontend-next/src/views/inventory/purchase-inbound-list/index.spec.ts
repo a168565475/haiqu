@@ -9,7 +9,7 @@ import RowActions from '@/components/list/row-actions.vue';
 import type { RowAction } from '@/components/list/row-action';
 import type { ProcurementInboundOrder, PurchaseReceivingSection } from '@/types/inventory';
 import InboundList from './index.vue';
-import { displayProductField, receivingActionLabel } from './inbound-order';
+import { displayProductField, pendingSupplierText, receivingActionLabel } from './inbound-order';
 import DirectReceivingDialog from './modules/direct-receiving-dialog.vue';
 
 const { push, auth } = vi.hoisted(() => ({ push: vi.fn(), auth: { permissions: [] as string[] } }));
@@ -46,7 +46,7 @@ const order = {
   workflow_status: 'PENDING_QUALITY',
   pending_quality_count: 1,
   confirmed_batch_count: 0,
-  workflow_status_display: '待品质确认',
+  workflow_status_display: '已入库 · 待质检',
   updated_at: '2026-11-14T00:00:00Z'
 };
 const completed = {
@@ -86,7 +86,7 @@ afterEach(() => {
 });
 
 describe('入库进度和操作', () => {
-  it('任务直收不伪造采购批次，已收足时仍能从同一行再收布面', async () => {
+  it('任务单不伪造采购批次，都到齐了点行看详情，仍能从同一行再收货，各类材料进同一张表', async () => {
     const sections: Section[] = [
       { id: 'TUBE', name: '管材' },
       { id: 'FABRIC', name: '面料' }
@@ -112,13 +112,10 @@ describe('入库进度和操作', () => {
       params: { id: 'task' },
       query: { task_receipts: '1' }
     });
-    expect(labels(wrapper)).toEqual(['管材入库', '面料入库', '查看详情']);
-    await choose(wrapper, '面料入库');
-    expect(push).toHaveBeenLastCalledWith({
-      name: 'material-purchase-direct-inbound',
-      params: { taskId: 'task' },
-      query: { material_section: 'FABRIC' }
-    });
+    expect(wrapper.get('[data-testid="pending-suppliers"]').text()).toBe('—');
+    expect(labels(wrapper)).toEqual(['再次入库', '查看详情']);
+    await choose(wrapper, '再次入库');
+    expect(push).toHaveBeenLastCalledWith({ name: 'material-purchase-direct-inbound', params: { taskId: 'task' } });
   });
 
   it('任务单号下不显示入库批数，保留待质检单数和退货详情入口', async () => {
@@ -190,6 +187,30 @@ describe('入库进度和操作', () => {
       name: 'material-purchase-inbound',
       params: { purchaseOrderId: 'order' },
       query: { material_section: 'D' }
+    });
+  });
+
+  it('任务单还有供应商没到齐时列出是哪几家，点行直接去收货', async () => {
+    const wrapper = await open(
+      orders({
+        id: 'task',
+        production_task_number: 'SC-2',
+        task_receipts: true,
+        order_number: '',
+        batch_number: null,
+        pending_suppliers: ['甲五金', '乙布行'],
+        receiving_sections: [{ id: 'HARDWARE', name: '五金' }]
+      })
+    );
+    expect(wrapper.get('thead').text()).toContain('还没到齐的供应商');
+    // 几家都没到齐时写总数，名单在悬停提示里；只剩一家直接写名字
+    expect(wrapper.get('[data-testid="pending-suppliers"]').text()).toBe('共 2 家');
+    expect(pendingSupplierText({ ...orders()[0]!, pending_suppliers: ['丙包装'] })).toBe('丙包装');
+    expect(labels(wrapper)).toEqual(['再次入库', '查看详情']);
+    await wrapper.get('.el-table__row').trigger('click');
+    expect(push).toHaveBeenCalledExactlyOnceWith({
+      name: 'material-purchase-direct-inbound',
+      params: { taskId: 'task' }
     });
   });
 
@@ -418,7 +439,7 @@ describe('直接入库选任务', () => {
     return wrapper;
   }
 
-  it('选任务后点材料分区进入直接入库，并关闭窗口', async () => {
+  it('选任务后点去收货，各类材料进同一张表，并关闭窗口', async () => {
     vi.mocked(api.fetchDirectReceivingTasks).mockResolvedValue([task]);
     const wrapper = openDialog();
     await flushPromises();
@@ -428,13 +449,12 @@ describe('直接入库选任务', () => {
     expect(api.fetchDirectReceivingTasks).toHaveBeenLastCalledWith('SC-001');
     select.vm.$emit('change', 'task-1');
     await flushPromises();
-    const section = wrapper.findAll('button').find(item => item.text() === '管材');
-    await section!.trigger('click');
+    const start = wrapper.findAll('button').find(item => item.text() === '去收货');
+    await start!.trigger('click');
     expect(wrapper.emitted('update:modelValue')).toEqual([[false]]);
     expect(push).toHaveBeenCalledExactlyOnceWith({
       name: 'material-purchase-direct-inbound',
-      params: { taskId: 'task-1' },
-      query: { material_section: 'TUBE' }
+      params: { taskId: 'task-1' }
     });
   });
 

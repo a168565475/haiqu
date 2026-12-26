@@ -2,9 +2,9 @@ import { ref } from 'vue';
 import type { Ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { isCancel } from 'axios';
-import { createDirectMaterialReceiving, createMaterialReceiving, createSampleMaterialReceiving } from '@/api/inventory';
+import { createDelivery, createMaterialReceiving, createSampleMaterialReceiving } from '@/api/inventory';
 import { createClientUuid } from '@/utils/clientUuid';
-import type { SampleMaterialReceivingPayload } from '@/types/inventory';
+import type { DeliveryReceivingResult, SampleMaterialReceivingPayload } from '@/types/inventory';
 import { expectedRemaining, isWeightPipe, receivedRoots, receivingAmount } from './receiving-line';
 import type { ReceivingMode, ReceivingRow } from './receiving-line';
 import { receiptResponseUncertain, receivingErrorMessage } from './request-error';
@@ -26,7 +26,7 @@ interface SubmitContext {
 }
 
 const notReadyMessages: Record<ReceivingMode, string> = {
-  DIRECT: '请核对到货日期、供应商、数量和库区，每批最多提交 100 项。',
+  DIRECT: '请核对送货供应商、到货日期、数量和库区，每次最多提交 100 项。',
   SAMPLE: '请核对入库日期和全部明细的库区；每批最多提交 100 项。',
   ORDER: '请核对到货日期、数量和库区；每批最多提交 100 项。'
 };
@@ -35,6 +35,8 @@ const notReadyMessages: Record<ReceivingMode, string> = {
 export function useReceivingSubmit(context: SubmitContext) {
   const { mode, rows, selectedRows, form, sourceId, materialSection, receivingVersion } = context;
   const receiptCreated = ref(false);
+  /** 一车货提交后各类材料生成的入库单，用来给一句汇总 */
+  const deliveryResult = ref<DeliveryReceivingResult>();
   let sampleAttempt: { fingerprint: string; payload: SampleMaterialReceivingPayload } | null = null;
   let receiptAttempt: { fingerprint: string; requestId: string } | null = null;
 
@@ -60,7 +62,6 @@ export function useReceivingSubmit(context: SubmitContext) {
     const version = receivingVersion.value;
     const content = {
       production_task_id: sourceId.value,
-      material_section: materialSection.value ?? '',
       inbound_date: form.inboundDate,
       remark: form.remark,
       items: selectedRows.value.map(row => ({
@@ -71,7 +72,9 @@ export function useReceivingSubmit(context: SubmitContext) {
         ...receivingAmount(row, 'DIRECT')
       }))
     };
-    return submitBatch(content, payload => createDirectMaterialReceiving(payload, version));
+    return submitBatch(content, async payload => {
+      deliveryResult.value = await createDelivery(payload, version);
+    });
   }
 
   function submitSample() {
@@ -146,5 +149,5 @@ export function useReceivingSubmit(context: SubmitContext) {
 
   const warnNotReady = () => ElMessage.warning(notReadyMessages[mode.value]);
 
-  return { receiptCreated, sendReceiving, warnNotReady };
+  return { receiptCreated, deliveryResult, sendReceiving, warnNotReady };
 }

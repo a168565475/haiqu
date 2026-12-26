@@ -68,7 +68,11 @@ export function useReceivingZones(context: ZoneContext) {
       const allowed = rowWarehouses(row.line).some(warehouse => warehouse.id === suggested);
       if (allowed && warehouseZones(suggested).length) row.warehouseId = suggested;
     }
-    if (!row.zoneId && validRowWarehouse(row)) rowWarehouseChanged(row);
+    if (row.zoneId || !validRowWarehouse(row)) return;
+    // 这个人上次在这个仓库用的库区优先；没有记录时，仓库只有一个库区就自动带出
+    const last = row.line.suggested_zone_id;
+    if (last && warehouseZones(row.warehouseId).some(zone => zone.id === last)) row.zoneId = last;
+    else rowWarehouseChanged(row);
   }
 
   const bulkCategories = computed(() => [...new Set(rows.value.map(categoryOf))]);

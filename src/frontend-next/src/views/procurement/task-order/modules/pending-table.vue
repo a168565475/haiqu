@@ -19,6 +19,7 @@ import {
 } from '../task-lines';
 import type { MaterialRow, PendingRow, SectionRow, TaskLineDraft } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';
+import SectionFill from './section-fill.vue';
 import SetPriceCell from './set-price-cell.vue';
 
 /** 还没下单的物料，按分区归类，每个物料只占一行。每个可编辑格是独立组件，输入时只更新自己这一格 */
@@ -41,8 +42,14 @@ const cellClassName = ({ row, column }: { row: unknown; column: { label?: string
 
 /** 一套一个价：单价、交期、金额各合成一格，左边用右括号括住这一套的料 */
 const setColumns = ['采购单价', '采购交期', '采购金额（元）'];
+/** 分类标题行：供应商、交期前面的空格子合起来写说明 */
+const sectionSpans: Record<string, number> = { 规格: 3, 颜色: 0, 建议采购量: 0, 实际采购数量: 2, 采购单价: 0 };
 function spanMethod({ row, column }: { row: unknown; column: { label?: string } }): [number, number] {
-  const set = isSection(row) ? null : asMaterial(row).set;
+  if (isSection(row)) {
+    const width = sectionSpans[column.label ?? ''] ?? 1;
+    return width ? [1, width] : [0, 0];
+  }
+  const { set } = asMaterial(row);
   if (!set || !setColumns.includes(column.label ?? '')) return [1, 1];
   return set.start === asMaterial(row).index ? [set.size, 1] : [0, 0];
 }
@@ -78,7 +85,7 @@ function leaveLast(event: Event) {
         <template #default="{ row }">
           <span v-if="isSection(row)" class="whitespace-nowrap">
             <strong class="font-600">{{ asSection(row).title }}</strong>
-            <span class="ml-8px text-secondary">{{ asSection(row).count }}</span>
+            <span class="ml-8px text-secondary">{{ asSection(row).lines.length }}</span>
           </span>
           <template v-else>
             <span class="branch" :class="{ 'is-last': asMaterial(row).isLast }" aria-hidden="true" />
@@ -92,7 +99,10 @@ function leaveLast(event: Event) {
         </template>
       </ElTableColumn>
       <ElTableColumn label="规格" min-width="100">
-        <template #default="{ row }"><SpecificationCell v-if="!isSection(row)" :line="lineOf(row)" /></template>
+        <template #default="{ row }">
+          <SpecificationCell v-if="!isSection(row)" :line="lineOf(row)" />
+          <div v-else-if="canEdit" class="text-right text-secondary">统一设置{{ asSection(row).title }}供应商</div>
+        </template>
       </ElTableColumn>
       <ElTableColumn label="颜色" min-width="78" show-overflow-tooltip>
         <template #default="{ row }">
@@ -116,11 +126,13 @@ function leaveLast(event: Event) {
       <ElTableColumn label="供应商" min-width="126" class-name="is-editable">
         <template #default="{ row }">
           <SupplierCell v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" />
+          <SectionFill v-else-if="canEdit" :section="asSection(row)" field="supplier_id" />
         </template>
       </ElTableColumn>
       <ElTableColumn label="实际采购数量" width="120" class-name="is-editable">
         <template #default="{ row }">
           <QuantityCell v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" />
+          <div v-else-if="canEdit" class="text-right text-secondary">统一设置{{ asSection(row).title }}交期</div>
         </template>
       </ElTableColumn>
       <ElTableColumn label="采购单价" width="142" class-name="is-editable">
@@ -142,6 +154,7 @@ function leaveLast(event: Event) {
       <ElTableColumn label="采购交期" width="126" class-name="is-editable">
         <template #default="{ row }">
           <DeliveryCell v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" />
+          <SectionFill v-else-if="canEdit" :section="asSection(row)" field="delivery_date" />
         </template>
       </ElTableColumn>
       <ElTableColumn label="采购金额（元）" width="112" align="right">
@@ -184,7 +197,6 @@ function leaveLast(event: Event) {
 
   // 分区标题和 BOM 裁剪明细里的部位同一种样子：浅底色，上边一条线
   :deep(.is-section > td.el-table__cell) {
-    height: 38px;
     background: var(--erp-color-subtle);
     box-shadow: inset 0 1px 0 var(--erp-color-control-border);
   }

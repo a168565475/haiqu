@@ -11,7 +11,6 @@ import type { PurchaseProblemReason, PurchaseSkipReason, TaskOrderLine } from '@
 import PurchaseSetPricingDialog from '../PurchaseSetPricingDialog.vue';
 import { purchaseMaterialName, purchaseMaterialSpecification } from '../purchaseMaterialDisplay';
 import ProductCell from '../order-list/modules/product-cell.vue';
-import BulkFill from './modules/bulk-fill.vue';
 import BomChangesDialog from './modules/bom-changes-dialog.vue';
 import BuyMoreDialog from './modules/buy-more-dialog.vue';
 import FlagDialog from './modules/flag-dialog.vue';
@@ -226,7 +225,6 @@ function confirmBuyMore(ids: string[]) {
         <header class="card-head">
           <h2>采购明细</h2>
           <span class="text-secondary">{{ taskLines.length }} 项</span>
-          <BulkFill v-if="canEdit" class="ml-auto" />
         </header>
         <PendingTable :cell-class="draftCellClass" @skip="skipping = $event" @flag="flagging = $event" />
         <p v-if="closedText" class="px-16px py-10px text-secondary">{{ closedText }}</p>

@@ -193,7 +193,7 @@ export function setSpan(lines: TaskLineDraft[], index: number): SetSpan | null {
 export interface SectionRow {
   key: string;
   title: string;
-  count: number;
+  lines: TaskLineDraft[];
 }
 export interface MaterialRow {
   key: string;
@@ -223,6 +223,6 @@ export function sectionRows(lines: TaskLineDraft[]): PendingRow[] {
       set: sets[index]
     };
     if (titles[index - 1] === title) return [row];
-    return [{ key: `section:${title}`, title, count: titles.filter(item => item === title).length }, row];
+    return [{ key: `section:${title}`, title, lines: lines.filter((_, position) => titles[position] === title) }, row];
   });
 }

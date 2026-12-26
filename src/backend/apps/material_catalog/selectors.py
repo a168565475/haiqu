@@ -11,6 +11,7 @@ from .definitions import CATEGORIES, SPRAY_FIELDS
 from .colors import catalog_color_metadata, color_identity, uses_product_color_identity
 from .public_configuration import _validate_color_source
 from .models import MaterialCatalog
+from .writing import display_value
 
 
 def _pinyin_search_term(query):
@@ -56,7 +57,8 @@ def catalog_list(*, category="", query=""):
     query = query.strip()
     if not query:
         return queryset.order_by("name", "id")
-    matches = Q(name__icontains=query)
+    # 品名里存的是 ∅，搜 Φ16、１６ 这些也要找得到。
+    matches = Q(name__icontains=query) | Q(name__icontains=display_value(query))
     term = _pinyin_search_term(query)
     if term:
         # 在分类和归档过滤后、分页前匹配全部名称；只取标识和名称，不加载属性。

@@ -14,6 +14,7 @@ from apps.inventory.models import Warehouse
 from .definitions import packaging_box_colors, CATEGORY_TEMPLATES, SPRAY_FIELDS, TEMPLATES
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .selectors import catalog_detail
+from .writing import display_value
 from .services import (_finish_change, _locked_catalog, _restore, catalog_value_fields, delete_unused_private_units,
                        delete_values, frozen_purchase_sources, resolve_catalog_unit, same_writing)
 
@@ -202,6 +203,7 @@ def create_catalog(*, data, request):
     draft = {
         "spray_enabled": False, "base_warehouse_id": None, "semi_warehouse_id": None, "units": [], **data,
     }
+    draft["name"] = display_value(draft["name"])
     catalog = MaterialCatalog(category_key=draft["category_key"], template_key=draft["template_key"], name=draft["name"])
     if "values" not in draft:
         # 简单旧调用继续获得默认颜色；显式提交 values=[] 表示不添加默认项。
@@ -230,6 +232,8 @@ def save_catalog(*, catalog_id, data, request):
     try:
         with transaction.atomic():
             catalog = _locked_catalog(catalog_id, request)
+            if data["name"] != catalog.name:
+                data = {**data, "name": display_value(data["name"])}
             _validate_settings(catalog, data)
             before = catalog_detail(catalog)
             _apply_draft(catalog, data, request)

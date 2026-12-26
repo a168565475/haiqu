@@ -12,6 +12,13 @@ describe('物料写法统一', () => {
     expect(displayWriting(stored)).toBe(stored)
   })
 
+  it.each([['配19圆管', '配∅19圆管'], ['适配Φ16圆管', '配∅16圆管'], ['配24管5MM厚', '配∅24管5MM厚'], ['配Φ16/19圆管', '配∅16/∅19圆管'],
+    ['16圆管直套', '∅16圆管直套'], ['配20*28扁圆管', '配20*28扁圆管'], ['配25*25*0.6方管', '配25*25*0.6方管'],
+  ])('%s 存成 %s', (typed, stored) => {
+    expect(displayWriting(typed)).toBe(stored)
+    expect(displayWriting(stored)).toBe(stored)
+  })
+
   it('形状里单独一个直径符号就是圆管', () => {
     expect(displayWriting('Φ', 'shape')).toBe('圆管')
     expect(displayWriting('方管', 'shape')).toBe('方管')

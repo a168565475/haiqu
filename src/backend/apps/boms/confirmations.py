@@ -182,8 +182,19 @@ def _pairs(before, after):
     return pairs + [(None, line) for line in spare]
 
 
+def _with_current_writing(content):
+    """写法规则后来又统一过的，留底里的比较值按现在的规则再算一遍，只差写法的不算换料。"""
+    def current(part):
+        field, equals, value = part.partition("=")
+        return f"{field}={compare_key(value, field)}" if equals else part
+    return {**content, "lines": [
+        {**line, "material_key": [line["material_key"][0], *map(current, line["material_key"][1:-1]), *line["material_key"][1:][-1:]]}
+        for line in content["lines"]]}
+
+
 def _with_current_names(before, after):
     """旧品名归档后换成新品名，属性都一样的，不算换料。"""
+    before = _with_current_writing(before)
     lines = [*before["lines"], *after["lines"]]
     renamed = renamed_catalogs({line["material_key"][0] for line in lines})
     if not renamed:

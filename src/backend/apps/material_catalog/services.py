@@ -152,6 +152,20 @@ def same_writing(options, fields, field_key, *, exclude=None):
                  and compare_key(row.value, field_key) == wanted), None)
 
 
+def settled_writing(catalog, scope, key, value, *, shape=None):
+    """入库、打样选料时直接带来的文字：本品名已有只差写法的，用已有的写法；没有的按统一写法存。"""
+    value = value.strip()
+    options = catalog.attribute_values.filter(
+        scope=scope, field_key=key, archived_at__isnull=True, product_color__isnull=True, color_card="", color_code="")
+    if key == "section_size":
+        options = options.filter(parent__value=shape, parent__archived_at__isnull=True)
+    known = list(options.values_list("value", flat=True))
+    if value in known:
+        return value
+    wanted = compare_key(value, key)
+    return next((text for text in known if compare_key(text, key) == wanted), display_value(value, key))
+
+
 @transaction.atomic
 def add_value(*, catalog_id, data, request):
     catalog = _locked_catalog(catalog_id, request)

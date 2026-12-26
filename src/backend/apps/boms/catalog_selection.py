@@ -9,7 +9,7 @@ from apps.material_catalog.colors import COLOR_FIELDS, catalog_color_metadata, c
 from apps.material_catalog.models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog
 from apps.material_catalog.public_configuration import ensure_public_value, require_public_value
 from apps.material_catalog.selectors import catalog_detail, find_catalog_attribute, require_catalog_attribute, require_catalog_unit
-from apps.material_catalog.services import _finish_change, _restore, resolve_unit
+from apps.material_catalog.services import _finish_change, _restore, resolve_unit, settled_writing
 from apps.material_catalog.snapshots import build_material_snapshot
 from apps.reference_data.models import ProductionUnit
 from apps.workshop_config.models import Craft
@@ -114,11 +114,22 @@ def _snapshot_with_shared_options(catalog, selection, *, attrs, scope, required,
         raise ValidationError({"unit_id": "所选单位已停用或归档。"})
     selected_unit_name = unit.unit_name if unit else unit_data["unit_name"]
 
+    # 先换成本品名已有的写法再往下走，免得“19”之外又多出一个“19mm”。色卡颜色和跟着面料来的属性不归这里管。
+    typed, shape_text = attrs, attrs.get("shape") and settled_writing(catalog, "BASE", "shape", attrs["shape"])
+    attrs = {key: value if key in inherited or (key == "color" and ordinary_color)
+             else settled_writing(catalog, "BASE", key, value, shape=shape_text) for key, value in attrs.items()}
+
     def check_public_value(scope, key, value, *, parent_value=None):
         # 来自本次 BOM 已校验的来源面料，不要求用户再维护一份裁片颜色/规格公共候选。
         if scope == "BASE" and key in inherited:
             return None
         color = selection if scope == "BASE" and key == "color" and ordinary_color else None
+        if scope == "BASE" and typed.get(key, value).strip() != value:
+            # 公共候选里还留着旧写法的，按选的那一条核对；没有这一条再按统一写法补录。
+            try:
+                return require_public_value(catalog, scope, key, typed[key], parent_value=typed.get("shape"), lock=persist, color=color)
+            except ValidationError:
+                pass
         if allow_public_creation:
             return ensure_public_value(catalog, scope, key, value, parent_value=parent_value,
                                        unit_name=selected_unit_name, request=request, persist=persist, color=color)

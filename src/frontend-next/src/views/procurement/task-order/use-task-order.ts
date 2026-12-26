@@ -44,6 +44,7 @@ import {
   isPending,
   lineInput,
   missingTerms,
+  setChoices,
   setSpan,
   taskDraft
 } from './task-lines';
@@ -267,12 +268,10 @@ export function useTaskOrder(taskId: string) {
 
   const editingSetId = ref('');
   const setCandidates = computed(() =>
-    editingSetId.value
-      ? lines.value.map(line => {
-          const quantityText = quantityOf(line);
-          return { ...line, quantityText, eligible: isPositiveDecimal(quantityText) };
-        })
-      : []
+    setChoices(lines.value, editingSetId.value).map(line => {
+      const quantityText = quantityOf(line);
+      return { ...line, quantityText, eligible: isPositiveDecimal(quantityText) };
+    })
   );
   const setSource = computed(() =>
     setCandidates.value.find(line => line.purchase_group_line_id === editingSetId.value)

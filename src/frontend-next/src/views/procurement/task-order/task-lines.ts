@@ -137,8 +137,20 @@ export function isOtherSpecificationPrice(line: TaskLineDraft): boolean {
   return line.unit_price === compactDecimal(last.unit_price, '');
 }
 
+/** 物料在 BOM 里的分类：管材类、五金件、塑料件类…… */
+export const categoryOf = (line: TaskLineDraft) => line.section_title.trim() || '其他';
+
 const setOf = (line?: TaskLineDraft) => line?.set_pricing?.anchor_id ?? '';
 const isAnchor = (line: TaskLineDraft) => setOf(line) === line.purchase_group_line_id;
+
+/** 按套计价时能选的料：只列同一个分类的；以前跨分类配好的那一套，里面的料照样列出来，好改 */
+export function setChoices(lines: TaskLineDraft[], id: string): TaskLineDraft[] {
+  const source = lines.find(line => line.purchase_group_line_id === id);
+  if (!source) return [];
+  return lines.filter(
+    line => categoryOf(line) === categoryOf(source) || (setOf(source) && setOf(line) === setOf(source))
+  );
+}
 
 /** 一套的料排到一起，挪到发起按套计价的那一行旁边；其余的顺序不动 */
 export function gatherSets(lines: TaskLineDraft[]): TaskLineDraft[] {
@@ -198,9 +210,8 @@ export const isSectionRow = (row: PendingRow): row is SectionRow => 'title' in r
 
 /** 行已经按分区排好，每换一个分区插一行标题。跨分区的一套整套归到发起那一行的分区 */
 export function sectionRows(lines: TaskLineDraft[]): PendingRow[] {
-  const ownTitle = (line: TaskLineDraft) => line.section_title.trim() || '其他';
   const sets = lines.map((_, index) => setSpan(lines, index));
-  const titles = lines.map((line, index) => ownTitle(sets[index]?.anchor ?? line));
+  const titles = lines.map((line, index) => categoryOf(sets[index]?.anchor ?? line));
   return lines.flatMap((line, index) => {
     const title = titles[index];
     const row = {
@@ -208,7 +219,7 @@ export function sectionRows(lines: TaskLineDraft[]): PendingRow[] {
       line,
       index,
       isLast: titles[index + 1] !== title,
-      movedFrom: ownTitle(line) === title ? '' : ownTitle(line),
+      movedFrom: categoryOf(line) === title ? '' : categoryOf(line),
       set: sets[index]
     };
     if (titles[index - 1] === title) return [row];

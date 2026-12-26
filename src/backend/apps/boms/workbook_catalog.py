@@ -9,6 +9,7 @@ from rest_framework.exceptions import ValidationError
 from apps.material_catalog.colors import catalog_color_metadata, uses_product_color_identity
 from apps.material_catalog.definitions import CATEGORY_TEMPLATES
 from apps.material_catalog.models import MaterialCatalog
+from apps.material_catalog.writing import display_value
 from .catalog_selection import SECTION_CATEGORIES, apply_catalog_selection
 
 
@@ -110,7 +111,7 @@ class WorkbookCatalogMatcher:
             return "请先确认原料类别。"
         key = (category, line.part_name.strip())
         if key not in self.catalogs:
-            self.catalogs[key] = MaterialCatalog.objects.filter(category_key=key[0], name=key[1],
+            self.catalogs[key] = MaterialCatalog.objects.filter(category_key=key[0], name__in={key[1], display_value(key[1])},
                 archived_at__isnull=True).prefetch_related("attribute_values__product_color", "allowed_units__unit").first()
         catalog = self.catalogs[key]
         if catalog is None:

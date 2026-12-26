@@ -17,7 +17,7 @@ from .colors import color_identity, unchanged_color, uses_product_color_identity
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .public_configuration import SOURCES, _resolve_product_color, _validate_color_source, source_for
 from .selectors import catalog_detail
-from .writing import compare_key, display_value
+from .writing import compare_key, display_value, same_keys
 
 
 def _locked_catalog(catalog_id, request):
@@ -146,10 +146,24 @@ def same_writing(options, fields, field_key, *, exclude=None):
     """只差写法的同一个选项，例如已有“19”又录“19mm”。色卡、色号不同的颜色不算同一个。"""
     if fields["product_color_id"]:
         return None
-    wanted = compare_key(fields["value"], field_key)
+    wanted = same_keys(fields["value"], field_key)
     return next((row for row in options if row.pk != exclude and not row.product_color_id
                  and (row.color_card, row.color_code) == (fields["color_card"], fields["color_code"])
-                 and compare_key(row.value, field_key) == wanted), None)
+                 and compare_key(row.value, field_key) in wanted), None)
+
+
+def settled_writing(catalog, scope, key, value, *, shape=None):
+    """入库、打样选料时直接带来的文字：本品名已有只差写法的，用已有的写法；没有的按统一写法存。"""
+    value = value.strip()
+    options = catalog.attribute_values.filter(
+        scope=scope, field_key=key, archived_at__isnull=True, product_color__isnull=True, color_card="", color_code="")
+    if key == "section_size":
+        options = options.filter(parent__value=shape, parent__archived_at__isnull=True)
+    known = list(options.values_list("value", flat=True))
+    if value in known:
+        return value
+    wanted = same_keys(value, key)
+    return next((text for text in known if compare_key(text, key) in wanted), display_value(value, key))
 
 
 @transaction.atomic

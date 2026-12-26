@@ -34,6 +34,7 @@ class FabricCatalogUnitTests(SimpleTestCase):
              patch("apps.boms.catalog_selection.ProductionUnit.objects.filter") as units, \
              patch("apps.boms.catalog_selection.ensure_public_value", return_value=color), \
              patch("apps.boms.catalog_selection.require_public_value", return_value=color), \
+             patch("apps.boms.catalog_selection.settled_writing", side_effect=lambda catalog, scope, key, value, shape=None: value), \
              patch("apps.boms.catalog_selection._craft_input", return_value=(None, None)):
             catalogs.return_value.first.return_value = catalog
             values.return_value.first.return_value = SimpleNamespace(archived_at=None)

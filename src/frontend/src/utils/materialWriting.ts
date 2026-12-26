@@ -3,6 +3,8 @@
  * 显示值是存下来给人看的；比较值只用来判断是不是同一个。
  */
 const DIAMETER = 'ΦΦФφϕфøØ⌀⌽'
+// 圆管前面的数字是直径，补上 ∅。扁圆管、方管写的是两条边长，不补。
+const ROUND_TUBE = /(?<![\d.∅*])(\d+(?:\.\d+)?)(?=(?:\*\d+(?:\.\d+)?)?圆管)|(?<=配)(\d+(?:\.\d+)?)(?=管)/g
 
 export function displayWriting(text: string, fieldKey = ''): string {
   const half = text.replace(/[\uFF01-\uFF5E]/g, char => String.fromCharCode(char.charCodeAt(0) - 0xFEE0)).replace(/\u3000/g, ' ').trim()
@@ -12,6 +14,8 @@ export function displayWriting(text: string, fieldKey = ''): string {
     .replace(new RegExp(`[${DIAMETER}]`, 'g'), '∅')
     .replace(/(?<=\d)\s*[×xX*]\s*(?=[\d∅])/g, '*')
     .replace(/∅\s+(?=\d)/g, '∅')
+    .replace(ROUND_TUBE, '∅$&')
+    .replace(/(?:配置|适配)(?=∅[\d.*]+圆?管)/g, '配')
     .replace(/[^\S\n]+/g, ' ')
 }
 

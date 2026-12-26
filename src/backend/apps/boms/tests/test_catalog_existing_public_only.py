@@ -156,3 +156,23 @@ class CatalogExistingPublicOnlyTests(TestCase):
         with transaction.atomic():
             apply_catalog_selection(self.line(), data, old=None, request=self.request, persist=True, versions={})
         self.assertTrue(MaterialAttributePublicValue.objects.filter(category_key="HARDWARE", field_key="specification", value="其他调用仍可补公共规格").exists())
+
+    def test_shared_callers_reuse_the_same_material_written_differently(self):
+        self.catalog.attribute_values.create(scope="BASE", field_key="specification", value="19")
+        old_public = MaterialAttributePublicValue.objects.create(
+            category_key="HARDWARE", template_key="HARDWARE", scope="BASE", field_key="specification", value="Φ7×20")
+        self.catalog.attribute_values.create(scope="BASE", field_key="specification", value="配∅22圆管")
+        for typed, saved in (("19mm", "19"), ("22", "配∅22圆管"), ("5 × 33", "5*33"), ("5x33", "5*33"), (old_public.value, "∅7*20")):
+            line = self.line()
+            with self.subTest(typed=typed), transaction.atomic():
+                apply_catalog_selection(line, self.data(attributes={"specification": typed}), old=None, request=self.request,
+                                        persist=True, versions={})
+                self.assertEqual(line.material_selection_snapshot["attributes"]["specification"], saved)
+        self.assertEqual(set(self.catalog.attribute_values.values_list("value", flat=True)), {self.public.value, "19", "5*33", "∅7*20", "配∅22圆管"})
+
+    def test_public_value_in_old_writing_stays_selectable_without_maintenance_permission(self):
+        MaterialAttributePublicValue.objects.create(category_key="HARDWARE", template_key="HARDWARE", scope="BASE", field_key="specification", value="Φ7×20")
+        line = self.line()
+        apply_catalog_selection(line, self.data(attributes={"specification": "Φ7×20"}), old=None, request=self.request,
+                                persist=True, versions={}, allow_public_creation=False)
+        self.assertEqual(line.specification, "∅7*20")

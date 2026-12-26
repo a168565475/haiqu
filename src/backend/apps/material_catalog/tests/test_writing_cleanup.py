@@ -15,7 +15,7 @@ from apps.inventory.models import MaterialInboundLine, PublicStockBalance
 from apps.material_catalog import writing_apply
 from apps.material_catalog.models import MaterialAttributeValue, MaterialCatalog
 from apps.material_catalog.writing_cleanup import (
-    CHARACTERS, COLORS, DIAMETERS, DUPLICATES, MULTIPLY, NAMES, TUBES, build_plan, rewritten, selections,
+    CHARACTERS, COLORS, DIAMETERS, DUPLICATES, MULTIPLY, NAMES, TUBES, BARE, build_plan, rewritten, selections,
 )
 from apps.organizations.models import Employee
 from apps.procurement.models import PurchaseGroupLine, PurchaseOrderLine
@@ -108,6 +108,19 @@ class PlanTests(MultiProductPurchaseFixture, TestCase):
                                 "Ф19圆管管套": (NAMES, "∅19圆管管套")})
         MaterialCatalog.objects.create(category_key="HARDWARE", template_key="HARDWARE", name="∅19圆管管套")
         self.assertEqual(len(build_plan()["clashes"]["两个品名会变成一样"]), 1)
+
+    def test_bare_tube_size_joins_the_full_writing_but_other_numbers_stay(self):
+        ring = MaterialCatalog.objects.create(category_key="PLASTIC", template_key="PLASTIC", name="皮圈塑件")
+        cup = MaterialCatalog.objects.create(category_key="PLASTIC", template_key="PLASTIC", name="马蹄椅杯圈")
+        for value in ("16", "配Φ16圆管", "Φ22", "17"):
+            self.option(value, catalog=ring)
+        self.option("16", catalog=cup)
+        self.option("16")
+        plan = build_plan()
+        self.assertEqual({(row["name"], row["before"]): (row["batch"], row["after"]) for row in plan["rows"] if row["before"] != "5×33"}, {
+            ("皮圈塑件", "16"): (DUPLICATES, "配∅16圆管"), ("皮圈塑件", "配Φ16圆管"): (DUPLICATES, "配∅16圆管"),
+            ("皮圈塑件", "Φ22"): (BARE, "配∅22圆管")})
+        self.assertEqual({(row["name"], row["value"]) for row in plan["bare_numbers"]}, {("皮圈塑件", "17"), ("马蹄椅杯圈", "16")})
 
     def test_rows_that_would_become_the_same_are_reported(self):
         line = self.red_screw

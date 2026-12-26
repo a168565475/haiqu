@@ -19,7 +19,10 @@ from .writing import DIAMETER, ROUND_TUBE, compare_key, display_value
 
 DIAMETERS, MULTIPLY, CHARACTERS, DUPLICATES = "1 直径符号换成∅", "2 乘号换成*", "3 全角字符或多余空格", "4 重复合并"
 COLORS = "5 颜色名（默认不动）"  # 颜色另有色卡、色号的身份规则，单独问
-NAMES, TUBES = "6 品名", "7 配圆管的写法"
+NAMES, TUBES, BARE = "6 品名", "7 配圆管的写法", "8 塑料件只写了一个数字"
+# 塑料件规格只写“19”的，说的是配多粗的圆管。2026-12-26 对过正式站：在用的 18 个，同一张 BOM 里都有同样粗的圆管。
+TUBE_SIZES = {"13", "14", "15", "16", "18", "19", "22", "24", "25"}
+NOT_ON_TUBES = ("杯圈", "螺母盖", "弹簧套", "钢筋套")
 # 对照表：{(品名编号, 属性, 旧): 新}。属性是 NAME 的指品名本身，新值是 None 的指这个属性整个去掉。
 NAME = ""
 NAME_TEXTS = ("part_name", "part_name_snapshot", "material_name_snapshot")
@@ -197,8 +200,20 @@ def _repeated_fits():
     return {key for key, same in found.items() if all(same)}
 
 
+def final_text(option):
+    text = display_value(option.value, option.field_key)
+    catalog = option.catalog
+    if option.scope == "BASE" and catalog.category_key == "PLASTIC" and option.field_key == "specification":
+        size = re.fullmatch(r"∅?(\d+)", text)
+        if size and size[1] in TUBE_SIZES and not any(word in catalog.name for word in NOT_ON_TUBES):
+            return f"配∅{size[1]}圆管"
+    return text
+
+
 def _batch(option):
     value = option.value
+    if final_text(option) != display_value(value, option.field_key):
+        return BARE
     if option.field_key == "color":
         return COLORS
     if ROUND_TUBE.search(re.sub(f"[{DIAMETER}]", "∅", value)) or re.search("(配置|适配)", value):
@@ -220,7 +235,7 @@ def cleanup_entries(options, uses):
     entries, grouped = [], defaultdict(list)
     for option in active:
         if not option.product_color_id:  # 色卡里的颜色按色卡编号认，不按文字
-            grouped[(*_identity(option), compare_key(option.value, option.field_key))].append(option)
+            grouped[(*_identity(option), compare_key(final_text(option), option.field_key))].append(option)
     merged, repeated = set(), _repeated_fits()
     for option in options:
         if option.field_key == "tube_size" and (str(option.catalog_id), option.value) in repeated:
@@ -233,14 +248,14 @@ def cleanup_entries(options, uses):
         in_use = [option for option in members if used(option)]
         # 只有一个在用的留它；都在用或都没用的，留写法规范的，再看谁用得多、谁先建。
         keep = in_use[0] if len(in_use) == 1 else min(members, key=lambda option: (
-            option.value != display_value(option.value, option.field_key), -used(option), option.created_at))
-        final = display_value(keep.value, keep.field_key)
+            option.value != final_text(option), -used(option), option.created_at))
+        final = final_text(keep)
         merged.update(option.pk for option in members)
         for option in sorted(members, key=lambda option: option.pk != keep.pk):
             if option.pk != keep.pk or option.value != final:
                 entries.append((DUPLICATES, option, final, "合并到" if option.pk != keep.pk else "留下，改写法"))
     for option in options:
-        final = display_value(option.value, option.field_key)
+        final = final_text(option)
         if option.pk in merged or option.value == final or option.product_color_id:
             continue
         if option in active:
@@ -351,11 +366,12 @@ def _look_alikes(options, entries):
 
 
 def _bare_numbers(options, uses):
-    """塑料件规格只写了一个数字的。多半是配多粗的管，但也可能是别的尺寸，列出来由人定。"""
+    """塑料件规格只写了一个数字的。认不出是配管的，列出来由人定。"""
     return [{"name": option.catalog.name, "value": option.value, "bom_lines": len(uses.get(
                 (str(option.catalog_id), option.field_key, option.value), {}).get("boms.BomLine", ()))}
             for option in options if option.archived_at is None and option.catalog.archived_at is None
-            and option.catalog.category_key == "PLASTIC" and option.field_key == "specification" and re.fullmatch(r"\d+(\.\d+)?", option.value)]
+            and option.catalog.category_key == "PLASTIC" and option.field_key == "specification"
+            and final_text(option) == option.value and re.fullmatch(r"\d+(\.\d+)?", option.value)]
 
 
 def build_plan():

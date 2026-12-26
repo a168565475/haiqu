@@ -28,6 +28,13 @@ def display_value(text, field_key=""):
     return re.sub(r"[^\S\n]+", " ", text)
 
 
+def same_keys(text, field_key=""):
+    """录入时拿来找已有选项的比较值。规格只写“19”的，已有“配∅19圆管”就是它。"""
+    key = compare_key(text, field_key)
+    size = re.fullmatch(r"∅?(\d+)", key) if field_key == "specification" else None
+    return [key, f"配∅{size[1]}圆管"] if size else [key]
+
+
 def compare_key(text, field_key=""):
     text = display_value(text, field_key).lower()
     text = re.sub(r"(?<=\d)\s*(?:mm|毫米)(?![a-z])", "", text)

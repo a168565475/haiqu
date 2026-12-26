@@ -290,7 +290,7 @@ def _check(changed, mapping, before, operator):
 
 @transaction.atomic
 def apply_cleanup(*, batches, fingerprint, operator_code):
-    """batches 是批次开头的数字，例如 "12346"。没有要改的返回 None。"""
+    """batches 是批次开头的数字，例如 "1234678"。没有要改的返回 None。"""
     from apps.inventory.public_stock_cutover import require_cutover_operator
     operator = require_cutover_operator(Employee.objects.filter(employee_code=operator_code).first())
     _lock()

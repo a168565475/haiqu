@@ -1,7 +1,7 @@
 """旧写法清理。默认只试跑：出清单和指纹，不改任何数据。清单带真实品名，放 data/，不进 git。
 
 执行要先备份，再带上试跑给的指纹、用户同意的批次和经办人：
-    normalize_material_writing --apply --batches 123467 --fingerprint <指纹> --operator <员工编号>
+    normalize_material_writing --apply --batches 1234678 --fingerprint <指纹> --operator <员工编号>
 """
 import csv
 import json
@@ -33,7 +33,7 @@ class Command(BaseCommand):
         parser.add_argument("--out", type=Path, help="把清单写到这个目录")
 
         parser.add_argument("--apply", action="store_true", help="按试跑的清单改数据")
-        parser.add_argument("--batches", default="", help="用户同意的批次，例如 123467")
+        parser.add_argument("--batches", default="", help="用户同意的批次，例如 1234678")
         parser.add_argument("--fingerprint", default="", help="试跑给出的指纹")
         parser.add_argument("--operator", default="", help="经办人的员工编号")
 
@@ -60,7 +60,7 @@ class Command(BaseCommand):
 
     def apply(self, options):
         batches = options["batches"]
-        if not batches or set(batches) - set("1234567") or not options["fingerprint"] or not options["operator"]:
+        if not batches or set(batches) - set("12345678") or not options["fingerprint"] or not options["operator"]:
             raise CommandError("执行要同时给出批次、指纹和经办人。")
         try:
             result = apply_cleanup(batches=batches, fingerprint=options["fingerprint"], operator_code=options["operator"])

@@ -43,6 +43,7 @@ from apps.reference_data.models import (
 from apps.reference_data.pinyin_search import build_pinyin_search
 from apps.samples.sampling_detail_config import load_sampling_detail_template
 
+from ..confirmations import change_records, present_change_record
 from ..import_policy import require_import_access, require_manual_confirmation
 from ..import_plan.check_serializers import ImportPlanCheckRequestSerializer, ImportPlanCheckResponseSerializer
 from ..import_plan.draft_serializers import (
@@ -76,6 +77,7 @@ from .serializers import (
     BomMaterialFlowPreviewResponseSerializer,
     BomMaterialSavePreviewResponseSerializer,
     BomPendingCatalogResponseSerializer,
+    BomChangeRecordSerializer,
     BomDetailSerializer,
     BomAccessoryMaterialOptionSerializer,
     BomAuxiliaryProductOptionSerializer,
@@ -143,6 +145,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         "task_pipe_allowance": "boms.change_bom",
         "stats": "boms.view_bom",
         "purchase_problems": "boms.view_bom",
+        "changes": "boms.view_bom",
         "export": "boms.view_bom",
         "options": "boms.view_bom",
         "material_selection_options": "boms.change_bom",
@@ -489,6 +492,14 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         data = BomPendingCatalogResponseSerializer({"data": pending_catalog(request, bom)}).data
         return Response(data, headers={"Cache-Control": "no-store", "ETag": etag_for_instance(bom)})
 
+    @extend_schema(responses=inline_serializer("BomChangeRecords", {"data": BomChangeRecordSerializer(many=True)}),
+                   description="这款产品的 BOM 确认后又改过几次：每次改了什么、为什么改。新的在前，不含第一次确认。")
+    @action(detail=True, methods=["get"])
+    def changes(self, request, pk=None):
+        bom = self.get_object()
+        records = change_records(bom__product_line_id=bom.product_line_id, bom__version_number__lte=bom.version_number)
+        return Response({"data": BomChangeRecordSerializer(map(present_change_record, records), many=True).data})
+
     @extend_schema(responses=TaskPipePreviewResponseSerializer, description="按生产任务汇总各款当前 BOM 已保存的原管根数及采购余量。")
     @action(detail=True, methods=["get"], url_path="task-pipe-preview")
     def task_pipe_preview(self, request, pk=None):
@@ -545,6 +556,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
             intent=serializer.validated_data["intent"],
             confirmation_token=serializer.validated_data.get("confirmation_token", ""),
             quantity_confirmation_reason=serializer.validated_data.get("quantity_confirmation_reason", ""),
+            change_reason=serializer.validated_data.get("change_reason", ""),
             defer_import_material_matching=serializer.validated_data.get("defer_import_material_matching", False),
         )
         return self._detail_response(updated)
@@ -605,6 +617,7 @@ class BomViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         verified = verify_bom(
             bom=bom,
             quantity_confirmation_reason=serializer.validated_data.get("quantity_confirmation_reason", ""),
+            change_reason=serializer.validated_data.get("change_reason", ""),
             actor_employee=getattr(request, "employee", None),
             request=request,
         )

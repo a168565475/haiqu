@@ -219,6 +219,7 @@ class Command(BaseCommand):
             verify_bom(
                 bom=updated_bom,
                 quantity_confirmation_reason="回退测试下游数据后修复稳定库存原料 ID。",
+                change_reason="回退测试下游数据后修复稳定库存原料 ID。",
                 actor_employee=actor,
                 request=_EtagRequest(updated_bom),
             )

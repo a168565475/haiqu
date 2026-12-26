@@ -182,6 +182,7 @@ class Command(BaseCommand):
                 verify_bom(
                     bom=updated,
                     quantity_confirmation_reason="模拟数据补全；订单数量与生产任务数量一致。",
+                    change_reason="模拟数据补全；订单数量与生产任务数量一致。",
                     actor_employee=actor,
                     request=_EtagRequest(updated),
                 )

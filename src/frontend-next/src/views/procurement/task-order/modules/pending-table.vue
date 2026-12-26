@@ -9,7 +9,14 @@ import PriceCell from '../../order-form/modules/cells/price-cell.vue';
 import QuantityCell from '../../order-form/modules/cells/quantity-cell.vue';
 import SpecificationCell from '../../order-form/modules/cells/specification-cell.vue';
 import SupplierCell from '../../order-form/modules/cells/supplier-cell.vue';
-import { isOtherSpecificationPrice, isSectionRow, lastPurchaseFields, remainingText, sectionRows } from '../task-lines';
+import {
+  isOtherSpecificationPrice,
+  isSectionRow,
+  lastPurchaseFields,
+  orderedNote,
+  remainingText,
+  sectionRows
+} from '../task-lines';
 import type { MaterialRow, PendingRow, SectionRow, TaskLineDraft } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';
 
@@ -83,6 +90,7 @@ function leaveLast(event: Event) {
             <PurchaseQuantitySources
               v-if="lineOf(row).task_line.source_snapshot.source_contributions?.length"
               :contributions="lineOf(row).task_line.source_snapshot.source_contributions!"
+              :note="orderedNote(lineOf(row).task_line)"
             >
               {{ remainingText(lineOf(row).task_line) }}
             </PurchaseQuantitySources>

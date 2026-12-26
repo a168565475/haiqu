@@ -111,6 +111,7 @@ def _check_pipes(bom):
 
 
 def _save_bom(bom, changes, *, actor_employee, request):
+    from .confirmations import keep_confirmed_content, record_confirmation
     from .import_policy import require_manual_confirmation
     from .selectors import boms_with_context
     from .services import _edit_snapshot
@@ -128,6 +129,7 @@ def _save_bom(bom, changes, *, actor_employee, request):
         if not request.user.has_perm("boms.verify_bom"):
             raise PermissionDenied(f"{bom.bom_number} 已确认，修改余量需要确认 BOM 的权限。")
         require_manual_confirmation(bom, request, lock=True)
+        keep_confirmed_content(bom)
     before = snapshot()
     for line, bars in changes:
         _set_allowance(line, bars, bom.order_quantity)
@@ -138,6 +140,7 @@ def _save_bom(bom, changes, *, actor_employee, request):
         # 确认时间随之更新，采购才会收到数量已变的通知。
         bom.confirmed_by_employee, bom.confirmed_at = actor_employee, timezone.now()
         fields += ["confirmed_by_employee", "confirmed_at"]
+        record_confirmation(bom, reason="调整整单管材余量", actor_employee=actor_employee, confirmed_at=bom.confirmed_at)
     bom.save(update_fields=fields)
     audit("UPDATE", before, snapshot())
     if verified:

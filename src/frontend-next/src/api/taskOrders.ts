@@ -56,4 +56,7 @@ export const skipTaskOrderLine = (
   etag: string
 ) => post(`${taskId}/skip`, data, etag);
 
+/** 收起看过的 BOM 修改提示；until 是页面上最新一条的时间 */
+export const markBomChangesSeen = (taskId: string, until: string) => post(`${taskId}/bom-changes-seen`, { until });
+
 export const setTaskOffline = (taskId: string, offline: boolean) => post(`${taskId}/offline`, { offline });

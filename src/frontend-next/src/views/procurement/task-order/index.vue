@@ -12,6 +12,7 @@ import PurchaseSetPricingDialog from '../PurchaseSetPricingDialog.vue';
 import { purchaseMaterialName } from '../purchaseMaterialDisplay';
 import ProductCell from '../order-list/modules/product-cell.vue';
 import BulkFill from './modules/bulk-fill.vue';
+import BomChangesDialog from './modules/bom-changes-dialog.vue';
 import BuyMoreDialog from './modules/buy-more-dialog.vue';
 import PendingTable from './modules/pending-table.vue';
 import PlaceDialog from './modules/place-dialog.vue';
@@ -74,6 +75,15 @@ const stopWaiting = watch(page, value => {
 const skipping = ref<TaskLineDraft | null>(null);
 const buyingMore = ref(false);
 const supplierCreateVisible = ref(false);
+const bomChangesOpen = ref(false);
+const bomChanges = computed(() => page.value?.bom_changes ?? []);
+/** 上次点“知道了”以后 BOM 又改过 */
+const bomChangeNotice = computed(() => {
+  const unread = bomChanges.value.filter(record => record.is_new);
+  if (!unread.length) return '';
+  const count = unread.reduce((total, record) => total + record.changes.length, 0);
+  return `BOM 在 ${formatDate(unread[0].confirmed_at).slice(5)} 改过，${count} 处有变化`;
+});
 
 const canEditBom = computed(
   () => canOpenPage('bom-edit', auth) && (auth.user?.is_superuser || auth.hasPermission('boms.change_bom'))
@@ -100,6 +110,11 @@ const closedText = computed(() => {
   if (page.value?.closed === 'OFFLINE') return '这张单标为已采购，不用在系统里下单。';
   return page.value?.closed ? '这张采购单已经完成。' : '';
 });
+
+async function hideBomChanges() {
+  await order.hideBomChanges();
+  bomChangesOpen.value = false;
+}
 
 async function confirmSkip(reason: PurchaseSkipReason) {
   const line = skipping.value;
@@ -142,8 +157,10 @@ function confirmBuyMore(ids: string[]) {
             </span>
           </template>
           <div class="ml-auto flex gap-8px">
+            <ElButton v-if="bomChanges.length" @click="bomChangesOpen = true">BOM 修改记录</ElButton>
             <ElButton
               v-if="canEdit && canCreateSupplier"
+              class="ml-0!"
               :disabled="!canWriteLines"
               @click="supplierCreateVisible = true"
             >
@@ -159,6 +176,7 @@ function confirmBuyMore(ids: string[]) {
             </ElButton>
             <ElButton
               v-if="page?.closed === 'OFFLINE' && order.canAdd.value"
+              class="ml-0!"
               :loading="busy"
               @click="order.setOffline(false)"
             >
@@ -174,6 +192,13 @@ function confirmBuyMore(ids: string[]) {
             }}
           </template>
           ，确认后自动加进来
+        </p>
+        <p v-if="bomChangeNotice" class="mt-4px flex-y-center gap-12px text-warning" data-testid="bom-change-notice">
+          {{ bomChangeNotice }}
+          <ElButton link type="primary" @click="bomChangesOpen = true">查看</ElButton>
+          <ElButton v-if="order.canAdd.value" class="ml-0!" link type="primary" @click="hideBomChanges">
+            知道了
+          </ElButton>
         </p>
       </header>
 
@@ -306,6 +331,14 @@ function confirmBuyMore(ids: string[]) {
       :saving="busy"
       @close="skipping = null"
       @confirm="confirmSkip"
+    />
+    <BomChangesDialog
+      v-if="bomChangesOpen"
+      :records="bomChanges"
+      :show-product="(page?.products.length ?? 0) > 1"
+      :can-hide="Boolean(bomChangeNotice) && order.canAdd.value"
+      @close="bomChangesOpen = false"
+      @hide="hideBomChanges"
     />
     <BuyMoreDialog v-if="buyingMore" :lines="orderedLines" @close="buyingMore = false" @confirm="confirmBuyMore" />
     <SupplierCreateDrawer

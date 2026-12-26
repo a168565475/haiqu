@@ -188,10 +188,12 @@ def source_issues(snapshot):
     return issues
 
 
-def _save_group_line(group, number, snapshot):
+def _save_group_line(group, number, snapshot, *, taken=()):
+    """taken：不动的老行已经占着的来源行号。新行的来源仍在 source_snapshot 里，只是不再占这个号。"""
+    source_line_id = snapshot.get("source_bom_line_id_snapshot")
     return PurchaseGroupLine.objects.create(
         purchase_group=group, line_number=number,
-        source_bom_line_id_snapshot=snapshot.get("source_bom_line_id_snapshot"),
+        source_bom_line_id_snapshot=None if source_line_id in taken else source_line_id,
         product_line_id_snapshot=snapshot.get("product_line_id_snapshot"),
         required_quantity=snapshot.get("required_quantity"),
         source_unit_text=snapshot.get("source_unit_text", ""),

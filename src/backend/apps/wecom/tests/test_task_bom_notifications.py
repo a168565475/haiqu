@@ -94,7 +94,8 @@ def task_events():
 
 def verify(f, bom):
     bom.refresh_from_db()
-    return verify_bom(bom=bom, quantity_confirmation_reason="", actor_employee=f.employee, request=request_for(f, bom))
+    return verify_bom(bom=bom, quantity_confirmation_reason="", change_reason="改用料", actor_employee=f.employee,
+                      request=request_for(f, bom))
 
 
 @override_settings(**SETTINGS)

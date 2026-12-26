@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from apps.boms.api.serializers import BomChangeRecordSerializer
+
 from ..models import PurchaseSkipReason
 from .group_serializers import PurchaseGroupProgressLineSerializer
 from .serializers import PurchaseSetPricingSerializer
@@ -41,6 +43,11 @@ class TaskOrderSkipSerializer(serializers.Serializer):
 
 class TaskOrderOfflineSerializer(serializers.Serializer):
     offline = serializers.BooleanField()
+
+
+class TaskOrderBomChangesSeenSerializer(serializers.Serializer):
+    # 页面上看到的最新一条的时间，看的时候又改的那次还会再提示。
+    until = serializers.DateTimeField()
 
 
 class TaskOrderQuerySerializer(serializers.Serializer):
@@ -133,6 +140,7 @@ class TaskOrderPageSerializer(serializers.Serializer):
     bom_confirmed_at = serializers.DateTimeField(allow_null=True)
     products = TaskOrderProductSerializer(many=True)
     lines = TaskOrderLineSerializer(many=True)
+    bom_changes = BomChangeRecordSerializer(many=True)
     problem_lines = TaskOrderProblemSerializer(many=True)
     suppliers = TaskOrderSupplierSerializer(many=True)
     placed_order_id = serializers.UUIDField(required=False)

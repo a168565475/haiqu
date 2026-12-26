@@ -1442,6 +1442,7 @@ class BomUpdateInputSerializer(serializers.Serializer):
     intent = serializers.ChoiceField(choices=("draft", "verify"), default="draft")
     confirmation_token = serializers.CharField(required=False, allow_blank=True, max_length=100000)
     quantity_confirmation_reason = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    change_reason = serializers.CharField(required=False, allow_blank=True, max_length=500)
     defer_import_material_matching = serializers.BooleanField(required=False, default=False)
 
     def to_internal_value(self, data):
@@ -2518,7 +2519,35 @@ class BomMaterialSavePreviewResponseSerializer(serializers.Serializer):
     data = BomMaterialSavePreviewDataSerializer()
 
 
+class BomChangeSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=["ORDER_QUANTITY", "ADDED", "REMOVED", "REPLACED", "PURCHASE", "USAGE"])
+    component = serializers.CharField(allow_blank=True)
+    bom_line_id = serializers.CharField(allow_blank=True)
+    section = serializers.CharField(allow_blank=True)
+    name = serializers.CharField()
+    material = serializers.CharField()
+    packaging = serializers.BooleanField()
+    before = serializers.CharField()
+    after = serializers.CharField()
+    # 只有采购页带：已经下单的数量和 BOM 差多少。
+    note = serializers.CharField(required=False)
+
+
+class BomChangeRecordSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    bom_id = serializers.UUIDField()
+    product_line_id = serializers.UUIDField()
+    product_name = serializers.CharField()
+    confirmed_at = serializers.DateTimeField()
+    recorded_at = serializers.DateTimeField()
+    employee_name = serializers.CharField(allow_blank=True)
+    reason = serializers.CharField(allow_blank=True)
+    changes = BomChangeSerializer(many=True)
+    is_new = serializers.BooleanField(required=False)
+
+
 class BomVerifyInputSerializer(serializers.Serializer):
+    change_reason = serializers.CharField(required=False, allow_blank=True, max_length=500)
     quantity_confirmation_reason = serializers.CharField(
         required=False,
         allow_blank=True,

@@ -1,3 +1,4 @@
+import type { BomChangeRecord } from '@/types/bomChange';
 import type { TaskOrderLine, TaskOrderPage } from '@/types/taskOrder';
 
 /** 采购单页面用例的数据：两行五金，第一行以前买过 */
@@ -82,7 +83,37 @@ export function pageFixture(changes: Partial<TaskOrderPage> = {}): TaskOrderPage
     ],
     lines: [lineFixture(1, { last_purchase: lastPurchase }), lineFixture(2)],
     problem_lines: [],
+    bom_changes: [],
     suppliers: [],
+    ...changes
+  };
+}
+
+export function bomChangeFixture(changes: Partial<BomChangeRecord> = {}): BomChangeRecord {
+  return {
+    id: 'change-1',
+    bom_id: 'bom-1',
+    product_line_id: 'product-1',
+    product_name: '折叠椅 黑',
+    confirmed_at: '2026-12-27T09:00:00+08:00',
+    recorded_at: '2026-12-27T09:00:00.123456+08:00',
+    employee_name: '张工',
+    reason: '客户改结构',
+    changes: [
+      {
+        kind: 'USAGE',
+        component: 'c1',
+        bom_line_id: 'bom-line-1',
+        section: '五金件',
+        name: '螺丝1',
+        material: '螺丝1 M6',
+        packaging: false,
+        before: '每件 2 个',
+        after: '每件 3 个',
+        note: '100 个，还差 50 个'
+      }
+    ],
+    is_new: true,
     ...changes
   };
 }

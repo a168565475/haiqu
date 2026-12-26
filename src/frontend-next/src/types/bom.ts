@@ -467,6 +467,7 @@ export interface BomPendingCatalogItem {
 export interface BomMaterialSaveOptions {
   intent: 'draft' | 'verify'
   quantity_confirmation_reason?: string
+  change_reason?: string
   confirmation_token?: string
 }
 

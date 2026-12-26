@@ -15,6 +15,7 @@ from apps.boms.models import Bom, BomLine, BomStatus
 from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
+from apps.material_catalog.snapshots import renamed_catalogs
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
 from apps.products.material_identity import lock_bom_line_material_identities
 
@@ -211,10 +212,57 @@ def _upgrade_single_group(group, lines, products, components):
     return True
 
 
-def _refresh_lines(group, sources):
-    """让没下单的行等于最新确认的 BOM。返回变过的行数。
+def follows_bom(line, orders):
+    """这一行能不能跟着 BOM 改。来源对不上的旧数据、下单时没记来源清单的老采购单保持原样。"""
+    return not line.compatibility_issues and all(
+        (item.calculation_snapshot or {}).get("group_source_contributions") for item in orders)
 
-    已买够的行不动。买了一部分的，物料没换时更新需求量，剩余量按新 BOM 算。
+
+MATERIAL_FIELDS = ("material_catalog_id", "material_selection_snapshot", "material_attributes_snapshot", "part_name_snapshot",
+                   "specification_snapshot", "material_snapshot", "category_snapshot", "raw_material_snapshot")
+
+
+def _current_key(snapshot, renamed):
+    """按现在的品名档案算的物料身份。旧品名归档改名后，料还是同一种。"""
+    catalog_id = renamed.get(str(snapshot.get("material_catalog_id")))
+    if catalog_id:
+        snapshot = {**snapshot, "material_catalog_id": catalog_id,
+                    "material_selection_snapshot": {**snapshot["material_selection_snapshot"], "catalog_id": catalog_id}}
+    return purchase_merge_key(snapshot)
+
+
+def renamed_materials(lines, checked):
+    return renamed_catalogs({line.source_snapshot.get("material_catalog_id") for line in lines}
+                            | {item.snapshot.get("material_catalog_id") for item in checked})
+
+
+def same_material(line, checked, renamed):
+    """采购行和 BOM 这一行是不是同一种料。旧数据算不出来的，当作没换。"""
+    try:
+        return _current_key(checked.snapshot, renamed) == _current_key(line.source_snapshot, renamed)
+    except ValidationError:
+        return True
+
+
+def _keep_ordered_name(saved, fresh):
+    """下过单的料，BOM 只是换成了新品名：量跟新 BOM，品名档案沿用下单时的，补买和收货才会记到同一种料上。"""
+    old, new = saved["calculation_snapshot"], fresh["calculation_snapshot"]
+    return {**fresh, **{key: saved[key] for key in MATERIAL_FIELDS if key in saved},
+            "calculation_snapshot": {**new, **{key: old[key] for key in MATERIAL_FIELDS if key in old and key in new}}}
+
+
+def _dropped_components(snapshot, rows):
+    """这一行下过单、现在 BOM 里已经没有的部件，采购页的修改记录要写明已经下了多少。"""
+    left = {(row["product_line_id_snapshot"], row["component_identity"]) for row in rows}
+    before = [*snapshot.get("dropped_components", []),
+              *([item["product_line_id"], item["component_identity"]] for item in snapshot["source_contributions"])]
+    return [list(part) for part in dict.fromkeys(map(tuple, before)) if part not in left]
+
+
+def _refresh_lines(group, sources):
+    """让每一行等于最新确认的 BOM。返回变过的行数。
+
+    下过单的行，物料没换时更新需求量：加了就还要买差额，少了就算多下，已经下出去的单不动。
     BOM 正在改（没确认）的产品保持原样，页面上另外挡住。
     """
     ready = {str(item.product.pk): item for item in sources if not item.blocked}
@@ -224,16 +272,18 @@ def _refresh_lines(group, sources):
     for item in PurchaseOrderLine.objects.filter(purchase_group_line__in=lines).select_related("purchase_order"):
         order_lines[item.purchase_group_line_id].append(item)
 
+    renamed = renamed_materials(lines, desired.values())
     claimed = set()
     plans = []
     for line in lines:
         saved = line.source_snapshot
         active = [item["source_snapshot"] for item in saved.get("source_contributions", [])]
         orders = order_lines[line.pk]
-        quantity, bars = ordered_quantities(line, orders)
-        traceable = all((item.calculation_snapshot or {}).get("group_source_contributions") for item in orders)
-        if line.compatibility_issues or fully_ordered(line.required_quantity, _suggested_bars(saved), quantity, bars) or (orders and not traceable):
-            claimed.update((item["product_line_id_snapshot"], item["component_identity"]) for item in active)
+        if not follows_bom(line, orders):
+            for key in ((item["product_line_id_snapshot"], item["component_identity"]) for item in active):
+                # 老采购单的行不动；但 BOM 换了料，新料还是要买。
+                if line.compatibility_issues or key not in desired or same_material(line, desired[key], renamed):
+                    claimed.add(key)
         else:
             plans.append((line, active, orders))
 
@@ -241,7 +291,8 @@ def _refresh_lines(group, sources):
     for key in claimed:
         pool.pop(key, None)
     kept = {}
-    for line, active, _ in plans:
+    for line, active, orders in plans:
+        ordered = ordered_quantities(line, orders)[0]
         # 旧数据的物料身份算不出来时，当作换了物料，由最新 BOM 重新生成。
         try:
             line_key = purchase_merge_key(line.source_snapshot) if active else None
@@ -254,19 +305,34 @@ def _refresh_lines(group, sources):
                 rows.append(item)
                 continue
             fresh = pool.get(source_key)
-            if fresh is not None and fresh.key == line_key:
+            if fresh is None or line_key is None:
+                continue
+            if fresh.key == line_key:
                 rows.append(fresh.snapshot)
+                del pool[source_key]
+            elif ordered and same_material(line, fresh, renamed):
+                rows.append(_keep_ordered_name(item, fresh.snapshot))
                 del pool[source_key]
     by_key = {}
     for line, active, _ in plans:
         if kept[line.pk]:
             by_key.setdefault(purchase_merge_key(kept[line.pk][0]), kept[line.pk])
+    bought = {}
+    for line, _, orders in plans:
+        if ordered_quantities(line, orders)[0]:
+            try:
+                bought.setdefault(_current_key(line.source_snapshot, renamed), line)
+            except ValidationError:
+                continue
     added = {}
     for fresh in pool.values():
-        rows = by_key.get(fresh.key)
+        rows, snapshot = by_key.get(fresh.key), fresh.snapshot
+        if rows is None and (line := bought.get(_current_key(snapshot, renamed))):
+            # 删了又加回来、换了又换回来的料：接着用已经下过单的那一行，只买差额，不能按全量再买一遍。
+            rows, snapshot = kept[line.pk], _keep_ordered_name(line.source_snapshot, snapshot)
         if rows is None:
             rows = by_key[fresh.key] = added[fresh.key] = []
-        rows.append(fresh.snapshot)
+        rows.append(snapshot)
 
     updates, closed, removed = [], [], []
     for line, active, orders in plans:
@@ -285,8 +351,9 @@ def _refresh_lines(group, sources):
     # 来源行号在一张采购单里唯一，先全部让出来再写，避免换来换去时撞上。
     PurchaseGroupLine.objects.filter(pk__in=[line.pk for line, _ in updates]).update(source_bom_line_id_snapshot=None)
     for line, ordered in closed:
-        # 买了一部分后 BOM 换掉了这个料：已买的照常收货，剩下的不再买。
-        line.source_snapshot = {**line.source_snapshot, "source_contributions": [], "required_quantity": str(ordered)}
+        # 下过单后 BOM 换掉或删掉了这个料：已买的照常收货，剩下的不再买。
+        line.source_snapshot = {**line.source_snapshot, "source_contributions": [], "required_quantity": str(ordered),
+                                "dropped_components": _dropped_components(line.source_snapshot, [])}
         line.required_quantity, line.order_terms, line.source_bom_line_id_snapshot = ordered, {}, None
         line.save(update_fields=["source_snapshot", "required_quantity", "order_terms", "source_bom_line_id_snapshot", "updated_at"])
     for line, orders in removed:
@@ -296,21 +363,26 @@ def _refresh_lines(group, sources):
             line.save(update_fields=["source_snapshot", "source_bom_line_id_snapshot", "updated_at"])
         else:
             line.delete()
+    taken = {str(pk) for pk in group.lines.filter(source_bom_line_id_snapshot__isnull=False).values_list(
+        "source_bom_line_id_snapshot", flat=True)}
     for line, rows in updates:
         merged = merge_purchase_snapshots(rows)
         if external := line.source_snapshot.get("external_source_snapshots"):
             merged["external_source_snapshots"] = external
+        if order_lines[line.pk] and (dropped := _dropped_components(line.source_snapshot, rows)):
+            merged["dropped_components"] = dropped
         required = Decimal(merged["required_quantity"])
         if required != line.required_quantity:
             line.order_terms = {key: value for key, value in line.order_terms.items() if key not in QUANTITY_TERMS}
         line.source_snapshot, line.required_quantity = merged, required
-        line.source_bom_line_id_snapshot = merged["source_bom_line_id_snapshot"]
+        source_line_id = merged["source_bom_line_id_snapshot"]
+        line.source_bom_line_id_snapshot = None if source_line_id in taken else source_line_id
         line.product_line_id_snapshot = merged["product_line_id_snapshot"]
         line.save()
     number = max(group.lines.values_list("line_number", flat=True), default=0)
     for rows in added.values():
         number += 1
-        _save_group_line(group, number, merge_purchase_snapshots(rows))
+        _save_group_line(group, number, merge_purchase_snapshots(rows), taken=taken)
     _drop_broken_sets(group.lines.all())
     return len(updates) + len(closed) + len(removed) + len(added)
 
@@ -364,7 +436,8 @@ def _create_group(task, actor_employee, request):
         group_number="CGZD" + next_purchase_order_number()[4:], production_task=task,
         production_task_number_snapshot=task.task_number, sales_order_number_snapshot=task.order_number,
         customer_name_snapshot=task.customer_account.account_name if task.customer_account_id else "",
-        source_revision=_combined_revision({}), created_by_employee=actor_employee)
+        source_revision=_combined_revision({}), created_by_employee=actor_employee,
+        bom_changes_seen_at=timezone.now())  # 建单以前改过的，建出来就已经是改后的样子，不用提示
     write_audit_log(object_type="PURCHASE_GROUP", object_id=group.pk, action="CREATED", context_type="PRODUCTION_TASK",
                     context_id=task.pk, actor_employee=actor_employee, request=request,
                     after_data={"group_number": group.group_number, "opened_from_task": True})
@@ -583,6 +656,17 @@ def skip_task_order_line(*, task_id, line_id, reason, allowed_task_ids, actor_em
         object_type="PURCHASE_GROUP", object_id=group.pk, action="LINE_SKIPPED" if reason else "LINE_SKIP_CANCELLED",
         context_type="PRODUCTION_TASK", context_id=task_id, actor_employee=actor_employee, request=request,
         before_data={"line_id": str(line.pk), "skip_reason": before}, after_data={"line_id": str(line.pk), "skip_reason": reason})
+    return group.pk
+
+
+@transaction.atomic
+def mark_bom_changes_seen(*, task_id, until, allowed_task_ids, actor_employee, request):
+    """“知道了”：收起看过的提示。只记时间，不算改采购单，别人正在填的内容不受影响。"""
+    group = _task_group(_lock_task(task_id, allowed_task_ids))
+    if group is None:
+        raise NotFound("这张任务单还没有采购单，请重新打开。")
+    if group.bom_changes_seen_at is None or group.bom_changes_seen_at < until:
+        PurchaseGroup.objects.filter(pk=group.pk).update(bom_changes_seen_at=until)
     return group.pk
 
 

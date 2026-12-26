@@ -9,7 +9,7 @@ import * as assistantApi from '@/api/assistant';
 import { fetchPurchaseOrderOptions } from '@/api/purchaseOrders';
 import * as api from '@/api/taskOrders';
 import type { TaskOrderPage } from '@/types/taskOrder';
-import { lastPurchase, lineFixture, pageFixture } from './spec-support';
+import { bomChangeFixture, lastPurchase, lineFixture, pageFixture } from './spec-support';
 import TaskOrderView from './index.vue';
 
 const auth = vi.hoisted(() => ({ denied: new Set<string>() }));
@@ -223,6 +223,57 @@ describe('打开采购单', () => {
     vi.mocked(api.openTaskOrder).mockResolvedValue(respond(pageFixture()));
     await click('重新读取');
     expect(rows()).toHaveLength(2);
+  });
+});
+
+describe('BOM 改过', () => {
+  const notice = () => wrapper.find('[data-testid="bom-change-notice"]');
+
+  it('没改过不提示，也没有入口', async () => {
+    await open();
+    expect(notice().exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('BOM 修改记录');
+  });
+
+  it('顶部说哪天改过、几处，点查看列出原因、前后数字和已下单的差额', async () => {
+    await open(pageFixture({ bom_changes: [bomChangeFixture()] }));
+    expect(notice().text()).toContain('BOM 在 12-27 改过，1 处有变化');
+    await click('查看');
+    for (const text of ['客户改结构', '张工', '每件 2 个', '每件 3 个', '100 个，还差 50 个'])
+      expect(dialog()).toContain(text);
+  });
+
+  it('点知道了只收起提示，正在填的内容不动；入口还在', async () => {
+    await open(pageFixture({ bom_changes: [bomChangeFixture()] }));
+    await input(1, 'purchase-line-unit-price').setValue('1.5');
+    const seen = [bomChangeFixture({ is_new: false })];
+    vi.mocked(api.markBomChangesSeen).mockResolvedValue(respond(pageFixture({ bom_changes: seen }), 'v1'));
+    await click('知道了');
+    expect(api.markBomChangesSeen).toHaveBeenCalledExactlyOnceWith('task-1', '2026-12-27T09:00:00.123456+08:00');
+    expect(notice().exists()).toBe(false);
+    expect(input(1, 'purchase-line-unit-price').element.value).toBe('1.5');
+    await click('BOM 修改记录');
+    expect(dialog()).toContain('客户改结构');
+  });
+
+  it('只有查看权限的人看得到提示，不能替采购收起', async () => {
+    auth.denied.add('procurement.add_purchaseorder');
+    await open(pageFixture({ bom_changes: [bomChangeFixture()] }));
+    expect(notice().text()).toContain('查看');
+    expect(notice().text()).not.toContain('知道了');
+  });
+
+  it('下过单又要补的料，建议采购量是差额，气泡里说明怎么来的', async () => {
+    const line = lineFixture(1, {
+      required_quantity: '120.0000',
+      purchased_quantity: '100.0000',
+      remaining_purchase_quantity: '20.0000'
+    });
+    await open(pageFixture({ lines: [line] }));
+    const source = rows()[0].get('.quantity-source-trigger');
+    expect(source.text()).toBe('20 个');
+    await source.trigger('click');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('已下单 100 个，BOM 一共要 120 个'));
   });
 });
 

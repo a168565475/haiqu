@@ -2,13 +2,15 @@
 import { computed, markRaw, ref } from 'vue';
 import PurchaseQuantitySources from '../../PurchaseQuantitySources.vue';
 import MaterialTooltip from '../../modules/material-tooltip.vue';
-import { purchaseMaterialName } from '../../purchaseMaterialDisplay';
+import RightBrace from '../../modules/right-brace.vue';
 import AmountCell from '../../order-form/modules/cells/amount-cell.vue';
-import DeliveryCell from '../../order-form/modules/cells/delivery-cell.vue';
 import PriceCell from '../../order-form/modules/cells/price-cell.vue';
 import QuantityCell from '../../order-form/modules/cells/quantity-cell.vue';
 import SpecificationCell from '../../order-form/modules/cells/specification-cell.vue';
-import SupplierCell from '../../order-form/modules/cells/supplier-cell.vue';
+import { fansOut, materialText, sharesText } from '../line-order';
+import type { MaterialField } from '../line-order';
+import { mergeRows, needsBrace } from '../merged-cells';
+import type { CellSizes } from '../merged-cells';
 import {
   isOtherSpecificationPrice,
   isSectionRow,
@@ -19,14 +21,18 @@ import {
 } from '../task-lines';
 import type { MaterialRow, PendingRow, SectionRow, TaskLineDraft } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';
+import MergedText from './merged-text.vue';
+import SectionFill from './section-fill.vue';
 import SetPriceCell from './set-price-cell.vue';
+import SharedTerm from './shared-term.vue';
 
 /** 还没下单的物料，按分区归类，每个物料只占一行。每个可编辑格是独立组件，输入时只更新自己这一格 */
 const props = defineProps<{
   cellClass: (scope: { row: TaskLineDraft; column: { label?: string } }) => string;
 }>();
 const emit = defineEmits<{ skip: [line: TaskLineDraft]; flag: [line: TaskLineDraft] }>();
-const { taskLines, canEdit, busy, loading, purchasePriceUnit, removeExtra } = useTaskOrderContext();
+const { taskLines, canEdit, busy, loading, purchasePriceUnit, removeExtra, termSizes, setSizes } =
+  useTaskOrderContext();
 
 // 表格只需观察行的增减和顺序，格内仍绑定原来的响应式明细。
 const rows = computed(() => markRaw(sectionRows(taskLines.value.slice())));
@@ -39,12 +45,68 @@ const rowClassName = ({ row }: { row: unknown }) => (isSection(row) ? 'is-sectio
 const cellClassName = ({ row, column }: { row: unknown; column: { label?: string } }) =>
   isSection(row) ? '' : props.cellClass({ row: lineOf(row), column });
 
-/** 一套一个价：单价、交期、金额各合成一格，左边用右括号括住这一套的料 */
-const setColumns = ['采购单价', '采购交期', '采购金额（元）'];
+const materials = computed(() => rows.value.filter((row): row is MaterialRow => !isSectionRow(row)));
+const texts = computed(() => materials.value.map(({ line }) => materialText(line)));
+/** 品名、材质、规格、颜色：同一分类里上下相邻、写的一样，就合成一格。哪几列能合并看分类 */
+const textSizes = computed(() => {
+  // 智能体选中的料按行标底色，标了和没标的不能合在一起
+  const shades = materials.value.map(({ line }) => props.cellClass({ row: line, column: { label: '分类 / 物料' } }));
+  const sizesOf = (field: MaterialField) =>
+    mergeRows(materials.value.length, (previous, current) => {
+      const [above, below] = [materials.value[previous], materials.value[current]];
+      if (above.isLast || (field === 'name' && shades[previous] !== shades[current])) return false;
+      return sharesText(above.line, below.line, field);
+    });
+  return {
+    name: sizesOf('name'),
+    material: sizesOf('material'),
+    specification: sizesOf('specification'),
+    color: sizesOf('color')
+  };
+});
+
+const columnSizes = computed<Record<string, CellSizes>>(() => ({
+  '分类 / 物料': textSizes.value.name,
+  材质: textSizes.value.material,
+  规格: textSizes.value.specification,
+  颜色: textSizes.value.color,
+  供应商: termSizes.supplier_id.value,
+  采购单价: setSizes.value,
+  采购交期: termSizes.delivery_date.value,
+  '金额（元）': setSizes.value
+}));
+/** 左边还分着，用右括号把左边几行括到这一格；面料反过来，由这一格分到右边几行 */
+const columnOrder: MaterialField[] = ['name', 'material', 'specification', 'color'];
+function textCell(row: unknown, field: MaterialField) {
+  const { index, line } = asMaterial(row);
+  const sizes = textSizes.value;
+  const besides = (step: number) => {
+    const neighbor = columnOrder[columnOrder.indexOf(field) + step];
+    return Boolean(neighbor) && needsBrace(sizes[field], sizes[neighbor], index);
+  };
+  return {
+    text: texts.value[index][field],
+    merged: sizes[field][index] > 1,
+    brace: besides(-1),
+    fan: fansOut(line) && besides(1)
+  };
+}
+/** 合并的品名一直连到这一组的最后一行，那一行是分区末尾时连线收口 */
+const endsSection = (row: unknown) => {
+  const { index } = asMaterial(row);
+  return materials.value[index + Math.max(textSizes.value.name[index], 1) - 1].isLast;
+};
+
+/** 分类标题行：供应商、交期前面的空格子合起来写说明 */
+const sectionSpans: Record<string, number> = { 材质: 4, 规格: 0, 颜色: 0, 建议采购量: 0, 实际采购数量: 2, 采购单价: 0 };
 function spanMethod({ row, column }: { row: unknown; column: { label?: string } }): [number, number] {
-  const set = isSection(row) ? null : asMaterial(row).set;
-  if (!set || !setColumns.includes(column.label ?? '')) return [1, 1];
-  return set.start === asMaterial(row).index ? [set.size, 1] : [0, 0];
+  const label = column.label ?? '';
+  if (isSection(row)) {
+    const width = sectionSpans[label] ?? 1;
+    return width ? [1, width] : [0, 0];
+  }
+  const size = columnSizes.value[label]?.[asMaterial(row).index] ?? 1;
+  return size ? [size, 1] : [0, 0];
 }
 /** 整套的金额记在发起按套计价的那一行上 */
 const amountLine = (row: unknown) => asMaterial(row).set?.anchor ?? lineOf(row);
@@ -74,29 +136,41 @@ function leaveLast(event: Event) {
       :span-method="spanMethod"
       data-testid="pending-lines"
     >
-      <ElTableColumn label="分类 / 物料" min-width="184" fixed>
+      <ElTableColumn label="分类 / 物料" min-width="146" class-name="is-first" fixed>
         <template #default="{ row }">
           <span v-if="isSection(row)" class="whitespace-nowrap">
             <strong class="font-600">{{ asSection(row).title }}</strong>
-            <span class="ml-8px text-secondary">{{ asSection(row).count }}</span>
+            <span class="ml-8px text-secondary">{{ asSection(row).lines.length }}</span>
           </span>
           <template v-else>
-            <span class="branch" :class="{ 'is-last': asMaterial(row).isLast }" aria-hidden="true" />
-            <span class="block truncate pl-20px font-500" :title="purchaseMaterialName(lineOf(row))">
-              {{ purchaseMaterialName(lineOf(row)) }}
+            <span class="branch" :class="{ 'is-last': endsSection(row) }" aria-hidden="true" />
+            <span class="material-name font-500" :title="texts[asMaterial(row).index].name">
+              {{ texts[asMaterial(row).index].name }}
               <span v-if="asMaterial(row).movedFrom" class="ml-4px text-12px text-secondary font-400">
                 {{ asMaterial(row).movedFrom }}
               </span>
             </span>
+            <RightBrace v-if="textCell(row, 'name').fan" reverse />
           </template>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="规格" min-width="100">
-        <template #default="{ row }"><SpecificationCell v-if="!isSection(row)" :line="lineOf(row)" /></template>
-      </ElTableColumn>
-      <ElTableColumn label="颜色" min-width="78" show-overflow-tooltip>
+      <ElTableColumn label="材质" min-width="84">
         <template #default="{ row }">
-          <template v-if="!isSection(row)">{{ lineOf(row).material_color || '—' }}</template>
+          <MergedText v-if="!isSection(row)" v-bind="textCell(row, 'material')" />
+          <div v-else-if="canEdit" class="text-right text-secondary">统一设置{{ asSection(row).title }}供应商</div>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="规格" min-width="90">
+        <template #default="{ row }">
+          <template v-if="!isSection(row)">
+            <MergedText v-if="textCell(row, 'specification').merged" v-bind="textCell(row, 'specification')" />
+            <SpecificationCell v-else :line="lineOf(row)" />
+          </template>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="颜色" min-width="82">
+        <template #default="{ row }">
+          <MergedText v-if="!isSection(row)" v-bind="textCell(row, 'color')" />
         </template>
       </ElTableColumn>
       <ElTableColumn label="建议采购量" min-width="104" align="right" class-name="whitespace-nowrap">
@@ -113,17 +187,19 @@ function leaveLast(event: Event) {
           </template>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="供应商" min-width="126" class-name="is-editable">
+      <ElTableColumn label="供应商" min-width="120" class-name="is-editable">
         <template #default="{ row }">
-          <SupplierCell v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" />
+          <SharedTerm v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" field="supplier_id" />
+          <SectionFill v-else-if="canEdit" :section="asSection(row)" field="supplier_id" />
         </template>
       </ElTableColumn>
-      <ElTableColumn label="实际采购数量" width="120" class-name="is-editable">
+      <ElTableColumn label="实际采购数量" width="124" class-name="is-editable">
         <template #default="{ row }">
           <QuantityCell v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" />
+          <div v-else-if="canEdit" class="text-right text-secondary">统一设置{{ asSection(row).title }}交期</div>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="采购单价" width="142" class-name="is-editable">
+      <ElTableColumn label="采购单价" width="128" class-name="is-editable">
         <template #default="{ row }">
           <SetPriceCell v-if="!isSection(row) && asMaterial(row).set" :set="asMaterial(row).set!" />
           <div
@@ -139,15 +215,16 @@ function leaveLast(event: Event) {
           </div>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="采购交期" width="126" class-name="is-editable">
+      <ElTableColumn label="采购交期" width="128" class-name="is-editable">
         <template #default="{ row }">
-          <DeliveryCell v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" />
+          <SharedTerm v-if="!isSection(row)" :line="lineOf(row)" :index="asMaterial(row).index" field="delivery_date" />
+          <SectionFill v-else-if="canEdit" :section="asSection(row)" field="delivery_date" />
         </template>
       </ElTableColumn>
-      <ElTableColumn label="采购金额（元）" width="112" align="right">
+      <ElTableColumn label="金额（元）" width="88" align="right">
         <template #default="{ row }"><AmountCell v-if="!isSection(row)" :line="amountLine(row)" /></template>
       </ElTableColumn>
-      <ElTableColumn v-if="canEdit" label="操作" width="94" align="center" fixed="right">
+      <ElTableColumn v-if="canEdit" label="操作" width="92" align="center" fixed="right">
         <template #default="{ row }">
           <template v-if="!isSection(row)">
             <ElButton v-if="lineOf(row).extra" link type="primary" :disabled="busy" @click="removeExtra(lineOf(row))">
@@ -184,9 +261,12 @@ function leaveLast(event: Event) {
 
   // 分区标题和 BOM 裁剪明细里的部位同一种样子：浅底色，上边一条线
   :deep(.is-section > td.el-table__cell) {
-    height: 38px;
     background: var(--erp-color-subtle);
     box-shadow: inset 0 1px 0 var(--erp-color-control-border);
+  }
+
+  :deep(.is-first .cell) {
+    padding-left: 16px;
   }
 
   :deep(.is-editable .cell) {
@@ -210,6 +290,16 @@ function leaveLast(event: Event) {
     padding-right: 8px;
     padding-left: 8px;
   }
+}
+
+// 名字长时折成两行，行高不变
+.material-name {
+  display: -webkit-box;
+  overflow: hidden;
+  padding-left: 20px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 17px;
 }
 
 // 从别的规格带出来的单价，改过以前用提醒色

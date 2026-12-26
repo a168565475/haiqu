@@ -6,6 +6,9 @@ export const bomCatalogCategories: Record<string, string> = {
   面料类: 'FABRIC', 包材类: 'PACKAGING', 裁剪明细: 'FABRIC_SEMI',
 }
 
+/** 管材按根、面料按米买和算用量，单位是定死的 */
+export const fixedCategoryUnits: Record<string, '根' | '米'> = { TUBE: '根', FABRIC: '米' }
+
 export function catalogOwnOptions(item: MaterialCatalog, scope: MaterialScope): PublicMaterialOptions {
   return {
     category_key: item.category_key, template_key: item.template_key, scope, fields: [],

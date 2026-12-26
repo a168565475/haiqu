@@ -65,6 +65,16 @@ export function useGridNavigation(state: FormState, terms: BulkTerms, shape: Gri
     event.preventDefault();
   }
 
+  /** 合并的格子代表好几行，填一次每行都填上 */
+  function setTerm(line: PurchaseLineDraft, field: GridTerm, value: string | null): void {
+    const column = field === 'supplier_id' ? gridColumns.supplier : gridColumns.delivery;
+    const { first, last } = cellRows(lines.value.indexOf(line), column);
+    for (const row of lines.value.slice(first, last + 1)) {
+      if (field === 'supplier_id') row.supplier_id = value;
+      else row.delivery_date = value ?? '';
+    }
+  }
+
   function pasteGridTerm(event: ClipboardEvent, line: PurchaseLineDraft, field: GridTerm): void {
     const data = event.clipboardData;
     const input = event.target;
@@ -89,10 +99,10 @@ export function useGridNavigation(state: FormState, terms: BulkTerms, shape: Gri
     // 收起下拉面板并结束此前的搜索或日期输入，下一次回车就能按表格规则向下填。
     if (document.activeElement === input) input.blur();
     if (field === 'supplier_id') {
-      line.supplier_id = value;
+      setTerm(line, field, value);
       onLineSupplierChange(line);
     } else {
-      line.delivery_date = value;
+      setTerm(line, field, value);
       onLineDeliveryChange(line);
     }
     input.focus({ preventScroll: true });
@@ -104,10 +114,10 @@ export function useGridNavigation(state: FormState, terms: BulkTerms, shape: Gri
     const next = lines.value[cellRows(rowIndex, columnIndex).last + 1];
     if (!next) return;
     if (columnIndex === gridColumns.supplier && current.supplier_id) {
-      next.supplier_id = current.supplier_id;
+      setTerm(next, 'supplier_id', current.supplier_id);
       onLineSupplierChange(next);
     } else if (columnIndex === gridColumns.delivery && current.delivery_date) {
-      next.delivery_date = current.delivery_date;
+      setTerm(next, 'delivery_date', current.delivery_date);
       onLineDeliveryChange(next);
     }
   }
@@ -156,6 +166,8 @@ export function useGridNavigation(state: FormState, terms: BulkTerms, shape: Gri
     const target = navigableTarget(event, columnIndex);
     if (!target) return;
 
+    // 回车会把值填到下一格，两格可能就此合并，所以先记下现在占的行
+    const { first, last } = cellRows(rowIndex, columnIndex);
     let step = arrowSteps[event.key];
     if (event.key === 'Enter') {
       if (!event.shiftKey && [gridColumns.supplier, gridColumns.delivery].includes(columnIndex)) {
@@ -168,7 +180,6 @@ export function useGridNavigation(state: FormState, terms: BulkTerms, shape: Gri
     }
     if (!step || caretInsideText(event.key, target.input)) return;
 
-    const { first, last } = cellRows(rowIndex, columnIndex);
     const targetRow = step[0] > 0 ? last + 1 : first + step[0];
     const targetColumn = columnIndex + step[1];
     if (!insideGrid(targetRow, targetColumn)) return;
@@ -180,6 +191,7 @@ export function useGridNavigation(state: FormState, terms: BulkTerms, shape: Gri
   return {
     gridColumns,
     setFormPage,
+    setTerm,
     copyGridTerm,
     pasteGridTerm,
     fillNextGridRow,

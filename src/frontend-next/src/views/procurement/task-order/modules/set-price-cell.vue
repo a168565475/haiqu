@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { compactDecimal } from '@/utils/compactDecimal';
 import { formatQuantity } from '@/utils/format';
-import SetBrace from '../../modules/set-brace.vue';
+import RightBrace from '../../modules/right-brace.vue';
 import type { SetSpan } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';
 
@@ -11,7 +11,7 @@ const { editingSetId, canWriteLines } = useTaskOrderContext();
 </script>
 
 <template>
-  <SetBrace />
+  <RightBrace />
   <button
     type="button"
     class="set-price"

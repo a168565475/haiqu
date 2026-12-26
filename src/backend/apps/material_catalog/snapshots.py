@@ -95,3 +95,16 @@ def material_identity_key(snapshot):
         content.update({key: snapshot.get(key, "") for key in COLOR_FIELDS})
     encoded = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf8")).hexdigest()
+
+
+def renamed_catalogs(catalog_ids):
+    """已归档并改用别的品名的档案：旧编号 → 现在用的编号。料没变，只是换了档案。"""
+    from .models import MaterialCatalog
+    current = {str(pk): str(pk) for pk in catalog_ids if pk}
+    for _ in range(10):  # 可能先后改过几次名
+        moved = {str(old): str(new) for old, new in MaterialCatalog.objects.filter(
+            pk__in=set(current.values()), replacement_catalog__isnull=False).values_list("pk", "replacement_catalog_id")}
+        if not moved:
+            break
+        current = {old: moved.get(new, new) for old, new in current.items()}
+    return {old: new for old, new in current.items() if old != new}

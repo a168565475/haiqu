@@ -1751,6 +1751,7 @@ class Command(BaseCommand):
             bom = verify_bom(
                 bom=bom,
                 quantity_confirmation_reason="生产任务、产品行与交付批次数量一致。",
+                change_reason="生产任务、产品行与交付批次数量一致。",
                 actor_employee=actor,
                 request=_etag_request(bom),
             )

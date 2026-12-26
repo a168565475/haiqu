@@ -452,7 +452,7 @@ class PipePurchaseAllowanceApiTests(TestCase):
         self.assertIn("已发支数", str(blocked.data))
         requirement.internal_issued_quantity = 334 * 6
         requirement.save()
-        verified = fixtures.MaterialFlowBomTests.verify(self)
+        verified = fixtures.MaterialFlowBomTests.verify(self, change_reason="少买几根")
         self.assertEqual(verified.status_code, 200, verified.data)
         self.assertEqual(sync_pipe_requirement(revised.pk).required_quantity, 334 * 6)
 

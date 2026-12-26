@@ -1,3 +1,4 @@
+import type { BomChangeRecord } from './bomChange';
 import type { PurchaseGroupProgressLine } from './purchaseGroup';
 import type { PurchaseSetPricing } from './purchaseOrder';
 import type { PageMeta } from './referenceData';
@@ -109,6 +110,8 @@ export interface TaskOrderPage {
   products: TaskOrderProduct[];
   lines: TaskOrderLine[];
   problem_lines: TaskOrderProblem[];
+  /** 这张任务的 BOM 确认后又改过几次，新的在前；不含包材 */
+  bom_changes: BomChangeRecord[];
   suppliers: TaskOrderSupplier[];
   placed_order_id?: string;
 }

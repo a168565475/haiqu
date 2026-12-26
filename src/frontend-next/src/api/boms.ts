@@ -237,10 +237,10 @@ export async function syncBomOrderQuantity(id: string, etag: string): Promise<Ve
   ))
 }
 
-export async function verifyBom(id: string, quantityConfirmationReason: string, etag: string): Promise<VersionedBom> {
+export async function verifyBom(id: string, quantityConfirmationReason: string, etag: string, changeReason = ''): Promise<VersionedBom> {
   return versionedBom(await apiClient.post<DataResponse<BomDetail>>(
     `${basePath}${encodeURIComponent(id)}/verify/`,
-    { quantity_confirmation_reason: quantityConfirmationReason },
+    { quantity_confirmation_reason: quantityConfirmationReason, change_reason: changeReason },
     { headers: { 'If-Match': etag }, timeout: bomSaveTimeout },
   ))
 }

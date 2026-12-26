@@ -85,6 +85,9 @@ interface Editor {
   blankLine: (unit?: string) => BomLineInput;
   persistDraft: () => Promise<boolean>;
   submitVerification: () => Promise<void>;
+  changeRequest: { changes: unknown[] } | null;
+  changeReason: string;
+  answerChangeReason: (confirmed: boolean) => void;
   problems: LineProblem[];
   problemsOpen: boolean;
   selectedLineIndex: number;
@@ -486,6 +489,73 @@ describe('填一半也能存', () => {
   });
 });
 
+describe('确认过的 BOM 又改了', () => {
+  const changes = [
+    {
+      kind: 'USAGE',
+      component: 'c1',
+      bom_line_id: 'l1',
+      section: '辅料类',
+      name: '织带',
+      material: '织带 M6',
+      packaging: false,
+      before: '每件 1 米',
+      after: '每件 2 米'
+    }
+  ];
+  const reasonNeeded = (suggested = '') =>
+    new AxiosError('conflict', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 409,
+      data: {
+        error: {
+          code: 'BOM_CHANGE_REASON_REQUIRED',
+          message: '这张 BOM 确认过又改了，请写明为什么改。',
+          meta: { changes, suggested_reason: suggested }
+        }
+      }
+    } as never);
+  const reasons = () => vi.mocked(api.saveBomDraft).mock.calls.map(call => call[3]?.change_reason);
+
+  it('后端说要写原因才弹框，写完带着原因再确认一次', async () => {
+    const { vm } = await open();
+    vi.mocked(api.saveBomDraft).mockRejectedValueOnce(reasonNeeded());
+    const submitted = vm.submitVerification();
+    await vi.waitFor(() => expect(vm.changeRequest?.changes).toEqual(changes));
+    expect(vm.changeReason).toBe('');
+    vm.changeReason = ' 客户改结构 ';
+    vm.answerChangeReason(true);
+    await submitted;
+    expect(reasons()).toEqual([undefined, '客户改结构']);
+    expect(vm.changeRequest).toBeNull();
+    expect(vm.changeReason).toBe('');
+  });
+
+  it('点取消就不确认，也不报错', async () => {
+    const failed = vi.spyOn(ElMessage, 'error');
+    const { vm } = await open();
+    vi.mocked(api.saveBomDraft).mockRejectedValueOnce(reasonNeeded());
+    const submitted = vm.submitVerification();
+    await vi.waitFor(() => expect(vm.changeRequest).not.toBeNull());
+    vm.answerChangeReason(false);
+    await submitted;
+    expect(api.saveBomDraft).toHaveBeenCalledTimes(1);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('订单改了数量时原因先填好；没确认成功，写过的原因还在', async () => {
+    const { vm } = await open();
+    vi.mocked(api.saveBomDraft)
+      .mockRejectedValueOnce(reasonNeeded('订单数量从 100 改为 120'))
+      .mockRejectedValueOnce(new AxiosError('bad', 'ERR_BAD_REQUEST', undefined, undefined, { status: 400 } as never));
+    const submitted = vm.submitVerification();
+    await vi.waitFor(() => expect(vm.changeReason).toBe('订单数量从 100 改为 120'));
+    vm.changeReason = '客户加单';
+    vm.answerChangeReason(true);
+    await submitted;
+    expect(vm.changeReason).toBe('客户加单');
+  });
+});
+
 describe('整份 BOM 原料自动保存', () => {
   it('草稿超时保留填写，提示核对保存结果，且只提交一次', async () => {
     const warning = vi.spyOn(ElMessage, 'warning');
@@ -719,7 +789,7 @@ describe('整份 BOM 原料自动保存', () => {
     const { vm } = await open();
     vm.quantityReason = '核对数量';
     await vm.submitVerification();
-    expect(api.verifyBom).toHaveBeenCalledWith('b1', '核对数量', 'v1');
+    expect(api.verifyBom).toHaveBeenCalledWith('b1', '核对数量', 'v1', '');
     expect(api.previewBomMaterialSave).not.toHaveBeenCalled();
     expect(api.saveBomDraft).not.toHaveBeenCalled();
   });

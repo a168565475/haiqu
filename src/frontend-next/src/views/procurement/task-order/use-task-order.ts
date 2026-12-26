@@ -3,7 +3,14 @@ import type { Ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { fetchPurchaseOrderOptions } from '@/api/purchaseOrders';
-import { fetchTaskOrder, openTaskOrder, saveTaskOrder, setTaskOffline, skipTaskOrderLine } from '@/api/taskOrders';
+import {
+  fetchTaskOrder,
+  markBomChangesSeen,
+  openTaskOrder,
+  saveTaskOrder,
+  setTaskOffline,
+  skipTaskOrderLine
+} from '@/api/taskOrders';
 import { onPageReturn } from '@/composables/usePageActive';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { formatQuantity } from '@/utils/format';
@@ -220,6 +227,18 @@ export function useTaskOrder(taskId: string) {
     if (changed && offline) router.push({ name: 'purchase-orders' });
   }
 
+  /** “知道了”：只收起提示，正在填的内容不动 */
+  async function hideBomChanges() {
+    const latest = page.value?.bom_changes[0];
+    if (!latest) return;
+    try {
+      const { data } = await markBomChangesSeen(taskId, latest.recorded_at);
+      if (page.value) page.value.bom_changes = data.bom_changes;
+    } catch (error) {
+      ElMessage.error(apiErrorMessage(error, '没有收起来，请再点一次。'));
+    }
+  }
+
   /** 买够了又要再买：把这些物料放回采购明细，数量自己填 */
   function buyMore(ids: string[]) {
     const added = rows.value.filter(line => ids.includes(line.id)).map(line => reactive(taskDraft(line, true)));
@@ -321,6 +340,7 @@ export function useTaskOrder(taskId: string) {
     save,
     skip,
     setOffline,
+    hideBomChanges,
     buyMore,
     removeExtra,
     saveSet

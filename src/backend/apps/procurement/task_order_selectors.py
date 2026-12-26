@@ -7,6 +7,7 @@ from django.db.models import Exists, F, OuterRef, Q, Subquery
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.boms.confirmations import change_records, present_change_record
 from apps.boms.models import Bom, BomLine, BomStatus
 from apps.material_catalog.snapshots import material_identity_key
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct
@@ -18,7 +19,10 @@ from .models import (
 from .purchase_scope import is_packaging_snapshot, packaging_bom_lines, standard_order_lines
 from .selectors import production_tasks_with_purchase_sources
 from .services import NON_PURCHASABLE_BOM_SECTION_TITLES, purchasable_task_statuses
-from .task_ordering import ORDERED_STATUSES, blocked_products, fully_ordered, line_block, product_sources, _suggested_bars
+from .task_ordering import (
+    ORDERED_STATUSES, blocked_products, follows_bom, fully_ordered, line_block, product_sources, renamed_materials, same_material,
+    _suggested_bars,
+)
 from .tracking_selectors import arrival_rows
 
 
@@ -274,6 +278,76 @@ def _problem_row(checked):
             "reason": checked.problem}
 
 
+def _quantity_text(value, unit):
+    return f"{format(Decimal(value).quantize(Decimal('0.0001')).normalize(), 'f')} {'kg' if unit == 'KG' else unit}".strip()
+
+
+def _ordered_notes(group, rows, sources):
+    """下过单的料和 BOM 差多少，一个部件一句，放在“已下单”那一列里。没下过单的不用说，采购明细里已经是新的量。"""
+    lines = {line.pk: line for line in group.lines.prefetch_related("batch_lines__purchase_order")}
+    ready = {str(item.product.pk) for item in sources if not item.blocked}
+    fresh = {(str(item.product.pk), line.component): line for item in sources for line in item.lines if line.snapshot}
+    renamed = renamed_materials([line for line in lines.values() if isinstance(line.source_snapshot, dict)], fresh.values())
+    notes = {}
+    for row in rows:
+        snapshot, unit = row["source_snapshot"], row["source_unit_text"]
+        parts = [(part["product_line_id"], part["component_identity"]) for part in snapshot.get("source_contributions", [])]
+        if row["skip_reason"]:
+            for part in parts:
+                notes[part] = f"不买（{lines[row['id']].get_skip_reason_display()}）"
+            continue
+        bought = row["purchased_quantity"]
+        if not bought:
+            continue
+        dropped = [tuple(part) for part in snapshot.get("dropped_components", [])]
+        required, bars = row["required_quantity"], _suggested_bars(snapshot)
+        line = lines[row["id"]]
+        manual = not follows_bom(line, line.batch_lines.all())
+        if manual:
+            # 老采购单的行不跟着变，这里现算差多少，由采购自己决定补不补。
+            gone = [part for part in parts if part[0] in ready
+                    and (part not in fresh or not same_material(line, fresh[part], renamed))]
+            dropped, parts = dropped + gone, [part for part in parts if part not in gone]
+            if parts and all(part in fresh for part in parts):
+                required = sum(Decimal(fresh[part].snapshot["required_quantity"]) for part in parts)
+                bars = sum(int(fresh[part].snapshot.get("suggested_bar_count") or 0) for part in parts) if bars else None
+        if not parts:
+            text = f"{_quantity_text(bought, unit)}，BOM 已不用"
+        elif required is None:
+            continue
+        elif not fully_ordered(required, bars, bought, row["purchased_bar_count"] or 0):
+            text = f"{_quantity_text(bought, unit)}，还差 {_quantity_text(required - bought, unit)}"
+            text += "，点“再买一些”补" if manual else ""
+        elif bought > required and not (bars and (row["purchased_bar_count"] or 0) == bars):
+            text = f"{_quantity_text(bought, unit)}，比 BOM 多 {_quantity_text(bought - required, unit)}"
+        else:
+            continue
+        for part in dropped:
+            notes.setdefault(part, text)
+        for part in parts:
+            notes[part] = text
+    return notes
+
+
+def bom_change_page(task_id, group, rows, sources):
+    """采购单对应的 BOM 改过几次。包材在另一张单子里买，这里不列。"""
+    notes = _ordered_notes(group, rows, sources) if group is not None and not group.manual_completed_at else {}
+    result = []
+    for record in map(present_change_record, change_records(bom__production_task_id=task_id)):
+        changes = []
+        for change in record["changes"]:
+            if change["packaging"]:
+                continue
+            # 同一行改过几次，只在最近那一次写现在的差额。
+            note = notes.pop((str(record["product_line_id"]), change["component"]), "")
+            changes.append({**change, **({"note": note} if note else {})})
+        if changes:
+            seen_at = group.bom_changes_seen_at if group is not None else None
+            result.append({**record, "changes": changes,
+                           "is_new": group is not None and (seen_at is None or record["recorded_at"] > seen_at)})
+    return result
+
+
 def task_order_page(task_id, visible_task_ids):
     task = production_tasks_with_purchase_sources(ProductionTask.objects.filter(pk=task_id)).get()
     sources = product_sources(task)
@@ -312,7 +386,7 @@ def task_order_page(task_id, visible_task_ids):
                       "color_name": item.product.color_name_snapshot, "quantity": item.product.quantity,
                       "unit_name": item.product.unit.unit_name if item.product.unit_id else "",
                       "bom_id": item.bom.pk if item.bom else None, "blocked_reason": item.blocked} for item in sources],
-        "lines": lines,
+        "lines": lines, "bom_changes": bom_change_page(task.pk, group, lines, sources),
         "problem_lines": [_problem_row(line) for item in sources for line in item.lines if line.problem],
         "suppliers": _ordered_suppliers(task.pk),
     }

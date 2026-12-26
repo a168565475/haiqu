@@ -117,6 +117,11 @@ class TaskPipeAllowanceTests(TestCase):
         from apps.audit.models import AuditLog
         actions = set(AuditLog.objects.filter(object_type="BOM", object_id=str(second.pk)).values_list("action", flat=True))
         self.assertLessEqual({"UPDATE", "VERIFY"}, actions)
+        # 留一条修改记录，原因系统自己写；没变的那款没有。
+        data = self.client.get(f"/api/v1/boms/{second.pk}/changes/").data["data"]
+        self.assertEqual([(row["reason"], row["changes"][0]["before"], row["changes"][0]["after"]) for row in data],
+                         [("调整整单管材余量", "余量 8 根", "余量 20 根")])
+        self.assertEqual(self.client.get(f"/api/v1/boms/{first.pk}/changes/").data["data"], [])
 
     def test_verified_bom_needs_the_verify_permission(self):
         first, first_line, second, second_line = self.two_boms()

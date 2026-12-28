@@ -2,6 +2,17 @@
 
 本仓库是 haiqu ERP。**项目通用规则以根目录 `AGENTS.md` 为准**（分层、迁移、权限、Session/CSRF、不改技术栈、不改 AGENTS.md 等），本文件只补充获客模块的规则。两者冲突时先停下来问。
 
+## 0. 本机环境只有一套（所有模块、所有窗口都要遵守）
+
+2026-12-28 用户定的：本机、`master`、正式站三处保持一致，不再各开各的。
+
+- 代码只有一份：主目录，平时在 `master` 上，和 GitHub、正式站一致。GitHub 上只留 `master`。
+- 网址只有一个：`http://127.0.0.1:8080`。新界面在根目录，还没重做的旧页面在 `/old/` 下，和正式站一样。启动：`docker compose -f compose.mac.yml up -d`。
+- 一次只有一个窗口写代码：从 `master` 开分支，在主目录改，在 8080 看；合并后当场删分支（本机和 GitHub 都删）。别的窗口只读。
+- 不许自己另建代码副本（worktree）、容器、端口、数据库。确实要另开（比如考试库、要连外网的试用环境），先问用户，用完当场删。
+- 本机后端连不到外网（本机库是正式站的副本），调模型、发信、发企业微信在本机都不通，这是故意的。
+- 旧界面（`src/frontend`）不再开发，但不能删：正式站的 `/old/` 和企业微信岗位卡还在用它。
+
 ## 1. 范围（北极星）
 
 获客模块只做四件事，按顺序：
@@ -36,12 +47,11 @@
 ## 5. 常用命令
 
 ```sh
-# 启动获客开发后端（端口 8010，复用正在运行的 haiqu-erp-mac 数据库与 Redis）
-DOCKER_CONTEXT=desktop-linux docker compose -f compose.outreach.local.yml up -d
-# 获客模块测试（独立测试库名）
-DOCKER_CONTEXT=desktop-linux docker compose -f compose.outreach.local.yml exec -T \
-  -e POSTGRES_TEST_DB=test_haiqu_outreach_m0 outreach-backend \
+# 启动本机唯一的一套环境（http://127.0.0.1:8080）
+docker compose -f compose.mac.yml up -d
+# 获客模块测试（独立测试库名，跑完自动删）
+docker compose -f compose.mac.yml exec -T -e POSTGRES_TEST_DB=test_haiqu_outreach backend \
   python manage.py test apps.ai_gateway apps.mailer apps.outreach --noinput
 ```
 
-`compose.outreach.local.yml` 是本机文件（已加入 git 本地忽略），内容见 `docs/outreach/dev-environment.md`。
+原来单独的获客开发环境（8010、Mailpit）2026-12-28 已撤掉，见 `docs/outreach/dev-environment.md`。

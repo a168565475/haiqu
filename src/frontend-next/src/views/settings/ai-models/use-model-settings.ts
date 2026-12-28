@@ -3,21 +3,15 @@ import { ElMessage } from 'element-plus';
 import type { ModelClient, ModelPage } from '@/api/ai-models';
 import { outreachErrorMessage } from '@/api/outreach';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
-import type { AiConnectionTest, LlmProvider, Versioned } from '@/types/outreach';
+import type { LlmProvider, Versioned } from '@/types/outreach';
 import { settingsChanged, settingsForm, settingsPayload } from './model-display';
 
 /** 一个模块的模型设置：接口每次都返回整块内容，统一在 apply 里换上 */
 export function useModelSettings(client: ModelClient, canEdit: boolean) {
   const loading = ref(false);
-  const saving = ref(false);
-  /** 正在测试的 Key；测试整套设置时是 all */
-  const testing = ref('');
   const errorMessage = ref('');
   const page = ref<ModelPage | null>(null);
   const etag = ref<string | null>(null);
-  const testResult = ref<AiConnectionTest | null>(null);
-  /** 上面这个结果测的是哪个 Key；测整套设置时是空的 */
-  const testedKey = ref('');
   const form = reactive({
     provider: 'openai' as LlmProvider,
     openai_model: '',
@@ -58,53 +52,28 @@ export function useModelSettings(client: ModelClient, canEdit: boolean) {
     }
   }
 
-  async function save(silent = false) {
-    if (!etag.value) return false;
-    saving.value = true;
+  /** 返回没存成的原因，存成了或没有改动是空的 */
+  async function save() {
+    if (!etag.value || !settingsDirty.value) return '';
     try {
       apply(await client.update(settingsPayload(form), etag.value));
-      if (!silent) ElMessage.success('已保存，立即生效');
-      return true;
+      return '';
     } catch (error) {
-      ElMessage.error(outreachErrorMessage(error));
-      return false;
-    } finally {
-      saving.value = false;
-    }
-  }
-
-  /** 测整套设置前先保存改动。单独测一个 Key 时不保存：可能正准备换过去，先看能不能用 */
-  async function runTest(keyId?: string) {
-    if (!keyId && settingsDirty.value && !(await save(true))) return;
-    testing.value = keyId || 'all';
-    testResult.value = null;
-    try {
-      testResult.value = await client.test(keyId);
-      testedKey.value = keyId ?? '';
-      await load(true);
-    } catch (error) {
-      ElMessage.error(outreachErrorMessage(error));
-    } finally {
-      testing.value = '';
+      return outreachErrorMessage(error);
     }
   }
 
   return {
     canEdit,
     loading,
-    saving,
-    testing,
     errorMessage,
     page,
-    testResult,
-    testedKey,
     form,
     settings,
     settingsDirty,
     apply,
     load,
-    save,
-    runTest
+    save
   };
 }
 

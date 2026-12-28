@@ -1,5 +1,5 @@
 import type { ModelInput, ModelPage } from '@/api/ai-models';
-import type { LlmProvider } from '@/types/outreach';
+import type { AiConnectionTest, AiModelOption, LlmProvider } from '@/types/outreach';
 
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 
@@ -14,8 +14,6 @@ const reasoningLabels: Record<string, string> = {
 };
 export const reasoningLabel = (value: string) => reasoningLabels[value] || value;
 
-/** 现在看的是哪一家的 Key 和型号；假模型用不着 Key，按 OpenAI 算 */
-export const keyProvider = (provider: string) => (provider === 'deepseek' ? 'deepseek' : 'openai');
 export const providerName = (provider: string) => (provider === 'deepseek' ? 'DeepSeek' : 'OpenAI');
 
 const keyErrors: Record<string, string> = {
@@ -84,4 +82,18 @@ export function settingsPayload(form: ModelSettingsForm): ModelInput {
 
 export function settingsChanged(form: ModelSettingsForm, settings: ModelSettings) {
   return JSON.stringify(settingsPayload(form)) !== JSON.stringify(settingsPayload(settingsForm(settings)));
+}
+
+/** 型号后面跟的价格：输入 / 输出，每百万 tokens。OpenAI 按汇率换来的留两位小数，DeepSeek 本来就是人民币价 */
+export function modelLabel(item: AiModelOption, provider: string) {
+  const price = (value: number) => (provider === 'deepseek' ? Number(value) : Number(value).toFixed(2));
+  return `${item.name} ¥${price(item.input_price_cny)} / ¥${price(item.output_price_cny)}`;
+}
+
+/** 测通以后的一句话。沿用获客的时，接口不说用的是哪个 Key */
+export function testLine(result: AiConnectionTest) {
+  const key = result.key_name ? `「${result.key_name}」` : '获客的 Key';
+  const parts = [`用的是${key}`, `型号 ${result.model}`, `${(result.latency_ms / 1000).toFixed(1)} 秒`];
+  if (result.balance) parts.push(`账号余额 ${result.balance}`);
+  return `连接正常：${parts.join('，')}`;
 }

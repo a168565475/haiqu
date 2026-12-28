@@ -352,6 +352,10 @@ WECOM_FERNET_KEYS = env_list("WECOM_FERNET_KEYS")
 
 # 仅用于本机开发演示。生产环境即使误设环境变量，也会因 DEBUG=False 而保持关闭。
 DEV_AUTO_LOGIN_ENABLED = DEBUG and env_bool("DEV_AUTO_LOGIN_ENABLED", False)
+# 本机“同步正式站数据”按钮。只在 compose.mac.yml 里打开；正式站 DEBUG=False，误设了也不会开。
+LOCAL_PRODUCTION_SYNC_ROOT = (
+    BASE_DIR / "var" / "local_sync" if DEBUG and env_bool("LOCAL_PRODUCTION_SYNC_ENABLED", False) else None
+)
 DEV_AUTO_LOGIN_USERNAME = os.getenv("DEV_AUTO_LOGIN_USERNAME", "admin").strip()
 DEV_AUTO_LOGIN_ALLOWED_HOSTS = env_list(
     "DEV_AUTO_LOGIN_ALLOWED_HOSTS",

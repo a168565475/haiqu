@@ -1,6 +1,7 @@
 from django.urls import include, path
 
 from .discovery_views import GlobalSearchView, ManagerDashboardView, MyDashboardView
+from .local_sync_views import LocalProductionSyncView
 from .menu_todo_views import MenuTodosView
 from .views import api_v1_root
 
@@ -32,6 +33,7 @@ urlpatterns = [
     path("", include("apps.material_catalog.api.urls")),
     path("", include("apps.product_catalog.api.urls")),
     path("search/", GlobalSearchView.as_view(), name="global-search"),
+    path("local-production-sync/", LocalProductionSyncView.as_view(), name="local-production-sync"),
     path("menu-todos/", MenuTodosView.as_view(), name="menu-todos"),
     path("dashboard/me/", MyDashboardView.as_view(), name="dashboard-me"),
     path("dashboard/manager/", ManagerDashboardView.as_view(), name="dashboard-manager"),

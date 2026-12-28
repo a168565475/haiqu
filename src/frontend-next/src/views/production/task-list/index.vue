@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { isAxiosError } from 'axios';
@@ -13,6 +13,7 @@ import {
 import { useListPage } from '@/hooks/use-list-page';
 import { downloadBlob, exportFilename } from '@/utils/download';
 import { formatDate } from '@/utils/format';
+import { useAuthStore } from '@/stores/auth';
 import CellLink from '@/components/list/cell-link.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListTable from '@/components/list/list-table.vue';
@@ -32,8 +33,15 @@ import { bomStatusTone, purchaseStatusTone, taskStatusTone } from './task-status
 import { useTaskAccess } from './use-task-access';
 import type { TaskAction } from './use-task-access';
 
+/** 正式站打包时 DEV 为 false，这个按钮的代码不会带进去 */
+const LocalSyncButton = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('./modules/local-sync-button.vue'))
+  : null;
+
 const route = useRoute();
 const router = useRouter();
+const auth = useAuthStore();
+const canSyncLocal = computed(() => LocalSyncButton !== null && auth.user?.is_superuser === true);
 const { pmcApproval, canCreate, canDelete, rowActions } = useTaskAccess();
 
 const list = useListPage<ProductionTaskListItem, TaskFilterValues>({
@@ -147,6 +155,7 @@ onMounted(() => {
   <ListPage title="生产任务单">
     <template #actions>
       <ElButton :icon="Upload" :loading="exporting" :disabled="!total" @click="exportList">导出</ElButton>
+      <component :is="LocalSyncButton" v-if="canSyncLocal" @synced="list.load()" />
       <ElButton v-if="canCreate" type="primary" :icon="Plus" @click="router.push({ name: 'production-task-create' })">
         新建生产任务单
       </ElButton>

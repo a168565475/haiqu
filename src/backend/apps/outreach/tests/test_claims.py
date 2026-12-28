@@ -1,0 +1,163 @@
+"""回信草稿、超级开发信：我方的说法有没有套错产品、套错部位（M11-T7）。产品卡和事实都是测试用的小知识库，模型是假的。"""
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
+
+from apps.ai_gateway.llm.base import LLMError
+from apps.ai_gateway.llm.fake import FakeLLMClient
+from apps.mailer.models import InboundCategory, InboundMessage
+from apps.outreach import claims, product_cards, reply_drafts, super_letters
+from apps.outreach.models import InboundLink, LeadCompany, PainList
+
+from .test_super_letters import DEV, World, letters, super_llm
+
+FACTS = {"moq": "500", "moq_large": "200–300"}
+CHAIR = SimpleNamespace(name_en="Padded Folding Camping Armchair", features=(
+    "框架：钢管 Ø16×0.8 mm", "座面：Double-layer 600D polyester, PE coated, padded sponge", "收纳袋：210D carry bag", "细节：带扶手冰包和侧袋", "细节：扶手杯托", "细节：支架铰接件"))
+MATERIAL = "MOQ：每款 500 个；桌子、套装等大件 200–300 个\n" + "\n".join(CHAIR.features)
+
+
+def row(quote, verdict="OK", source="", problem="", about="椅子"):
+    return {"where": "reply", "quote": quote, "about_zh": about, "source": source, "source_about_zh": "", "verdict": verdict, "problem_zh": problem}
+
+
+def checked(*rows):
+    return {claims.TASK: {"statements": list(rows)}}
+
+
+class ProgramTests(SimpleTestCase):
+    """程序自己就能算准的，模型说没问题也要拦；有出处的不能拦。"""
+
+    def found(self, text, *rows, cards=(CHAIR,), theirs=""):
+        with patch("apps.outreach.claims.posters.our_facts", return_value=FACTS):
+            return claims.check({"reply": text}, MATERIAL, FakeLLMClient(checked(*rows)), cards=cards, theirs=theirs)
+
+    def test_the_smaller_minimum_belongs_to_tables(self):
+        for text in ("Der MOQ liegt bei 500 Stück pro Modell, bei großen Artikeln wie Feldbetten bei 200 bis 300 Stück.", "MOQ for our camping cots is 200–300 pcs.",
+                     "Pour les lits de camp, à partir de 200 à 300 pièces."):
+            with self.subTest(text):
+                problem, = self.found(text)
+                self.assertEqual((problem["severity"], problem["quote"]), ("error", text))
+                self.assertIn("只适用桌子、桌椅套装", problem["problem_zh"])
+        for text in ("MOQ is 500 pcs per item (200–300 pcs for large items such as tables and table-and-chair sets).", "Für Klapptische ab 200–300 Stück.", "The bed measures 200 x 300 cm.",
+                     "The cot carries 200 kg. We ship 300 chairs."):
+            with self.subTest(text):
+                self.assertEqual(self.found(text), [])
+        self.assertEqual(self.found("For large items the MOQ is 200-300 pcs.")[0]["severity"], "warn")  # 没说是什么大件，让人看一眼
+
+    def test_a_material_stays_on_its_part(self):
+        for text in ("Double-layer 600D polyester, PE coated, with sponge padding on the armrest.", "sponge on armrest", "It has padded armrests.", "An aluminium frame.",
+                     "Armrests with sponge padding.", "The legs are aluminium."):
+            with self.subTest(text):
+                self.assertEqual([item["severity"] for item in self.found(text)], ["error"])
+        for text in ("A padded seat in double-layer 600D polyester on a steel frame.", "A steel frame and hinged joints at the frame.", "The armrest has a cup holder.",
+                     "Our padded folding camping armchair.", "A steel frame with a padded seat.", "A steel frame with double-layer 600D polyester.", "600D polyester seat on the steel frame.",
+                     "Steel tube frame, 600D polyester seat with sponge padding, and armrests with a cup holder.", "The seat has 600D polyester and sits on steel legs."):
+            with self.subTest(text):
+                self.assertEqual(self.found(text), [])
+
+    def test_what_the_name_or_a_sister_product_says_is_fine(self):
+        cot = SimpleNamespace(name_en="Aluminium Camping Cot with Steel Legs", features=("框架：铝管 25×35 mm",))
+        self.assertEqual(self.found("An aluminium frame with steel legs.", cards=(cot,)), [])
+        other = SimpleNamespace(name_en="Aluminium Folding Table", features=("框架：铝管", "桌面：Aluminium"))
+        self.assertEqual(self.found("A steel frame, and a table with an aluminium tabletop.", cards=(CHAIR, other)), [])  # 组合卖法两个产品都算
+        table = SimpleNamespace(name_en="Aluminium Slat Folding Table", features=("框架：铝管", "座面：Aluminium slats, 53 × 9 mm"))
+        self.assertEqual(self.found("It has a tabletop of aluminium slats.", cards=(table,)), [])  # 桌子的桌面填在“座面”那一栏
+        self.assertEqual(self.found("Some buyers say the foam in the armrest came out.", theirs="Reviews: the foam in the armrest came out."), [])  # 说的是对方的产品
+
+
+class ModelTests(SimpleTestCase):
+    def found(self, *rows, **more):
+        with patch("apps.outreach.claims.posters.our_facts", return_value=FACTS):
+            return claims.check({"reply": more.get("text", "x")}, MATERIAL, FakeLLMClient(checked(*rows)))
+
+    def test_its_sources_are_looked_up(self):
+        self.assertEqual(self.found(row("hinged joints at the frame", source="细节：支架铰接件"), row("210D bag", source="收纳袋： 210D Carry Bag")), [])  # 标点、大小写差一点不算
+        made_up, = self.found(row("no rust for 5 years", source="五年不生锈"))
+        self.assertEqual((made_up["severity"], made_up["quote"]), ("warn", "no rust for 5 years"))
+
+    def test_moved_and_unknown_are_told_in_chinese(self):
+        moved, none = self.found(row("Lager in Hamburg", "NONE", problem="说我们在汉堡有仓库，资料里没有，请删掉。"), row("Garantie", "MOVED"))
+        self.assertEqual((moved["severity"], moved["problem_zh"]), ("error", "说我们在汉堡有仓库，资料里没有，请删掉。"))
+        self.assertIn("请删掉或核实", none["problem_zh"])
+
+    def test_the_same_sentence_is_reported_once(self):
+        text = "MOQ for our camping cots is 200–300 pcs."
+        self.assertEqual(len(self.found(row("camping cots is 200–300 pcs", "MOVED", problem="套错了"), text=text)), 1)
+
+    def test_a_failed_check_says_so(self):
+        def broken(request):
+            raise LLMError("TRUNCATED", "太长了")
+
+        with patch("apps.outreach.claims.posters.our_facts", return_value=FACTS):
+            text = "MOQ for our camping cots is 200–300 pcs."
+            found = claims.check({"reply": text}, MATERIAL, FakeLLMClient({claims.TASK: broken}))
+        self.assertEqual([item["severity"] for item in found], ["error", "warn"])  # 程序查出来的还在
+        self.assertIn("请自己把数字和产品说法对一遍", found[1]["problem_zh"])
+
+
+@override_settings(**DEV)
+class PagesTests(World, TestCase):
+    def setUp(self):
+        self.make_super()
+
+    def reply(self, *bodies, checks=()):
+        inbound = InboundMessage.objects.create(mailbox=self.mailbox, message_id=f"<{uuid4().hex}@x>", from_address=self.contact.email, subject="Re: cots",
+                                                text_body="Your cots have a warranty of 9 years, right?", received_at=timezone.now(), category=InboundCategory.REPLY)
+        link = InboundLink.objects.create(inbound=inbound, contact=self.contact, company=self.company)
+        written, answers = iter(bodies), iter(checks)
+        self.llm = FakeLLMClient({"outreach.reply_draft": lambda request: {"subject": "Re: cots", "body": next(written), "check_zh": ["补目录链接"]},
+                                  claims.TASK: lambda request: {"statements": next(answers, [])}})
+        return reply_drafts.draft(link, llm=self.llm)
+
+    def test_a_wrong_reply_is_rewritten_once(self):
+        link = self.reply("MOQ for cots is 200–300 pcs.", "MOQ for cots is 500 pcs.")
+        self.assertEqual((link.reply_body, link.reply_check_zh), ("MOQ for cots is 500 pcs.", ["补目录链接"]))
+        again = self.llm.calls[2].user
+        self.assertIn("YOUR LAST VERSION\nMOQ for cots is 200–300 pcs.", again)
+        self.assertIn("只适用桌子、桌椅套装", again)
+
+    def test_what_is_still_wrong_is_marked_for_the_salesperson(self):
+        bad = [row("9 Jahre Garantie", "NONE", problem="说质保 9 年，资料里没有，请删掉。")]
+        link = self.reply("9 Jahre Garantie.", "9 Jahre Garantie.", checks=(bad, [*bad, row("Muster", source="没有这句")]))
+        self.assertEqual(link.reply_check_zh, ["要改：“9 Jahre Garantie”，说质保 9 年，资料里没有，请删掉。", "留意：“Muster”，没在资料里找到这句的原话（椅子），发之前核实一下。", "补目录链接"])
+        self.assertEqual([call.task for call in self.llm.calls], ["outreach.reply_draft", claims.TASK] * 2)  # 只重写一遍
+
+    def test_what_the_customer_wrote_is_not_our_source(self):
+        self.reply("Hello.")
+        self.assertNotIn("warranty of 9 years", self.llm.calls[1].user)
+        self.assertIn("warranty of 9 years", self.llm.calls[0].user)
+
+    def generate(self, llm):
+        PainList.objects.create(company=self.company, status="DONE", items=super_letters.find_pains(self.company, super_llm()))
+        self.company = LeadCompany.objects.get(pk=self.company.pk)
+        options = super_letters.clean_options({"pain": 0, "product": "XY-118D"}, self.company)
+        return super_letters.generate(contact=self.contact, options=options, actor_employee=self.employee, llm=llm)
+
+    def test_super_letter_and_poster(self):
+        wrong = letters()
+        wrong["poster"] = {**wrong["poster"], "sub": "Folding armchair with sponge on armrest"}
+        answers = iter([wrong, letters()])
+        llm = super_llm(**{"outreach.super_letter": lambda request: next(answers)})
+        sequence = self.generate(llm)
+        self.assertEqual((sequence.poster.texts["sub"], sequence.generation["issues"]), (letters()["poster"]["sub"], []))
+        writes = [call.user for call in llm.calls if call.task == "outreach.super_letter"]
+        self.assertEqual(len(writes), 2)
+        self.assertIn('poster "sponge on armrest": 产品卡上没有写扶手用海绵、夹棉', writes[1])
+        self.assertIn("The Chinese name does not say where a material is", writes[0])  # 品名“夹棉扶手”能读成两种意思
+        material = next(call.user for call in llm.calls if call.task == claims.TASK).split("TEXTS TO CHECK")[0]
+        self.assertIn("细节：扶手网兜杯托", material)  # 照片说明是出处
+        self.assertNotIn("seat fabric tore", material)  # 对方的差评不是
+
+    def test_super_letter_that_stays_wrong(self):
+        wrong = letters()
+        wrong["poster"] = {**wrong["poster"], "sub": "Folding armchair with sponge on armrest"}
+        sequence = self.generate(super_llm(**{"outreach.super_letter": wrong}))
+        sequence.refresh_from_db()
+        first = sequence.generation["ai_check"]["problems"][0]
+        self.assertEqual((first["severity"], first["kind"], first["quote"]), ("error", "FACT", "sponge on armrest"))
+        self.assertTrue(sequence.generation["needs_attention"])
+        self.assertIn("细节：扶手网兜杯托", product_cards.load()["XY-118D"].features)

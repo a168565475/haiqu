@@ -52,7 +52,8 @@ def german(request):
 
 def super_llm(**scripts):
     return FakeLLMClient({"outreach.super_letter": letters(), "outreach.super_check": {"problems": []}, "outreach.super_pains": {"items": [PAIN]},
-                          "outreach.super_poster_translate": GERMAN, "outreach.translate_sequence": german, **scripts})
+                          "outreach.super_poster_translate": GERMAN, "outreach.translate_sequence": german,
+                          "outreach.claims_check": {"statements": []}, **scripts})
 
 
 class World(SuperKB, Fixture):

@@ -142,6 +142,12 @@ it('让 AI 重新写会覆盖改过的内容时先确认', async () => {
   expect(draftInboundReply).not.toHaveBeenCalled();
 });
 
+it('核对出来要改的标红，排在只是留意的前面', async () => {
+  await openMail({ reply_check_zh: ['要改：起订量说到了别的产品上', '留意：核实一下'] });
+  const lines = [...view().querySelectorAll('[data-testid="reply-section"] li')];
+  expect(lines.map(line => line.classList.contains('text-danger'))).toEqual([true, false]);
+});
+
 it('标为处理完带版本号提交；没有修改权限时只能看', async () => {
   vi.mocked(handleInboundMail).mockResolvedValue({ data: mail({ handled: true }), etag: '"v2"' } as never);
   await openMail();

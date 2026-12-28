@@ -24,7 +24,7 @@ from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import queue as send_queue
 from apps.mailer.holidays import is_workday
 
-from . import letter_check, online_research, posters, product_cards, sequences
+from . import claims, letter_check, online_research, posters, product_cards, sequences
 from .generation import evidence as evidence_mod
 from .generation import localize
 from .generation.checks import banned_reasons, first_name
@@ -64,7 +64,7 @@ FOLLOW_UPS = {"POSTER": "海报", "TEXT": "文字"}
 
 PAIN_TASK, WRITE_TASK, CHECK_TASK = "outreach.super_pains", "outreach.super_letter", "outreach.super_check"
 PARSE_TASK, POSTER_TASK = "outreach.super_parse", "outreach.super_poster_translate"
-VERSION = "super-1"
+VERSION = "super-2"
 
 PAIN_SYSTEM = """You prepare outreach for a Chinese manufacturer of folding outdoor furniture. Read what we know about one customer and list the problems worth opening an email with, best first.
 A problem is worth using only if all three hold: the customer cares about it, one of OUR PRODUCTS really answers it, and we can show the answer in a photo or state it as a plain fact.
@@ -431,7 +431,7 @@ def _material(company: LeadCompany, options: dict, cards: dict) -> dict:
     card, second = cards[options["product"]], cards.get(options["second_product"])
     pain, facts = options["pain"], posters.our_facts(card.name_zh)
     proof = "\n".join(f"{item['text']}\n{item['url']}".strip() for item in pain["proof"]) or "(the salesperson knows this first-hand)"
-    product = f"{card.name_en}（{card.name_zh}）\n{card.source_note}\n" + "\n".join(card.features)
+    product = f"{card.name_en}（{card.name_zh}）\n{card.source_note}\n{PARTS_NOTE}\n" + "\n".join(card.features)
     parts = {
         "PROBLEM (chosen by the salesperson)": f"{pain['text_en'] or pain['text_zh']}\nOur answer: {pain['answer'] or '-'}\n{proof}",
         "PRODUCT": product, "COMPANY FACTS (internal, partly Chinese)": kb_pages(KB_PAGES)[0],
@@ -445,18 +445,36 @@ def _material(company: LeadCompany, options: dict, cards: dict) -> dict:
                                                                options["note"], *facts.values()])}
 
 
+def _pushed(options: dict, cards: dict) -> list:
+    """信里推的产品的卡：主推的，组合卖法还有搭配的。"""
+    return [cards[code] for code in (options["product"], options["second_product"]) if code in cards]
+
+
 def _second_letter(card, has_poster: bool) -> str:
     if not has_poster:
         return "text only. There is no picture and no poster; email 1 must not promise a picture."
     return f"carries the poster. The picture shows the whole product ({card.photos[0].caption}); do not describe any other view."
 
 
+PARTS_NOTE = ("PARTS: each line below is only about the part it names (框架 frame, 座面 seat, or the tabletop on a table, 床面 bed surface, 桌面 tabletop, 收纳袋 carry bag, 细节 a fitting it has). "
+              "Never move a material to another part. The Chinese name does not say where a material is.")
+
+
 def _joined(parts: dict) -> str:
     return "\n\n---\n\n".join(f"{title}\n{text}" for title, text in parts.items())
 
 
-def _ai_check(shown: str, parts: dict, llm) -> list[dict]:
-    return _call(llm, CHECK_TASK, CHECK_SYSTEM, _joined({**parts, "TO CHECK": shown}), CHECK_SCHEMA, 2000)["problems"]
+def _ai_check(shown: dict, parts: dict, llm, cards) -> list[dict]:
+    """两道：原来那道看对方、语气、两封是不是一回事；再逐条核对我方的说法有没有套错产品、套错部位。"""
+    problems = _call(llm, CHECK_TASK, CHECK_SYSTEM, _joined({**parts, "TO CHECK": json.dumps(shown, ensure_ascii=False)}), CHECK_SCHEMA, 2000)["problems"]
+    texts = {name: "\n".join(line for field in SENT_FIELDS if field in piece for line in ([piece[field]] if isinstance(piece[field], str) else piece[field]))
+             for name, piece in shown.items()}
+    ours = {title: text for title, text in parts.items() if not title.startswith(("PROBLEM", "EVIDENCE"))}  # 对方的资料不能当我们的出处
+    wrong = claims.check(texts, _joined(ours), llm, cards=cards, theirs=" ".join(text for title, text in parts.items() if title not in ours))
+    return [*({**item, "kind": "US"} for item in wrong), *(item for item in problems if not any(item["quote"] and item["quote"] in row["quote"] for row in wrong))]
+
+
+SENT_FIELDS = ("subject", "body", "before", "after", "kicker", "headline", "sub")  # 真发出去的那几样，中文对照不核
 
 
 def write(contact: LeadContact, options: dict, llm, *, tries: int = 3) -> tuple[dict, list[str], list[dict]]:
@@ -475,12 +493,12 @@ def write(contact: LeadContact, options: dict, llm, *, tries: int = 3) -> tuple[
     for attempt in range(1, tries + 1):
         data = _call(llm, WRITE_TASK, WRITE_SYSTEM, user + extra, WRITE_SCHEMA)
         issues = _program_check(data, company, material["known"], has_poster, cards[options["product"]].outsourced)
-        shown = json.dumps({key: data[key] for key in ("email1", "email2", *(["poster"] if has_poster else []))}, ensure_ascii=False)
-        problems = _ai_check(shown, {**material["parts"], "EMAIL 2": _second_letter(cards[options["product"]], has_poster)}, llm)
+        shown = {key: data[key] for key in ("email1", "email2", *(["poster"] if has_poster else []))}
+        problems = _ai_check(shown, {**material["parts"], "EMAIL 2": _second_letter(cards[options["product"]], has_poster)}, llm, _pushed(options, cards))
         bad = issues + [f"{item['where']} \"{item['quote']}\": {item['problem_zh']}" for item in problems if item["severity"] == "error"]
         if not bad or attempt == tries:
             return data, issues, problems
-        extra = f"\n\n---\n\nYOUR LAST VERSION\n{shown}\n\nFIX THESE, keep the rest\n- " + "\n- ".join(bad)
+        extra = f"\n\n---\n\nYOUR LAST VERSION\n{json.dumps(shown, ensure_ascii=False)}\n\nFIX THESE, keep the rest\n- " + "\n- ".join(bad)
     raise AssertionError("unreachable")
 
 
@@ -609,7 +627,7 @@ def check(sequence: Sequence, llm=None) -> Sequence:
     try:
         parts = _material(sequence.contact.company, options, cards)["parts"]
         parts["EMAIL 2"] = _second_letter(cards[options["product"]], poster is not None)
-        problems = _ai_check(json.dumps(shown, ensure_ascii=False), parts, llm or get_llm_client())
+        problems = _ai_check(shown, parts, llm or get_llm_client(), _pushed(options, cards))
     except LLMError as exc:
         raise ValidationError({"detail": [f"AI 检查失败：{exc}"]}) from exc
     _save_check(sequence, problems)

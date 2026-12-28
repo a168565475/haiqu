@@ -47,6 +47,8 @@ export interface ModelClient {
   createKey: (payload: { name: string; api_key: string; provider: string }) => Promise<Versioned<ModelPage>>;
   updateKey: (id: string, payload: AiKeyInput, version: string) => Promise<Versioned<ModelPage>>;
   deleteKey: (id: string, version: string) => Promise<Versioned<ModelPage>>;
+  /** 当场查账号还剩多少，像 ¥366.02；查不到是空的。只有 DeepSeek 查得到 */
+  balance?: (id: string) => Promise<string>;
 }
 
 const base = '/api/v1/assistant/model-settings';
@@ -81,6 +83,8 @@ export const modelClients: Record<AiModule, ModelClient> = {
       ).data.data,
     createKey: payload => versioned(apiClient.post(`${base}/keys/`, payload) as never),
     updateKey: (id, payload, version) => versioned(apiClient.patch(keyUrl(id), payload, match(version)) as never),
-    deleteKey: (id, version) => versioned(apiClient.delete(keyUrl(id), match(version)) as never)
+    deleteKey: (id, version) => versioned(apiClient.delete(keyUrl(id), match(version)) as never),
+    balance: async id =>
+      (await apiClient.get<ApiDataResponse<{ balance: string }>>(`${keyUrl(id)}balance/`)).data.data.balance
   }
 };

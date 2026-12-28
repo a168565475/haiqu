@@ -27,7 +27,7 @@ vi.mock('@/api/outreach', async importOriginal => ({
   deleteAiKey: vi.fn()
 }));
 
-const usage = { calls: 1, failed: 0, input_tokens: 12_000, output_tokens: 5, cost_usd: 0.01 };
+const usage = { calls: 1, failed: 0, input_tokens: 12_000, output_tokens: 5, cost_cny: 0.0671 };
 const key = (id: string, provider = 'openai') => ({
   id,
   provider,
@@ -35,9 +35,9 @@ const key = (id: string, provider = 'openai') => ({
   hint: 'sk-…ab12',
   is_active: true,
   last_error_code: '',
-  balance_usd: null,
+  balance_usd: null as number | null,
   calls_30d: 0,
-  cost_usd: null,
+  cost_cny: null,
   version: `"${id}"`
 });
 const pageData = () => ({
@@ -56,8 +56,8 @@ const pageData = () => ({
     keys: [key('k1'), key('k2')],
     reasoning_choices: ['low'],
     models: [
-      { id: 'model-a', name: 'A', input_price_per_m: 1, cached_price_per_m: 0.1, output_price_per_m: 2 },
-      { id: 'model-b', name: 'B', input_price_per_m: 1, cached_price_per_m: 0.1, output_price_per_m: 2 }
+      { id: 'model-a', name: 'A', input_price_cny: 6.71, cached_price_cny: 0.671, output_price_cny: 13.42 },
+      { id: 'model-b', name: 'B', input_price_cny: 6.71, cached_price_cny: 0.671, output_price_cny: 13.42 }
     ],
     usage_today: usage,
     usage_30d: usage
@@ -326,15 +326,53 @@ it('给 DeepSeek 加 Key 要说明是哪一家的；测试后写出账号余额'
   const post = vi.spyOn(apiClient, 'post').mockResolvedValue(added);
   await saveKey();
   expect(post).toHaveBeenCalledWith(`${base}keys/`, { name: 'Key 1', api_key: 'test-only-key', provider: 'deepseek' });
-  const answer = { ok: true, key_name: '账号 d1', model: 'm', latency_ms: 900, reply: 'hi', balance: '99.93 元' };
+  const answer = { ok: true, key_name: '账号 d1', model: 'm', latency_ms: 900, reply: 'hi', balance: '¥99.93' };
   post.mockResolvedValue({ data: { data: answer } });
   vi.spyOn(apiClient, 'get').mockResolvedValue(added);
   wrapper.findComponent(RowActions).vm.$emit('select', 'test');
   await flushPromises();
-  expect(wrapper.find('[data-testid="test-result"]').text()).toContain('账号余额 99.93 元');
+  expect(wrapper.find('[data-testid="test-result"]').text()).toContain('账号余额 ¥99.93');
 });
 
 it('正在用 DeepSeek 却没有能用的 Key 时写明用不了，别家有 Key 也不算', async () => {
   await openAssistant(true, [key('a1'), { ...key('d1', 'deepseek'), is_active: false }], 'deepseek');
   expect(wrapper.text()).toContain('企业智能体没有可用的 Key，现在用不了。请添加或启用一个，或者换回 OpenAI。');
+});
+
+it('DeepSeek 的 Key 自己带出账号余额：快没钱的标红，查不到的写明', async () => {
+  const three = [key('d1', 'deepseek'), key('d2', 'deepseek'), key('d3', 'deepseek')];
+  const shown: Record<string, string> = { d1: '¥366.02', d2: '¥8.50' };
+  await openAssistant(false, three, 'deepseek');
+  const page = assistantPage(false, three, 'deepseek');
+  const get = vi.spyOn(apiClient, 'get').mockImplementation((async (url: string) => {
+    const id = /keys\/(.+)\/balance\//.exec(url)?.[1];
+    if (!id) return page;
+    if (!shown[id]) throw new Error('连不上');
+    return { data: { data: { balance: shown[id] } } };
+  }) as never);
+  await button(wrapper, '刷新').trigger('click');
+  await flushPromises();
+  expect(get).toHaveBeenCalledWith(`${base}keys/d1/balance/`);
+  const cells = wrapper.findAll('.el-table__body tr').map(row => row.findAll('td')[6]);
+  expect(cells.map(cell => cell.text())).toEqual(['¥366.02', '¥8.50', '查不到']);
+  expect(cells.map(cell => cell.find('.text-danger').exists())).toEqual([false, true, false]);
+});
+
+it('价格、花费、余额都按人民币；OpenAI 的余额写明抄的是多少美元', async () => {
+  const recorded = {
+    ...key('k1'),
+    balance_usd: 20,
+    balance_cny: 134.2,
+    spent_since_balance_cny: 8.39,
+    remaining_cny: 125.81
+  };
+  const page = pageData();
+  page.data.keys = [recorded];
+  vi.mocked(fetchAiSettings).mockResolvedValue(page as never);
+  await open();
+  expect(wrapper.text()).toContain('输入 ¥6.71');
+  expect(wrapper.text()).toContain('缓存 ¥0.67');
+  expect(wrapper.text()).toContain('约 ¥125.81');
+  expect(wrapper.text()).toContain('¥0.0671');
+  expect(wrapper.text()).not.toContain('$');
 });

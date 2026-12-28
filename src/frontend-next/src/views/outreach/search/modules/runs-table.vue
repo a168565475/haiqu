@@ -73,7 +73,7 @@ const countCells = [
       </ElTableColumn>
       <ElTableColumn label="搜索次数" width="74" align="right" prop="search_calls" />
       <ElTableColumn label="花费" width="62" align="right">
-        <template #default="{ row }">{{ money(row.cost_usd) }}</template>
+        <template #default="{ row }">{{ money(row.cost_cny) }}</template>
       </ElTableColumn>
       <ElTableColumn label="发起人" width="70" show-overflow-tooltip>
         <template #default="{ row }">{{ row.requested_by_name || '—' }}</template>

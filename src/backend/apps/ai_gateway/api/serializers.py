@@ -16,10 +16,14 @@ class AIKeySerializer(serializers.Serializer):
     input_tokens = serializers.IntegerField()
     output_tokens = serializers.IntegerField()
     cost_usd = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
+    cost_cny = serializers.DecimalField(max_digits=16, decimal_places=4, allow_null=True)
     balance_usd = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
+    balance_cny = serializers.DecimalField(max_digits=14, decimal_places=2, allow_null=True)
     balance_recorded_at = serializers.DateTimeField(allow_null=True)
     spent_since_balance = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
+    spent_since_balance_cny = serializers.DecimalField(max_digits=16, decimal_places=4, allow_null=True)
     remaining_usd = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
+    remaining_cny = serializers.DecimalField(max_digits=16, decimal_places=4, allow_null=True)
     version = serializers.CharField()
 
 
@@ -29,6 +33,7 @@ class AIUsageSerializer(serializers.Serializer):
     input_tokens = serializers.IntegerField()
     output_tokens = serializers.IntegerField()
     cost_usd = serializers.DecimalField(max_digits=14, decimal_places=4, allow_null=True)
+    cost_cny = serializers.DecimalField(max_digits=16, decimal_places=4, allow_null=True)
 
 
 class AIModelOptionSerializer(serializers.Serializer):
@@ -37,6 +42,9 @@ class AIModelOptionSerializer(serializers.Serializer):
     input_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4)
     cached_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4)
     output_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4)
+    input_price_cny = serializers.DecimalField(max_digits=10, decimal_places=4, help_text="DeepSeek 是高峰价，其他时候半价")
+    cached_price_cny = serializers.DecimalField(max_digits=10, decimal_places=4)
+    output_price_cny = serializers.DecimalField(max_digits=10, decimal_places=4)
 
 
 def _validate_api_key(value):

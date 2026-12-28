@@ -27,11 +27,11 @@ const keyErrors: Record<string, string> = {
 };
 export const keyErrorLabel = (code: string) => keyErrors[code] || code;
 
-/** 余额低于这个数时标红 */
-export const LOW_BALANCE = 5;
+/** 余额低于这个数（元）时标红 */
+export const LOW_BALANCE = 30;
 
 export function money(value: number | null | undefined, digits = 2) {
-  return value === null || value === undefined ? '—' : `$${Number(value).toFixed(digits)}`;
+  return value === null || value === undefined ? '—' : `¥${Number(value).toFixed(digits)}`;
 }
 
 export function tokens(value: number) {

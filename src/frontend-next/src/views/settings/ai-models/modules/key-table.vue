@@ -11,7 +11,7 @@ import type { ModelSettingsState } from '../use-model-settings';
 
 const props = defineProps<{ state: ModelSettingsState; keysState: ModelKeysState }>();
 const { canEdit, form, settings, testing, runTest } = props.state;
-const { keyBusy, keys, firstActiveId, changeKey, rename, removeKey, openKeyDialog } = props.keysState;
+const { balances, keyBusy, keys, firstActiveId, changeKey, rename, removeKey, openKeyDialog } = props.keysState;
 
 const isDeepseek = computed(() => form.provider === 'deepseek');
 /** 企业智能体还在沿用获客的、或者还没换到这一家时，Key 加了也没在用 */
@@ -30,7 +30,7 @@ function rowActions(row: AiKey): Array<RowAction<ActionKey>> {
     { key: 'test', label: testing.value === row.id ? '测试中' : '测试', disabled: Boolean(testing.value) }
   ];
   if (row.id !== keys.value[0]?.id) actions.push({ key: 'primary', label: '设为首选', disabled });
-  // DeepSeek 的余额测试时直接查得到，不用抄
+  // DeepSeek 的余额自己会查，不用抄
   if (!isDeepseek.value) actions.push({ key: 'balance', label: '记录余额', disabled });
   actions.push(
     { key: 'replace', label: '换 Key', disabled },
@@ -53,9 +53,12 @@ function toggle(row: AiKey, value: unknown) {
   changeKey(row, { is_active: Boolean(value) }, value ? '已启用' : '已停用');
 }
 
+/** 查回来的像 ¥366.02；美元账号不比，免得拿错数 */
+const isLow = (balance: string) => balance.startsWith('¥') && Number(balance.slice(1)) < LOW_BALANCE;
+
 function balanceNote(row: AiKey) {
-  const recorded = `${formatDateTime(row.balance_recorded_at)} 记录 ${money(row.balance_usd)}`;
-  return `${recorded}，之后花了 ${money(row.spent_since_balance)}`;
+  const recorded = `${formatDateTime(row.balance_recorded_at)} 记录 ${money(row.balance_cny)}（$${Number(row.balance_usd).toFixed(2)}）`;
+  return `${recorded}，之后花了 ${money(row.spent_since_balance_cny)}`;
 }
 </script>
 
@@ -97,13 +100,20 @@ function balanceNote(row: AiKey) {
     </ElTableColumn>
     <ElTableColumn label="30 天调用" prop="calls_30d" width="96" align="right" />
     <ElTableColumn label="累计花费" width="110" align="right">
-      <template #default="{ row }">{{ money(row.cost_usd) }}</template>
+      <template #default="{ row }">{{ money(row.cost_cny) }}</template>
     </ElTableColumn>
-    <ElTableColumn v-if="!isDeepseek" label="余额" width="130" align="right">
+    <ElTableColumn label="余额" width="130" align="right">
       <template #default="{ row }">
-        <ElTooltip v-if="row.balance_usd !== null" :content="balanceNote(row)">
-          <strong class="font-600" :class="{ 'text-danger': (row.remaining_usd ?? 0) < LOW_BALANCE }">
-            约 {{ money(row.remaining_usd) }}
+        <template v-if="isDeepseek">
+          <span v-if="balances[row.id] === undefined" class="text-secondary">正在查</span>
+          <strong v-else-if="balances[row.id]" class="font-600" :class="{ 'text-danger': isLow(balances[row.id]) }">
+            {{ balances[row.id] }}
+          </strong>
+          <span v-else class="text-secondary">查不到</span>
+        </template>
+        <ElTooltip v-else-if="row.balance_usd !== null" :content="balanceNote(row)">
+          <strong class="font-600" :class="{ 'text-danger': (row.remaining_cny ?? 0) < LOW_BALANCE }">
+            约 {{ money(row.remaining_cny) }}
           </strong>
         </ElTooltip>
         <ElButton v-else-if="canEdit" link type="primary" @click="openKeyDialog('balance', row)">记录余额</ElButton>

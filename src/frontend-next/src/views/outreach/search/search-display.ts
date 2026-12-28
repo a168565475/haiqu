@@ -30,14 +30,14 @@ export const resultTones: Record<string, StatusTone> = {
 export const isActiveRun = (run: SearchRun) => run.status === 'QUEUED' || run.status === 'RUNNING';
 
 export function money(value: string | null | undefined) {
-  return value === null || value === undefined ? '—' : `$${Number(value).toFixed(2)}`;
+  return value === null || value === undefined ? '—' : `¥${Number(value).toFixed(2)}`;
 }
 
 /** 本月花费：按家、按点计费的渠道没有金额 */
 export function channelCost(channel: SearchChannel) {
   if (channel.oauth) return `${channel.usage.month_credits ?? 0} 家`;
   if (channel.credential_fields?.length) return `${channel.usage.month_credits ?? 0} 点`;
-  return channel.automated ? money(channel.usage.month_cost_usd) : '—';
+  return channel.automated ? money(channel.usage.month_cost_cny) : '—';
 }
 
 export function quotaText({ quota }: XfindlyAccount) {

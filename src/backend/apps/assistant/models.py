@@ -6,6 +6,7 @@ from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
 
+from apps.ai_gateway.money import yuan
 from apps.core.models import TimeStampedModel
 
 
@@ -543,8 +544,9 @@ class AssistantSettings(TimeStampedModel):
     enabled_actions = models.JSONField(default=list, blank=True)  # 能在对话里办的事，默认一个都不开
     role_notes_enabled = models.BooleanField(default=False)  # 提问时带上本岗位的约定和叫法
     # 到了就停并提示，不会自动放宽。
-    daily_limit_usd = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("2"))  # 每人每天
-    monthly_limit_usd = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("300"))  # 全公司每月
+    # 页面上看和填都是人民币，库里和花费一样记美元；小数留够，换回去才不差一分
+    daily_limit_usd = models.DecimalField(max_digits=12, decimal_places=6, default=Decimal("2"))  # 每人每天
+    monthly_limit_usd = models.DecimalField(max_digits=12, decimal_places=6, default=Decimal("300"))  # 全公司每月
     updated_by_employee = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 
     class Meta:
@@ -558,6 +560,14 @@ class AssistantSettings(TimeStampedModel):
 
     def __str__(self):
         return "企业智能体设置"
+
+    @property
+    def daily_limit_cny(self) -> Decimal:
+        return yuan(self.daily_limit_usd)
+
+    @property
+    def monthly_limit_cny(self) -> Decimal:
+        return yuan(self.monthly_limit_usd)
 
     @classmethod
     def load(cls) -> "AssistantSettings":

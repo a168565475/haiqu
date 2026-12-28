@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.access_control.module_policy import has_permission
+from apps.ai_gateway.money import yuan
 from apps.assistant_api.models import ActionReceipt
 from apps.assistant_api.write_actions import digest, preview_query
 from apps.core.api.concurrency import etag_for_instance
@@ -152,7 +153,7 @@ def _search(actor, pk, parameters, lock) -> Plan:
     limit = planned.channel.daily_limit
     rates, found = guided.cost_rates(), request["count"] * len(planned.request["markets"])
     after = {"text": planned.text, "channel": planned.channel.name, "times": len(planned.pieces), "left": max(limit - search.usage(planned.channel, timezone.now())["today"], 0) if limit else None,
-             "cost": f"约 {rates['per_run'] * len(planned.pieces) + rates['per_company'] * found:.2f} 美元"}
+             "cost": f"约 {yuan(rates['per_run'] * len(planned.pieces) + rates['per_company'] * found):.2f} 元"}
 
     def run() -> dict:
         runs = guided.start(employee=actor.employee, **request)

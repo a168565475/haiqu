@@ -1,4 +1,4 @@
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { ModelClient } from '@/api/ai-models';
 import { outreachErrorMessage } from '@/api/outreach';
@@ -18,6 +18,19 @@ export function useModelKeys(
   const provider = computed(() => keyProvider(form.provider));
   const keys = computed(() => (page.value?.keys ?? []).filter(key => key.provider === provider.value));
   const firstActiveId = computed(() => keys.value.find(key => key.is_active)?.id);
+  /** DeepSeek 账号的余额：整页先出来，查到了再填。没有 = 还在查，空的 = 查不到 */
+  const balances = reactive<Record<string, string>>({});
+  watch(
+    keys,
+    rows => {
+      if (!client.balance || provider.value !== 'deepseek') return;
+      rows.forEach(async key => {
+        balances[key.id] = await client.balance!(key.id).catch(() => '');
+      });
+    },
+    { immediate: true }
+  );
+
   const keyDialog = reactive({
     visible: false,
     mode: 'add' as KeyDialogMode,
@@ -138,6 +151,7 @@ export function useModelKeys(
   }
 
   return {
+    balances,
     keyBusy,
     provider,
     keys,

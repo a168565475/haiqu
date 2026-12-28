@@ -17,6 +17,7 @@ from apps.mailer.credentials import CredentialError, decrypt_password, encrypt_p
 from .llm.base import LLMError, LLMRequest
 from .llm.chat import ChatRequest, UserMessage
 from .models import AIKey, AIModule, AISettings, LLMCallLog, LLMProvider
+from .money import CNY_PER_USD, deepseek_is_peak, yuan
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
@@ -29,10 +30,18 @@ ASSISTANT_TASKS = "assistant."  # 企业智能体的调用都用这个开头
 
 @dataclass(frozen=True)
 class ModelPrice:
+    """每百万 token 多少钱，单位看 ``in_yuan``。"""
+
     name: str
-    input: Decimal  # 美元 / 百万 token
+    input: Decimal
     cached_input: Decimal
     output: Decimal
+    in_yuan: bool = False
+
+    def per_million(self, *, in_yuan: bool) -> tuple[Decimal, Decimal, Decimal]:
+        """（输入，缓存，输出）换成要的那种钱。"""
+        rate = Decimal(1) if in_yuan == self.in_yuan else CNY_PER_USD if in_yuan else 1 / CNY_PER_USD
+        return self.input * rate, self.cached_input * rate, self.output * rate
 
 
 # 可选型号和 OpenAI 官方单价（美元 / 百万 token，各推理强度同价）。型号只能从这里选，花费按这张表算。
@@ -42,10 +51,10 @@ MODELS = {
     "gpt-6.2-sol": ModelPrice("GPT-6.2 Sol", Decimal("2"), Decimal("0.10"), Decimal("10")),
     "gpt-6.0-astra": ModelPrice("GPT-6.0 Astra", Decimal("10"), Decimal("1.00"), Decimal("50")),
 }
-# DeepSeek 的型号和官方单价，只给企业智能体选。工作日白天（中国时间 9 到 12 点、14 到 18 点）是高峰价，其他时候半价；一律按高峰价算，宁可估多。
+# DeepSeek 的型号和官方人民币价（2026-12-28 查的），只给企业智能体选。这里写高峰价，不是高峰时减半，见 money.deepseek_is_peak。
 DEEPSEEK_MODELS = {
-    "deepseek-flash": ModelPrice("DeepSeek Flash（普通）", Decimal("0.30"), Decimal("0.006"), Decimal("1.20")),
-    "deepseek-v4-pro": ModelPrice("DeepSeek V4 Pro（强）", Decimal("1.32"), Decimal("0.044"), Decimal("3.96")),
+    "deepseek-flash": ModelPrice("DeepSeek Flash（普通）", Decimal("2"), Decimal("0.04"), Decimal("8"), in_yuan=True),
+    "deepseek-v4-pro": ModelPrice("DeepSeek V4 Pro（强）", Decimal("9"), Decimal("0.30"), Decimal("27"), in_yuan=True),
 }
 # 这些错误说明这个 Key 本身不能用了，换下一个 Key 再试；其他错误（网络、请求格式）换 Key 也没用。
 SWITCH_KEY_ERRORS = {"QUOTA_EXCEEDED", "AUTH_FAILED", "KEY_DECRYPT_FAILED"}
@@ -120,12 +129,13 @@ def chat_config(*, model: str = "", reasoning_effort: str = "", own_base_url: st
     选了 DeepSeek 的型号就用智能体自己的 DeepSeek Key，和上面这些都不相干。
     """
     if model in DEEPSEEK_MODELS:
-        price = DEEPSEEK_MODELS[model]
+        price = DEEPSEEK_MODELS[model].per_million(in_yuan=False)
+        now_input, now_cached, now_output = price if deepseek_is_peak() else (value / 2 for value in price)
         return LLMConfig(
             provider=LLMProvider.DEEPSEEK.value, model=model, base_url=DEEPSEEK_BASE_URL,
             keys=[KeyChoice(only_key, _decrypt(only_key))] if only_key is not None else _active_keys(AIModule.ASSISTANT, LLMProvider.DEEPSEEK),
             reasoning_effort=reasoning_effort if reasoning_effort in DEEPSEEK_EFFORTS else "low",
-            input_price_per_m=price.input, output_price_per_m=price.output, cached_price_per_m=price.cached_input)
+            input_price_per_m=now_input, output_price_per_m=now_output, cached_price_per_m=now_cached)
     config = current_config()
     if own_base_url is not None:
         config = replace(config, provider=LLMProvider.OPENAI.value, keys=_active_keys(AIModule.ASSISTANT), base_url=own_base_url or DEFAULT_OPENAI_BASE_URL,
@@ -241,15 +251,25 @@ def key_usage(key: AIKey) -> dict:
         "calls_30d": calls.filter(created_at__gte=since_month).count(),
         "input_tokens": totals["i"] or 0,
         "output_tokens": totals["o"] or 0,
-        "cost_usd": totals["c"],
-        "spent_since_balance": None,
-        "remaining_usd": None,
+        "cost_usd": totals["c"], "cost_cny": yuan(totals["c"]),
+        "spent_since_balance": None, "spent_since_balance_cny": None,
+        "remaining_usd": None, "remaining_cny": None,
     }
     if key.balance_usd is not None and key.balance_recorded_at:
         spent = calls.filter(created_at__gte=key.balance_recorded_at).aggregate(c=Sum("cost_usd"))["c"] or Decimal(0)
         result["spent_since_balance"] = spent
         result["remaining_usd"] = key.balance_usd - spent
+        result["spent_since_balance_cny"], result["remaining_cny"] = yuan(spent), yuan(result["remaining_usd"])
     return result
+
+
+@sensitive_variables("secret")
+def key_balance(key: AIKey) -> str:
+    """账号里还剩多少钱。只有 DeepSeek 查得到；OpenAI 没有这个接口，靠手工记。"""
+    from .registry import new_client
+
+    secret = _decrypt(key) if key.provider == LLMProvider.DEEPSEEK else ""
+    return new_client(chat_config(model=next(iter(DEEPSEEK_MODELS)), only_key=key), secret).balance() if secret else ""
 
 
 def module_usage(module: str, since) -> dict:
@@ -258,7 +278,7 @@ def module_usage(module: str, since) -> dict:
     rows = rows.filter(task__startswith=ASSISTANT_TASKS) if module == AIModule.ASSISTANT else rows.exclude(task__startswith=ASSISTANT_TASKS)
     totals = rows.aggregate(i=Sum("input_tokens"), o=Sum("output_tokens"), c=Sum("cost_usd"))
     return {"calls": rows.count(), "failed": rows.filter(succeeded=False).count(),
-            "input_tokens": totals["i"] or 0, "output_tokens": totals["o"] or 0, "cost_usd": totals["c"]}
+            "input_tokens": totals["i"] or 0, "output_tokens": totals["o"] or 0, "cost_usd": totals["c"], "cost_cny": yuan(totals["c"])}
 
 
 # ── 连通测试 ──

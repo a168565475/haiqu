@@ -6,6 +6,8 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 
+from apps.ai_gateway.money import yuan
+
 from .. import weekly, workbench
 from ..models import LeadCompany, WeeklyReport
 from .views import PERMISSIONS
@@ -26,8 +28,11 @@ class WorkbenchViewSet(viewsets.GenericViewSet):
 def _report(report: WeeklyReport | None) -> dict | None:
     if report is None:
         return None
+    stats = report.stats
+    if stats:  # 存下来的周报记的是美元，看的时候换
+        stats = {**stats, "totals": {**stats["totals"], "ai_cost_cny": round(float(yuan(stats["totals"].get("ai_cost_usd") or 0)), 4)}}
     return {
-        "week_start": report.week_start.isoformat(), "stats": report.stats, "summary_zh": report.summary_zh,
+        "week_start": report.week_start.isoformat(), "stats": stats, "summary_zh": report.summary_zh,
         "findings": report.findings, "next_searches": report.next_searches, "error": report.error,
         "updated_at": report.updated_at, "ready": bool(report.stats),
     }

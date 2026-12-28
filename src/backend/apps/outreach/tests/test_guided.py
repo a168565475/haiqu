@@ -203,6 +203,7 @@ class GuidedFlowTests(Base, TestCase):
             SearchRun.objects.create(channel=search.search_channel(), market="DE", product="x", status="DONE", cost_usd=Decimal(cost),
                                      counts={"found": found})
         self.assertEqual(guided.cost_rates(), {"per_run": 0.25, "per_company": 0.025})
+        self.assertEqual(guided.page_options(None)["cost_rates_cny"], {"per_run": 1.6775, "per_company": 0.1678})
         SearchRun.objects.update(cost_usd=Decimal("0.40"))  # 每次一样贵：算不出每家多少，用默认值
         self.assertEqual(guided.cost_rates(), guided.DEFAULT_RATES)
 

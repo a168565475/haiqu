@@ -17,8 +17,8 @@ const form = reactive({
   role_notes_enabled: false,
   tools: [] as string[],
   enabled_actions: [] as string[],
-  daily_limit_usd: 0,
-  monthly_limit_usd: 0
+  daily_limit_cny: 0,
+  monthly_limit_cny: 0
 });
 
 function fill(data: AssistantSettingsPage) {
@@ -29,8 +29,8 @@ function fill(data: AssistantSettingsPage) {
     role_notes_enabled: data.role_notes_enabled,
     tools: data.tools.map(tool => tool.name).filter(name => !data.disabled_tools.includes(name)),
     enabled_actions: [...data.enabled_actions],
-    daily_limit_usd: Number(data.daily_limit_usd),
-    monthly_limit_usd: Number(data.monthly_limit_usd)
+    daily_limit_cny: Number(data.daily_limit_cny),
+    monthly_limit_cny: Number(data.monthly_limit_cny)
   });
 }
 
@@ -58,8 +58,8 @@ async function save() {
     fill(
       await updateAssistantSettings({
         ...values,
-        daily_limit_usd: String(values.daily_limit_usd ?? 0),
-        monthly_limit_usd: String(values.monthly_limit_usd ?? 0),
+        daily_limit_cny: String(values.daily_limit_cny ?? 0),
+        monthly_limit_cny: String(values.monthly_limit_cny ?? 0),
         disabled_tools: page.value.tools.map(tool => tool.name).filter(name => !tools.includes(name))
       })
     );
@@ -85,25 +85,25 @@ onMounted(load);
         </ElFormItem>
         <ElFormItem label="每人每天上限">
           <ElInputNumber
-            v-model="form.daily_limit_usd"
+            v-model="form.daily_limit_cny"
             class="w-160px!"
             :min="0"
-            :max="1000"
+            :max="10000"
             :precision="2"
             :controls="false"
           />
-          <span class="ml-8px">美元</span>
+          <span class="ml-8px">元</span>
         </ElFormItem>
         <ElFormItem label="全公司每月上限">
           <ElInputNumber
-            v-model="form.monthly_limit_usd"
+            v-model="form.monthly_limit_cny"
             class="w-160px!"
             :min="0"
-            :max="100000"
+            :max="1000000"
             :precision="2"
             :controls="false"
           />
-          <span class="ml-8px">美元，本月已用 {{ Number(page.month_cost_usd).toFixed(2) }}</span>
+          <span class="ml-8px">元，本月已用 {{ Number(page.month_cost_cny).toFixed(2) }}</span>
         </ElFormItem>
         <ElFormItem label="开放的功能">
           <ElCheckboxGroup v-model="form.tools" class="tool-grid">

@@ -62,6 +62,14 @@ class AssistantModelPageResponseSerializer(serializers.Serializer):
     data = AssistantModelPageSerializer()
 
 
+class KeyBalanceSerializer(serializers.Serializer):
+    balance = serializers.CharField(help_text="像 ¥366.02；不是 DeepSeek 的、查不到的是空的")
+
+
+class KeyBalanceResponseSerializer(serializers.Serializer):
+    data = KeyBalanceSerializer()
+
+
 class AssistantKeyCreateSerializer(AIKeyCreateSerializer):
     provider = serializers.ChoiceField(choices=PROVIDERS, default=LLMProvider.OPENAI.value)
 
@@ -85,7 +93,7 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
     """样子和获客那块一样，页面共用一套组件。"""
 
     permission_classes = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
-    action_permission_map = dict.fromkeys(("list", "update_settings", "create_key", "update_key", "delete_key", "test_connection"), MANAGE)
+    action_permission_map = dict.fromkeys(("list", "update_settings", "create_key", "update_key", "delete_key", "test_connection", "key_balance"), MANAGE)
     serializer_class = AssistantModelPageSerializer
     queryset = AIKey.objects.none()
 
@@ -166,6 +174,12 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
         services.log_key(key, "DELETED", employee=request.employee, request=request, before=services.key_summary(key))
         ai_services.delete_key(key=key)
         return self._respond()
+
+    @extend_schema(responses=KeyBalanceResponseSerializer)
+    @action(detail=False, methods=["get"], url_path=r"keys/(?P<key_id>[0-9a-fA-F-]{36})/balance")
+    def key_balance(self, request, key_id=None):
+        """当场去 DeepSeek 查这个 Key 的账号还剩多少。单独一个接口，查得慢也不拖住整页。"""
+        return Response({"data": {"balance": ai_services.key_balance(find_key(MODULE, key_id))}})
 
     @extend_schema(request=AIConnectionTestRequestSerializer, responses=AIConnectionTestResponseSerializer)
     @action(detail=False, methods=["post"], url_path="test")

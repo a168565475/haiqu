@@ -407,9 +407,9 @@ class SearchTests(ActCase):
         self.assertEqual(item.title, "找德国的进口商、批发分销商")
         rows = {row["name"]: row["after"] for row in ACTIONS["lead-search"].rows(item.before, item.after, item.parameters)}
         self.assertIn("帮我找 30 家德国的", rows["搜什么"])
-        self.assertIn("美元", rows["估计花费"])
+        self.assertRegex(rows["估计花费"], r"^约 \d+\.\d\d 元$")
         self.assertEqual(rows["今天的额度"], "还能查 100 次网页，搜一次要查好几次")
-        self.assertNotIn("美元", json.dumps(self.sent.result, ensure_ascii=False))
+        self.assertNotIn(rows["估计花费"], json.dumps(self.sent.result, ensure_ascii=False))
         self.assertFalse(SearchRun.objects.exists())
         self.press(proposal), self.press(proposal)
         runs = SearchRun.objects.all()

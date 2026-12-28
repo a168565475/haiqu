@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.access_control.module_policy import has_permission
+from apps.ai_gateway.money import yuan
 from apps.ai_gateway.services import MODELS, REASONING_EFFORTS
 from apps.core import identity_switch_services as identity
 from apps.core.api.exceptions import Conflict
@@ -657,6 +658,10 @@ class RoleNoteViewSet(viewsets.GenericViewSet):
         return self._saved(role_notes.turn_down(get_object_or_404(self.get_queryset(), pk=pk), employee=request.employee, request=request))
 
 
+def _cost(dollars) -> str:
+    return f"{yuan(dollars):.4f}"
+
+
 class ManageViewSet(viewsets.GenericViewSet):
     """设置、用量、错题。用量只有次数和花费，不含问了什么。"""
 
@@ -668,7 +673,7 @@ class ManageViewSet(viewsets.GenericViewSet):
     def _settings(self):
         config = AssistantSettings.load()
         return {
-            **SettingsSerializer(config).data, "month_cost_usd": str(services.spending()), "updated_at": config.updated_at,
+            **SettingsSerializer(config).data, "month_cost_cny": _cost(services.spending()), "updated_at": config.updated_at,
             "updated_by": config.updated_by_employee.display_name if config.updated_by_employee_id else "",
             "models": [{"value": key, "label": price.name} for key, price in MODELS.items()], "efforts": REASONING_EFFORTS,
             "tools": [{"name": name, "label": tool.label} for name, tool in TOOLS.items() if tool.topic and not tool.actions]
@@ -694,10 +699,10 @@ class ManageViewSet(viewsets.GenericViewSet):
         days = rows.order_by("day").values("day").annotate(total=Sum("questions"), cost=Sum("cost_usd"))
         people = rows.order_by().values("employee_id", "employee__display_name").annotate(total=Sum("questions"), cost=Sum("cost_usd")).order_by("-total")
         return Response({"data": {
-            "month_cost_usd": str(services.spending()),
-            "days": [{"day": row["day"], "questions": row["total"], "cost_usd": str(row["cost"])} for row in days],
+            "month_cost_cny": _cost(services.spending()),
+            "days": [{"day": row["day"], "questions": row["total"], "cost_cny": _cost(row["cost"])} for row in days],
             "people": [{"id": row["employee_id"], "name": row["employee__display_name"], "questions": row["total"],
-                        "cost_usd": str(row["cost"])} for row in people],
+                        "cost_cny": _cost(row["cost"])} for row in people],
         }})
 
     @extend_schema(responses=IssueSerializer(many=True))

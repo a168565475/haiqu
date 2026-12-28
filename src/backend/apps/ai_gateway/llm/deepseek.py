@@ -17,6 +17,7 @@ from .streaming import Take, stream
 
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 THINKING_ROOM = {"none": 0, "low": 4000, "high": 12_000, "max": 28_000}
+BALANCE_SECONDS = 8  # 查余额是给页面看的，查不到就算了，不让人久等
 ENDINGS = {"length": ("TRUNCATED", "回答没有写完：太长了。"), "content_filter": ("REFUSED", "模型拒绝回答。")}
 
 
@@ -104,8 +105,8 @@ class DeepSeekClient(ApiClient):
         """还剩多少钱，写成给人看的；查不到就是空的。"""
         request = urllib.request.Request(f"{self.base_url}/user/balance", headers={"Authorization": f"Bearer {self.api_key}"})
         try:
-            with self._open(request, timeout=self.timeout) as response:
+            with self._open(request, timeout=min(self.timeout, BALANCE_SECONDS)) as response:
                 rows = json.loads(response.read().decode("utf-8")).get("balance_infos") or []
         except (OSError, ValueError, AttributeError):  # HTTPError、URLError、超时都是 OSError
             return ""
-        return "，".join(f"{row.get('total_balance')} {'元' if row.get('currency') == 'CNY' else '美元'}" for row in rows)
+        return "，".join(f"{'¥' if row.get('currency') == 'CNY' else '$'}{row.get('total_balance')}" for row in rows)

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { formatDateTime } from '@/utils/format';
-import type { AiModelOption } from '@/types/outreach';
 import PagePanel from '@/components/page/page-panel.vue';
 import { DEFAULT_BASE_URL, reasoningLabel } from '../model-display';
 import type { ModelSettingsState } from '../use-model-settings';
@@ -23,9 +22,8 @@ const chosen = computed({
     else form.openai_model = value;
   }
 });
-/** DeepSeek 的缓存价不到一分钱，两位小数会写成 0 */
-const cachedPrice = (item: AiModelOption) =>
-  isDeepseek.value ? Number(item.cached_price_per_m) : Number(item.cached_price_per_m).toFixed(2);
+/** OpenAI 是按汇率换过来的，留两位小数；DeepSeek 本来就是人民币价，原样写 */
+const price = (value: number) => (isDeepseek.value ? Number(value) : Number(value).toFixed(2));
 
 const reasoningOptions = computed(() => [...(canFollow.value ? [] : ['']), ...(page.value?.reasoning_choices ?? [])]);
 </script>
@@ -91,9 +89,9 @@ const reasoningOptions = computed(() => [...(canFollow.value ? [] : ['']), ...(p
               >
                 <strong class="font-600">{{ item.name }}</strong>
                 <span class="flex gap-12px text-12px text-secondary">
-                  <span>输入 ${{ Number(item.input_price_per_m) }}</span>
-                  <span>缓存 ${{ cachedPrice(item) }}</span>
-                  <span>输出 ${{ Number(item.output_price_per_m) }}</span>
+                  <span>输入 ¥{{ price(item.input_price_cny) }}</span>
+                  <span>缓存 ¥{{ price(item.cached_price_cny) }}</span>
+                  <span>输出 ¥{{ price(item.output_price_cny) }}</span>
                 </span>
               </button>
             </div>

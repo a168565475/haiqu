@@ -1,4 +1,5 @@
 """获客整块换成 DeepSeek（M11，D43）：要上网搜的照旧用 OpenAI，它写的、翻的带提醒；默认什么都不变，换回去就没有提醒。模型都是假的。"""
+import json
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -12,8 +13,9 @@ from apps.ai_gateway import registry, writing
 from apps.ai_gateway import services as ai
 from apps.ai_gateway.llm.base import LLMError, LLMFile, LLMRequest
 from apps.ai_gateway.llm.fake import FakeLLMClient
-from apps.ai_gateway.models import AIModule, AISettings, LLMProvider
+from apps.ai_gateway.models import AIModule, AISettings, LLMCallLog, LLMProvider
 from apps.ai_gateway.tests.test_deepseek import OPEN, USAGE, Wire, chunk
+from apps.assistant.models import AssistantSettings
 from apps.mailer.models import InboundCategory, InboundMessage
 from apps.outreach import generation_queue, replies, sequences, super_letters
 from apps.outreach.models import InboundLink, LeadCompany, LeadContact, PainList, Sequence
@@ -168,10 +170,41 @@ class SettingsTests(World, APITestCase):
         self.assertIn("获客还没有 DeepSeek 的 Key", refused.content.decode())
         self.client.post(f"{self.url}keys/", {"name": "写信", "api_key": "sk-writing-" + "b" * 24, "provider": "deepseek"}, format="json")
         self.assertEqual(self.save(write_provider="deepseek").data["data"]["settings"]["write_provider"], "deepseek")
-        config = ai.deepseek_config(AIModule.OUTREACH, writing.MODEL, writing.EFFORT)
-        self.assertEqual(([choice.key.name for choice in config.keys], config.model, config.reasoning_effort), (["写信"], "deepseek-flash", "low"))  # 考的就是这个型号和强度
+        config = writing.config()
+        self.assertEqual(([choice.key.name for choice in config.keys], config.model, config.reasoning_effort), (["写信"], "deepseek-flash", "low"))  # 默认就是考过的型号和强度
         self.assertEqual(ai.current_config().keys, [])  # 不会拿它去连 OpenAI
         self.assertEqual(self.save(reasoning_effort="low").data["data"]["settings"]["write_provider"], "deepseek")  # 改别的不冲掉
+
+    def test_the_model_and_effort_can_be_chosen(self):
+        page = self.page()
+        self.assertEqual((page["settings"]["write_model"], page["settings"]["write_effort"]), ("deepseek-flash", "low"))
+        self.assertEqual(([row["id"] for row in page["deepseek_models"]], page["deepseek_efforts"]), (list(ai.DEEPSEEK_MODELS), ai.DEEPSEEK_EFFORTS))
+        ai.create_key(name="写信", api_key="sk-writing-" + "b" * 24, provider=LLMProvider.DEEPSEEK)
+        saved = self.save(write_provider="deepseek", write_model="deepseek-v4-pro", write_effort="high").data["data"]["settings"]
+        self.assertEqual((saved["write_provider"], saved["write_model"], saved["write_effort"]), ("deepseek", "deepseek-v4-pro", "high"))
+        config = writing.config()
+        with patch("apps.ai_gateway.services.deepseek_is_peak", return_value=True):
+            flash, pro = (ai.deepseek_config(AIModule.OUTREACH, model, "low").output_price_per_m for model in ai.DEEPSEEK_MODELS)
+            self.assertEqual((config.model, config.reasoning_effort, writing.config().output_price_per_m), ("deepseek-v4-pro", "high", pro))  # 花费跟着型号算
+        self.assertGreater(pro, flash)
+        self.assertEqual(AssistantSettings.load().deepseek_model, "deepseek-flash")  # 智能体的不跟着变
+        self.assertEqual(self.save(classify_replies=True).data["data"]["settings"]["write_model"], "deepseek-v4-pro")  # 改别的不冲掉
+        for wrong in ({"write_model": "gpt-6.2-sol"}, {"write_effort": "medium"}):
+            with self.subTest(wrong):
+                self.assertEqual(self.save(**wrong).status_code, 400)
+        AISettings.objects.update(write_model="deepseek-gone")
+        self.assertEqual(writing.config().model, "deepseek-flash")  # 型号停用了也还能写
+
+    def test_the_chosen_model_does_the_writing(self):
+        ai.create_key(name="写信", api_key="sk-writing-" + "b" * 24, provider=LLMProvider.DEEPSEEK)
+        self.save(write_provider="deepseek", write_model="deepseek-v4-pro", write_effort="high")
+        wire = Wire({"choices": [{"finish_reason": "stop", "message": {"content": "{}"}}], "usage": USAGE, "model": "deepseek-v4-pro"})
+        with patch(OPEN, wire):
+            registry.get_llm_client().complete_json(ask("outreach.fill"))
+        sent = json.loads(wire.requests[0].data)
+        self.assertEqual((sent["model"], sent["reasoning_effort"]), ("deepseek-v4-pro", "high"))
+        log = LLMCallLog.objects.get()
+        self.assertEqual((log.provider, log.model), ("deepseek", "deepseek-v4-pro"))
 
     def test_testing_and_balance_go_to_deepseek(self):
         key = ai.create_key(name="写信", api_key="sk-writing-" + "b" * 24, provider=LLMProvider.DEEPSEEK)

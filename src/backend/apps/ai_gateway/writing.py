@@ -1,12 +1,10 @@
 """获客可以整块换成 DeepSeek（M11，D43），由他们自己切：不用上网搜的都交给它，要上网搜的只有 OpenAI 能做，照旧走 OpenAI。
 
-拿两批共 24 家假客户考过：填空、发前检查、回信分类两遍都稳；另外三样写错过事实或译错过，能用，但要在业务员审核的地方提醒。
+型号和思考强度也由他们选（D46），默认是考过的 Flash + 低。拿两批共 24 家假客户考过：填空、发前检查、回信分类两遍都稳；另外三样写错过事实或译错过，能用，但要在业务员审核的地方提醒。
 """
 from .llm.base import LLMClient, LLMError, LLMRequest, LLMResponse
-from .models import AISettings, LLMProvider
+from .models import AIModule, AISettings, LLMProvider
 
-# 考的就是这个型号和强度，换了要重考
-MODEL, EFFORT = "deepseek-flash", "low"
 # 这些错说明 OpenAI 那边现在用不了，要跟人说清楚为什么换了 DeepSeek 还是搜不了
 SEARCH_DOWN = {"NOT_CONFIGURED", "QUOTA_EXCEEDED", "AUTH_FAILED", "KEY_DECRYPT_FAILED"}
 
@@ -21,6 +19,15 @@ CAUTIONS = {
 
 def on_deepseek() -> bool:
     return AISettings.load().write_provider == LLMProvider.DEEPSEEK
+
+
+def config(only_key=None):
+    """写信用的 DeepSeek：型号、思考强度照获客自己选的，花费按选的型号算。"""
+    from .services import DEEPSEEK_MODELS, deepseek_config
+
+    chosen = AISettings.load()
+    model = chosen.write_model if chosen.write_model in DEEPSEEK_MODELS else next(iter(DEEPSEEK_MODELS))  # 以后停用了哪个型号，也不至于整个写不了
+    return deepseek_config(AIModule.OUTREACH, model, chosen.write_effort, only_key)
 
 
 def caution(name: str) -> str:

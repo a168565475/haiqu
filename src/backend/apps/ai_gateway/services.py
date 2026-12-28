@@ -51,7 +51,7 @@ MODELS = {
     "gpt-6.2-sol": ModelPrice("GPT-6.2 Sol", Decimal("2"), Decimal("0.10"), Decimal("10")),
     "gpt-6.0-astra": ModelPrice("GPT-6.0 Astra", Decimal("10"), Decimal("1.00"), Decimal("50")),
 }
-# DeepSeek 的型号和官方人民币价（2026-12-28 查的），只给企业智能体选。这里写高峰价，不是高峰时减半，见 money.deepseek_is_peak。
+# DeepSeek 的型号和官方人民币价（2026-12-28 查的），企业智能体和获客各选各的。这里写高峰价，不是高峰时减半，见 money.deepseek_is_peak。
 DEEPSEEK_MODELS = {
     "deepseek-flash": ModelPrice("DeepSeek Flash（普通）", Decimal("2"), Decimal("0.04"), Decimal("8"), in_yuan=True),
     "deepseek-v4-pro": ModelPrice("DeepSeek V4 Pro（强）", Decimal("9"), Decimal("0.30"), Decimal("27"), in_yuan=True),
@@ -180,6 +180,11 @@ def update_ai_settings(*, data: dict, employee=None) -> AISettings:
     if data.get("write_provider") == LLMProvider.DEEPSEEK and config.write_provider != LLMProvider.DEEPSEEK and not outreach_deepseek_keys().exists():
         raise ValidationError({"write_provider": ["获客还没有 DeepSeek 的 Key。请先添加一个，再换成 DeepSeek。"]})
     config.write_provider = data.get("write_provider") or config.write_provider
+    if data.get("write_model", config.write_model) not in DEEPSEEK_MODELS:
+        raise ValidationError({"write_model": ["请从列表里选型号。"]})
+    if data.get("write_effort", config.write_effort) not in DEEPSEEK_EFFORTS:
+        raise ValidationError({"write_effort": ["思考强度不对。"]})
+    config.write_model, config.write_effort = data.get("write_model", config.write_model), data.get("write_effort", config.write_effort)
     if "classify_replies" in data:
         config.classify_replies = bool(data["classify_replies"])
     if "grading_rules" in data:

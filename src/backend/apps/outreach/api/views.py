@@ -808,6 +808,8 @@ class AISettingsViewSet(viewsets.GenericViewSet):
                 "openai_base_url": resolved.base_url,
                 "reasoning_effort": config.reasoning_effort,
                 "write_provider": config.write_provider,
+                "write_model": config.write_model,
+                "write_effort": config.write_effort,
                 "classify_replies": config.classify_replies,
                 "grading_rules": config.grading_rules,
                 "default_grading_rules": verification.DEFAULT_GRADING_RULES,
@@ -821,6 +823,8 @@ class AISettingsViewSet(viewsets.GenericViewSet):
             "keys": key_rows(AIModule.OUTREACH),
             "reasoning_choices": ai_services.REASONING_EFFORTS,
             "models": model_options(),
+            "deepseek_models": model_options(ai_services.DEEPSEEK_MODELS),
+            "deepseek_efforts": ai_services.DEEPSEEK_EFFORTS,
             "usage_today": ai_services.module_usage(AIModule.OUTREACH, today),
             "usage_30d": ai_services.module_usage(AIModule.OUTREACH, now - timedelta(days=30)),
         }
@@ -877,7 +881,7 @@ class AISettingsViewSet(viewsets.GenericViewSet):
         serializer.is_valid(raise_exception=True)
         key_id = serializer.validated_data.get("key_id")
         key = find_key(AIModule.OUTREACH, key_id) if key_id else None
-        resolved = ai_services.deepseek_config(AIModule.OUTREACH, writing.MODEL, writing.EFFORT, key) if key and key.provider == LLMProvider.DEEPSEEK else None
+        resolved = writing.config(key) if key and key.provider == LLMProvider.DEEPSEEK else None
         return Response({"data": ai_services.test_connection(only_key=key, resolved=resolved)})
 
     @extend_schema(responses=KeyBalanceResponseSerializer)

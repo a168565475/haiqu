@@ -149,11 +149,9 @@ class FailoverClient:
 def get_llm_client() -> LLMClient:
     """按「AI 模型设置」页面（没填的项用环境变量）创建客户端，每次调用都重新读，页面改了立即生效。"""
     from . import writing
-    from .models import AIModule
-    from .services import deepseek_config
 
     if writing.on_deepseek():
-        return writing.WritingClient(_usual_client, lambda: FailoverClient(deepseek_config(AIModule.OUTREACH, writing.MODEL, writing.EFFORT)))
+        return writing.WritingClient(_usual_client, lambda: FailoverClient(writing.config()))
     return _usual_client()
 
 

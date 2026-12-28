@@ -50,6 +50,8 @@ export function settingsForm(settings: ModelSettings) {
     reasoning_effort: settings.reasoning_effort,
     own_connection: settings.own_connection,
     write_provider: settings.write_provider,
+    write_model: settings.write_model ?? '',
+    write_effort: settings.write_effort ?? '',
     deepseek_model: settings.deepseek_model ?? '',
     deepseek_effort: settings.deepseek_effort ?? ''
   };
@@ -64,8 +66,16 @@ export function settingsPayload(form: ModelSettingsForm): ModelInput {
     openai_base_url: form.openai_base_url.trim(),
     reasoning_effort: form.reasoning_effort
   };
-  if (form.own_connection === undefined)
-    return { provider: form.provider, ...shared, write_provider: form.write_provider };
+  if (form.own_connection === undefined) {
+    const { provider, write_provider, write_model, write_effort } = form;
+    return {
+      provider,
+      ...shared,
+      write_provider,
+      write_model: write_model || undefined,
+      write_effort: write_effort || undefined
+    };
+  }
   const { provider, own_connection, deepseek_model, deepseek_effort } = form;
   return { provider, own_connection, ...shared, deepseek_model, deepseek_effort };
 }

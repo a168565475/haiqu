@@ -32,9 +32,11 @@ type SharedSettings = Pick<
   | 'updated_by_name'
 >;
 
-/** 只有获客有：写信那几样可以单独换一家 */
+/** 只有获客有：写信那几样可以单独换一家，换了再选型号和思考强度 */
 interface OutreachOnly {
   write_provider?: 'openai' | 'deepseek';
+  write_model?: string;
+  write_effort?: string;
   classify_replies?: boolean;
 }
 
@@ -53,7 +55,13 @@ export interface ModelPage extends Omit<AiSettingsPage, 'settings'> {
 
 export type ModelInput = Pick<
   AiSettingsInput,
-  'provider' | 'openai_model' | 'openai_base_url' | 'reasoning_effort' | 'write_provider'
+  | 'provider'
+  | 'openai_model'
+  | 'openai_base_url'
+  | 'reasoning_effort'
+  | 'write_provider'
+  | 'write_model'
+  | 'write_effort'
 > &
   AssistantOnly;
 

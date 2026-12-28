@@ -414,6 +414,9 @@ export interface AiSettings {
   cached_price_per_m: number | null
   /** 获客用哪家；选 DeepSeek 时，要上网搜的照旧用 OpenAI */
   write_provider: 'openai' | 'deepseek'
+  /** 选 DeepSeek 时用的型号和思考强度 */
+  write_model: string
+  write_effort: string
   classify_replies: boolean
   grading_rules: string
   default_grading_rules: string
@@ -461,6 +464,8 @@ export interface AiSettingsPage {
   keys: AiKey[]
   reasoning_choices: string[]
   models: AiModelOption[]
+  deepseek_models?: AiModelOption[]
+  deepseek_efforts?: string[]
   usage_today: AiUsage
   usage_30d: AiUsage
 }
@@ -471,6 +476,8 @@ export interface AiSettingsInput {
   openai_base_url?: string
   reasoning_effort?: string
   write_provider?: 'openai' | 'deepseek'
+  write_model?: string
+  write_effort?: string
   classify_replies?: boolean
   grading_rules?: string
 }

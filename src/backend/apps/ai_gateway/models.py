@@ -51,6 +51,9 @@ class AISettings(TimeStampedModel):
     provider = models.CharField(max_length=20, choices=LLMProvider.choices, blank=True)
     # 获客用哪家：默认照旧；选 DeepSeek 时，不用上网搜的都交给它，见 writing.py。要上网搜的一直用上面那一家
     write_provider = models.CharField(max_length=20, choices=[("openai", "OpenAI"), ("deepseek", "DeepSeek")], default="openai", db_default="openai")
+    # 选 DeepSeek 时用的型号和思考强度，和企业智能体的分开存。默认就是考过的那一套
+    write_model = models.CharField(max_length=100, default="deepseek-flash", db_default="deepseek-flash")
+    write_effort = models.CharField(max_length=20, default="low", db_default="low")
     openai_model = models.CharField(max_length=100, blank=True)
     openai_base_url = models.CharField(max_length=250, blank=True)
     # 推理强度：空 = 用型号默认；其余原样传给 OpenAI 的 reasoning_effort。

@@ -287,8 +287,9 @@ it('沿用获客的时测试连接，不显示获客的 Key 叫什么', async ()
 
 const writerPage = (writer: string, keys = [key('k1')]) => {
   const page = pageData();
-  Object.assign(page.data.settings, { write_provider: writer });
-  Object.assign(page.data, { keys });
+  Object.assign(page.data.settings, { write_provider: writer, write_model: 'ds-flash', write_effort: 'low' });
+  const deepseek_models = ['ds-flash', 'ds-pro'].map(id => ({ ...page.data.models[0], id, name: `型号 ${id}` }));
+  Object.assign(page.data, { keys, deepseek_models, deepseek_efforts: ['none', 'low', 'high'] });
   return page as never;
 };
 const radio = (group: string, label: string) =>
@@ -338,6 +339,32 @@ it('获客换成 DeepSeek：说清哪些还得用 OpenAI，先加 Key 再保存�
     await flushPromises();
     expect(vi.mocked(updateAiSettings).mock.lastCall![0]).toMatchObject({ provider: 'openai', write_provider: value });
   }
+});
+
+it('获客用 DeepSeek 时能选型号和思考强度，说明跟着变；和 OpenAI 的型号互不影响', async () => {
+  const both = [key('k1'), key('d1', 'deepseek')];
+  vi.mocked(fetchAiSettings).mockResolvedValue(writerPage('deepseek', both));
+  vi.mocked(updateAiSettings).mockResolvedValue(writerPage('deepseek', both));
+  vi.mocked(fetchAiKeyBalance).mockResolvedValue('');
+  await open();
+  expect(wrapper.text()).toContain('都用 型号 ds-flash');
+  const pro = wrapper.findAll('.model-card').find(item => item.text().includes('型号 ds-pro'))!;
+  await pro.trigger('click');
+  expect(wrapper.text()).toContain('都用 型号 ds-pro');
+  const efforts = wrapper.find('[aria-label="写信的思考强度"]').findAll('.el-radio-button');
+  expect(efforts.map(item => item.text())).toEqual(['不思考', '低', '高']);
+  await efforts[2].find('input').setValue(true);
+  await wrapper.find('[data-testid="save-writer"]').trigger('click');
+  await flushPromises();
+  expect(vi.mocked(updateAiSettings).mock.lastCall![0]).toEqual({
+    provider: 'openai',
+    openai_model: 'model-a',
+    openai_base_url: '',
+    reasoning_effort: '',
+    write_provider: 'deepseek',
+    write_model: 'ds-pro',
+    write_effort: 'high'
+  });
 });
 
 it('换成了 DeepSeek 却没有能用的 Key 时写明用不了', async () => {

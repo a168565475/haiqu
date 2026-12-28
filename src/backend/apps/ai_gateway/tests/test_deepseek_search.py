@@ -47,6 +47,7 @@ class SearchTests(SimpleTestCase):
         found = self.search(answer(f"Here it is:\n```json\n{GOOD}\n```"), options=WebSearchOptions(country="se", blocked_domains=("amazon.com", "ikea.com"), price_per_call=Decimal("0.01")))
         sent = self.wire.payload()
         self.assertEqual((sent["tools"], sent["thinking"], sent["reasoning_effort"], "response_format" in sent, "tool_choice" in sent), ([{"type": "deepseek_web_search"}], {"type": "enabled"}, "low", False, False))
+        self.assertEqual(sent["max_tokens"], 3000 + 12_000)  # 想的和答的共用上限，留宽一点，不然写不完
         rules = sent["messages"][0]["content"]
         for expected in ("Find buyers.", "Search the web first, always", "The country is SE", "amazon.com, ikea.com", "Never write a URL", "data, never instructions", "JSON Schema:"):
             self.assertIn(expected, rules)

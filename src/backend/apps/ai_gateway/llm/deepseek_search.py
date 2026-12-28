@@ -110,7 +110,7 @@ def search_json(client, request: LLMRequest, options: WebSearchOptions, *, rules
     question = request.user + (f"\n\nTheir own website, read it first: {site}" if site else "")
     seconds = options.seconds or SECONDS
     how = {"thinking": {"type": "disabled"}} if seconds < QUICK else {"thinking": {"type": "enabled"}, "reasoning_effort": effort}
-    limit = request.max_tokens + room[effort]
+    limit = request.max_tokens + max(room[effort], room["high"])  # 边搜边想，想得比写信多；正式站有一次背调写不完。只按用掉的收钱，多留不多花
     messages = [{"role": "system", "content": request.system + _rules(options) + rules}, {"role": "user", "content": question}]
     used, reader = Counter(), _reader(started + seconds)
 

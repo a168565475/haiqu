@@ -62,7 +62,7 @@ docker compose --env-file "$ERP_ENV_FILE" -f deployment/compose.yml ps
 
 外层 HTTPS Nginx 仅代理到 `127.0.0.1:18080`，必须覆盖 `Host` 并传入 `X-Forwarded-Proto https`。内层保留该协议头，附件继续走业务 API，禁止公开整个 media。
 
-手机访问电脑端页面时，由内层 Nginx 跳到 `/m/`。报工、工价、领料记录、生产入库和车间配置跳到对应的手机入口，仅支持电脑的页面跳到手机首页。更新内层配置时以当前版本为基线，保留 `/m/`、静态文件、API 和登录回调路由。配置见 [20261126-mobile-entry](releases/20261126-mobile-entry/web.conf)。
+旧手机网页端已于 2026-12-28 删除，由手机 App 取代。正式站上的 `/m/` 和“手机访问电脑端页面跳到 `/m/`”的规则，要在下一次更新网页时一起撤掉：内层配置以当前版本为基线，去掉 `/m/` 的路由和手机跳转，手机直接看到电脑版页面；静态文件、API 和登录回调路由照旧保留。
 
 企业微信「ERP」岗位卡入口为 `/wecom/workbench`，当前账号按有效岗位和主部门选择卡片，原仓管深链接继续可用。桌面构建保留 `wecom/workbench/warehouse.html`；岗位卡和清单直接读取该入口。基础网页与经当前身份核验的卡片摘要缓存 30 分钟，点击后的业务清单实时读取。带内容版本的静态资源可以长期缓存。[工作台手机分流配置](releases/20261130-punch-entry/web.conf)
 
@@ -112,4 +112,4 @@ docker image load --input new-images.tar
 
 更新获客模块时，按 [第一阶段清单](../../docs/outreach/deploy-checklist.md) 发布，数据库迁移分别指定 `ai_gateway`、`mailer`、`outreach`。后端与 `outreach-worker` 使用同一个镜像标签，知识库从 `/srv/haiqu-erp/kb` 只读挂载到 `/kb`。第一阶段在正式环境文件里保留 `OUTREACH_SEND_ENABLED=False`。
 
-服务器的专用代理由 `/opt/haiqu-erp/outreach-proxy/compose.yml` 管理。后端和获客 worker 通过外部 Docker 网络 `haiqu-erp-outreach-egress` 访问 `http://outreach-proxy:18080`。服务器本机可通过 `http://127.0.0.1:18089` 复测。节点配置和邮箱加密密钥保存在服务器受限目录中。更新现有站点时，沿用运行中各服务的 Compose 文件组合，并保留通知 worker、手机入口和车间练习站接入配置。
+服务器的专用代理由 `/opt/haiqu-erp/outreach-proxy/compose.yml` 管理。后端和获客 worker 通过外部 Docker 网络 `haiqu-erp-outreach-egress` 访问 `http://outreach-proxy:18080`。服务器本机可通过 `http://127.0.0.1:18089` 复测。节点配置和邮箱加密密钥保存在服务器受限目录中。更新现有站点时，沿用运行中各服务的 Compose 文件组合，并保留通知 worker 和车间练习站接入配置。

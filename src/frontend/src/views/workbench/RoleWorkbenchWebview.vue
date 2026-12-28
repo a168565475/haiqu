@@ -60,7 +60,6 @@ function recordLink(key: string) {
       <p v-if="!records.rows.length">暂无记录</p>
       <ul v-else><li v-for="(row, i) in records.rows" :key="i"><strong>{{ row.title }}</strong><span>{{ row.detail }}</span></li></ul>
       <nav v-if="page > 1 || records.hasNext"><button :disabled="page === 1" @click="page--">上一页</button><span>第 {{ page }} 页</span><button :disabled="!records.hasNext" @click="page++">下一页</button></nav>
-      <a v-if="kind === 'worker' && metric === 'assignments'" href="/m/attendance/punch">去打卡报工 ›</a>
     </template>
   </main>
   <main v-else class="role-card">

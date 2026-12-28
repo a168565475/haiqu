@@ -72,13 +72,13 @@ describe('企业微信岗位待办', () => {
     expect(api.records).toHaveBeenLastCalledWith('director', 'late', 2, expect.any(AbortSignal), 'SEWING');
   });
 
-  it('当前岗位没有的指标不发请求；车间工人的今日派工能直接去报工', async () => {
+  it('当前岗位没有的指标不发请求；车间工人的今日派工不再链到已删除的旧手机端', async () => {
     const wrong = await render('PURCHASING', 'DEPT_PURCHASE', 'assignments').catch(() => null);
     expect(wrong?.get('[role=alert]').text()).toContain('当前岗位没有这项待办。');
     expect(api.records).not.toHaveBeenCalled();
     api.records.mockResolvedValue({ rows: [], total: 0, hasNext: false });
     const page = await render('WORKER', 'DEPT_PRODUCTION', 'assignments');
     expect(page.text()).toContain('暂无记录');
-    expect(page.get('a[href="/m/attendance/punch"]').text()).toContain('去打卡报工');
+    expect(page.find('a[href^="/m/"]').exists()).toBe(false);
   });
 });

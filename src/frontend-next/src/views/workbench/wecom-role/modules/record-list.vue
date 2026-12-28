@@ -73,13 +73,6 @@ watch(
         <span class="text-secondary">第 {{ page }} 页</span>
         <ElButton size="large" :disabled="!records.hasNext" @click="page += 1">下一页</ElButton>
       </nav>
-      <a
-        v-if="kind === 'worker' && metric === 'assignments'"
-        class="mt-12px min-h-44px inline-flex items-center text-primary font-500"
-        href="/m/attendance/punch"
-      >
-        去打卡报工 ›
-      </a>
     </template>
   </main>
 </template>

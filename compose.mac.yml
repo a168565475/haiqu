@@ -2,7 +2,6 @@
 # 新界面在根目录，还没重做的旧页面在 /old/ 下，和正式站一样。
 #
 # 启动：docker compose -f compose.mac.yml up -d
-# 手机端平时不开，要看时：docker compose -f compose.mac.yml --profile mobile up -d frontend-mobile
 #
 # 后端只接内部网络，连不到外网：本机库是正式站的副本，不能让它往外发消息、发邮件、调模型。
 # 不要再另起别的端口、容器、数据库；确实要另开，先问用户，用完当场删。
@@ -157,34 +156,6 @@ services:
       start_period: 20s
     logging: *logging
 
-  frontend-mobile:
-    profiles: ["mobile"]
-    build:
-      context: ./src/frontend-mobile
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    init: true
-    environment:
-      VITE_PROXY_TARGET: http://backend:8000
-    ports:
-      - "127.0.0.1:8082:8082"
-    networks: [entry, application]
-    volumes:
-      - type: bind
-        source: ./src/frontend-mobile
-        target: /app
-      - frontend_mobile_node_modules:/app/node_modules
-    depends_on:
-      backend:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8082/m/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-      start_period: 20s
-    logging: *logging
-
 networks:
   entry: {}
   application:
@@ -196,5 +167,4 @@ volumes:
   postgres_data:
   redis_data:
   frontend_node_modules:
-  frontend_mobile_node_modules:
   web_node_modules:

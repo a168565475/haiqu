@@ -46,7 +46,13 @@ const sentTag = computed(() => {
     <template v-else-if="body || drafting">
       <ElAlert v-if="detail.reply_check_zh.length" type="warning" :closable="false" title="发送前请核对">
         <ul class="list-disc pl-16px">
-          <li v-for="item in detail.reply_check_zh" :key="item">{{ item }}</li>
+          <li
+            v-for="item in detail.reply_check_zh"
+            :key="item"
+            :class="{ 'text-danger font-600': item.startsWith('要改：') }"
+          >
+            {{ item }}
+          </li>
         </ul>
       </ElAlert>
       <ElInput v-model="subject" maxlength="250" aria-label="回信主题" />

@@ -13,7 +13,7 @@ from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.fake import FakeLLMClient
 from apps.mailer import queue as send_queue
 from apps.mailer.models import OutboundMessage, SendSettings
-from apps.outreach import generation_queue, sequences, super_letters
+from apps.outreach import generation_queue, product_cards, sequences, super_letters
 from apps.outreach.models import (Evidence, EvidenceSource, LeadCompany, LeadContact, LetterPoster, PainList, SearchSettings, Sequence,
                                   TemplateSet)
 
@@ -52,7 +52,8 @@ def german(request):
 
 def super_llm(**scripts):
     return FakeLLMClient({"outreach.super_letter": letters(), "outreach.super_check": {"problems": []}, "outreach.super_pains": {"items": [PAIN]},
-                          "outreach.super_poster_translate": GERMAN, "outreach.translate_sequence": german, **scripts})
+                          "outreach.super_poster_translate": GERMAN, "outreach.translate_sequence": german,
+                          "outreach.claims_check": {"statements": []}, **scripts})
 
 
 class World(SuperKB, Fixture):
@@ -215,6 +216,18 @@ class WriteTests(World, TestCase):
         self.assertEqual(sequence.generation["issues"], [])
         self.assertIn("made by a partner factory", next(call for call in llm.calls if call.task == "outreach.super_check").user)
 
+    def test_its_own_sign_off_is_dropped(self):
+        """落款由程序加。它自己又写一遍的话，成品会重复，还会被数成多一句（第三遍试做的 f08）。"""
+        ours = letters()
+        signed = letters(body=ours["email1"]["body"] + "\n\nBest regards", body_zh=ours["email1"]["body_zh"] + "\n\n此致\n敬礼")
+        signed["email2"] = {**signed["email2"], "after": signed["email2"]["after"] + "\n\nKind regards,\nLily"}
+        llm = super_llm(**{"outreach.super_letter": signed})
+        sequence = self.generate(llm)
+        self.assertEqual([call.task for call in llm.calls].count("outreach.super_letter"), 1)
+        for draft in sequence.drafts.all():
+            self.assertEqual(draft.body.lower().count("regards"), 1, draft.body)
+            self.assertEqual(draft.body_zh.count("此致"), 1, draft.body_zh)
+
     def test_rewrites_with_the_problems_until_it_passes(self):
         bad = letters(body="Hi Anna,\n\nWe offer the best price, only $9. Delivery within 15 days. Our XY-118 is certified. Order 900 now?")
         answers = iter([bad, letters()])
@@ -235,6 +248,54 @@ class WriteTests(World, TestCase):
         self.assertTrue(sequence.generation["needs_attention"])
         check = sequence.generation["ai_check"]["problems"]
         self.assertEqual([(row["step"], row["severity"], row["problem_zh"]) for row in check], [(2, "error", "照片上看不出来，改掉。")])
+
+    def test_a_check_that_fails_does_not_lose_the_letter(self):
+        """小重跑：检查的回答太长被截断，整封信跟着没了。信留着，写明这道没查成。"""
+        def broken(request):
+            raise LLMError("TRUNCATED", "回答没有写完：太长了。")
+
+        llm = super_llm(**{"outreach.super_check": broken})
+        sequence = self.generate(llm)
+        sequence.refresh_from_db()
+        self.assertEqual((sequence.drafts.count(), sum(call.task == "outreach.super_letter" for call in llm.calls)), (2, 1))
+        row, = sequence.generation["ai_check"]["problems"]
+        self.assertEqual((row["severity"], row["kind_label"]), ("warn", "没查成"))
+        self.assertIn("请自己看一遍", row["problem_zh"])
+        with self.assertRaises(ValidationError):  # 业务员自己点“AI 检查”的，照旧直接报没成
+            super_letters.check(sequence, llm=llm)
+
+    def test_a_combination_keeps_the_two_minimums_apart(self):
+        both = letters(body="Hi Anna,\n\nSome of your buyers say the seat fabric tore. Our table starts at 200 pcs and the chair at 500 pcs. My next email will show the table. Would that fit your range?")
+        llm = super_llm(**{"outreach.super_letter": both})
+        sequence = self.generate(llm, product="XY-605A", model="COMBO", second_product="XY-118D")
+        self.assertEqual([issue for issue in sequence.generation["issues"] if "没有出处" in issue], [])  # 两样的数都算有出处
+        hook = next(line for line in llm.calls[0].user.splitlines() if line.startswith("HOOK:"))
+        self.assertRegex(hook, r"from 200–300 pcs per item for the Aluminium Folding Table, 500 pcs per item for the Reinforced Padded Camping Chair")
+        self.assertEqual(super_letters._minimum(product_cards.load()["XY-118D"], None), "500 pcs per item")
+
+    def test_the_paired_product_stays_in(self):
+        """组合小重跑：检查不知道是搭配着卖，把第二个产品当跑题，重写时整段删了。"""
+        alone = letters(body="Hi Anna,\n\nSome of your buyers say the seat fabric tore. Our table starts at 200–300 pcs. My next email will show the table. Would that fit your range?")
+        both = letters(body="Hi Anna,\n\nSome of your buyers say the seat fabric tore. Our table starts at 200–300 pcs, the chair at 500 pcs. My next email will show the table. Would that fit your range?")
+        answers = iter([alone, both])
+        llm = super_llm(**{"outreach.super_letter": lambda request: next(answers)})
+        sequence = self.generate(llm, product="XY-605A", model="COMBO", second_product="XY-118D")
+        self.assertEqual((sequence.generation["issues"], "the chair at 500 pcs" in sequence.drafts.get(step_number=1).body), ([], True))
+        writes = [call.user for call in llm.calls if call.task == "outreach.super_letter"]
+        self.assertIn("email1 must also name the SECOND PRODUCT (Reinforced Padded Camping Chair)", writes[1])
+        checks = [call.user for call in llm.calls if call.task == "outreach.super_check"]
+        self.assertIn("never ask to remove it)\nThe main product plus the SECOND PRODUCT", checks[0])
+        self.assertIn("already has its own version of a product we offer", checks[0])  # 对方自己有这类产品：提醒业务员，不逼着删
+        claims = next(call.user for call in llm.calls if call.task == "outreach.claims_check")
+        self.assertNotIn("HOW THE SALESPERSON CHOSE", claims)  # 怎么卖的要求不是我方事实的出处
+        llm.calls.clear()
+        super_letters.check(sequence, llm=llm)  # 审核页点“AI 检查”也一样知道
+        self.assertIn("HOW THE SALESPERSON CHOSE", next(call.user for call in llm.calls if call.task == "outreach.super_check"))
+
+    def test_which_kinds_of_product_a_text_names(self):
+        self.assertEqual(super_letters._kinds("Aluminium Folding Camping Cot"), {"bed"})
+        self.assertEqual(super_letters._kinds("a camp bed and two armchairs"), {"bed", "chair"})
+        self.assertEqual(super_letters._kinds("cotton material, 4 per carton, attention"), set())
 
     def test_company_named_best_is_not_a_superlative(self):
         LeadCompany.objects.filter(pk=self.company.pk).update(name="Best Garden Demo, Inc.")

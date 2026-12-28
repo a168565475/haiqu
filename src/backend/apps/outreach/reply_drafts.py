@@ -19,6 +19,7 @@ from apps.ai_gateway.models import AISettings
 from apps.mailer import queue as send_queue
 from apps.mailer.models import InboundCategory, OutboundStatus
 
+from . import claims
 from .assistant import library
 from .generation.service import kb_pages
 from .models import InboundLink, ReplyLabel
@@ -26,10 +27,17 @@ from .models import InboundLink, ReplyLabel
 logger = logging.getLogger(__name__)
 
 TASK = "outreach.reply_draft"
-VERSION = "reply-draft-2"
+VERSION = "reply-draft-5"
 AUTO_LABELS = {ReplyLabel.INTERESTED, ReplyLabel.QUESTION}
 QUOTE_CHARS = 4000
 PLACEHOLDER = re.compile(r"\[[^\]\n]{2,80}\]")
+# 买家常问的都有公司定过的口径：质保、小单、样品、运费、现货、承重。这页要“已审核”才读得到
+QA_PAGE = "买家常见提问与回答"
+INTERNAL = re.compile(r"^### (?:业务员反馈|买家关注点).*?(?=^##|\Z)", re.M | re.S)  # 个人经验，不是口径
+# 300 pounds 是承重、33 Euro pallets 是托盘、法语 hauteur 45 cm 里的 eur 都不是钱
+CURRENCY = r"us\$|[$€£¥￥]|(?:usd|eur|gbp|chf|rmb|cny|jpy|sek|nok|dkk|pln|euros?(?!\s?-?\s?pal)|dollars?|pounds? sterling|yen|zł|kr)(?![^\W\d_])|美元|美金|欧元|英镑|日元|人民币|元"
+NUMBER = r"\d(?:[\d.,]*\d)?"
+AMOUNT = re.compile(rf"(?<![^\W\d_])(?:{CURRENCY})\s?{NUMBER}|{NUMBER}(?:\s?[–~-]\s?{NUMBER})?(?:,-)?\s?(?:{CURRENCY})", re.I)
 
 SYSTEM = """You draft the reply our salesperson will send to a business contact who answered our cold outreach email.
 We are a Chinese manufacturer of outdoor leisure products (folding chairs, camping beds, folding tables, swings, garden umbrellas, gazebos, folding wagons).
@@ -37,7 +45,9 @@ Rules:
 - Write in the same language as the customer's email. Plain text, no markdown.
 - Answer every question they asked, briefly and concretely, then propose one clear next step (catalogue, quotation, samples or a short call).
 - Use only facts from COMPANY FACTS, OUR EMAIL and THEIR COMPANY. Never invent prices, MOQ, lead times, certifications, factory size, customers or stock.
+  Say a number, a material or a part only of the product and the part the facts give it to: a smaller minimum for tables is not for beds.
   If a needed fact is missing, write a placeholder in square brackets in the reply's language, e.g. [price to be confirmed], and list it in check_zh.
+- Never write an amount of money, not even one the customer or the facts mention. The salesperson quotes; write a placeholder.
 - This reply cannot carry attachments. Never say anything is attached. If they want a catalogue, price list or photos,
   write a placeholder such as [catalogue link] where the link goes, and add a check_zh item telling the salesperson to paste it.
 - Keep it short: usually 80-180 words. Polite, direct, no hype, no exclamation marks.
@@ -73,7 +83,21 @@ def _sign_off(link: InboundLink) -> str:
     return f"{name}\n{company}".strip()
 
 
-def _user_prompt(link: InboundLink) -> str:
+def _common_answers() -> str:
+    """常见问答那页，去掉个人经验那几段和金额：页里写着对外不写的，不给模型看，它就写不出去。"""
+    return AMOUNT.sub("（金额由业务员报）", INTERNAL.sub("", kb_pages([QA_PAGE])[0])).strip()
+
+
+def _amounts(text: str) -> list[dict]:
+    """价格和费用只由业务员报：信里出现金额就标出来，哪怕是照着客户说的写。"""
+    return [{"where": "reply", "quote": found, "severity": "error", "problem_zh": "写了金额。价格和费用由业务员报，请删掉，或者核对好再留。"}
+            for found in dict.fromkeys(match[0].strip() for match in AMOUNT.finditer(text))]
+
+
+OURS = ("OUR EMAIL", "COMPANY FACTS", "HOW WE HANDLE")  # 能当我们出处的；客户来信和客户公司的资料不能
+
+
+def _parts(link: InboundLink) -> list[str]:
     inbound = link.inbound
     outbound = inbound.outbound_message
     kb_text, _, _ = kb_pages(list(getattr(settings, "OUTREACH_KB_LETTER_PAGES", [])))
@@ -90,12 +114,42 @@ def _user_prompt(link: InboundLink) -> str:
         parts.append(f"CONTACT: {link.contact.full_name or '-'}; title: {link.contact.title or '-'}")
     if kb_text:
         parts.append("COMPANY FACTS (our internal knowledge base, may be in Chinese)\n" + kb_text)
+    if answers := _common_answers():  # 没读到这页就一个字不提，免得它以为资料里有答案，反而去编
+        parts.append("COMPANY FACTS: OUR STANDARD ANSWERS (internal, Chinese: warranty, small orders, samples, freight, stock, load). "
+                     "When they ask about one of these, give this answer; do not soften it or promise more.\n" + answers)
     try:
         parts.append("HOW WE HANDLE INQUIRIES (internal method, Chinese)\n" + library.inquiry_guide()[:6000])
     except OSError:
         pass
     parts.append("SIGN-OFF\n" + _sign_off(link))
-    return "\n\n---\n\n".join(parts)
+    return parts
+
+
+def _write(link: InboundLink, llm) -> tuple[dict, list[dict]]:
+    """写一份，再逐条核对我方的说法；有要改的就带着问题重写一遍，剩下的给业务员看。"""
+    parts = _parts(link)
+    user = "\n\n---\n\n".join(parts)
+    material = "\n\n---\n\n".join(part for part in parts if part.startswith(OURS))
+    extra = ""
+    for last in (False, True):
+        data = llm.complete_json(LLMRequest(task=TASK, system=SYSTEM, user=user + extra, schema=SCHEMA, prompt_version=VERSION, max_tokens=2500)).data
+        text = f"{data['subject']}\n{data['body']}"
+        problems = [*_amounts(text), *claims.check({"reply": text}, material, llm)]
+        wrong = [item for item in problems if item["severity"] == "error"]
+        if last or not wrong:
+            return data, problems
+        extra = f"\n\n---\n\nYOUR LAST VERSION\n{data['body']}\n\nFIX THESE, keep the rest\n- " + "\n- ".join(f"\"{item['quote']}\": {item['problem_zh']}" for item in wrong)
+    raise AssertionError("unreachable")
+
+
+def _to_check(data: dict, problems: list[dict]) -> list[str]:
+    """页面上“发送前请核对”那几条：提醒、核对出来要改的、要留意的，最后是写的时候自己列的。"""
+    found = []
+    for item in problems[:10]:
+        quote = f"“{item['quote'][:120]}”，" if item["quote"] else ""
+        found.append(("要改：" if item["severity"] == "error" else "留意：") + quote + item["problem_zh"])
+    own = [str(item)[:300] for item in data.get("check_zh") or [] if str(item).strip()][:10]
+    return [line for line in [writing.caution("REPLY_DRAFT"), *found, *own] if line]
 
 
 def draft(link: InboundLink, *, llm=None) -> InboundLink:
@@ -108,15 +162,13 @@ def draft(link: InboundLink, *, llm=None) -> InboundLink:
             from apps.ai_gateway.registry import get_llm_client
 
             llm = get_llm_client()
-        response = llm.complete_json(LLMRequest(task=TASK, system=SYSTEM, user=_user_prompt(link), schema=SCHEMA,
-                                                prompt_version=VERSION, max_tokens=2500))
+        data, problems = _write(link, llm)
     except LLMError as exc:
         raise ReplyDraftError(f"AI 调用失败：{exc}") from exc
-    data = response.data
     InboundLink.objects.filter(pk=link.pk).update(
         reply_subject=str(data.get("subject") or "")[:250] or _re(link.inbound.subject),
         reply_body=str(data.get("body") or "").strip(),
-        reply_check_zh=[line for line in [writing.caution("REPLY_DRAFT"), *(str(item)[:300] for item in data.get("check_zh") or [])] if line.strip()][:11],
+        reply_check_zh=_to_check(data, problems),
         reply_drafted_at=timezone.now(), updated_at=timezone.now(),
     )
     link.refresh_from_db()

@@ -12,6 +12,7 @@ from apps.boms.material_flow_calculations import MaterialFlowValueError, pipe_pl
 from apps.boms.models import Bom, BomLine, BomSection
 from apps.inventory.models import MaterialInboundLine
 from apps.inventory.pipe_receipt_basis import root_receipt_line_ids
+from apps.material_catalog.mesh_yards import purchase_need, purchase_units
 from apps.material_catalog.saved_selection import checked_saved_material
 from apps.material_catalog.snapshots import material_identity_key
 from apps.production_scheduling.models import ProductionScheduleProduct
@@ -92,8 +93,8 @@ def _identity(snapshot, materials):
                 material_catalog_id=snapshot['material_catalog_id'])
         except ValidationError:
             return None, notes + ['保存的材料目录身份待核对']
-        expected_unit = ('KG' if section == 'PROFILE' and unit == 'KG' else '米') if section == 'PROFILE' else ('KG' if hardware else selected['unit_name'])
-        if unit != expected_unit or section == 'PROFILE' and selected['unit_name'] != '根':
+        expected_units = {'KG' if unit == 'KG' else '米'} if section == 'PROFILE' else {'KG'} if hardware else purchase_units(selected)
+        if unit not in expected_units or section == 'PROFILE' and selected['unit_name'] != '根':
             notes.append('保存材料与采购单位不一致')
         return ('catalog', str(snapshot['material_catalog_id']), selected), notes
     calculation = snapshot.get('calculation_snapshot')
@@ -433,6 +434,7 @@ def _bom_snapshot(line, bom, materials):
             notes.append('管材计算依据缺失')
     else:
         required, _field, _text, unit, parsed = _source_quantity(line, bom)
+        required, unit = purchase_need(line.material_selection_snapshot, required, unit)
         snapshot['source_unit_text'] = unit
         if line.section.section_type == 'ACCESSORY' and _hardware_weight_data(line, bom) is not None:
             snapshot['calculation_snapshot']['measurement_kind'] = 'HARDWARE_WEIGHT'

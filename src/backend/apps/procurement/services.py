@@ -20,6 +20,7 @@ from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.core.numbering import next_business_number
 from apps.files.cleanup import release_file_after_commit
+from apps.material_catalog.mesh_yards import purchase_need
 from apps.production_tasks.models import ProductionTask, ProductionTaskProduct, ProductionTaskStatus
 from apps.products.material_identity import resolve_bom_line_raw_material, lock_bom_line_material_identities
 from apps.reference_data.models import Currency, ReferenceStatus
@@ -479,6 +480,7 @@ def _supplier_category_suggestion(line):
 
 def _source_line(bom, section, line, product):
     required_quantity, source_field, source_text, source_unit, parse_status = _source_quantity(line, bom)
+    required_quantity, source_unit = purchase_need(line.material_selection_snapshot, required_quantity, source_unit)
     suggested_category, confidence = _supplier_category_suggestion(line)
     pipe_snapshot = pipe_source_snapshot(line) if section.section_type == "PROFILE" and parse_status == "READY" else {}
     hardware_data = _hardware_weight_data(line, bom) if section.section_type == BomSectionType.ACCESSORY else None

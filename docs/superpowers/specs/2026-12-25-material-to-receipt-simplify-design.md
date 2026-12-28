@@ -339,3 +339,12 @@
 - 材料汇总一行一条余额，无分组无合计：`views/inventory/material-list`、`public_inventory_queries.py`。
 - 领料按完全相同的身份扣，长管不会替代短管：`material_issues/public_issue_services.py`。
 - 公共库存已启用（切换控制表状态为 PUBLIC）。
+
+## 网布按码采购（用户 2026-12-28 定）
+
+- 1 码 = 0.9144 米。只有整卷买的网布原料按码：通用辅料模板、按米建档、品名以“网”或“网布”结尾。裁好的网片按片、按套，不变。
+- **BOM、库存、领料、退料按米；采购单、合同、收货、退供应商、应付按码。** 单价就是每码的价。
+- 只在两处换算：BOM 用量变成采购需求（`services._source_line`），收货和退供应商记进库存（`catalog_receipts`、`purchase_return_stock`）。规则都在 `material_catalog/mesh_yards.py`。
+- 一行单据按什么单位算，看它自己存的单位。打样采购还是按米。
+- 以前按米记的采购用 `convert_mesh_purchases_to_yards` 折算：数量换算，单价不动，金额重算，库存不动。先出清单，给用户看过再执行；财务已经核过价的会停下来，不自动改。
+- 上线时新程序和折算要挨着做。中间如果有人打开旧的采购单，系统会把“米”和“码”当成两种料。

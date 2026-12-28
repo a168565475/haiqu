@@ -1,5 +1,6 @@
 from apps.boms.import_quantity_policy import per_unit_import
 from .catalog_materials import purchase_catalog_selection, physical_pipe_quantity, priced_quantity
+from apps.material_catalog.mesh_yards import purchase_units
 from apps.material_catalog.saved_selection import validate_saved_material
 """生产采购总单：冻结来源，原 PurchaseOrder 继续承担批次履约。"""
 import hashlib
@@ -152,8 +153,9 @@ def source_issues(snapshot):
             selected = validate_saved_material(snapshot.get("material_selection_snapshot"), material_catalog_id=snapshot["material_catalog_id"])
             pipe = snapshot.get("section_type_snapshot") == "PROFILE"
             hardware = is_hardware_weight_snapshot(snapshot.get("calculation_snapshot"))
-            expected_unit = "KG" if (pipe and (snapshot.get("calculation_snapshot") or {}).get("measurement_unit") == "kg") or hardware else ("米" if pipe else selected["unit_name"])
-            if expected_unit != snapshot.get("source_unit_text") or (pipe and selected["unit_name"] != "根"):
+            weighed = hardware or pipe and (snapshot.get("calculation_snapshot") or {}).get("measurement_unit") == "kg"
+            expected_units = {"KG"} if weighed else {"米"} if pipe else purchase_units(selected)
+            if snapshot.get("source_unit_text") not in expected_units or (pipe and selected["unit_name"] != "根"):
                 issues.append("UNIT_MISMATCH")
             if pipe and not snapshot.get("raw_bar_length_m"):
                 issues.append("PIPE_PARAMETERS_MISSING")

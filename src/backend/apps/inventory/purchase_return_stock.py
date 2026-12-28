@@ -1,3 +1,5 @@
+from apps.material_catalog.mesh_yards import stock_quantity
+
 from .hardware_stock_weights import piece_weight_change
 from .models import MaterialStockBalance, MaterialStockMovement, PublicStockMovement
 from .public_stock_services import debit_public_stock
@@ -25,7 +27,7 @@ def validate_posted_receipt_identity(line, credit):
 
 def debit_quality_return(*, return_line, receipt_credit, actor_employee):
     line = return_line.inbound_line
-    quantity = line.return_bar_count if line.measurement_kind == "PIPE" else line.return_quantity
+    quantity = line.return_bar_count if line.measurement_kind == "PIPE" else stock_quantity(line.return_quantity, line.source_unit_text_snapshot)
     weight = line.return_weight_kg if receipt_credit.weight_quantity is not None else None
     source = {
         "source_type": "PURCHASE_RETURN", "source_id": return_line.return_order_id, "source_line_id": return_line.pk,

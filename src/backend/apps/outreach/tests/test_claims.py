@@ -89,11 +89,12 @@ class ModelTests(SimpleTestCase):
             return [item["severity"] for item in self.found(row(quote, "NONE", problem=problem, about=about))]
 
         for quote, about in (("The minimum is 500 pcs per item.", "我司每款产品的起订量"), ("For tables the minimum starts at 200 pcs.", "桌子的起订量"), ("Die Lieferzeit beträgt 45 Tage.", "大货交期"),
-                             ("500 pcs per model, about 45 days", "起订量和交期")):
+                             ("500 pcs per model, about 45 days", "起订量和交期"), ("200–300 pcs for tables and table-and-chair sets", "桌子、套装的起订量")):
             with self.subTest(quote):
                 self.assertEqual(said(quote, about), [])
         for quote, about in (("The minimum is 300 pcs per item.", "起订量"), ("The minimum for tables is 500 pcs.", "桌子的起订量"), ("Delivery in 20 days.", "交期"), ("A low minimum.", "起订量"),
-                             ("MOQ 500, stock in Hamburg", "起订量和汉堡仓库"), ("500 stores buy from us.", "客户数量")):
+                             ("MOQ 500, stock in Hamburg", "起订量和汉堡仓库"), ("500 stores buy from us.", "客户数量"),
+                             ("Large items such as tables and camping cots start at 200–300 pcs.", "大件的起订量"), ("Tische und Feldbetten ab 200 Stück", "桌子和行军床的起订量")):
             with self.subTest(quote):
                 self.assertEqual(said(quote, about), ["error"])
 

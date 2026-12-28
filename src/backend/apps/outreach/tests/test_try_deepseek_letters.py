@@ -133,6 +133,13 @@ class TrialTests(SuperKB, TestCase):
         out = self.answers()
         self.assertEqual(set(out), {"key", "company", "超级开发信", "calls"})
         self.assertIn("桌面：", out["超级开发信"]["product_card"])
+        self.assertNotIn("搭配的产品", out["超级开发信"]["product_card"])
+
+    def test_both_cards_of_a_combination_are_kept(self):
+        self.run_trial({**company(), "super": {"product": "XY-605A", "model": "COMBO", "second_product": "XY-118D"}})
+        first, _, second = self.answers()["超级开发信"]["product_card"].partition("搭配的产品：")
+        self.assertIn("桌面：", first)
+        self.assertIn("座面：", second)
 
     def test_only_some(self):
         self.run_trial(company(), company("t02", domain="other.example"), only=["t02"])

@@ -51,7 +51,8 @@ class Recorder:
             self.calls.append({**row, "ok": False, "code": exc.code, "error": str(exc)[:300], "blank_answers": getattr(exc, "blank_answers", 0), "seconds": round(time.monotonic() - started, 1)})
             raise
         if request.task == super_letters.WRITE_TASK:  # 判有没有出处时，对着它当时看到的产品卡
-            self.product_card = request.user.partition("\nPRODUCT\n")[2].partition("\n\n---\n\n")[0]
+            parts = [request.user.partition(f"\n{title}\n")[2].partition("\n\n---\n\n")[0] for title in ("PRODUCT", "SECOND PRODUCT")]
+            self.product_card = "\n\n搭配的产品：\n".join(part for part in parts if part)
         if request.task in (super_letters.WRITE_TASK, reply_drafts.TASK):
             self.drafts.append({"第几稿": len(self.drafts) + 1, "写的": response.data})
         elif self.drafts and request.task in RAW:

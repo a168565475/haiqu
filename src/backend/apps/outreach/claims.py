@@ -98,6 +98,9 @@ OTHERS = re.compile(r"\bbeds?\b|\bcots?\b|chairs?\b|\bstools?\b|lounger|hammock|
                     r"\bcamas?\b|\bsillas?\b|\bsedi[ae]\b|\blettin|stoel|\bbedden\b|krzes|łóż|кроват|стул|кресл|ベッド|チェア|椅|床|凳", re.I)
 
 
+SETS = re.compile(r"chairs?[\s-]+sets?\b|桌椅套装", re.I)  # 桌椅套装本身就是大件，里面的“椅”不算别的产品
+
+
 def _terms() -> str:
     """起订量最常用，单独写在最前面，免得它在长资料里漏看。"""
     facts = posters.our_facts()
@@ -110,6 +113,8 @@ def _known_terms(row: dict) -> bool:
     facts, quote = posters.our_facts(), row["quote"]
     minimum, days = re.search("起订|MOQ", row["about_zh"], re.I), re.search("交期|交货|生产周期", row["about_zh"])
     if not (minimum or days) or re.search("仓|库存|现货|质保|保修|认证|证书|免费|样品", row["about_zh"] + row["problem_zh"]):
+        return False
+    if TABLES.search(quote) and OTHERS.search(SETS.sub("", quote)):  # “桌子、行军床这类大件 200～300”：大件的数说到了别的产品上，不能放行
         return False
     known = set()
     if minimum:

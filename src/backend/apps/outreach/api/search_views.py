@@ -16,6 +16,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 
+from apps.ai_gateway.money import yuan
 from apps.ai_gateway.registry import get_llm_client
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.auth import active_employee_for
@@ -214,6 +215,7 @@ class SearchChannelSerializer(serializers.ModelSerializer):
         used = obj._usage_cache
         cost = used["month_cost_usd"]
         return {"today": used["today"], "month": used["month"], "month_cost_usd": str(cost) if cost is not None else None,
+                "month_cost_cny": f"{yuan(cost):.4f}" if cost is not None else None,
                 "month_credits": used.get("month_credits")}
 
     def get_version(self, obj) -> str:
@@ -269,13 +271,17 @@ class SearchRunSerializer(serializers.ModelSerializer):
     requested_by_name = serializers.SerializerMethodField()
     direction_label = serializers.SerializerMethodField()
     instruction = serializers.SerializerMethodField()
+    cost_cny = serializers.SerializerMethodField()
 
     class Meta:
         model = SearchRun
         fields = ["id", "kind", "direction_label", "instruction", "seeds", "dimensions", "status", "status_label", "trigger", "trigger_label", "market",
                   "product", "buyer_type", "target_count", "search_terms",
-                  "requested_by_name", "created_at", "started_at", "finished_at", "search_calls", "cost_usd", "counts",
+                  "requested_by_name", "created_at", "started_at", "finished_at", "search_calls", "cost_usd", "cost_cny", "counts",
                   "error", "notes"]
+
+    def get_cost_cny(self, obj) -> str | None:
+        return None if obj.cost_usd is None else f"{yuan(obj.cost_usd):.4f}"
 
     def get_requested_by_name(self, obj) -> str:
         return getattr(obj.requested_by_employee, "display_name", "") or ""

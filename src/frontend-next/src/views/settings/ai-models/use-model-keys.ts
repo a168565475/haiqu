@@ -1,4 +1,4 @@
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { ModelClient } from '@/api/ai-models';
 import { outreachErrorMessage } from '@/api/outreach';
@@ -11,13 +11,27 @@ export type KeyDialogMode = 'add' | 'replace' | 'balance';
 /** API Key 只写不读：填过的 Key 提交后马上从页面里清掉 */
 export function useModelKeys(
   client: ModelClient,
-  { page, form, apply, load }: Pick<ModelSettingsState, 'page' | 'form' | 'apply' | 'load'>
+  { page, form, apply, load }: Pick<ModelSettingsState, 'page' | 'form' | 'apply' | 'load'>,
+  only?: 'deepseek'
 ) {
   const keyBusy = ref('');
-  /** 只列正在看的那一家的 */
-  const provider = computed(() => keyProvider(form.provider));
+  /** 只列正在看的那一家的；获客写信那块固定看 DeepSeek 的 */
+  const provider = computed(() => only ?? keyProvider(form.provider));
   const keys = computed(() => (page.value?.keys ?? []).filter(key => key.provider === provider.value));
   const firstActiveId = computed(() => keys.value.find(key => key.is_active)?.id);
+  /** DeepSeek 账号的余额：整页先出来，查到了再填。没有 = 还在查，空的 = 查不到 */
+  const balances = reactive<Record<string, string>>({});
+  watch(
+    keys,
+    rows => {
+      if (!client.balance || provider.value !== 'deepseek') return;
+      rows.forEach(async key => {
+        balances[key.id] = await client.balance!(key.id).catch(() => '');
+      });
+    },
+    { immediate: true }
+  );
+
   const keyDialog = reactive({
     visible: false,
     mode: 'add' as KeyDialogMode,
@@ -138,6 +152,7 @@ export function useModelKeys(
   }
 
   return {
+    balances,
     keyBusy,
     provider,
     keys,

@@ -24,7 +24,7 @@ export function weeklyKpis(totals: WeeklyStats['totals']) {
     { label: '退信', value: bounces, note: '', tone: sent > 0 && bounces / sent > 0.03 ? 'text-danger' : '' },
     { label: '退订 / 投诉', value: totals.unsubscribes, note: '' },
     { label: '新客户', value: totals.new_companies, note: `A/B ${totals.new_ab} · 搜索 ${totals.searches} 次` },
-    { label: 'AI 花费', value: `$${totals.ai_cost_usd.toFixed(2)}`, note: '' }
+    { label: 'AI 花费', value: `¥${totals.ai_cost_cny.toFixed(2)}`, note: '' }
   ];
 }
 

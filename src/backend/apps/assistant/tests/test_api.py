@@ -130,9 +130,9 @@ class ManageApiTests(ApiCase):
         data = self.boss.get(BASE + "settings/").data["data"]
         self.assertIn({"name": "find_stock", "label": "查库存"}, data["tools"])
         self.assertNotIn("open_page", [tool["name"] for tool in data["tools"]])
-        self.assertEqual(self.boss.patch(BASE + "settings/", {"daily_limit_usd": "-1"}, format="json").status_code, 400)
-        changed = self.boss.patch(BASE + "settings/", {"daily_limit_usd": "1.5", "disabled_tools": ["find_stock"]}, format="json").data["data"]
-        self.assertEqual((changed["daily_limit_usd"], changed["disabled_tools"], changed["updated_by"]), ("1.50", ["find_stock"], "陈示例"))
+        self.assertEqual(self.boss.patch(BASE + "settings/", {"daily_limit_cny": "-1"}, format="json").status_code, 400)
+        changed = self.boss.patch(BASE + "settings/", {"daily_limit_cny": "15.5", "disabled_tools": ["find_stock"]}, format="json").data["data"]
+        self.assertEqual((changed["daily_limit_cny"], changed["disabled_tools"], changed["updated_by"]), ("15.50", ["find_stock"], "陈示例"))
         self.answer(self.ask(employee=self.follower), say("好"))
         usage = self.boss.get(BASE + "usage/").data["data"]
         self.assertEqual([(row["name"], row["questions"]) for row in usage["people"]], [("林示例", 1)])

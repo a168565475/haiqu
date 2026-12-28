@@ -18,6 +18,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.ai_gateway import writing
 from apps.ai_gateway.llm.base import LLMError, LLMRequest
 from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import queue as send_queue
@@ -38,6 +39,7 @@ KB_PAGES = ["对外事实使用规则", "产品与买家匹配", "报价MOQ交�
 ACTIVE_CUSTOMER = "这家在「在合作客户」名单里，不能发超级开发信。"
 MARKER = "[POSTER]"  # 第 2 封正文里海报的位置
 STUCK_AFTER = timedelta(minutes=15)
+PAIN_TOKENS = 8000  # 要对着几十个产品挑，想得多的时候 4000 不够
 BODY1_WORDS, BODY2_WORDS, SUBJECT_MAX = 85, 45, 60
 NOTE_MAX, OWN_PAIN_MAX = 300, 300
 FITS = {"STRONG": "接得住", "WEAK": "勉强", "NONE": "接不住"}
@@ -283,9 +285,15 @@ def find_pains(company: LeadCompany, llm) -> list[dict]:
     schema = _object(items={"type": "array", "items": _object(
         kind={"type": "string", "enum": ["REVIEW", "GAP", "TIMING"]}, problem_en=TEXT, problem_zh=TEXT, evidence_ids=TEXTS,
         product={"type": "string", "enum": list(cards)}, answer=TEXT, fit={"type": "string", "enum": list(FITS)})})
-    data = _call(llm, PAIN_TASK, PAIN_SYSTEM, "\n\n---\n\n".join([
+    user = "\n\n---\n\n".join([
         "OUR PRODUCTS\n" + _product_lines(cards), f"CUSTOMER: {company.name}, {company.country_code}, {company.get_company_type_display()}",
-        "EVIDENCE\n" + evidence_mod.as_prompt(items)]), schema)
+        "EVIDENCE\n" + evidence_mod.as_prompt(items)])
+    try:
+        data = _call(llm, PAIN_TASK, PAIN_SYSTEM, user, schema, PAIN_TOKENS)
+    except LLMError as exc:
+        if exc.code != "TRUNCATED":
+            raise
+        data = _call(llm, PAIN_TASK, PAIN_SYSTEM, user, schema, PAIN_TOKENS)  # 偶尔会想得停不下来，再来一次；还是写不完就报错，页面上写明没找成
     found = []
     for item in data["items"][:5]:
         proof = [refs[ref] for ref in re.findall(r"E\d+", " ".join(item["evidence_ids"])) if ref in refs]
@@ -506,7 +514,7 @@ def _letters(data: dict, sequence: Sequence, has_poster: bool) -> list[RenderedL
 def _payload(options: dict, company: LeadCompany, issues: list[str], problems: list[dict]) -> dict:
     return {
         "super": options, "instruction_zh": instruction(options, company), "values": {}, "values_zh": {}, "evidence_refs": {}, "variant": "",
-        "issues": [_issue_zh(issue) for issue in issues], "warnings": [], "notes_zh": "", "emphasis": {}, "edited_by_reviewer": [],
+        "cautions": {"SUPER": writing.caution("SUPER")}, "issues": [_issue_zh(issue) for issue in issues], "warnings": [], "notes_zh": "", "emphasis": {}, "edited_by_reviewer": [],
         "needs_attention": bool(issues) or any(item["severity"] == "error" for item in problems),
         "kb_refs": kb_pages(KB_PAGES)[1], "language": "en", "template_version": "",
     }

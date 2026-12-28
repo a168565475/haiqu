@@ -79,7 +79,7 @@ async function start() {
       <div class="flex items-center justify-end gap-8px">
         <div v-if="isGuided" class="mr-auto flex-y-center gap-12px">
           <ElButton @click="writing = !writing">{{ writing ? '收起' : '自己写一句' }}</ElButton>
-          <span v-if="cost" class="text-secondary">预计 ${{ cost.toFixed(2) }}</span>
+          <span v-if="cost" class="text-secondary">预计 ¥{{ cost.toFixed(2) }}</span>
         </div>
         <ElButton @click="searchVisible = false">取消</ElButton>
         <ElButton

@@ -104,7 +104,7 @@ const guided = {
   pains: [{ value: 'SEASON_SHORT', label: '旺季交付不足', group: '进口批发商' }],
   conditions: [{ label: '交期', text: '约 45 天' }],
   last: null as object | null,
-  cost_rates: { per_run: 0.25, per_company: 0.03 },
+  cost_rates_cny: { per_run: 0.25, per_company: 0.03 },
   max_per_country: 100,
   max_total: 200
 };
@@ -123,7 +123,7 @@ const channel = (values: object) => ({
   last_error: '',
   state: 'READY',
   state_reason: '',
-  usage: { today: 2, month: 9, month_cost_usd: '1.2' },
+  usage: { today: 2, month: 9, month_cost_cny: '1.2' },
   companies: 3,
   companies_good: 1,
   version: 'v-auto',
@@ -149,7 +149,7 @@ const runRow = {
   requested_by_name: '业务员甲',
   created_at: '2026-12-01T01:00:00Z',
   search_calls: 3,
-  cost_usd: '0.1',
+  cost_cny: '0.1',
   counts: { found: 10, CREATED: 8 },
   error: '',
   notes: '',
@@ -331,7 +331,7 @@ describe('全球猎手', () => {
     it('带出上次的选择；换一套时国家、数量、补充保留', async () => {
       await openGuided({ guided: { ...guided, last } });
       // 50 家、每次最多 8 家 → 7 次：7 × 0.25 + 50 × 0.03
-      expect(box().textContent).toContain('预计 $3.25');
+      expect(box().textContent).toContain('预计 ¥3.25');
       await click('开始搜索', box());
       expect(createGuidedRun).toHaveBeenLastCalledWith(last);
       expect(shown('搜索')).toBe(false);

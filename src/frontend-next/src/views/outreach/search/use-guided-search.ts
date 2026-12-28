@@ -40,7 +40,7 @@ export function useGuidedSearch({ page, load, run }: SearchPageState) {
   const cost = computed(() => {
     const { count, directions, markets } = guidedForm;
     if (!options.value || !count || !directions.length) return 0;
-    const { per_run, per_company } = options.value.cost_rates;
+    const { per_run, per_company } = options.value.cost_rates_cny;
     // 每个国家搜几次，和后端 guided.split 一致
     const times = Math.max(
       Math.min(directions.length, count),

@@ -13,6 +13,7 @@ from apps.ai_gateway.llm.base import LLMError, LLMFile
 from apps.ai_gateway.llm.chat import AssistantMessage, ToolCall, ToolMessage, UserMessage
 from apps.ai_gateway.llm.deepseek import DeepSeekClient
 from apps.ai_gateway.models import AIKey, AIModule, AISettings, LLMCallLog, LLMProvider
+from apps.ai_gateway.money import yuan
 from apps.ai_gateway.registry import get_chat_client
 
 from .test_chat import TOOL, ask
@@ -185,7 +186,8 @@ class DeepSeekConfigTests(TestCase):
         config = ai.chat_config(model="deepseek-v4-pro", reasoning_effort="max")
         self.assertEqual((config.provider, config.base_url, config.reasoning_effort, self.secrets(config)),
                          ("deepseek", "https://api.deepseek.com", "max", ["deep"]))
-        self.assertEqual((config.input_price_per_m, config.cached_price_per_m, config.output_price_per_m), (Decimal("1.32"), Decimal("0.044"), Decimal("3.96")))
+        prices = [round(yuan(value), 6) for value in (config.input_price_per_m, config.cached_price_per_m, config.output_price_per_m)]
+        self.assertIn(prices, ([9, Decimal("0.3"), 27], [Decimal("4.5"), Decimal("0.15"), Decimal("13.5")]))  # 官方人民币价，不是高峰时半价
         for own, keys in ((None, ["theirs"]), ("", ["mine"])):  # 原来的 OpenAI 不受影响，也不会拿到 DeepSeek 的 Key
             config = ai.chat_config(model="gpt-6.2-sol", reasoning_effort="low", own_base_url=own)
             self.assertEqual((config.provider, self.secrets(config)), ("openai", keys))
@@ -205,13 +207,13 @@ class DeepSeekConfigTests(TestCase):
     def test_moves_to_the_next_key_and_logs_who_and_how_much(self):
         first, second = self.key("one"), self.key("two")
         wire = Wire(http_error(402), [chunk(content="好"), chunk("stop", USAGE)])
-        with patch(OPEN, wire):
+        with patch(OPEN, wire), patch("apps.ai_gateway.services.deepseek_is_peak", return_value=True):
             get_chat_client(config=ai.chat_config(model="deepseek-flash")).chat(ask())
         self.assertEqual([r.get_header("Authorization")[7:13] for r in wire.requests], ["sk-one", "sk-two"])
         failed, ok = LLMCallLog.objects.order_by("created_at")
         self.assertEqual((failed.provider, failed.error_code, failed.api_key), ("deepseek", "QUOTA_EXCEEDED", first))
-        # (388 × 0.3 + 512 × 0.006 + 40 × 1.2) / 100 万
-        self.assertEqual((ok.provider, ok.api_key, ok.cost_usd), ("deepseek", second, Decimal("0.000167")))
+        # (388 × 2 + 512 × 0.04 + 40 × 8) / 100 万 = 0.001116 元，除以 6.71 记成美元
+        self.assertEqual((ok.provider, ok.api_key, ok.cost_usd), ("deepseek", second, Decimal("0.000166")))
 
     def test_connection_check_says_what_is_left(self):
         key = self.key("deep")
@@ -220,7 +222,7 @@ class DeepSeekConfigTests(TestCase):
         with patch(OPEN, wire):
             result = ai.test_connection(resolved=ai.chat_config(model="deepseek-flash", only_key=key), task="assistant.connection_check")
         self.assertEqual((result["ok"], result["reply"], result["model"], result["balance"], result["key_name"], result["models"]),
-                         (True, "Hello.", "deepseek-flash", "99.93 元", "deep", ["deepseek-flash", "deepseek-v4-pro"]))
+                         (True, "Hello.", "deepseek-flash", "¥99.93", "deep", ["deepseek-flash", "deepseek-v4-pro"]))
         with patch(OPEN, Wire({"data": []}, [chunk("stop", USAGE, content="Hello.")], http_error(500))):  # 查不到余额不算没连上
             result = ai.test_connection(resolved=ai.chat_config(model="deepseek-flash", only_key=key))
         self.assertEqual((result["ok"], result["balance"]), (True, ""))

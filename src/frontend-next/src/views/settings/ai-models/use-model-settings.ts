@@ -16,12 +16,15 @@ export function useModelSettings(client: ModelClient, canEdit: boolean) {
   const page = ref<ModelPage | null>(null);
   const etag = ref<string | null>(null);
   const testResult = ref<AiConnectionTest | null>(null);
+  /** 上面这个结果测的是哪个 Key；测整套设置时是空的 */
+  const testedKey = ref('');
   const form = reactive({
     provider: 'openai' as LlmProvider,
     openai_model: '',
     openai_base_url: '',
     reasoning_effort: '',
     own_connection: undefined as boolean | undefined,
+    write_provider: undefined as 'openai' | 'deepseek' | undefined,
     deepseek_model: '',
     deepseek_effort: ''
   });
@@ -74,6 +77,7 @@ export function useModelSettings(client: ModelClient, canEdit: boolean) {
     testResult.value = null;
     try {
       testResult.value = await client.test(keyId);
+      testedKey.value = keyId ?? '';
       await load(true);
     } catch (error) {
       ElMessage.error(outreachErrorMessage(error));
@@ -90,6 +94,7 @@ export function useModelSettings(client: ModelClient, canEdit: boolean) {
     errorMessage,
     page,
     testResult,
+    testedKey,
     form,
     settings,
     settingsDirty,

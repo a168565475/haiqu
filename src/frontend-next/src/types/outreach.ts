@@ -412,6 +412,8 @@ export interface AiSettings {
   input_price_per_m: number | null
   output_price_per_m: number | null
   cached_price_per_m: number | null
+  /** 获客用哪家；选 DeepSeek 时，要上网搜的照旧用 OpenAI */
+  write_provider: 'openai' | 'deepseek'
   classify_replies: boolean
   grading_rules: string
   default_grading_rules: string
@@ -433,22 +435,25 @@ export interface AiKey {
   calls_30d: number
   input_tokens: number
   output_tokens: number
-  cost_usd: number | null
+  /** 花费、余额一律按人民币看；OpenAI 的余额是照它后台的美元抄的 */
+  cost_cny: number | null
   balance_usd: number | null
+  balance_cny: number | null
   balance_recorded_at: string | null
-  spent_since_balance: number | null
-  remaining_usd: number | null
+  spent_since_balance_cny: number | null
+  remaining_cny: number | null
   version: string
 }
 
-export interface AiUsage { calls: number; failed: number; input_tokens: number; output_tokens: number; cost_usd: number | null }
+export interface AiUsage { calls: number; failed: number; input_tokens: number; output_tokens: number; cost_cny: number | null }
 
 export interface AiModelOption {
   id: string
   name: string
-  input_price_per_m: number
-  cached_price_per_m: number
-  output_price_per_m: number
+  /** 人民币，每百万 tokens；DeepSeek 是高峰价 */
+  input_price_cny: number
+  cached_price_cny: number
+  output_price_cny: number
 }
 
 export interface AiSettingsPage {
@@ -465,6 +470,7 @@ export interface AiSettingsInput {
   openai_model?: string
   openai_base_url?: string
   reasoning_effort?: string
+  write_provider?: 'openai' | 'deepseek'
   classify_replies?: boolean
   grading_rules?: string
 }
@@ -534,6 +540,8 @@ export interface TemplateSetDetail extends TemplateSetSummary {
   notes: string
   letters: TemplateLetter[]
   issues: TemplateIssue[]
+  /** 点 AI 翻译之前要提醒的话；用 OpenAI 时是空的 */
+  translate_caution?: string
 }
 
 export interface TemplatePlaceholder {
@@ -617,6 +625,8 @@ export interface SequenceGeneration {
   variant: LetterVariant
   issues: string[]
   warnings: string[]
+  /** 这一份是 DeepSeek 写的、翻的时候，审核前要提醒的话 */
+  cautions?: { SUPER?: string; TRANSLATE?: string }
   needs_attention: boolean
   notes_zh: string
   template_version: string
@@ -839,7 +849,7 @@ export interface SearchChannel {
   last_error: string
   state: SearchChannelState
   state_reason: string
-  usage: { today: number; month: number; month_cost_usd: string | null; month_credits?: number | null }
+  usage: { today: number; month: number; month_cost_cny: string | null; month_credits?: number | null }
   companies: number
   companies_good: number
   version: string
@@ -939,8 +949,8 @@ export interface GuidedOptions {
   pains: (OutreachChoice & { group: string })[]
   conditions: { label: string; text: string }[]
   last: GuidedRequest | null
-  /** 估算搜索费（美元）：每次搜索 + 每找一家 */
-  cost_rates: { per_run: number; per_company: number }
+  /** 估算搜索费（人民币）：每次搜索 + 每找一家 */
+  cost_rates_cny: { per_run: number; per_company: number }
   max_per_country: number
   max_total: number
 }
@@ -974,7 +984,7 @@ export interface SearchRun {
   started_at: string | null
   finished_at: string | null
   search_calls: number
-  cost_usd: string | null
+  cost_cny: string | null
   counts: Partial<Record<'found' | 'CREATED' | 'DUPLICATE' | 'EXCLUDED' | 'UNSOURCED' | 'INVALID' | 'contacts', number>>
   error: string
   notes: string
@@ -1335,7 +1345,7 @@ export interface WeeklyStats {
   week_end: string
   totals: Record<'sent' | 'first' | 'followups' | 'opened' | 'open_tracked' | 'replies' | 'hot' | 'interested' | 'question'
     | 'not_interested' | 'auto_replies' | 'bounces' | 'unsubscribes' | 'replied_by_us' | 'new_companies' | 'new_ab' | 'searches'
-    | 'pending_review' | 'unhandled_hot' | 'ai_cost_usd' | 'first_4w' | 'replies_4w', number>
+    | 'pending_review' | 'unhandled_hot' | 'ai_cost_cny' | 'first_4w' | 'replies_4w', number>
   breakdown: Record<'country' | 'company_type' | 'product' | 'source', WeeklyRow[]>
   hot_replies: { company: string; country: string; label: string; summary_zh: string }[]
   searched: string[]

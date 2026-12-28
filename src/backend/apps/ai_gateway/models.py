@@ -34,7 +34,7 @@ class LLMCallLog(TimeStampedModel):
 class LLMProvider(models.TextChoices):
     FAKE = "fake", "假模型（只用于测试）"
     OPENAI = "openai", "OpenAI"
-    DEEPSEEK = "deepseek", "DeepSeek"  # 只给企业智能体用，获客没有接
+    DEEPSEEK = "deepseek", "DeepSeek"  # 企业智能体可以整个换过去；获客也能换，要上网搜的除外，见 writing.py
 
 
 class AIModule(models.TextChoices):
@@ -49,6 +49,8 @@ class AISettings(TimeStampedModel):
 
     singleton = models.BooleanField(default=True, unique=True, editable=False)
     provider = models.CharField(max_length=20, choices=LLMProvider.choices, blank=True)
+    # 获客用哪家：默认照旧；选 DeepSeek 时，不用上网搜的都交给它，见 writing.py。要上网搜的一直用上面那一家
+    write_provider = models.CharField(max_length=20, choices=[("openai", "OpenAI"), ("deepseek", "DeepSeek")], default="openai", db_default="openai")
     openai_model = models.CharField(max_length=100, blank=True)
     openai_base_url = models.CharField(max_length=250, blank=True)
     # 推理强度：空 = 用型号默认；其余原样传给 OpenAI 的 reasoning_effort。

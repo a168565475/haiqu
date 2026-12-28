@@ -304,8 +304,14 @@ export async function testAiConnection(keyId?: string): Promise<AiConnectionTest
   return response.data.data
 }
 
-export async function createAiKey(payload: { name: string; api_key: string }): Promise<Versioned<AiSettingsPage>> {
+export async function createAiKey(payload: { name: string; api_key: string; provider: string }): Promise<Versioned<AiSettingsPage>> {
   return versioned(await apiClient.post<ApiDataResponse<AiSettingsPage>>(`${base}/ai-settings/keys/`, payload))
+}
+
+/** 当场查 DeepSeek 账号还剩多少；查不到是空的 */
+export async function fetchAiKeyBalance(id: string): Promise<string> {
+  const url = `${base}/ai-settings/keys/${encodeURIComponent(id)}/balance/`
+  return (await apiClient.get<ApiDataResponse<{ balance: string }>>(url)).data.data.balance
 }
 
 export async function updateAiKey(id: string, payload: AiKeyInput, version: string): Promise<Versioned<AiSettingsPage>> {

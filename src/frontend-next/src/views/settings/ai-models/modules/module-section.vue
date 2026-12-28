@@ -11,6 +11,7 @@ import KeyDialog from './key-dialog.vue';
 import KeyTable from './key-table.vue';
 import ModelPanel from './model-panel.vue';
 import UsagePanel from './usage-panel.vue';
+import WritingPanel from './writing-panel.vue';
 
 const props = defineProps<{ title: string; client: ModelClient; canEdit: boolean }>();
 const state = useModelSettings(props.client, props.canEdit);
@@ -50,6 +51,7 @@ defineExpose({ hasChanges: () => props.canEdit && settingsDirty.value });
           :closable="false"
           :title="`${title}没有可用的 Key，现在用不了。请添加或启用一个，或者${wayOut}。`"
         />
+        <WritingPanel v-if="page.settings.write_provider" :state="state" :client="client" />
         <PagePanel v-if="needsKeys" :title="`${providerName(provider)} 的 API Key`" flush>
           <template #actions>
             <ElButton v-if="canEdit" type="primary" :icon="Plus" @click="openKeyDialog('add')">添加 Key</ElButton>

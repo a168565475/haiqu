@@ -36,8 +36,8 @@ onMounted(load);
         <ElTable :data="usage.people" row-key="id" max-height="560" empty-text="还没有人用过">
           <ElTableColumn prop="name" label="员工" min-width="140" />
           <ElTableColumn prop="questions" label="提问次数" width="120" align="right" />
-          <ElTableColumn label="花费（美元）" width="140" align="right">
-            <template #default="{ row }">{{ money(row.cost_usd) }}</template>
+          <ElTableColumn label="花费（元）" width="140" align="right">
+            <template #default="{ row }">{{ money(row.cost_cny) }}</template>
           </ElTableColumn>
         </ElTable>
       </PagePanel>
@@ -45,8 +45,8 @@ onMounted(load);
         <ElTable :data="usage.days" row-key="day" max-height="560" empty-text="还没有人用过">
           <ElTableColumn prop="day" label="日期" min-width="140" />
           <ElTableColumn prop="questions" label="提问次数" width="120" align="right" />
-          <ElTableColumn label="花费（美元）" width="140" align="right">
-            <template #default="{ row }">{{ money(row.cost_usd) }}</template>
+          <ElTableColumn label="花费（元）" width="140" align="right">
+            <template #default="{ row }">{{ money(row.cost_cny) }}</template>
           </ElTableColumn>
         </ElTable>
       </PagePanel>

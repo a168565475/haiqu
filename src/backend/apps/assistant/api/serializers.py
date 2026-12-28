@@ -3,6 +3,7 @@ import json
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.ai_gateway.money import dollars
 from apps.outsourcing.models import PriceUnit
 
 from .. import asks, features, proposals, role_notes, schedules, ways
@@ -467,12 +468,15 @@ class StatusSerializer(serializers.Serializer):
 class SettingsSerializer(serializers.ModelSerializer):
     enabled_actions = serializers.ListField(child=serializers.CharField(max_length=50), required=False)
     disabled_tools = serializers.ListField(child=serializers.CharField(max_length=50), required=False)
-    daily_limit_usd = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=0, max_value=1000, required=False)
-    monthly_limit_usd = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=0, max_value=100000, required=False)
+    daily_limit_cny = serializers.DecimalField(max_digits=7, decimal_places=2, min_value=0, max_value=10_000, required=False)
+    monthly_limit_cny = serializers.DecimalField(max_digits=9, decimal_places=2, min_value=0, max_value=1_000_000, required=False)
 
     class Meta:
         model = AssistantSettings
-        fields = ["enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "role_notes_enabled", "enabled_actions", "daily_limit_usd", "monthly_limit_usd"]
+        fields = ["enabled", "model_name", "reasoning_effort", "disabled_tools", "raw_files_enabled", "role_notes_enabled", "enabled_actions", "daily_limit_cny", "monthly_limit_cny"]
+
+    def validate(self, attrs):
+        return {name.replace("_cny", "_usd"): dollars(value) if name.endswith("_cny") else value for name, value in attrs.items()}
 
 
 class RoleSerializer(serializers.Serializer):

@@ -20,6 +20,7 @@ from apps.ai_gateway.api.serializers import (
     AIKeyUpdateSerializer,
     AIModelOptionSerializer,
     AIUsageSerializer,
+    KeyBalanceResponseSerializer,
 )
 from apps.ai_gateway.models import AIKey, AIModule, LLMProvider
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
@@ -62,10 +63,6 @@ class AssistantModelPageResponseSerializer(serializers.Serializer):
     data = AssistantModelPageSerializer()
 
 
-class AssistantKeyCreateSerializer(AIKeyCreateSerializer):
-    provider = serializers.ChoiceField(choices=PROVIDERS, default=LLMProvider.OPENAI.value)
-
-
 class AssistantModelUpdateSerializer(serializers.Serializer):
     provider = serializers.ChoiceField(choices=PROVIDERS, required=False)
     own_connection = serializers.BooleanField(required=False)
@@ -85,7 +82,7 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
     """样子和获客那块一样，页面共用一套组件。"""
 
     permission_classes = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
-    action_permission_map = dict.fromkeys(("list", "update_settings", "create_key", "update_key", "delete_key", "test_connection"), MANAGE)
+    action_permission_map = dict.fromkeys(("list", "update_settings", "create_key", "update_key", "delete_key", "test_connection", "key_balance"), MANAGE)
     serializer_class = AssistantModelPageSerializer
     queryset = AIKey.objects.none()
 
@@ -137,11 +134,11 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
         services.update_settings(data={names.get(name, name): value for name, value in data.items()}, employee=request.employee, request=request)
         return self._respond()
 
-    @extend_schema(request=AssistantKeyCreateSerializer, responses=AssistantModelPageResponseSerializer)
+    @extend_schema(request=AIKeyCreateSerializer, responses=AssistantModelPageResponseSerializer)
     @action(detail=False, methods=["post"], url_path="keys")
     @transaction.atomic
     def create_key(self, request):
-        key = ai_services.create_key(**self._checked(AssistantKeyCreateSerializer, request.data), employee=request.employee, module=MODULE)
+        key = ai_services.create_key(**self._checked(AIKeyCreateSerializer, request.data), employee=request.employee, module=MODULE)
         services.log_key(key, "CREATED", employee=request.employee, request=request)
         return self._respond(status.HTTP_201_CREATED)
 
@@ -166,6 +163,12 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
         services.log_key(key, "DELETED", employee=request.employee, request=request, before=services.key_summary(key))
         ai_services.delete_key(key=key)
         return self._respond()
+
+    @extend_schema(responses=KeyBalanceResponseSerializer)
+    @action(detail=False, methods=["get"], url_path=r"keys/(?P<key_id>[0-9a-fA-F-]{36})/balance")
+    def key_balance(self, request, key_id=None):
+        """当场去 DeepSeek 查这个 Key 的账号还剩多少。单独一个接口，查得慢也不拖住整页。"""
+        return Response({"data": {"balance": ai_services.key_balance(find_key(MODULE, key_id))}})
 
     @extend_schema(request=AIConnectionTestRequestSerializer, responses=AIConnectionTestResponseSerializer)
     @action(detail=False, methods=["post"], url_path="test")

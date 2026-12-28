@@ -87,6 +87,34 @@ class PainTests(World, TestCase):
         self.assertEqual([(item["problem_zh"], item["fit_label"]) for item in found], [("Fjord 凳子座布撕裂", "接得住"), ("想要便宜", "勉强"), ("安装费力", "接不住")])
         self.assertEqual(found[0]["proof"][0]["text_zh"], "两名买家反映座布撕裂。")
 
+    def test_cut_off_answers_are_asked_once_more_then_reported(self):
+        """想得停不下来被截断的：再要一次；还不行就写明没找成，不能悄悄没有。"""
+        answers = []
+
+        def respond(request):
+            answers.append(request.max_tokens)
+            if len(answers) in (1, 3, 4):
+                raise LLMError("TRUNCATED", "回答没有写完：太长了。")
+            return {"items": [PAIN]}
+
+        llm = super_llm(**{"outreach.super_pains": respond})
+        self.assertEqual(len(super_letters.find_pains(self.company, llm)), 1)
+        self.assertEqual(answers, [super_letters.PAIN_TOKENS] * 2)
+        row = super_letters.request_pains(self.company, self.employee)
+        with patch("apps.outreach.super_letters.online_research.ensure"):
+            super_letters.process_pains(uuid4(), llm=llm)
+        row.refresh_from_db()
+        self.assertEqual((row.status, row.error, len(answers)), ("FAILED", "AI 调用失败：回答没有写完：太长了。", 4))
+
+    def test_other_errors_are_not_asked_again(self):
+        def respond(request):
+            raise LLMError("QUOTA_EXCEEDED", "余额不足")
+
+        llm = super_llm(**{"outreach.super_pains": respond})
+        with self.assertRaises(LLMError):
+            super_letters.find_pains(self.company, llm)
+        self.assertEqual(len(llm.calls), 1)
+
     def test_background_task_and_failure(self):
         row = super_letters.request_pains(self.company, self.employee)
         self.assertEqual(super_letters.request_pains(self.company, self.employee).pk, row.pk)

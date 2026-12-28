@@ -27,11 +27,11 @@ const keyErrors: Record<string, string> = {
 };
 export const keyErrorLabel = (code: string) => keyErrors[code] || code;
 
-/** 余额低于这个数时标红 */
-export const LOW_BALANCE = 5;
+/** 余额低于这个数（元）时标红 */
+export const LOW_BALANCE = 30;
 
 export function money(value: number | null | undefined, digits = 2) {
-  return value === null || value === undefined ? '—' : `$${Number(value).toFixed(digits)}`;
+  return value === null || value === undefined ? '—' : `¥${Number(value).toFixed(digits)}`;
 }
 
 export function tokens(value: number) {
@@ -49,6 +49,7 @@ export function settingsForm(settings: ModelSettings) {
     openai_base_url: settings.openai_base_url === DEFAULT_BASE_URL ? '' : settings.openai_base_url,
     reasoning_effort: settings.reasoning_effort,
     own_connection: settings.own_connection,
+    write_provider: settings.write_provider,
     deepseek_model: settings.deepseek_model ?? '',
     deepseek_effort: settings.deepseek_effort ?? ''
   };
@@ -63,7 +64,8 @@ export function settingsPayload(form: ModelSettingsForm): ModelInput {
     openai_base_url: form.openai_base_url.trim(),
     reasoning_effort: form.reasoning_effort
   };
-  if (form.own_connection === undefined) return { provider: form.provider, ...shared };
+  if (form.own_connection === undefined)
+    return { provider: form.provider, ...shared, write_provider: form.write_provider };
   const { provider, own_connection, deepseek_model, deepseek_effort } = form;
   return { provider, own_connection, ...shared, deepseek_model, deepseek_effort };
 }

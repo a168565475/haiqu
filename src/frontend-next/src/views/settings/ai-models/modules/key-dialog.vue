@@ -41,7 +41,7 @@ const title = computed(
             :placeholder="`粘贴 ${providerName(provider)} 的 Key（sk- 开头）`"
           />
         </ElFormItem>
-        <ElFormItem v-else label="当前余额（美元）">
+        <ElFormItem v-else label="OpenAI 后台显示的余额（美元）">
           <ElInputNumber
             v-model="keyDialog.balance"
             aria-label="当前余额"

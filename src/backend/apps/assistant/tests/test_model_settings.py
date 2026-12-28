@@ -234,12 +234,21 @@ class SeparationTests(ModelSettingsCase):
             LLMCallLog.objects.create(provider="openai", task=task, succeeded=True, cost_usd=Decimal(cost))
         old = LLMCallLog.objects.create(provider="openai", task="assistant.chat", cost_usd=Decimal(16))
         LLMCallLog.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=40))
-        self.assertEqual(Decimal(self.page()["usage_30d"]["cost_usd"]), 3)
+        self.assertEqual(Decimal(self.page()["usage_30d"]["cost_cny"]), Decimal("20.13"))
         self.assertEqual(Decimal(self.boss.get(OUTREACH).data["data"]["usage_30d"]["cost_usd"]), 12)
+
+    def test_balance_of_one_key(self):
+        """页面上每个 Key 当场查余额；别的模块的 Key 查不到。"""
+        key = self.add_key("一")
+        with patch("apps.ai_gateway.services.key_balance", return_value="¥366.02") as asked:
+            self.assertEqual(self.boss.get(f"{URL}keys/{key.pk}/balance/").data["data"], {"balance": "¥366.02"})
+            self.assertEqual(self.boss.get(f"{URL}keys/{self.theirs.pk}/balance/").status_code, 404)
+        asked.assert_called_once_with(key)
 
     def test_only_who_manages_the_assistant(self):
         client = self.client_for(self.follower)
         allow(self.follower, "use_assistant")
+        self.assertEqual(client.get(f"{URL}keys/{self.add_key().pk}/balance/").status_code, 403)
         self.assertEqual(client.get(URL).status_code, 403)
         self.assertEqual(client.post(URL + "keys/", {"name": "x", "api_key": OWN}, format="json").status_code, 403)
 

@@ -402,12 +402,12 @@ export interface AssistantSettings {
   role_notes_enabled: boolean;
   /** 能在对话里办的事 */
   enabled_actions: string[];
-  daily_limit_usd: string;
-  monthly_limit_usd: string;
+  daily_limit_cny: string;
+  monthly_limit_cny: string;
 }
 
 export interface AssistantSettingsPage extends AssistantSettings {
-  month_cost_usd: string;
+  month_cost_cny: string;
   updated_at: string;
   updated_by: string;
   models: Array<{ value: string; label: string }>;
@@ -417,9 +417,9 @@ export interface AssistantSettingsPage extends AssistantSettings {
 }
 
 export interface AssistantUsage {
-  month_cost_usd: string;
-  days: Array<{ day: string; questions: number; cost_usd: string }>;
-  people: Array<{ id: string; name: string; questions: number; cost_usd: string }>;
+  month_cost_cny: string;
+  days: Array<{ day: string; questions: number; cost_cny: string }>;
+  people: Array<{ id: string; name: string; questions: number; cost_cny: string }>;
 }
 
 export type AssistantIssueKind = 'MISSING_TOOL' | 'ALIAS' | 'DATA' | 'MODEL' | 'NOT_AN_ISSUE' | '';

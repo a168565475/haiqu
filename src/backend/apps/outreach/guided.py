@@ -17,6 +17,8 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.ai_gateway.money import yuan
+
 from . import search_terms, unfit
 from .countries import country_options
 from .generation.service import kb_pages
@@ -89,11 +91,13 @@ def last_request(employee) -> dict | None:
 
 
 def page_options(employee) -> dict:
+    rates = cost_rates()
     return {
         "directions": [{"value": item.code, "label": item.label} for item in DIRECTIONS],
         "sizes": [{"value": code, "label": label} for code, (label, _) in SIZES.items()],
         "pains": [{"value": code, "label": label, "group": group} for code, (label, _, group) in PAINS.items()],
-        "conditions": conditions(), "last": last_request(employee), "cost_rates": cost_rates(),
+        "conditions": conditions(), "last": last_request(employee), "cost_rates": rates,
+        "cost_rates_cny": {name: round(float(yuan(value)), 4) for name, value in rates.items()},
         "max_per_country": MAX_PER_COUNTRY, "max_total": MAX_TOTAL,
     }
 

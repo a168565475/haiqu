@@ -17,15 +17,16 @@ from rest_framework.response import Response
 
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
-from apps.ai_gateway import services as ai_services
+from apps.ai_gateway import services as ai_services, writing
 from apps.ai_gateway.api.common import find_key, key_rows, model_options
 from apps.ai_gateway.api.serializers import (
     AIConnectionTestRequestSerializer,
     AIConnectionTestResponseSerializer,
     AIKeyCreateSerializer,
     AIKeyUpdateSerializer,
+    KeyBalanceResponseSerializer,
 )
-from apps.ai_gateway.models import AIModule, AISettings
+from apps.ai_gateway.models import AIModule, AISettings, LLMProvider
 from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import changyou
 from apps.mailer import queue as send_queue
@@ -789,6 +790,7 @@ class AISettingsViewSet(viewsets.GenericViewSet):
         "update_key": "ai_gateway.change_aisettings",
         "delete_key": "ai_gateway.change_aisettings",
         "test_connection": "ai_gateway.change_aisettings",
+        "key_balance": "ai_gateway.view_aisettings",
     }
     serializer_class = AISettingsPageSerializer
     queryset = AISettings.objects.none()
@@ -805,6 +807,7 @@ class AISettingsViewSet(viewsets.GenericViewSet):
                 "openai_model": resolved.model,
                 "openai_base_url": resolved.base_url,
                 "reasoning_effort": config.reasoning_effort,
+                "write_provider": config.write_provider,
                 "classify_replies": config.classify_replies,
                 "grading_rules": config.grading_rules,
                 "default_grading_rules": verification.DEFAULT_GRADING_RULES,
@@ -874,7 +877,13 @@ class AISettingsViewSet(viewsets.GenericViewSet):
         serializer.is_valid(raise_exception=True)
         key_id = serializer.validated_data.get("key_id")
         key = find_key(AIModule.OUTREACH, key_id) if key_id else None
-        return Response({"data": ai_services.test_connection(only_key=key)})
+        resolved = ai_services.deepseek_config(AIModule.OUTREACH, writing.MODEL, writing.EFFORT, key) if key and key.provider == LLMProvider.DEEPSEEK else None
+        return Response({"data": ai_services.test_connection(only_key=key, resolved=resolved)})
+
+    @extend_schema(responses=KeyBalanceResponseSerializer)
+    @action(detail=False, methods=["get"], url_path=r"keys/(?P<key_id>[0-9a-fA-F-]{36})/balance")
+    def key_balance(self, request, key_id=None):
+        return Response({"data": {"balance": ai_services.key_balance(find_key(AIModule.OUTREACH, key_id))}})
 
 
 class TemplateTranslateSerializer(serializers.Serializer):

@@ -26,7 +26,7 @@ const totals = {
   new_companies: 12,
   new_ab: 5,
   searches: 2,
-  ai_cost_usd: 1.234
+  ai_cost_cny: 1.234
 };
 const report = {
   week_start: '2026-12-07',
@@ -75,7 +75,7 @@ describe('每周简报', () => {
     expect(fetchWeeklyReport).toHaveBeenLastCalledWith('2026-12-07');
     expect(wrapper.emitted('generated')).toHaveLength(1);
     const text = document.body.textContent;
-    for (const part of ['回信率 7.5%', '50%', '$1.23', '10%', '(5/50)']) expect(text).toContain(part);
+    for (const part of ['回信率 7.5%', '50%', '¥1.23', '10%', '(5/50)']) expect(text).toContain(part);
   });
 
   it('生成失败的原因留在窗口里', async () => {

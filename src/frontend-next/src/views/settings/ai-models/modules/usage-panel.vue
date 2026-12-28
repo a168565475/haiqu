@@ -17,7 +17,7 @@ const rows = computed(() => [
   row('失败', usage => usage.failed),
   row('输入', usage => tokens(usage.input_tokens)),
   row('输出', usage => tokens(usage.output_tokens)),
-  row('花费', usage => money(usage.cost_usd, 4))
+  row('花费', usage => money(usage.cost_cny, 4))
 ]);
 </script>
 

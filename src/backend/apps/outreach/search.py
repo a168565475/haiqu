@@ -432,8 +432,8 @@ def _pause(channel: SearchChannel, exc: LLMError, now):
 
 # 白卷只再搜一次；两次加起来要短于 STUCK_AFTER，不然会被当成卡住
 RETRY_WITHIN, RETRY_SECONDS = timedelta(minutes=5), 420.0
-EMPTY_BEFORE = ("\n\nAn earlier attempt at this came back with no companies, which is wrong for this market. Use other words, wholesale directories, "
-                "trade-fair exhibitor lists and brand dealer lists, and open the companies' own websites to check them.")
+EMPTY_BEFORE = ("\n\nAn earlier attempt at this came back with no companies. Search again with other words, wholesale directories, trade-fair exhibitor lists "
+                "and brand dealer lists. Return only companies you have checked; if there really are none, return an empty list.")
 
 
 def execute(run: SearchRun, *, llm=None, now=None) -> SearchRun:

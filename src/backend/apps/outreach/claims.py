@@ -64,7 +64,7 @@ def check(texts: dict[str, str], material: str, llm: LLMClient, *, cards=(), the
 
 def by_program(texts: dict[str, str], cards=(), theirs: str = "") -> list[dict]:
     """程序硬核的那几条，不靠模型。"""
-    return [*_large_minimum(texts), *_misplaced(texts, cards, theirs), *_internal_words(texts)]
+    return [*_large_minimum(texts, cards), *_misplaced(texts, cards, theirs), *_internal_words(texts)]
 
 
 def _problem(where: str, quote: str, severity: str, problem: str) -> dict:
@@ -98,6 +98,7 @@ OTHERS = re.compile(r"\bbeds?\b|\bcots?\b|chairs?\b|\bstools?\b|lounger|hammock|
                     r"\bcamas?\b|\bsillas?\b|\bsedi[ae]\b|\blettin|stoel|\bbedden\b|krzes|łóż|кроват|стул|кресл|ベッド|チェア|椅|床|凳", re.I)
 
 
+ORDER = re.compile(r"\bmoq\b|minim|\borders?\b|\bpcs\b|\bpieces\b|\bunits\b|起订", re.I)  # 说的是起订量，不是“你们有 200–300 家店”
 SETS = re.compile(r"chairs?[\s-]+sets?\b|桌椅套装", re.I)  # 桌椅套装本身就是大件，里面的“椅”不算别的产品
 
 
@@ -132,8 +133,9 @@ def _internal_words(texts: dict[str, str]) -> list[dict]:
     return [_problem(where, match[0], "error", "这是我们内部的叫法，不能写给客户，请删掉或换成普通说法。") for where, text in texts.items() if (match := INTERNAL.search(text))]
 
 
-def _large_minimum(texts: dict[str, str]) -> list[dict]:
+def _large_minimum(texts: dict[str, str], cards=()) -> list[dict]:
     facts = posters.our_facts()
+    all_large = bool(cards) and all(posters.LARGE.search(card.name_zh) for card in cards)
     numbers = re.findall(r"\d+", facts.get("moq_large", ""))
     if len(numbers) != 2:
         return []
@@ -145,6 +147,10 @@ def _large_minimum(texts: dict[str, str]) -> list[dict]:
             only = f"{facts['moq_large']} 件起订只适用桌子、桌椅套装这类大件"
             if OTHERS.search(sentence):
                 found.append(_problem(where, sentence, "error", f"{only}，这句说到了别的产品上。其他产品是每款 {facts.get('moq', '')} 件起订。"))
+            elif all_large:
+                continue  # 推的全是桌子、套装，没点名说的也是它们
+            elif cards and ORDER.search(sentence):  # 推的不全是大件，又没说是哪样：客户会以为都是这个数
+                found.append(_problem(where, sentence, "error", f"{only}，这句没写明是哪样产品，会让人以为都是这个数。写明是桌子；其他产品是每款 {facts.get('moq', '')} 件起订。"))
             else:
                 found.append(_problem(where, sentence, "warn", f"{only}，看一下这句说的是不是。"))
     return found

@@ -15,7 +15,7 @@ from apps.outreach.models import InboundLink, LeadCompany, PainList
 from .test_super_letters import DEV, World, letters, super_llm
 
 FACTS = {"moq": "500", "moq_large": "200–300", "days": "45"}
-CHAIR = SimpleNamespace(name_en="Padded Folding Camping Armchair", features=(
+CHAIR = SimpleNamespace(name_zh="夹棉扶手露营椅", name_en="Padded Folding Camping Armchair", features=(
     "框架：钢管 Ø16×0.8 mm", "座面：Double-layer 600D polyester, PE coated, padded sponge", "收纳袋：210D carry bag", "细节：带扶手冰包和侧袋", "细节：扶手杯托", "细节：支架铰接件"))
 MATERIAL = "MOQ：每款 500 个；桌子、套装等大件 200–300 个\n" + "\n".join(CHAIR.features)
 
@@ -46,7 +46,20 @@ class ProgramTests(SimpleTestCase):
                      "The cot carries 200 kg. We ship 300 chairs."):
             with self.subTest(text):
                 self.assertEqual(self.found(text), [])
-        self.assertEqual(self.found("For large items the MOQ is 200-300 pcs.")[0]["severity"], "warn")  # 没说是什么大件，让人看一眼
+        self.assertEqual(self.found("For large items the MOQ is 200-300 pcs.", cards=())[0]["severity"], "warn")  # 回信不知道推的是哪款，让人看一眼
+
+    def test_a_combination_says_which_product_the_smaller_minimum_is_for(self):
+        """小重跑：先说桌子、再说搭配的椅子，接着“200–300 件起”，读的人会以为椅子也是。"""
+        table = SimpleNamespace(name_zh="铝板折叠桌", name_en="Aluminium Slat Folding Table", features=())
+        text = "Our folding table pairs with a padded chair. Minimum order is from 200–300 pcs per item."
+        problem, = self.found(text, cards=(table, CHAIR))
+        self.assertEqual((problem["severity"], problem["quote"]), ("error", "Minimum order is from 200–300 pcs per item."))
+        self.assertIn("没写明是哪样产品", problem["problem_zh"])
+        self.assertEqual(self.found(text)[0]["severity"], "error")  # 只推椅子的更不行
+        self.assertEqual(self.found("The table starts at 200–300 pcs, the chair at 500 pcs.", cards=(table, CHAIR)), [])
+        self.assertEqual(self.found("Minimum order is from 200–300 pcs per item.", cards=(table,)), [])  # 只推桌子，说的就是它
+        self.assertEqual(self.found("Our camping cots start at 200–300 pcs.", cards=(table,))[0]["severity"], "error")
+        self.assertEqual(self.found("You run 200–300 shops.", cards=(table, CHAIR))[0]["severity"], "warn")  # 不是起订量，不逼它改
 
     def test_a_material_stays_on_its_part(self):
         for text in ("Double-layer 600D polyester, PE coated, with sponge padding on the armrest.", "sponge on armrest", "It has padded armrests.", "An aluminium frame.",
@@ -60,11 +73,11 @@ class ProgramTests(SimpleTestCase):
                 self.assertEqual(self.found(text), [])
 
     def test_what_the_name_or_a_sister_product_says_is_fine(self):
-        cot = SimpleNamespace(name_en="Aluminium Camping Cot with Steel Legs", features=("框架：铝管 25×35 mm",))
+        cot = SimpleNamespace(name_zh="折叠行军床", name_en="Aluminium Camping Cot with Steel Legs", features=("框架：铝管 25×35 mm",))
         self.assertEqual(self.found("An aluminium frame with steel legs.", cards=(cot,)), [])
-        other = SimpleNamespace(name_en="Aluminium Folding Table", features=("框架：铝管", "桌面：Aluminium"))
+        other = SimpleNamespace(name_zh="铝板折叠桌", name_en="Aluminium Folding Table", features=("框架：铝管", "桌面：Aluminium"))
         self.assertEqual(self.found("A steel frame, and a table with an aluminium tabletop.", cards=(CHAIR, other)), [])  # 组合卖法两个产品都算
-        table = SimpleNamespace(name_en="Aluminium Slat Folding Table", features=("框架：铝管", "桌面：Aluminium slats, 53 × 9 mm"))
+        table = SimpleNamespace(name_zh="铝板折叠桌", name_en="Aluminium Slat Folding Table", features=("框架：铝管", "桌面：Aluminium slats, 53 × 9 mm"))
         self.assertEqual(self.found("It has a tabletop of aluminium slats.", cards=(table,)), [])
         self.assertEqual(self.found("Some buyers say the foam in the armrest came out.", theirs="Reviews: the foam in the armrest came out."), [])  # 说的是对方的产品
 

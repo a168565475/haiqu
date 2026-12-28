@@ -39,6 +39,7 @@ KB_PAGES = ["对外事实使用规则", "产品与买家匹配", "报价MOQ交�
 ACTIVE_CUSTOMER = "这家在「在合作客户」名单里，不能发超级开发信。"
 MARKER = "[POSTER]"  # 第 2 封正文里海报的位置
 STUCK_AFTER = timedelta(minutes=15)
+CHECK_TOKENS = 4000  # 2000 时想得多了会写不完，整封信跟着白写
 PAIN_TOKENS = 8000  # 要对着几十个产品挑，想得多的时候 4000 不够
 BODY1_WORDS, BODY2_WORDS, SUBJECT_MAX = 85, 45, 60
 NOTE_MAX, OWN_PAIN_MAX = 300, 300
@@ -64,7 +65,7 @@ FOLLOW_UPS = {"POSTER": "海报", "TEXT": "文字"}
 
 PAIN_TASK, WRITE_TASK, CHECK_TASK = "outreach.super_pains", "outreach.super_letter", "outreach.super_check"
 PARSE_TASK, POSTER_TASK = "outreach.super_parse", "outreach.super_poster_translate"
-VERSION = "super-3"
+VERSION = "super-4"
 
 PAIN_SYSTEM = """You prepare outreach for a Chinese manufacturer of folding outdoor furniture. Read what we know about one customer and list the problems worth opening an email with, best first.
 A problem is worth using only if all three hold: the customer cares about it, one of OUR PRODUCTS really answers it, and we can show the answer in a photo or state it as a plain fact.
@@ -361,14 +362,23 @@ def parse_sentence(text: str, company: LeadCompany, llm=None) -> dict:
 
 # ── 写 ──
 
-def _hook(code: str, facts: dict) -> tuple[str, str, str]:
-    """（给 AI 的说法，海报大字，大字后面的小字）。起订量只用知识库里的数。"""
+def _minimum(card, second) -> str:
+    """给 AI 的起订量。搭配着卖、两样不一样时分开写，免得它把桌子的数写成两样都是。"""
+    one, two = posters.our_facts(card.name_zh).get("moq", ""), posters.our_facts(second.name_zh).get("moq", "") if second else ""
+    if not one or not two or one == two:
+        return f"{one} pcs per item" if one else ""
+    return f"{one} pcs per item for the {card.name_en}, {two} pcs per item for the {second.name_en} (two different numbers: always say which product a number is for)"
+
+
+def _hook(code: str, facts: dict, minimum: str = "") -> tuple[str, str, str]:
+    """（给 AI 的说法，海报大字，大字后面的小字）。起订量只用知识库里的数；海报上只有主推的那样，用它自己的数。"""
     moq = facts.get("moq", "")
+    minimum = minimum or f"{moq} pcs per item"
     if code == "LOW_MOQ" and moq:
-        return f"the low minimum order: from {moq} pcs per item", f"{moq} pcs", "to start, per item"
+        return f"the low minimum order: from {minimum}", f"{moq} pcs", "to start, per item"
     if code == "SAMPLE":
         return "a sample first; the sample cost comes back when they place the bulk order (never write an amount)", "Sample first", "cost back with your order"
-    return "their own colours, logo and packaging" + (f", from {moq} pcs per item" if moq else ""), "Your colours", \
+    return "their own colours, logo and packaging" + (f", from {minimum}" if moq else ""), "Your colours", \
         f"from {moq} pcs per item" if moq else "your logo, your packaging"
 
 
@@ -443,7 +453,7 @@ def _material(company: LeadCompany, options: dict, cards: dict) -> dict:
     if options["model"] == "ONE_STOP":
         parts["OTHER CATEGORIES"] = "、".join(sorted({item.name_zh for item in cards.values() if item.series != card.series}))[:1500]
     return {"parts": parts, "facts": facts, "known": " ".join([pain["text_en"], pain["text_zh"], proof, product, parts.get("SECOND PRODUCT", ""),
-                                                               options["note"], *facts.values()])}
+                                                               options["note"], *facts.values(), *(posters.our_facts(second.name_zh).values() if second else [])])}
 
 
 def _pushed(options: dict, cards: dict) -> list:
@@ -465,9 +475,17 @@ def _joined(parts: dict) -> str:
     return "\n\n---\n\n".join(f"{title}\n{text}" for title, text in parts.items())
 
 
-def _ai_check(shown: dict, parts: dict, llm, cards) -> list[dict]:
-    """两道：原来那道看对方、语气、两封是不是一回事；再逐条核对我方的说法有没有套错产品、套错部位。"""
-    problems = _call(llm, CHECK_TASK, CHECK_SYSTEM, _joined({**parts, "TO CHECK": json.dumps(shown, ensure_ascii=False)}), CHECK_SCHEMA, 2000)["problems"]
+def _ai_check(shown: dict, parts: dict, llm, cards, *, keep: bool = False) -> list[dict]:
+    """两道：原来那道看对方、语气、两封是不是一回事；再逐条核对我方的说法有没有套错产品、套错部位。
+    ``keep``：信已经写好了，这道没查成也别丢，写明让人自己看。"""
+    try:
+        problems = _call(llm, CHECK_TASK, CHECK_SYSTEM, _joined({**parts, "TO CHECK": json.dumps(shown, ensure_ascii=False)}), CHECK_SCHEMA, CHECK_TOKENS)["problems"]
+    except LLMError as exc:
+        if not keep:
+            raise
+        logger.warning("超级开发信的 AI 检查没做成：%s", exc)
+        problems = [{"where": "email1", "kind": "NOT_DONE", "severity": "warn", "quote": "",
+                     "problem_zh": f"AI 检查有一道没做成（{exc}）。发之前请自己看一遍：说对方的话有没有依据，两封说的是不是一回事。"}]
     texts = {name: "\n".join(line for field in SENT_FIELDS if field in piece for line in ([piece[field]] if isinstance(piece[field], str) else piece[field]))
              for name, piece in shown.items()}
     ours = {title: text for title, text in parts.items() if not title.startswith(("PROBLEM", "EVIDENCE"))}  # 对方的资料不能当我们的出处
@@ -495,7 +513,7 @@ def write(contact: LeadContact, options: dict, llm, *, tries: int = 3) -> tuple[
     has_poster = options["follow_up"] == "POSTER"
     user = _joined({
         "INSTRUCTION": instruction(options, company, cards),
-        "HOW": "\n".join([f"MARKETING MODEL: {MODELS[options['model']][1]}", f"HOOK: {_hook(options['hook'], material['facts'])[0]}",
+        "HOW": "\n".join([f"MARKETING MODEL: {MODELS[options['model']][1]}", f"HOOK: {_hook(options['hook'], material['facts'], _minimum(cards[options['product']], cards.get(options['second_product'])))[0]}",
                           f"TONE: {TONES[options['tone']][1]}", f"EMAIL 2: {_second_letter(cards[options['product']], has_poster)}",
                           f"EXTRA WISHES FROM THE SALESPERSON: {options['note'] or '-'}"]),
         "CUSTOMER": f"{company.name}, {company.country_code}, {company.get_company_type_display()}\n"
@@ -505,7 +523,7 @@ def write(contact: LeadContact, options: dict, llm, *, tries: int = 3) -> tuple[
         data = _without_sign_off(_call(llm, WRITE_TASK, WRITE_SYSTEM, user + extra, WRITE_SCHEMA))
         issues = _program_check(data, company, material["known"], has_poster, cards[options["product"]].outsourced)
         shown = {key: data[key] for key in ("email1", "email2", *(["poster"] if has_poster else []))}
-        problems = _ai_check(shown, {**material["parts"], "EMAIL 2": _second_letter(cards[options["product"]], has_poster)}, llm, _pushed(options, cards))
+        problems = _ai_check(shown, {**material["parts"], "EMAIL 2": _second_letter(cards[options["product"]], has_poster)}, llm, _pushed(options, cards), keep=True)
         bad = issues + [f"{item['where']} \"{item['quote']}\": {item['problem_zh']}" for item in problems if item["severity"] == "error"]
         if not bad or attempt == tries:
             return data, issues, problems
@@ -551,7 +569,7 @@ def _payload(options: dict, company: LeadCompany, issues: list[str], problems: l
 
 def _save_check(sequence: Sequence, problems: list[dict]) -> None:
     """AI 检查的结果放进审核页「AI 检查」那一块。"""
-    kinds = {"THEM": ("COMPANY", "对方公司"), "US": ("FACT", "事实"), "SAME": ("OTHER", "两封不一致"), "READ": ("OTHER", "读起来")}
+    kinds = {"THEM": ("COMPANY", "对方公司"), "US": ("FACT", "事实"), "SAME": ("OTHER", "两封不一致"), "READ": ("OTHER", "读起来"), "NOT_DONE": ("OTHER", "没查成")}
     rows = [{"step": 1 if item["where"] == "email1" else 2, "kind": kinds[item["kind"]][0], "kind_label": kinds[item["kind"]][1],
              "severity": item["severity"], "quote": item["quote"][:300], "problem_zh": item["problem_zh"][:500]} for item in problems[:20]]
     rows.sort(key=lambda row: (row["severity"] != "error", row["step"]))

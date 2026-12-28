@@ -13,7 +13,7 @@ from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.fake import FakeLLMClient
 from apps.mailer import queue as send_queue
 from apps.mailer.models import OutboundMessage, SendSettings
-from apps.outreach import generation_queue, sequences, super_letters
+from apps.outreach import generation_queue, product_cards, sequences, super_letters
 from apps.outreach.models import (Evidence, EvidenceSource, LeadCompany, LeadContact, LetterPoster, PainList, SearchSettings, Sequence,
                                   TemplateSet)
 
@@ -248,6 +248,30 @@ class WriteTests(World, TestCase):
         self.assertTrue(sequence.generation["needs_attention"])
         check = sequence.generation["ai_check"]["problems"]
         self.assertEqual([(row["step"], row["severity"], row["problem_zh"]) for row in check], [(2, "error", "照片上看不出来，改掉。")])
+
+    def test_a_check_that_fails_does_not_lose_the_letter(self):
+        """小重跑：检查的回答太长被截断，整封信跟着没了。信留着，写明这道没查成。"""
+        def broken(request):
+            raise LLMError("TRUNCATED", "回答没有写完：太长了。")
+
+        llm = super_llm(**{"outreach.super_check": broken})
+        sequence = self.generate(llm)
+        sequence.refresh_from_db()
+        self.assertEqual((sequence.drafts.count(), sum(call.task == "outreach.super_letter" for call in llm.calls)), (2, 1))
+        row, = sequence.generation["ai_check"]["problems"]
+        self.assertEqual((row["severity"], row["kind_label"]), ("warn", "没查成"))
+        self.assertIn("请自己看一遍", row["problem_zh"])
+        with self.assertRaises(ValidationError):  # 业务员自己点“AI 检查”的，照旧直接报没成
+            super_letters.check(sequence, llm=llm)
+
+    def test_a_combination_keeps_the_two_minimums_apart(self):
+        both = letters(body="Hi Anna,\n\nSome of your buyers say the seat fabric tore. Our table starts at 200 pcs and the chair at 500 pcs. My next email will show the table. Would that fit your range?")
+        llm = super_llm(**{"outreach.super_letter": both})
+        sequence = self.generate(llm, product="XY-605A", model="COMBO", second_product="XY-118D")
+        self.assertEqual([issue for issue in sequence.generation["issues"] if "没有出处" in issue], [])  # 两样的数都算有出处
+        hook = next(line for line in llm.calls[0].user.splitlines() if line.startswith("HOOK:"))
+        self.assertRegex(hook, r"from 200–300 pcs per item for the Aluminium Folding Table, 500 pcs per item for the Reinforced Padded Camping Chair")
+        self.assertEqual(super_letters._minimum(product_cards.load()["XY-118D"], None), "500 pcs per item")
 
     def test_company_named_best_is_not_a_superlative(self):
         LeadCompany.objects.filter(pk=self.company.pk).update(name="Best Garden Demo, Inc.")

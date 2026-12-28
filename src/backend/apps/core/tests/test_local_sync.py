@@ -157,21 +157,46 @@ class LocalSyncDataTests(TestCase):
             self.employee.refresh_from_db()
             self.assertEqual(self.employee.display_name, "本机改过")
 
-    def test_stops_when_versions_differ(self):
-        data = self.snapshot()
-        header = read_header(io.BytesIO(data))
-        changes = (
-            (lambda h: h["migrations"].append("inventory.9999_new"), "本机少了正式站已有的改动（inventory.9999_new）"),
-            (lambda h: h["migrations"].pop(), "本机多了正式站还没有的改动"),
-            (lambda h: h["schema"]["employee"].pop("display_name"), "有些表的格式不一样（employee）"),
-        )
-        for change, message in changes:
-            different = json.loads(json.dumps(header))
-            change(different)
-            with self.subTest(message), self.assertRaisesMessage(SyncError, message), connection.cursor() as cursor:
-                check_compatible(cursor, different)
+    def check(self, header, change=lambda header: None):
+        header = json.loads(json.dumps(header))
+        change(header)
         with connection.cursor() as cursor:
             check_compatible(cursor, header)
+
+    def test_stops_when_versions_do_not_fit(self):
+        header = read_header(io.BytesIO(self.snapshot()))
+        rewriting = "ai_gateway.0001_not_on_disk"
+        changes = (
+            (lambda h: h["migrations"].append("inventory.9999_new"), "本机少了正式站已有的改动（inventory.9999_new）"),
+            (lambda h: h["schema"]["employee"].pop("display_name"), "有些表的格式不一样，涉及 employee"),
+            (lambda h: h["schema"]["employee"].update(gone=["text", False, False]), "涉及 employee"),
+            (lambda h: h["schema"].update(gone={"id": ["bigint", True, False]}), "涉及 gone"),
+        )
+        for change, message in changes:
+            with self.subTest(message), self.assertRaisesMessage(SyncError, message):
+                self.check(header, change)
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO django_migrations (app, name, applied) VALUES (%s, %s, now())",
+                           rewriting.split("."))
+        with self.assertRaisesMessage(SyncError, f"本机多了正式站还没有的改动（{rewriting}）"):
+            self.check(header)
+
+    def test_local_may_be_ahead_with_columns_that_fill_themselves(self):
+        """别的窗口在本机加了还没上线的新列、新表时，照常同步，新列用默认值。"""
+        data = self.snapshot()
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            cursor.execute("ALTER TABLE employee ADD COLUMN sync_new varchar(20) NOT NULL DEFAULT 'low', "
+                           "ADD COLUMN sync_empty text")
+            cursor.execute("CREATE TABLE sync_new_table (id bigint PRIMARY KEY, employee_id uuid REFERENCES employee)")
+            cursor.execute("INSERT INTO sync_new_table VALUES (1, %s)", [self.employee.pk])
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        self.replace(data)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT DISTINCT sync_new, sync_empty FROM employee")
+            self.assertEqual(cursor.fetchall(), [("low", None)])
+            cursor.execute("SELECT count(*) FROM sync_new_table")
+            self.assertEqual(cursor.fetchone()[0], 0)
 
     def test_needs_an_admin_who_can_log_in(self):
         data = self.snapshot()

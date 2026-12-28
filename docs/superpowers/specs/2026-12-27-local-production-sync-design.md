@@ -13,7 +13,7 @@
 1. 页面请求后端，后端在 `data/local_sync/requests/` 放一张条子（`request.json`）。
 2. macOS 的 LaunchAgent 盯着这个目录（`QueueDirectories`），有条子才运行 `deploy/local_sync/helper.py`，跑完退出。
 3. 小帮手经 SSH 别名在正式站后端容器里跑 `export.py`（只读事务），数据存成这台电脑上的临时文件，用完删。
-4. 先核对两边的表结构和迁移记录，对不上就停。再补本机缺的附件。
+4. 先核对两边的表结构和迁移记录，对不上就停。本机只多出新表、能空着或有默认值的新列时照常同步；本机多出的改动会改写数据的（`RunPython`、`RunSQL`）也停。再补本机缺的附件。
 5. 在本机后端容器里跑 `load_production_snapshot`：一个事务里清空、装入、清理、接上编号。
 6. 小帮手把进度和结果写进 `data/local_sync/status.json`，页面轮着看。
 

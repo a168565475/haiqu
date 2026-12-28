@@ -2,10 +2,14 @@
 
 import json
 
+from django.apps import apps
 from django.conf import settings
+from django.contrib.auth.management import create_permissions
 from django.contrib.auth.hashers import is_password_usable
 from django.core.cache import caches
 from django.db import connection, transaction
+from django.db.migrations.loader import MigrationLoader
+from django.db.migrations.operations import RunPython, RunSQL
 
 from .export import FORMAT, KEPT_LOCAL, quoted, read_migrations, read_schema
 
@@ -53,21 +57,47 @@ def names(values, limit=3):
     return "、".join(values[:limit]) + (f" 等 {len(values)} 处" if len(values) > limit else "")
 
 
+def filled_by_database(cursor):
+    """不给值时数据库自己会填的列。"""
+    cursor.execute("""
+        SELECT table_name, column_name FROM information_schema.columns
+        WHERE table_schema = 'public' AND (column_default IS NOT NULL OR is_identity = 'YES')
+    """)
+    return set(cursor.fetchall())
+
+
+def changes_data(migrations):
+    """这些改动里会改写已有数据的；换成正式站的数据以后不会重跑，所以不能放行。"""
+    known = MigrationLoader(None, ignore_no_migrations=True).disk_migrations
+    found = set()
+    for name in migrations:
+        migration = known.get(tuple(name.split(".", 1)))
+        if migration is None or any(isinstance(step, (RunPython, RunSQL)) for step in migration.operations):
+            found.add(name)
+    return found
+
+
 def check_compatible(cursor, header):
-    """两边程序版本不同就停在这里，此时还没有动过本机数据。"""
+    """两边对不上就停在这里，此时还没有动过本机数据。
+
+    本机可以比正式站新：只多出新表、能空着或有默认值的新列时照常同步。
+    """
     local, remote = set(read_migrations(cursor)), set(header["migrations"])
-    problems = []
-    if local - remote:
-        problems.append(f"本机多了正式站还没有的改动（{names(local - remote)}）")
     if remote - local:
-        problems.append(f"本机少了正式站已有的改动（{names(remote - local)}）")
-    if not problems:
-        ours, theirs = read_schema(cursor), header["schema"]
-        different = {table for table in ours.keys() | theirs.keys() if ours.get(table) != theirs.get(table)}
-        if different:
-            problems.append(f"有些表的格式不一样（{names(different)}）")
-    if problems:
-        raise SyncError("本机和正式站的程序版本不一样：" + "；".join(problems) + "。")
+        raise SyncError(f"本机和正式站的程序版本不一样：本机少了正式站已有的改动（{names(remote - local)}）。")
+    ours, theirs = read_schema(cursor), header["schema"]
+    defaults = filled_by_database(cursor)
+    different = {
+        table for table, columns in theirs.items()
+        if any(ours.get(table, {}).get(name) != spec for name, spec in columns.items())
+        or any(required and not generated and (table, name) not in defaults
+               for name, (_, required, generated) in ours.get(table, {}).items() if name not in columns)
+    }
+    rewriting = changes_data(local - remote)
+    if rewriting or different:
+        reason = f"本机多了正式站还没有的改动（{names(rewriting or local - remote)}）" if local - remote else "有些表的格式不一样"
+        tables = f"，涉及 {names(different)}" if different else ""
+        raise SyncError(f"本机和正式站的程序版本不一样：{reason}{tables}，没法直接套用正式站的数据。")
 
 
 def read_exact(source, size):
@@ -107,7 +137,7 @@ def replace_data(cursor, source):
     admins = local_admins(cursor)
     # 整套数据来自同一时刻的正式站，外键和触发器已在那边校验过；这里关掉，装入顺序就不用管。
     cursor.execute("SET LOCAL session_replication_role = replica")
-    replaced = ", ".join(quoted(table) for table in header["schema"] if table not in KEPT_LOCAL)
+    replaced = ", ".join(quoted(table) for table in read_schema(cursor) if table not in KEPT_LOCAL)
     cursor.execute(f"TRUNCATE {replaced}")
     rows = {}
     for table in header["tables"]:
@@ -139,12 +169,18 @@ def load(source):
 
 
 def refresh_after_load():
-    """数据已经换好；这两样失败不影响结果。"""
-    for step in (lambda: caches["configuration"].clear(), analyze):
+    """数据已经换好；这几样失败不影响结果。"""
+    for step in (add_local_permissions, caches["configuration"].clear, analyze):
         try:
             step()
         except Exception:  # noqa: BLE001
             pass
+
+
+def add_local_permissions():
+    """本机新功能的权限项正式站还没有，补上。"""
+    for config in apps.get_app_configs():
+        create_permissions(config, verbosity=0)
 
 
 def analyze():

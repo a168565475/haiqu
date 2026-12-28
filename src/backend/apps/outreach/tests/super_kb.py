@@ -43,7 +43,7 @@ TABLE = """# XY-605 铝板折叠桌
 
 ## 规格参数
 
-| 型号 | 名称 | 框架 | 桌面 | 展开尺寸（cm） |
+| 型号 | 名称 | 框架 | 座面 | 展开尺寸（cm） |
 | --- | --- | --- | --- | --- |
 | XY-605A | Aluminium Folding Table | 铝管 | Aluminium | 70×70×70 |
 """
@@ -78,6 +78,9 @@ def photo(path: Path) -> None:
 
 class SuperKB:
     """给 TestCase 混入：self.use_kb() 之后知识库换成这个小的。"""
+
+    def add_page(self, root, title, body, status="已审核"):
+        (root / "wiki" / f"{title}.md").write_text(HEAD.format(title=title, category="销售与客户", status=status) + body, encoding="utf-8")
 
     def use_kb(self, status="已审核"):
         root = Path(tempfile.mkdtemp())

@@ -78,8 +78,16 @@ def _photos() -> dict[str, list[Photo]]:
     return {code: sorted(photos, key=lambda p: not p.id.endswith("-main")) for code, photos in found.items()}
 
 
-def _features(spec: dict, packing: dict, load: str, photos: list[Photo], siblings: list[str]) -> tuple[str, ...]:
-    lines = [f"{name}：{re.sub(r'（[^）]*）', '', value).strip()}" for name, value in spec.items()
+# 规格表各类产品共用“座面”这一栏，桌子的桌面、伞的伞面也填在里面；照抄出去，写信和核对都会以为说的是座位
+SEAT_COLUMN = (("桌", "桌面"), ("伞", "伞面"), ("车", "车厢面料"), ("秋千", "座面和顶篷"))
+
+
+def _part(column: str, name_zh: str) -> str:
+    return next((part for word, part in SEAT_COLUMN if word in name_zh), column) if column == "座面" else column
+
+
+def _features(name_zh: str, spec: dict, packing: dict, load: str, photos: list[Photo], siblings: list[str]) -> tuple[str, ...]:
+    lines = [f"{_part(name, name_zh)}：{re.sub(r'（[^）]*）', '', value).strip()}" for name, value in spec.items()
              if name not in SKIPPED_COLUMNS and value not in EMPTY]
     if packing.get("每箱件数", "–") not in EMPTY and packing.get("外箱（cm）", "–") not in EMPTY:
         lines.append(f"每箱 {packing['每箱件数']} 件，外箱 {packing['外箱（cm）']} cm")
@@ -108,7 +116,7 @@ def load() -> dict[str, ProductCard]:
             siblings = [row.get("名称", "") for other, row in rows.items() if other != code and row.get("名称")]
             card = ProductCard(
                 code=code, series=series, name_zh=re.sub(r"（[^）]*）", "", name_zh).strip(), name_en=rows[code].get("名称", ""),
-                features=_features(rows[code], packing.get(code, {}), _section(page.content, LOAD), photos.get(code, []), siblings),
+                features=_features(name_zh, rows[code], packing.get(code, {}), _section(page.content, LOAD), photos.get(code, []), siblings),
                 photos=tuple(photos.get(code, [])), outsourced=outsourced)
             (with_photo if card.photos else without)[code] = card
     return {**with_photo, **without}

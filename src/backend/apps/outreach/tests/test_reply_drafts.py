@@ -45,7 +45,7 @@ class ReplyDraftTests(Fixture, TestCase):
     def test_auto_draft_for_question(self):
         AISettings.objects.update(classify_replies=True)
         llm = FakeLLMClient({"outreach.classify_reply": {"label": "QUESTION", "summary_zh": "要目录和报价"},
-                             "outreach.reply_draft": DRAFT})
+                             "outreach.reply_draft": DRAFT, "outreach.claims_check": {"statements": []}})
         replies.on_inbound_received(inbound_id=self.inbound.pk, llm=llm)
         self.link.refresh_from_db()
         self.assertEqual((self.link.reply_subject, self.link.reply_check_zh), (DRAFT["subject"], ["附上最新目录 PDF"]))
@@ -57,7 +57,7 @@ class ReplyDraftTests(Fixture, TestCase):
     def test_no_auto_draft_when_not_interested(self):
         AISettings.objects.update(classify_replies=True)
         llm = FakeLLMClient({"outreach.classify_reply": {"label": "NOT_INTERESTED", "summary_zh": "不需要"},
-                             "outreach.reply_draft": DRAFT})
+                             "outreach.reply_draft": DRAFT, "outreach.claims_check": {"statements": []}})
         replies.on_inbound_received(inbound_id=self.inbound.pk, llm=llm)
         self.link.refresh_from_db()
         self.assertEqual(self.link.reply_body, "")
@@ -114,7 +114,7 @@ class ReplyDraftApiTests(Fixture, TestCase):
     def test_draft_and_send_endpoints(self):
         from unittest.mock import patch
 
-        with patch("apps.ai_gateway.registry.get_llm_client", return_value=FakeLLMClient({"outreach.reply_draft": DRAFT})):
+        with patch("apps.ai_gateway.registry.get_llm_client", return_value=FakeLLMClient({"outreach.reply_draft": DRAFT, "outreach.claims_check": {"statements": []}})):
             response = self.client.post(f"{BASE}/inbound/{self.link.pk}/draft-reply/", {}, format="json", **self.headers)
         self.assertEqual(response.status_code, 200, response.data)
         data = response.data["data"]

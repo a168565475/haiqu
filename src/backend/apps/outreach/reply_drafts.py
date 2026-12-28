@@ -27,7 +27,7 @@ from .models import InboundLink, ReplyLabel
 logger = logging.getLogger(__name__)
 
 TASK = "outreach.reply_draft"
-VERSION = "reply-draft-4"
+VERSION = "reply-draft-5"
 AUTO_LABELS = {ReplyLabel.INTERESTED, ReplyLabel.QUESTION}
 QUOTE_CHARS = 4000
 PLACEHOLDER = re.compile(r"\[[^\]\n]{2,80}\]")
@@ -47,7 +47,6 @@ Rules:
 - Use only facts from COMPANY FACTS, OUR EMAIL and THEIR COMPANY. Never invent prices, MOQ, lead times, certifications, factory size, customers or stock.
   Say a number, a material or a part only of the product and the part the facts give it to: a smaller minimum for tables is not for beds.
   If a needed fact is missing, write a placeholder in square brackets in the reply's language, e.g. [price to be confirmed], and list it in check_zh.
-- COMPANY FACTS has our standard answers to common questions (warranty, small orders, samples, freight, stock, load). Give those answers, do not soften them or promise more.
 - Never write an amount of money, not even one the customer or the facts mention. The salesperson quotes; write a placeholder.
 - This reply cannot carry attachments. Never say anything is attached. If they want a catalogue, price list or photos,
   write a placeholder such as [catalogue link] where the link goes, and add a check_zh item telling the salesperson to paste it.
@@ -101,7 +100,7 @@ OURS = ("OUR EMAIL", "COMPANY FACTS", "HOW WE HANDLE")  # 能当我们出处的�
 def _parts(link: InboundLink) -> list[str]:
     inbound = link.inbound
     outbound = inbound.outbound_message
-    kb_text = "\n\n".join(text for text in (kb_pages(list(getattr(settings, "OUTREACH_KB_LETTER_PAGES", [])))[0], _common_answers()) if text)
+    kb_text, _, _ = kb_pages(list(getattr(settings, "OUTREACH_KB_LETTER_PAGES", [])))
     company = link.company
     parts = [f"THEIR EMAIL\nFrom: {inbound.from_name} <{inbound.from_address}>\nSubject: {inbound.subject}\n\n{inbound.text_body[:6000]}"]
     if outbound:
@@ -115,6 +114,9 @@ def _parts(link: InboundLink) -> list[str]:
         parts.append(f"CONTACT: {link.contact.full_name or '-'}; title: {link.contact.title or '-'}")
     if kb_text:
         parts.append("COMPANY FACTS (our internal knowledge base, may be in Chinese)\n" + kb_text)
+    if answers := _common_answers():  # 没读到这页就一个字不提，免得它以为资料里有答案，反而去编
+        parts.append("COMPANY FACTS: OUR STANDARD ANSWERS (internal, Chinese: warranty, small orders, samples, freight, stock, load). "
+                     "When they ask about one of these, give this answer; do not soften it or promise more.\n" + answers)
     try:
         parts.append("HOW WE HANDLE INQUIRIES (internal method, Chinese)\n" + library.inquiry_guide()[:6000])
     except OSError:

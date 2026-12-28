@@ -99,6 +99,35 @@ class TrialTests(SuperKB, TestCase):
         self.assertIn("skipped", self.answers()["超级开发信"])
         self.assertNotIn("超级开发信_de", self.answers())
 
+    def test_every_draft_and_what_was_found_is_kept(self):
+        """第一稿重写以后就看不到了，这里要留着；程序查的和 AI 查的分开。"""
+        moved = {"where": "reply", "quote": "9 years", "about_zh": "椅子", "source": "", "source_about_zh": "", "verdict": "NONE", "problem_zh": "没有这个说法"}
+        replies, claims = iter([{**REPLY, "body": "9 years. It costs $60."}, REPLY]), iter([[moved], []])
+        self.run_trial(company(), llm=scripted(**{"outreach.reply_draft": lambda request: next(replies),
+                                                  "outreach.claims_check": lambda request: {"statements": next(claims, [])}}))
+        reply = self.answers()["回信草稿"]
+        first, last = reply["每一稿"]
+        self.assertEqual((reply["重写了几遍"], first["写的"]["body"], last["写的"]["body"], reply["body"]), (1, "9 years. It costs $60.", REPLY["body"], REPLY["body"]))
+        self.assertEqual([item["quote"] for item in first["逐条核对_程序"]], ["$60"])
+        self.assertEqual([item["quote"] for item in first["逐条核对_AI"]], ["9 years"])
+        self.assertEqual((first["逐条核对_AI原始"], last["逐条核对_程序"], last["逐条核对_AI"]), ({"statements": [moved]}, [], []))
+        letter = self.answers()["超级开发信"]
+        self.assertEqual((letter["重写了几遍"], letter["每一稿"][0]["写信规矩_程序"], letter["每一稿"][0]["原来那道AI检查_原始"]), (0, [], {"problems": []}))
+        self.assertNotIn("每一稿", self.answers()["五封"])
+
+    def test_website_questions(self):
+        page = {"url": "https://www.other.example/", "title": "Garden", "description": "", "text": "We sell garden chairs."}
+        verdict = {"website_matches_company": "yes", "sells_outdoor_furniture": "yes", "company_type": "RETAILER", "product_categories": ["garden chairs"], "scale_signals": [],
+                   "suggested_grade": "B", "reason_zh": "卖花园椅", "evidence_ids": ["E1"], "scores": None}
+        row = {"key": "g01", "name": "Garden AB", "country_code": "SE", "website_url": "https://www.other.example", "notes": "", "pages": [page]}
+        self.run_trial(row, llm=scripted(**{"outreach.verify": verdict}))
+        out = self.answers("g01")
+        self.assertEqual((out["官网核验"]["suggested_grade"], out["官网核验"]["evidence_ids"], out["分级规则"]), ("B", ["E1"], "默认"))
+        self.assertEqual([call.task for call in self.llm.calls], ["outreach.verify"])
+        self.assertIn("We sell garden chairs.", self.llm.calls[0].user)
+        with self.assertRaisesMessage(CommandError, "不是假域名"):
+            self.run_trial({**row, "pages": [{**page, "url": "https://real-shop.com/"}]})
+
     def test_only_some(self):
         self.run_trial(company(), company("t02", domain="other.example"), only=["t02"])
         self.assertEqual([path.name for path in self.out.iterdir()], ["t02.json"])

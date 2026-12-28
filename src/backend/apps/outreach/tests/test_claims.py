@@ -140,6 +140,7 @@ class PagesTests(World, TestCase):
             self.reply("Hello.")
         writing, checking = self.llm.calls[0].user, self.llm.calls[1].user
         for given in (writing, checking):  # 核对时也有，照口径说的不会被当成没出处
+            self.assertIn("OUR STANDARD ANSWERS", given)
             self.assertIn("测试口径：不提供。", given)
             self.assertIn("一般 （金额由业务员报），下大货时退", given)
             self.assertIn("按要求配置", given)
@@ -151,6 +152,7 @@ class PagesTests(World, TestCase):
             self.add_page(root, reply_drafts.QA_PAGE, self.QA, status="草稿")
             self.reply("Hello.")
         self.assertNotIn("测试口径", self.llm.calls[0].user)
+        self.assertNotIn("standard answers", (self.llm.calls[0].system + self.llm.calls[0].user).lower())  # 没有就不能说有，免得逼它编
 
     def test_no_amount_goes_out_unmarked(self):
         for text in ("Samples cost $60.", "Die Muster kosten 60–80 EUR.", "US$ 12.50 per chair", "Your target of 20 euros works.", "样品 60 美元", "Muster: 60,- €", "EUR60", "1.200,50 EUR"):

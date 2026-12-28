@@ -57,7 +57,8 @@ class Recorder:
         response = self._kept(request, lambda: self.inner.search_json(request, options))
         pages = list(response.raw.get("pages") or [])
         site = normalize_domain(options.read_first)
-        self.found = {"它的原始回答": response.data, "打开的网页": pages, "搜的词": list(response.raw.get("queries") or []), "看过的网址": list(response.raw.get("sources") or []),
+        self.found = {"它的原始回答": response.data, "打开的网页": pages, "搜的词": list(response.raw.get("queries") or []),
+                      "换过的出处": [{"它原来写的": before, "换成": after} for before, after in response.raw.get("changed_urls") or []], "看过的网址": list(response.raw.get("sources") or []),
                       **({"有没有打开官网": any(normalize_domain(url) == site for url in pages)} if site else {})}
         return response
 

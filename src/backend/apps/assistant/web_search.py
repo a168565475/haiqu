@@ -112,7 +112,7 @@ def search_web(actor, args) -> Found:
     for item in response.data.get("findings") or []:
         text, url = str(item.get("fact_zh") or "").strip()[:500], str(item.get("source_url") or "").strip()[:500]
         domain = normalize_domain(url)
-        if text and re.match(r"https?://", url) and domain and search._seen(domain, seen):  # 只认这次真打开过的网站
+        if text and re.match(r"https?://", url) and domain and search._seen(domain, seen):  # 只认这次搜到过的网站（等着答的走快法，只看搜索结果，不打开网页）
             rows.append({"fact": as_material(without_contacts(text)), "date": str(item.get("date") or "")[:40], "site": domain, "url": _address(url, seen)})
     rows = rows[:MOST_FACTS]
     missing = without_contacts(str(response.data.get("not_found") or ""))[:500]

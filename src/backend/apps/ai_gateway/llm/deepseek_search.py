@@ -78,6 +78,15 @@ def _words(url: str) -> set[str]:
     return {word for word in re.split(r"[^a-z0-9]+", url.lower()) if len(word) > 3}
 
 
+def _written(value: Any, name: str = "") -> list[str]:
+    """它自己写的出处，按出现的先后。"""
+    if isinstance(value, dict):
+        return [url for key, item in value.items() for url in _written(item, key)]
+    if isinstance(value, list):
+        return [url for item in value for url in _written(item, name)]
+    return [value] if isinstance(value, str) and name == "source_url" else []
+
+
 def _real_urls(value: Any, urls: list[str], name: str = "") -> Any:
     """出处要是真看过的那一页。它有时只写个网站首页，或者把网址记串了：换成同一个网站里最像的那页，没有像的就留首页。"""
     if isinstance(value, dict):
@@ -135,7 +144,9 @@ def search_json(client, request: LLMRequest, options: WebSearchOptions, *, rules
         data, wrong = read_json((message.get("content") or "").strip(), request.schema)
         if wrong:
             raise LLMError("SCHEMA_MISMATCH" if data is not None else "BAD_RESPONSE", f"DeepSeek 搜完没按格式回答：{'；'.join(wrong[:3])}")
+    real = _real_urls(data, urls)
+    changed = [[before, after] for before, after in zip(_written(data), _written(real)) if before != after]
     return LLMResponse(
-        data=_real_urls(data, urls), model=body.get("model") or client.model_name, input_tokens=used["prompt_tokens"], output_tokens=used["completion_tokens"],
+        data=real, model=body.get("model") or client.model_name, input_tokens=used["prompt_tokens"], output_tokens=used["completion_tokens"],
         cached_tokens=used["prompt_cache_hit_tokens"], latency_ms=int((time.monotonic() - started) * 1000),
-        raw={"id": body.get("id", ""), "search_calls": searches, "sources": urls, "pages": pages, "queries": queries, "format_retries": fixes})
+        raw={"id": body.get("id", ""), "search_calls": searches, "sources": urls, "pages": pages, "queries": queries, "changed_urls": changed, "format_retries": fixes})

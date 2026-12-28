@@ -68,6 +68,11 @@ class SearchTests(SimpleTestCase):
             with self.subTest(said):
                 self.assertEqual(deepseek_search._real_urls({"people": [{"source_url": said, "website": said}]}, seen), {"people": [{"source_url": kept, "website": said}]})
 
+    def test_what_it_wrote_itself_is_kept_for_checking(self):
+        schema = {"type": "object", "required": ["facts"], "properties": {"facts": {"type": "array", "items": {"type": "object", "properties": {"source_url": {"type": "string"}}}}}}
+        found = self.search(answer('{"facts": [{"source_url": "https://nordic.example/xx/"}, {"source_url": "https://list.example/se"}]}'), schema=schema)
+        self.assertEqual(found.raw["changed_urls"], [["https://nordic.example/xx/", "https://nordic.example/"]])
+
     def test_without_thinking_it_would_not_open_pages(self):
         for chosen, used in (("none", "low"), ("low", "low"), ("high", "high")):
             with self.subTest(chosen):

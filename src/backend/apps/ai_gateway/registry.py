@@ -1,6 +1,6 @@
 """按配置选择模型与知识库实现。
 
-真实供应商：openai（M3）；deepseek 只有带工具的对话，给企业智能体用。未实现的供应商名直接报配置错误，
+真实供应商：openai（M3）；deepseek 给企业智能体用，获客换过去以后除了要上网搜的都用它（writing.py）。未实现的供应商名直接报配置错误，
 不静默退回 fake，避免生产环境误以为在调用真实模型。
 """
 from django.conf import settings
@@ -148,6 +148,16 @@ class FailoverClient:
 
 def get_llm_client() -> LLMClient:
     """按「AI 模型设置」页面（没填的项用环境变量）创建客户端，每次调用都重新读，页面改了立即生效。"""
+    from . import writing
+    from .models import AIModule
+    from .services import deepseek_config
+
+    if writing.on_deepseek():
+        return writing.WritingClient(_usual_client, lambda: FailoverClient(deepseek_config(AIModule.OUTREACH, writing.MODEL, writing.EFFORT)))
+    return _usual_client()
+
+
+def _usual_client() -> LLMClient:
     from .services import current_config
 
     config = current_config()

@@ -26,6 +26,7 @@ const {
   errorMessage,
   saveError,
   detail,
+  generation,
   isSuper,
   reviewing,
   sendingLabel,
@@ -37,6 +38,13 @@ const {
 } = review;
 
 const canStop = computed(() => canChange.value && ['ACTIVE', 'PAUSED'].includes(detail.value?.status ?? ''));
+
+/** DeepSeek 写的、翻的，审核前先看见提醒；已经选了发英文版就不用说译文了 */
+const cautions = computed(() => {
+  const { SUPER, TRANSLATE } = generation.value?.cautions ?? {};
+  const local = detail.value?.local_language && detail.value.send_english ? '' : TRANSLATE;
+  return reviewing.value ? [SUPER, local].filter(line => line) : [];
+});
 
 const facts = computed(() => {
   const current = detail.value;
@@ -128,6 +136,16 @@ onMounted(() => {
         show-icon
         :title="saveError"
         @close="saveError = ''"
+      />
+      <ElAlert
+        v-for="line in cautions"
+        :key="line"
+        class="shrink-0"
+        data-testid="caution"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="line"
       />
       <ReviewNotes class="shrink-0" />
       <div class="review-grid">

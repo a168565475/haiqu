@@ -183,6 +183,19 @@ describe('开发信审核', () => {
     expect(confirm.mock.calls[0][0]).toContain('（德语版）');
   });
 
+  it('DeepSeek 写的、翻的，审核前看得见提醒；选了发英文版就不提译文', async () => {
+    const cautions = { SUPER: '这套是 DeepSeek 写的', TRANSLATE: '译文是 DeepSeek 翻的' };
+    const lines = () => wrapper.findAll('[data-testid="caution"]').map(item => item.text());
+    await open(sequence({ local_language: 'de', local_language_label: '德语', send_english: false }, { cautions }));
+    expect(lines()).toEqual(['这套是 DeepSeek 写的', '译文是 DeepSeek 翻的']);
+    wrapper.unmount();
+    await open(sequence({ local_language: 'de', local_language_label: '德语', send_english: true }, { cautions }));
+    expect(lines()).toEqual(['这套是 DeepSeek 写的']);
+    wrapper.unmount();
+    await open(sequence({}, { cautions: { SUPER: '', TRANSLATE: '' } }));
+    expect(lines()).toEqual([]);
+  });
+
   it('有没保存的填空或正在改信时不能通过', async () => {
     const confirm = vi.spyOn(ElMessageBox, 'confirm');
     await open();

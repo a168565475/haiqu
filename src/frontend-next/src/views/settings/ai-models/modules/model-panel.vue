@@ -4,14 +4,18 @@ import { formatDateTime } from '@/utils/format';
 import PagePanel from '@/components/page/page-panel.vue';
 import { DEFAULT_BASE_URL, reasoningLabel } from '../model-display';
 import type { ModelSettingsState } from '../use-model-settings';
+import TestResult from './test-result.vue';
 
 const props = defineProps<{ state: ModelSettingsState }>();
-const { page, form, settings, canEdit, saving, testing, testResult, save, runTest } = props.state;
+const { page, form, settings, canEdit, saving, testing, testResult, testedKey, save, runTest } = props.state;
 
-/** 沿用获客的时，接口不说用的是哪个 Key */
-const usedKey = computed(() => (testResult.value?.key_name ? `「${testResult.value.key_name}」` : '获客的 Key'));
 /** 只有企业智能体能选沿用获客的还是单独设置 */
 const canFollow = computed(() => form.own_connection !== undefined);
+/** 写信那块的 Key 测完，结果显示在那一块里 */
+const shownResult = computed(() => {
+  const tested = page.value?.keys.find(key => key.id === testedKey.value);
+  return canFollow.value || tested?.provider !== 'deepseek' ? testResult.value : null;
+});
 const isDeepseek = computed(() => form.provider === 'deepseek');
 const models = computed(() => (isDeepseek.value ? page.value?.deepseek_models : page.value?.models) ?? []);
 /** 两家的型号各存各的 */
@@ -29,7 +33,7 @@ const reasoningOptions = computed(() => [...(canFollow.value ? [] : ['']), ...(p
 </script>
 
 <template>
-  <PagePanel title="模型">
+  <PagePanel :title="settings?.write_provider ? 'OpenAI 的型号' : '模型'">
     <template v-if="canEdit" #actions>
       <ElButton
         v-if="form.provider !== 'fake'"
@@ -44,21 +48,7 @@ const reasoningOptions = computed(() => [...(canFollow.value ? [] : ['']), ...(p
       </ElButton>
     </template>
     <div class="flex-col gap-12px">
-      <ElAlert
-        v-if="testResult"
-        data-testid="test-result"
-        :type="testResult.ok ? 'success' : 'warning'"
-        show-icon
-        :closable="false"
-        :title="testResult.ok ? `连接正常（用的是${usedKey}）` : testResult.error"
-      >
-        <p v-if="testResult.ok">
-          型号 {{ testResult.model }}，耗时 {{ (testResult.latency_ms / 1000).toFixed(1) }} 秒，回答：{{
-            testResult.reply
-          }}
-          <span v-if="testResult.balance" class="ml-12px">账号余额 {{ testResult.balance }}</span>
-        </p>
-      </ElAlert>
+      <TestResult v-if="shownResult" :result="shownResult" />
       <ElForm label-position="top" class="model-form" :disabled="!canEdit" @submit.prevent>
         <ElFormItem label="模型供应商">
           <ElRadioGroup v-model="form.provider" aria-label="模型供应商">

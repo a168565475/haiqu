@@ -129,7 +129,7 @@ export function useTemplateActions(state: EditorState) {
       : '';
     try {
       await ElMessageBox.confirm(
-        `把英文的 ${sources.length} 封用 AI 翻成${languageLabel(target)}？${overwrite}`,
+        `把英文的 ${sources.length} 封用 AI 翻成${languageLabel(target)}？${overwrite}${detail.value?.translate_caution ?? ''}`,
         'AI 翻译',
         { type: 'warning', confirmButtonText: '翻译', cancelButtonText: '取消' }
       );

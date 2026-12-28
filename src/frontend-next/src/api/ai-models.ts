@@ -7,7 +7,15 @@ import type {
   AiSettingsPage,
   Versioned
 } from '@/types/outreach';
-import { createAiKey, deleteAiKey, fetchAiSettings, testAiConnection, updateAiKey, updateAiSettings } from './outreach';
+import {
+  createAiKey,
+  deleteAiKey,
+  fetchAiKeyBalance,
+  fetchAiSettings,
+  testAiConnection,
+  updateAiKey,
+  updateAiSettings
+} from './outreach';
 import { apiClient } from './request';
 
 /** 各用各的连接，互不借用 */
@@ -24,6 +32,12 @@ type SharedSettings = Pick<
   | 'updated_by_name'
 >;
 
+/** 只有获客有：写信那几样可以单独换一家 */
+interface OutreachOnly {
+  write_provider?: 'openai' | 'deepseek';
+  classify_replies?: boolean;
+}
+
 /** 只有企业智能体有：own_connection 关着时沿用获客的 Key 和地址；DeepSeek 的选择另存，换来换去不用重填 */
 interface AssistantOnly {
   own_connection?: boolean;
@@ -32,12 +46,15 @@ interface AssistantOnly {
 }
 
 export interface ModelPage extends Omit<AiSettingsPage, 'settings'> {
-  settings: SharedSettings & AssistantOnly;
+  settings: SharedSettings & AssistantOnly & OutreachOnly;
   deepseek_models?: AiModelOption[];
   deepseek_efforts?: string[];
 }
 
-export type ModelInput = Pick<AiSettingsInput, 'provider' | 'openai_model' | 'openai_base_url' | 'reasoning_effort'> &
+export type ModelInput = Pick<
+  AiSettingsInput,
+  'provider' | 'openai_model' | 'openai_base_url' | 'reasoning_effort' | 'write_provider'
+> &
   AssistantOnly;
 
 export interface ModelClient {
@@ -67,9 +84,10 @@ export const modelClients: Record<AiModule, ModelClient> = {
     fetch: () => fetchAiSettings(),
     update: (payload, etag) => updateAiSettings(payload, etag),
     test: keyId => testAiConnection(keyId),
-    createKey: ({ name, api_key }) => createAiKey({ name, api_key }),
+    createKey: payload => createAiKey(payload),
     updateKey: (id, payload, version) => updateAiKey(id, payload, version),
-    deleteKey: (id, version) => deleteAiKey(id, version)
+    deleteKey: (id, version) => deleteAiKey(id, version),
+    balance: id => fetchAiKeyBalance(id)
   },
   assistant: {
     fetch: () => versioned(apiClient.get(`${base}/`) as never),

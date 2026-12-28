@@ -3,6 +3,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.ai_gateway import services as ai_services
+from apps.ai_gateway import writing
 from apps.ai_gateway.api.serializers import AIKeySerializer, AIModelOptionSerializer, AIUsageSerializer
 from apps.core.api.concurrency import etag_for_instance
 from apps.mailer.changyou import provider_text
@@ -393,6 +394,7 @@ class AISettingsReadSerializer(serializers.Serializer):
     input_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
     output_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
     cached_price_per_m = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
+    write_provider = serializers.CharField(help_text="获客用哪家；选 DeepSeek 时，要上网搜的照旧用 OpenAI")
     classify_replies = serializers.BooleanField()
     grading_rules = serializers.CharField()
     default_grading_rules = serializers.CharField()
@@ -419,6 +421,7 @@ class AISettingsUpdateSerializer(serializers.Serializer):
     openai_model = serializers.ChoiceField(choices=[""] + list(ai_services.MODELS), required=False, allow_blank=True)
     openai_base_url = serializers.URLField(max_length=250, required=False, allow_blank=True)
     reasoning_effort = serializers.ChoiceField(choices=REASONING_CHOICES, required=False, allow_blank=True)
+    write_provider = serializers.ChoiceField(choices=["openai", "deepseek"], required=False)
     classify_replies = serializers.BooleanField(required=False)
     grading_rules = serializers.CharField(required=False, allow_blank=True, max_length=4000, trim_whitespace=True)
 
@@ -486,9 +489,15 @@ class TemplateSetListSerializer(serializers.ModelSerializer):
 class TemplateSetDetailSerializer(TemplateSetListSerializer):
     letters = serializers.SerializerMethodField()
     issues = serializers.SerializerMethodField()
+    translate_caution = serializers.SerializerMethodField()
 
     class Meta(TemplateSetListSerializer.Meta):
-        fields = TemplateSetListSerializer.Meta.fields + ["notes", "letters", "issues"]
+        fields = TemplateSetListSerializer.Meta.fields + ["notes", "letters", "issues", "translate_caution"]
+
+    @extend_schema_field(serializers.CharField())
+    def get_translate_caution(self, obj) -> str:
+        """点 AI 翻译之前要提醒的话；用 OpenAI 时是空的。"""
+        return writing.caution("TEMPLATE")
 
     @extend_schema_field(TemplateLetterSerializer(many=True))
     def get_letters(self, obj):

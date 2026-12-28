@@ -1,17 +1,20 @@
-"""DeepSeek 的带工具对话（Chat Completions，流式）。只给企业智能体用，没有接联网搜索和看图。
+"""DeepSeek（Chat Completions）：带工具的流式对话给企业智能体用；按格式写（``complete_json``）给获客用，见 ``writing.py``。没有联网搜索和看图。
 
 - 直接连，不走容器里的代理：那个代理只给 OpenAI、Hunter、Snov 用，DeepSeek 在国内。
 - 它想的内容（``reasoning_content``）不给员工看，同一问的下一轮原样交回去；隔一问的不入库，交空的。
 - 思考强度只有 none、low、high、max。想的字数和答的字数共用一个上限，所以想得多就多给。
 """
 import json
+import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
-from .base import LLMError
+from .base import LLMError, LLMRequest, LLMResponse
 from .chat import AssistantMessage, ChatMessage, ChatRequest, ChatResponse, ToolCall, ToolMessage, UserMessage
+from .json_format import example, schema_problems
 from .openai import ApiClient
 from .streaming import Take, stream
 
@@ -19,6 +22,15 @@ DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 THINKING_ROOM = {"none": 0, "low": 4000, "high": 12_000, "max": 28_000}
 BALANCE_SECONDS = 8  # 查余额是给页面看的，查不到就算了，不让人久等
 ENDINGS = {"length": ("TRUNCATED", "回答没有写完：太长了。"), "content_filter": ("REFUSED", "模型拒绝回答。")}
+JSON_TRIES = 2  # 格式不对只重要一次，两次都不行就报错
+JSON_RULES = """
+
+OUTPUT FORMAT
+Answer with one JSON object and nothing else: no markdown, no text before or after it. Every required key must be there, no other keys, enum values copied exactly.
+JSON Schema:
+{schema}
+The shape looks like this (placeholder values, never copy them):
+{example}"""
 
 
 def _message(message: ChatMessage) -> dict[str, Any]:
@@ -83,6 +95,14 @@ def _reader(model: str) -> Take:
     return take
 
 
+def _read_json(text: str, schema: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None, ["the answer is empty" if not text else "it is not valid JSON"]
+    return data, schema_problems(schema, data)
+
+
 class DeepSeekClient(ApiClient):
     company = "DeepSeek"
 
@@ -100,6 +120,38 @@ class DeepSeekClient(ApiClient):
     def chat(self, request: ChatRequest, on_text: Callable[[str], None] | None = None) -> ChatResponse:
         payload = build_payload(request, model=self.model_name, reasoning_effort=self.reasoning_effort)
         return stream(self, request, path="/chat/completions", payload=payload, reader=lambda: _reader(self.model_name), on_text=on_text)
+
+    def complete_json(self, request: LLMRequest) -> LLMResponse:
+        """按格式写。DeepSeek 只保证回的是 JSON，不照 Schema 卡字段，官方还写明有时会回空白；所以自己核对，不对就带着哪里不对再要一次。"""
+        if request.files:
+            raise LLMError("FILES_UNSUPPORTED", "现在用的 DeepSeek 还不能看 PDF 和图片。")
+        shape = {"schema": json.dumps(request.schema, ensure_ascii=False), "example": json.dumps(example(request.schema), ensure_ascii=False)}
+        messages = [{"role": "system", "content": request.system + JSON_RULES.format(**shape)}, {"role": "user", "content": request.user}]
+        effort = self.reasoning_effort or "low"
+        started, used, blank = time.monotonic(), Counter(), 0
+        for tried in range(JSON_TRIES):
+            body = self._post("/chat/completions", {
+                "model": self.model_name, "messages": messages, "stream": False, "response_format": {"type": "json_object"},
+                "reasoning_effort": effort, "max_tokens": request.max_tokens + THINKING_ROOM.get(effort, 0)})
+            choice, usage = (body.get("choices") or [{}])[0], body.get("usage") or {}
+            used.update({name: int(usage.get(name) or 0) for name in ("prompt_tokens", "completion_tokens", "prompt_cache_hit_tokens")})
+            ending = choice.get("finish_reason")
+            if ending != "stop":
+                raise LLMError(*ENDINGS.get(ending, ("MODEL_FAILED", f"DeepSeek 没有答完：{ending}")))
+            text = ((choice.get("message") or {}).get("content") or "").strip()
+            blank += not text
+            data, wrong = _read_json(text, request.schema)
+            if not wrong:
+                return LLMResponse(data=data, model=body.get("model") or self.model_name, input_tokens=used["prompt_tokens"],
+                                   output_tokens=used["completion_tokens"], cached_tokens=used["prompt_cache_hit_tokens"],
+                                   latency_ms=int((time.monotonic() - started) * 1000),
+                                   raw={"id": body.get("id", ""), "finish_reason": ending, "format_retries": tried, "blank_answers": blank})
+            if text:  # 回空白的，没有可改的，原样再问一次
+                messages = [*messages[:2], {"role": "assistant", "content": text},
+                            {"role": "user", "content": "That answer does not match the JSON Schema: " + "; ".join(wrong[:10]) + ". Send the whole JSON object again."}]
+        error = LLMError("SCHEMA_MISMATCH" if data is not None else "BAD_RESPONSE", f"DeepSeek 两次都没按格式回答：{'；'.join(wrong[:3])}")
+        error.blank_answers = blank  # 试做时单独数
+        raise error
 
     def balance(self) -> str:
         """还剩多少钱，写成给人看的；查不到就是空的。"""

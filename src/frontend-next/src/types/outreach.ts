@@ -412,6 +412,8 @@ export interface AiSettings {
   input_price_per_m: number | null
   output_price_per_m: number | null
   cached_price_per_m: number | null
+  /** 获客用哪家；选 DeepSeek 时，要上网搜的照旧用 OpenAI */
+  write_provider: 'openai' | 'deepseek'
   classify_replies: boolean
   grading_rules: string
   default_grading_rules: string
@@ -468,6 +470,7 @@ export interface AiSettingsInput {
   openai_model?: string
   openai_base_url?: string
   reasoning_effort?: string
+  write_provider?: 'openai' | 'deepseek'
   classify_replies?: boolean
   grading_rules?: string
 }
@@ -537,6 +540,8 @@ export interface TemplateSetDetail extends TemplateSetSummary {
   notes: string
   letters: TemplateLetter[]
   issues: TemplateIssue[]
+  /** 点 AI 翻译之前要提醒的话；用 OpenAI 时是空的 */
+  translate_caution?: string
 }
 
 export interface TemplatePlaceholder {
@@ -620,6 +625,8 @@ export interface SequenceGeneration {
   variant: LetterVariant
   issues: string[]
   warnings: string[]
+  /** 这一份是 DeepSeek 写的、翻的时候，审核前要提醒的话 */
+  cautions?: { SUPER?: string; TRANSLATE?: string }
   needs_attention: boolean
   notes_zh: string
   template_version: string

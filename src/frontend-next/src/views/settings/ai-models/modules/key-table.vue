@@ -10,14 +10,15 @@ import type { ModelKeysState } from '../use-model-keys';
 import type { ModelSettingsState } from '../use-model-settings';
 
 const props = defineProps<{ state: ModelSettingsState; keysState: ModelKeysState }>();
-const { canEdit, form, settings, testing, runTest } = props.state;
-const { balances, keyBusy, keys, firstActiveId, changeKey, rename, removeKey, openKeyDialog } = props.keysState;
+const { canEdit, settings, testing, runTest } = props.state;
+const { balances, provider, keyBusy, keys, firstActiveId, changeKey, rename, removeKey, openKeyDialog } =
+  props.keysState;
 
-const isDeepseek = computed(() => form.provider === 'deepseek');
+const isDeepseek = computed(() => provider.value === 'deepseek');
 /** 企业智能体还在沿用获客的、或者还没换到这一家时，Key 加了也没在用 */
 const serving = computed(() =>
   isDeepseek.value
-    ? settings.value?.provider === 'deepseek'
+    ? settings.value?.provider === 'deepseek' || settings.value?.write_provider === 'deepseek'
     : settings.value?.provider !== 'deepseek' && settings.value?.own_connection !== false
 );
 const inUse = (row: AiKey) => row.id === firstActiveId.value && serving.value;

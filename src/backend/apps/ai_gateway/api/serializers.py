@@ -1,6 +1,8 @@
 """模型设置里各模块共用的字段：Key 只写不读。获客和企业智能体的接口都用这里的。"""
 from rest_framework import serializers
 
+from ..models import LLMProvider
+
 
 class AIKeySerializer(serializers.Serializer):
     id = serializers.UUIDField()
@@ -56,6 +58,7 @@ def _validate_api_key(value):
 class AIKeyCreateSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=100)
     api_key = serializers.CharField(max_length=500, write_only=True)
+    provider = serializers.ChoiceField(choices=[LLMProvider.OPENAI.value, LLMProvider.DEEPSEEK.value], default=LLMProvider.OPENAI.value)
 
     def validate_api_key(self, value):
         return _validate_api_key(value)
@@ -70,6 +73,14 @@ class AIKeyUpdateSerializer(serializers.Serializer):
 
     def validate_api_key(self, value):
         return _validate_api_key(value)
+
+
+class KeyBalanceSerializer(serializers.Serializer):
+    balance = serializers.CharField(help_text="像 ¥366.02；不是 DeepSeek 的、查不到的是空的")
+
+
+class KeyBalanceResponseSerializer(serializers.Serializer):
+    data = KeyBalanceSerializer()
 
 
 class AIConnectionTestRequestSerializer(serializers.Serializer):

@@ -75,6 +75,28 @@ class ApiClient:
             return LLMError("REASONING_UNSUPPORTED", f"这个型号不支持当前的推理强度设置：{message}"), False
         return LLMError(f"HTTP_{exc.code}", message or f"{self.company} 返回 {exc.code}"), exc.code in TEMPORARY_STATUS
 
+    def _post(self, path: str, payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
+        request = urllib.request.Request(
+            f"{self.base_url}{path}", data=json.dumps(payload).encode("utf-8"), method="POST",
+            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+        )
+        last_error = LLMError("UNKNOWN")
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            if attempt:
+                self._sleep(RETRY_DELAYS[attempt - 1])
+            try:
+                with self._open(request, timeout=timeout or self.timeout) as response:
+                    return json.loads(response.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                last_error, temporary = self._http_error(exc)
+                if not temporary:
+                    raise last_error from None
+            except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
+                last_error = self._unreachable(exc)
+            except ValueError:
+                raise LLMError("BAD_RESPONSE", f"{self.company} 返回的内容不是 JSON。") from None
+        raise last_error
+
     def list_models(self) -> list[str]:
         """当前账号能用的模型名（只用于配置时挑选型号）。"""
         request = urllib.request.Request(f"{self.base_url}/models", headers={"Authorization": f"Bearer {self.api_key}"})
@@ -96,28 +118,6 @@ class OpenAIClient(ApiClient):
         super().__init__(api_key=api_key if api_key is not None else settings.OUTREACH_OPENAI_API_KEY,
                          model=model if model is not None else settings.OUTREACH_OPENAI_MODEL,
                          base_url=base_url or settings.OUTREACH_OPENAI_BASE_URL, **options)
-
-    def _post(self, path: str, payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
-        request = urllib.request.Request(
-            f"{self.base_url}{path}", data=json.dumps(payload).encode("utf-8"), method="POST",
-            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
-        )
-        last_error = LLMError("UNKNOWN")
-        for attempt in range(len(RETRY_DELAYS) + 1):
-            if attempt:
-                self._sleep(RETRY_DELAYS[attempt - 1])
-            try:
-                with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
-                    return json.loads(response.read().decode("utf-8"))
-            except urllib.error.HTTPError as exc:
-                last_error, temporary = self._http_error(exc)
-                if not temporary:
-                    raise last_error from None
-            except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
-                last_error = self._unreachable(exc)
-            except ValueError:
-                raise LLMError("BAD_RESPONSE", "OpenAI 返回的内容不是 JSON。") from None
-        raise last_error
 
     def chat(self, request: ChatRequest, on_text=None) -> ChatResponse:
         return stream_chat(self, request, on_text)

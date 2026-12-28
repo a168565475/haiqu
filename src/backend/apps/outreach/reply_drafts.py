@@ -13,6 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.ai_gateway import writing
 from apps.ai_gateway.llm.base import LLMError, LLMRequest
 from apps.ai_gateway.models import AISettings
 from apps.mailer import queue as send_queue
@@ -115,7 +116,7 @@ def draft(link: InboundLink, *, llm=None) -> InboundLink:
     InboundLink.objects.filter(pk=link.pk).update(
         reply_subject=str(data.get("subject") or "")[:250] or _re(link.inbound.subject),
         reply_body=str(data.get("body") or "").strip(),
-        reply_check_zh=[str(item)[:300] for item in (data.get("check_zh") or []) if str(item).strip()][:10],
+        reply_check_zh=[line for line in [writing.caution("REPLY_DRAFT"), *(str(item)[:300] for item in data.get("check_zh") or [])] if line.strip()][:11],
         reply_drafted_at=timezone.now(), updated_at=timezone.now(),
     )
     link.refresh_from_db()

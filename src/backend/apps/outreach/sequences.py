@@ -12,6 +12,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.ai_gateway.llm.base import LLMClient
+from apps.ai_gateway import writing
 from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import queue as send_queue
 from apps.mailer.changyou import SUBSTATS
@@ -115,7 +116,10 @@ def translate(sequence: Sequence, llm: LLMClient | None, steps: list[int] | None
         draft.save(update_fields=["subject_local", "body_local", "updated_at"])
     if not steps:
         sequence.local_language = language if translated else ""
-    sequence.generation = {**sequence.generation, "warnings": warnings}
+    cautions = dict(sequence.generation.get("cautions") or {})
+    if language:  # 只重翻一封的，别的几封还是原来那家翻的，提醒留着
+        cautions["TRANSLATE"] = (writing.caution("TRANSLATE") if translated else "") or (cautions.get("TRANSLATE", "") if steps else "")
+    sequence.generation = {**sequence.generation, "warnings": warnings, "cautions": cautions}
     sequence.save(update_fields=["local_language", "generation", "updated_at"])
     if sequence.kind == SequenceKind.SUPER and not steps:
         super_letters().translate_poster(sequence, sequence.local_language, llm)
@@ -178,6 +182,7 @@ def _generation_payload(result, template_set, language, contact) -> dict:
         "variant": result.fill.variant,
         "issues": result.fill.issues,
         "warnings": result.warnings + _language_warnings(contact, language),
+        "cautions": {"TRANSLATE": writing.caution("TRANSLATE") if language != template_rules.REQUIRED_LANGUAGE else ""},  # 填的空也是译过去的
         "needs_attention": result.fill.needs_attention,
         "notes_zh": result.notes_zh,
         "research_id": str(result.research.pk),

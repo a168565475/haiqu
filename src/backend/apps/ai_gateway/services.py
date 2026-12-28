@@ -121,6 +121,17 @@ def current_config(config: AISettings | None = None, only_key: AIKey | None = No
 
 
 @sensitive_variables()
+def deepseek_config(module: str, model: str, reasoning_effort: str, only_key: AIKey | None = None) -> LLMConfig:
+    price = DEEPSEEK_MODELS[model].per_million(in_yuan=False)
+    now_input, now_cached, now_output = price if deepseek_is_peak() else (value / 2 for value in price)
+    return LLMConfig(
+        provider=LLMProvider.DEEPSEEK.value, model=model, base_url=DEEPSEEK_BASE_URL,
+        keys=[KeyChoice(only_key, _decrypt(only_key))] if only_key is not None else _active_keys(module, LLMProvider.DEEPSEEK),
+        reasoning_effort=reasoning_effort if reasoning_effort in DEEPSEEK_EFFORTS else "low",
+        input_price_per_m=now_input, output_price_per_m=now_output, cached_price_per_m=now_cached)
+
+
+@sensitive_variables()
 def chat_config(*, model: str = "", reasoning_effort: str = "", own_base_url: str | None = None, only_key: AIKey | None = None) -> LLMConfig:
     """智能体用的配置：型号、推理强度可以另选，单价跟着型号换。
 
@@ -129,13 +140,7 @@ def chat_config(*, model: str = "", reasoning_effort: str = "", own_base_url: st
     选了 DeepSeek 的型号就用智能体自己的 DeepSeek Key，和上面这些都不相干。
     """
     if model in DEEPSEEK_MODELS:
-        price = DEEPSEEK_MODELS[model].per_million(in_yuan=False)
-        now_input, now_cached, now_output = price if deepseek_is_peak() else (value / 2 for value in price)
-        return LLMConfig(
-            provider=LLMProvider.DEEPSEEK.value, model=model, base_url=DEEPSEEK_BASE_URL,
-            keys=[KeyChoice(only_key, _decrypt(only_key))] if only_key is not None else _active_keys(AIModule.ASSISTANT, LLMProvider.DEEPSEEK),
-            reasoning_effort=reasoning_effort if reasoning_effort in DEEPSEEK_EFFORTS else "low",
-            input_price_per_m=now_input, output_price_per_m=now_output, cached_price_per_m=now_cached)
+        return deepseek_config(AIModule.ASSISTANT, model, reasoning_effort, only_key)
     config = current_config()
     if own_base_url is not None:
         config = replace(config, provider=LLMProvider.OPENAI.value, keys=_active_keys(AIModule.ASSISTANT), base_url=own_base_url or DEFAULT_OPENAI_BASE_URL,
@@ -172,6 +177,9 @@ def update_ai_settings(*, data: dict, employee=None) -> AISettings:
     for name in ("provider", "openai_model", "openai_base_url", "reasoning_effort"):
         if name in data:
             setattr(config, name, (data[name] or "").strip())
+    if data.get("write_provider") == LLMProvider.DEEPSEEK and config.write_provider != LLMProvider.DEEPSEEK and not outreach_deepseek_keys().exists():
+        raise ValidationError({"write_provider": ["获客还没有 DeepSeek 的 Key。请先添加一个，再换成 DeepSeek。"]})
+    config.write_provider = data.get("write_provider") or config.write_provider
     if "classify_replies" in data:
         config.classify_replies = bool(data["classify_replies"])
     if "grading_rules" in data:
@@ -226,6 +234,10 @@ def update_key(*, key: AIKey, data: dict) -> AIKey:
         key.priority = (first - 1) if first is not None else 0
     key.save()
     return key
+
+
+def outreach_deepseek_keys():
+    return AIKey.objects.filter(module=AIModule.OUTREACH, provider=LLMProvider.DEEPSEEK, is_active=True)
 
 
 @transaction.atomic

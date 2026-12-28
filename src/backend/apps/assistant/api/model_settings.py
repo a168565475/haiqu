@@ -20,6 +20,7 @@ from apps.ai_gateway.api.serializers import (
     AIKeyUpdateSerializer,
     AIModelOptionSerializer,
     AIUsageSerializer,
+    KeyBalanceResponseSerializer,
 )
 from apps.ai_gateway.models import AIKey, AIModule, LLMProvider
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
@@ -60,18 +61,6 @@ class AssistantModelPageSerializer(serializers.Serializer):
 
 class AssistantModelPageResponseSerializer(serializers.Serializer):
     data = AssistantModelPageSerializer()
-
-
-class KeyBalanceSerializer(serializers.Serializer):
-    balance = serializers.CharField(help_text="像 ¥366.02；不是 DeepSeek 的、查不到的是空的")
-
-
-class KeyBalanceResponseSerializer(serializers.Serializer):
-    data = KeyBalanceSerializer()
-
-
-class AssistantKeyCreateSerializer(AIKeyCreateSerializer):
-    provider = serializers.ChoiceField(choices=PROVIDERS, default=LLMProvider.OPENAI.value)
 
 
 class AssistantModelUpdateSerializer(serializers.Serializer):
@@ -145,11 +134,11 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
         services.update_settings(data={names.get(name, name): value for name, value in data.items()}, employee=request.employee, request=request)
         return self._respond()
 
-    @extend_schema(request=AssistantKeyCreateSerializer, responses=AssistantModelPageResponseSerializer)
+    @extend_schema(request=AIKeyCreateSerializer, responses=AssistantModelPageResponseSerializer)
     @action(detail=False, methods=["post"], url_path="keys")
     @transaction.atomic
     def create_key(self, request):
-        key = ai_services.create_key(**self._checked(AssistantKeyCreateSerializer, request.data), employee=request.employee, module=MODULE)
+        key = ai_services.create_key(**self._checked(AIKeyCreateSerializer, request.data), employee=request.employee, module=MODULE)
         services.log_key(key, "CREATED", employee=request.employee, request=request)
         return self._respond(status.HTTP_201_CREATED)
 

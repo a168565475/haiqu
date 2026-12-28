@@ -14,6 +14,8 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm check:erp && pnpm build
 
 `VITE_PROXY_TARGET` 是后端地址，`VITE_LEGACY_BASE_URL` 是旧前端地址，`VITE_BASE_URL` 是部署子路径。`.env.*` 只放非机密的构建参数。
 
+这台 Mac 上平时不用上面的命令，用根目录的 `compose.mac.yml`：新界面在 `http://127.0.0.1:8080`，旧前端由 `VITE_LEGACY_PROXY_TARGET` 转到同一个网址的 `/old/` 下，和正式站一样。
+
 ## 结构
 
 | 位置 | 内容 |

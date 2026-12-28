@@ -1,0 +1,193 @@
+# 这台 Mac 上唯一的一套本机环境。只有一个网址：http://127.0.0.1:8080
+# 新界面在根目录，还没重做的旧页面在 /old/ 下，和正式站一样。
+#
+# 启动：docker compose -f compose.mac.yml up -d
+# 手机端平时不开，要看时：docker compose -f compose.mac.yml --profile mobile up -d frontend-mobile
+#
+# 后端只接内部网络，连不到外网：本机库是正式站的副本，不能让它往外发消息、发邮件、调模型。
+# 不要再另起别的端口、容器、数据库；确实要另开，先问用户，用完当场删。
+name: haiqu-erp-mac
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: public.ecr.aws/docker/library/postgres:17.11-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    networks: [storage]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # 异常关机后的 WAL 自动恢复可能超过 100 秒，避免过早阻断后端启动。
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+    logging: *logging
+
+  redis:
+    image: public.ecr.aws/docker/library/redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    networks: [storage]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  backend:
+    build:
+      context: ./src/backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    environment:
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1,backend"
+      CORS_ALLOWED_ORIGINS: "http://localhost:8080,http://127.0.0.1:8080"
+      CSRF_TRUSTED_ORIGINS: "http://localhost:8080,http://127.0.0.1:8080"
+      FILE_VIRUS_SCAN_ENABLED: "false"
+      DEV_AUTO_LOGIN_ENABLED: "false"
+      PURCHASE_TRACKING_WECOM_ENABLED: "false"
+      TUBE_OUTSOURCING_ENABLED: "True"
+    networks: [application, storage]
+    volumes:
+      - type: bind
+        source: ./src/backend
+        target: /app
+      - type: bind
+        source: ./data/media
+        target: /app/media
+      - type: bind
+        source: ./data/bom_nesting
+        target: /app/var/bom_nesting
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["sh", "-c", "python wait_for_services.py && python manage.py runserver 0.0.0.0:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging: *logging
+
+  # 新界面（src/frontend-next），8080 打开的就是它
+  web:
+    image: node:24-bookworm-slim
+    restart: unless-stopped
+    init: true
+    working_dir: /app
+    environment:
+      CI: "true"
+      CHOKIDAR_USEPOLLING: "true"
+      npm_config_store_dir: /app/node_modules/.pnpm-store
+      VITE_PROXY_TARGET: http://backend:8000
+      VITE_LEGACY_PROXY_TARGET: http://web-old:5173
+      VITE_LEGACY_BASE_URL: /old/
+    ports:
+      - "127.0.0.1:8080:9527"
+    networks: [entry, application]
+    volumes:
+      - type: bind
+        source: ./src/frontend-next
+        target: /app
+      - web_node_modules:/app/node_modules
+    depends_on:
+      backend:
+        condition: service_healthy
+      web-old:
+        condition: service_healthy
+    command: ["sh", "-c", "npm exec --yes --package=pnpm@10.27.0 -- pnpm install --frozen-lockfile && exec npm exec --yes --package=pnpm@10.27.0 -- pnpm dev"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9527').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 300s
+    logging: *logging
+
+  # 旧界面（src/frontend），不再开发；只给新界面还没有的页面用，出现在 8080/old/ 下
+  web-old:
+    image: haiqu-erp-mac-frontend
+    build:
+      context: ./src/frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      VITE_API_BASE_URL: "same-origin"
+    networks: [application]
+    volumes:
+      - type: bind
+        source: ./src/frontend
+        target: /app
+      - frontend_node_modules:/app/node_modules
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--base", "/old/"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/old/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging: *logging
+
+  frontend-mobile:
+    profiles: ["mobile"]
+    build:
+      context: ./src/frontend-mobile
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      VITE_PROXY_TARGET: http://backend:8000
+    ports:
+      - "127.0.0.1:8082:8082"
+    networks: [entry, application]
+    volumes:
+      - type: bind
+        source: ./src/frontend-mobile
+        target: /app
+      - frontend_mobile_node_modules:/app/node_modules
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8082/m/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging: *logging
+
+networks:
+  entry: {}
+  application:
+    internal: true
+  storage:
+    internal: true
+
+volumes:
+  postgres_data:
+  redis_data:
+  frontend_node_modules:
+  frontend_mobile_node_modules:
+  web_node_modules:

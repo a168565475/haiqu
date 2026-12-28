@@ -108,7 +108,7 @@ def search_company(company: LeadCompany, *, llm=None) -> tuple[list[Finding], di
     channel = search.search_channel()
     response = (llm or get_llm_client()).search_json(
         LLMRequest(task=TASK, system=SYSTEM, user=user, schema=SCHEMA, prompt_version=VERSION, max_tokens=4000),
-        WebSearchOptions(country=company.country_code or "", price_per_call=search._price_per_call(channel)))
+        WebSearchOptions(country=company.country_code or "", price_per_call=search._price_per_call(channel), read_first=company.website_url))
     sources = list(response.raw.get("sources") or [])
     findings, seen = [], set()
     for item in response.data.get("findings") or []:

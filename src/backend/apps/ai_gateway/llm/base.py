@@ -64,6 +64,7 @@ class WebSearchOptions:
     country: str = ""
     price_per_call: Decimal | None = None  # 美元 / 次，只用来估算花费
     seconds: float | None = None  # 最多等多久，到了就取消；不填按默认的 10 分钟
+    read_first: str = ""  # 对方的官网：给了就先直接读它。OpenAI 自己会打开，用不上
 
 
 class LLMClient(Protocol):

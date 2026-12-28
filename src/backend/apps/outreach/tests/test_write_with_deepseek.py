@@ -197,7 +197,8 @@ class SettingsTests(World, APITestCase):
         channel = search.search_channel()
         self.assertEqual((search.channel_state(channel)[0], search.channel_title(channel)), ("READY", "DeepSeek 联网搜索"))  # 上一家没余额的停用跟着解除
         self.assertEqual(writing.search_config().model, "deepseek-flash")  # 写信选了 V4 Pro，搜的还是 Flash
-        self.save(write_effort="high")
+        self.save(write_effort="max")
+        self.assertEqual(writing.search_config().reasoning_effort, "low")  # 写信调高了，搜的不跟着变慢变贵
         SearchChannel.objects.filter(pk=channel.pk).update(paused_at=timezone.now())
         self.save(classify_replies=False)
         self.assertEqual(search.channel_state(search.search_channel())[0], "PAUSED")  # 没换家，不替人解除

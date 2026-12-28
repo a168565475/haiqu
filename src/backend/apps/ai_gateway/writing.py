@@ -6,7 +6,8 @@
 from .llm.base import LLMClient, LLMError, LLMRequest, LLMResponse
 from .models import AIModule, AISettings, LLMProvider
 
-SEARCH_MODEL = "deepseek-flash"  # 官方写明上网搜只有它能用
+# 上网搜官方写明只有 Flash 能用；思考强度单独定，不跟着写信的变，不然写信调高了，搜一次的十几步也跟着变慢变贵
+SEARCH_MODEL, SEARCH_EFFORT = "deepseek-flash", "low"
 # 这些错说明 OpenAI 那边现在用不了，要跟人说清楚去哪儿换
 OPENAI_DOWN = {"NOT_CONFIGURED", "QUOTA_EXCEEDED", "AUTH_FAILED", "KEY_DECRYPT_FAILED"}
 
@@ -42,10 +43,10 @@ def caution(name: str) -> str:
 
 
 def search_config(only_key=None):
-    """上网搜用的 DeepSeek：型号固定，思考强度跟写信的一样，和写信的共用 Key。"""
+    """上网搜用的 DeepSeek：型号、思考强度固定，和写信的共用 Key。"""
     from .services import deepseek_config
 
-    return deepseek_config(AIModule.OUTREACH, SEARCH_MODEL, AISettings.load().write_effort, only_key)
+    return deepseek_config(AIModule.OUTREACH, SEARCH_MODEL, SEARCH_EFFORT, only_key)
 
 
 class WritingClient:

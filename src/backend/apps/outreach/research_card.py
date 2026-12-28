@@ -191,7 +191,7 @@ def find(company: LeadCompany, llm, now) -> tuple[list[dict], dict]:
             f"What we know from their website: {company.grade_reason[:400] or '-'}")
     response = llm.search_json(
         LLMRequest(task=SEARCH_TASK, system=SEARCH_SYSTEM, user=user, schema=SEARCH_SCHEMA, prompt_version=VERSION, max_tokens=7000),
-        WebSearchOptions(country=company.country_code or "", price_per_call=search._price_per_call(channel)))
+        WebSearchOptions(country=company.country_code or "", price_per_call=search._price_per_call(channel), read_first=company.website_url))
     sources, findings, seen = list(response.raw.get("sources") or []), [], set()
     for item in response.data.get("items") or []:
         if not isinstance(item, dict) or item.get("kind") not in KINDS:

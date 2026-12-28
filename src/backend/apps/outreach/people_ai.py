@@ -97,7 +97,7 @@ def find_people(company: LeadCompany, *, llm=None) -> list[Person]:
         response = (llm or get_llm_client()).search_json(
             LLMRequest(task=search.PEOPLE_TASK, system=SYSTEM, user=user, schema=SCHEMA, prompt_version=VERSION,
                        max_tokens=4000),
-            WebSearchOptions(country=company.country_code or "", price_per_call=search._price_per_call(channel)))
+            WebSearchOptions(country=company.country_code or "", price_per_call=search._price_per_call(channel), read_first=company.website_url))
     except LLMError as exc:
         search._pause(channel, exc, search.timezone.now())
         raise FinderError("AI", f"AI 联网搜索失败：{exc}") from exc

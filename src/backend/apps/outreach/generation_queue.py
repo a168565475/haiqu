@@ -2,6 +2,7 @@
 OUTREACH_GENERATE_PER_MINUTE 组。生成的开发信照常进「开发信审核」等人审，不会自动发。
 同一家的其他联系人要发，在客户详情里给那个人单独点「生成开发信」。"""
 import logging
+from dataclasses import dataclass
 from datetime import timedelta
 
 from django.conf import settings
@@ -79,6 +80,40 @@ def request_generation(*, contacts, employee, now=None, first=False, options=Non
     return LeadContact.objects.filter(pk__in=[contact.pk for contact in contacts]).update(
         generate_status=VerifyStatus.PENDING, generate_requested_at=now, generate_requested_by=employee, generate_error="",
         generate_first=first, generate_step="", generate_options=options or {})
+
+
+@dataclass(frozen=True)
+class Batch:
+    """一批公司里，这次给谁写、哪些不写。只算不排队；排队用 ``request_batch``。"""
+
+    contacts: list  # 每家挑出来的那个人
+    done: int  # 已经生成过或正在生成
+    no_email: int
+    blocked: int
+
+    @property
+    def text(self) -> str:
+        count = len(self.contacts)
+        return (f"已排队生成 {count} 组开发信" + ("，生成后在「开发信审核」里审核。" if count else "。")
+                + (f"{self.done} 家已经生成过或正在生成，没有再生成。" if self.done else "")
+                + (f"{self.no_email} 家没有邮箱，先补联系人邮箱。" if self.no_email else "")
+                + (f"{self.blocked} 家的邮箱这次不能发（退订、已有进行中的开发信、排除级或不合适）。" if self.blocked else ""))
+
+
+def plan_batch(companies) -> Batch:
+    """页面上勾选一批、智能体里说一句，都用这一份规则。没有启用的模板当场报错，不排队。"""
+    sequences.active_template()
+    fresh = [c.pk for c in companies if c.letter_stage not in DONE_STAGES
+             and not (c.letter_stage == LetterStage.UNDELIVERED and c.undelivered_code in sequences.REFUSED_US)]
+    contacts = best_contact_per_company(eligible_contacts(fresh))
+    return Batch(contacts, len(companies) - len(fresh), *skipped_reasons(fresh, contacts))
+
+
+def request_batch(*, companies, employee) -> Batch:
+    """排队写标准五封。超级开发信只能一家一家点，这里没有它的选项。"""
+    batch = plan_batch(companies)
+    request_generation(contacts=batch.contacts, employee=employee)
+    return batch
 
 
 def claim_next(now) -> LeadContact | None:

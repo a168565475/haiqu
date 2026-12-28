@@ -18,6 +18,8 @@ const emit = defineEmits<{ saved: [] }>();
 const saving = ref(false);
 const form = reactive<AssistantRoleNoteInput>({ kind: 'NOTE', phrase: '', text: '', role_ids: [], everyone: false });
 const isAlias = computed(() => form.kind === 'ALIAS');
+const isWay = computed(() => form.kind === 'WAY');
+const label = computed(() => ({ NOTE: '说明', ALIAS: 'ERP 里的名称', WAY: '做法' })[form.kind]);
 const waiting = computed(() => props.note?.status === 'PROPOSED');
 const title = computed(() => {
   if (!props.note) return '新增岗位知识';
@@ -92,14 +94,14 @@ function turnDown() {
         </ElRadioGroup>
       </ElFormItem>
       <ElFormItem v-if="isAlias" label="叫法" required><ElInput v-model="form.phrase" maxlength="30" /></ElFormItem>
-      <ElFormItem :label="isAlias ? 'ERP 里的名称' : '说明'" required>
+      <ElFormItem :label="label" required>
         <ElInput v-if="isAlias" v-model="form.text" maxlength="60" />
         <ElInput
           v-else
           v-model="form.text"
           type="textarea"
           :rows="4"
-          maxlength="200"
+          :maxlength="isWay ? 80 : 200"
           show-word-limit
           placeholder="一条写一句话，例如：说到超期，按约定到货日算，不按下单日"
         />
@@ -115,9 +117,24 @@ function turnDown() {
         >
           <ElOption v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
         </ElSelect>
-        <ElCheckbox v-model="form.everyone" :label="isAlias ? '全厂通用，改成公司叫法' : '所有岗位都用'" />
+        <ElCheckbox
+          v-if="!isWay"
+          v-model="form.everyone"
+          :label="isAlias ? '全厂通用，改成公司叫法' : '所有岗位都用'"
+        />
       </ElFormItem>
       <p v-if="note?.hint && note.text === form.text" class="text-warning" role="alert">{{ note.hint }}</p>
+      <template v-if="isWay && note">
+        <p class="text-secondary">
+          {{ note.seen }}。通过后，智能体知道这个岗位常见的先后，回答下面的按钮按它排；不会因此自己去办。
+        </p>
+        <div v-if="note.examples.length" class="text-secondary">
+          员工点过“有用”的问法（去掉了名字和单号）：
+          <ul class="list-disc pl-20px">
+            <li v-for="example in note.examples" :key="example" class="[overflow-wrap:anywhere]">{{ example }}</li>
+          </ul>
+        </div>
+      </template>
       <p class="text-secondary">这个岗位的人都会看到，不要写单号、客户名、价格和电话。</p>
     </ElForm>
     <template #footer>

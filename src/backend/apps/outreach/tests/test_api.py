@@ -490,7 +490,7 @@ class AISettingsApiTests(APITestCase):
         from unittest.mock import patch
         from apps.ai_gateway.llm.base import LLMError, LLMRequest, LLMResponse
         from apps.ai_gateway.models import AIKey, LLMCallLog
-        from apps.ai_gateway.registry import FailoverOpenAIClient, get_llm_client
+        from apps.ai_gateway.registry import FailoverClient, get_llm_client
         with self.settings(OUTREACH_MAILBOX_FERNET_KEYS=[TEST_FERNET], OUTREACH_LLM_PROVIDER="fake"):
             self.patch_settings({"provider": "openai", "openai_model": "gpt-6.2-sol", "reasoning_effort": "high"})
             self.add_key("A", "sk-proj-aaaaaaaaaaaaaaaaaaaaaaaa1111")
@@ -505,7 +505,7 @@ class AISettingsApiTests(APITestCase):
                                    cached_tokens=400_000)
 
             llm = get_llm_client()
-            self.assertIsInstance(llm, FailoverOpenAIClient)
+            self.assertIsInstance(llm, FailoverClient)
             with patch("apps.ai_gateway.llm.openai.OpenAIClient.complete_json", fake_complete):
                 llm.complete_json(LLMRequest(task="t", system="s", user="u", schema={}, prompt_version="v"))
             self.assertEqual(seen, [("1111", "high"), ("2222", "high")])

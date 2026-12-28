@@ -3,20 +3,14 @@
 不用 Chat Completions：2026-12-24 实测 gpt-6.2-sol 在那边一带工具就报与 reasoning_effort 冲突。
 固定 ``store: false``，不让 OpenAI 留存对话；推理内容以加密形式随 ``raw`` 带回，下一轮原样交回去。
 """
-import http.client
-import json
-import socket
-import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from typing import Any
 
 from .base import QUOTA_CODES, LLMError, LLMFile
 from .chat import AssistantMessage, ChatMessage, ChatRequest, ChatResponse, ToolCall, ToolMessage, UserMessage
+from .streaming import Take, stream
 
 FINAL_EVENTS = {"response.completed", "response.incomplete", "response.failed"}
-_now = time.monotonic
 
 
 def _input_part(f: LLMFile) -> dict[str, Any]:
@@ -83,57 +77,22 @@ def parse_final(event: dict[str, Any], *, model: str) -> tuple[AssistantMessage,
     return AssistantMessage("".join(texts), tuple(calls), tuple(output)), {**body, "model": body.get("model") or model}
 
 
-def stream_chat(client, request: ChatRequest, on_text: Callable[[str], None] | None = None) -> ChatResponse:
-    """``client`` 是 OpenAIClient。没出文字前遇到临时错误会重试；出过文字就不重试，避免拼出两份回答。"""
-    from .openai import RETRY_DELAYS
+def _reader(model: str) -> Take:
+    def take(event: dict[str, Any]) -> str | ChatResponse:
+        if event.get("type") == "response.output_text.delta":
+            return event.get("delta") or ""
+        if event.get("type") not in FINAL_EVENTS:
+            return ""
+        message, body = parse_final(event, model=model)
+        usage = body.get("usage") or {}
+        return ChatResponse(
+            message=message, model=body["model"], input_tokens=int(usage.get("input_tokens") or 0), output_tokens=int(usage.get("output_tokens") or 0),
+            cached_tokens=int((usage.get("input_tokens_details") or {}).get("cached_tokens") or 0), raw={"id": body.get("id", "")})
 
+    return take
+
+
+def stream_chat(client, request: ChatRequest, on_text: Callable[[str], None] | None = None) -> ChatResponse:
+    """``client`` 是 OpenAIClient。"""
     payload = build_payload(request, model=client.model_name, reasoning_effort=client.reasoning_effort)
-    http_request = urllib.request.Request(
-        f"{client.base_url}/responses", data=json.dumps(payload).encode("utf-8"), method="POST",
-        headers={"Authorization": f"Bearer {client.api_key}", "Content-Type": "application/json"},
-    )
-    started = _now()
-    first_text_ms = None
-    last_error = LLMError("UNKNOWN")
-    for attempt in range(len(RETRY_DELAYS) + 1):
-        if attempt:
-            client._sleep(RETRY_DELAYS[attempt - 1])
-        try:
-            left = request.timeout - (_now() - started)
-            if left <= 0:
-                raise LLMError("TIMEOUT", "OpenAI 太久没有答完。")
-            with urllib.request.urlopen(http_request, timeout=min(client.timeout, left)) as response:
-                for line in response:
-                    if _now() - started > request.timeout:
-                        raise LLMError("TIMEOUT", "OpenAI 太久没有答完。")
-                    if not line.startswith(b"data:") or line[5:].strip() == b"[DONE]":
-                        continue
-                    event = json.loads(line[5:])
-                    if event.get("type") == "response.output_text.delta" and event.get("delta"):
-                        if first_text_ms is None:
-                            first_text_ms = int((_now() - started) * 1000)
-                        if on_text:
-                            on_text(event["delta"])
-                    elif event.get("type") in FINAL_EVENTS:
-                        message, body = parse_final(event, model=client.model_name)
-                        usage = body.get("usage") or {}
-                        return ChatResponse(
-                            message=message, model=body["model"], input_tokens=int(usage.get("input_tokens") or 0),
-                            output_tokens=int(usage.get("output_tokens") or 0),
-                            cached_tokens=int((usage.get("input_tokens_details") or {}).get("cached_tokens") or 0),
-                            latency_ms=int((_now() - started) * 1000), first_text_ms=first_text_ms,
-                            raw={"id": body.get("id", "")},
-                        )
-            last_error = LLMError("STREAM_INTERRUPTED", "OpenAI 的回答中途断了。")
-        except urllib.error.HTTPError as exc:
-            last_error, temporary = client._http_error(exc)
-            if not temporary:
-                raise last_error from None
-        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, http.client.HTTPException) as exc:
-            reason = getattr(exc, "reason", exc)
-            last_error = LLMError("CONNECTION_FAILED", f"连不上 OpenAI（{type(reason).__name__}）。")
-        except ValueError:
-            raise LLMError("BAD_RESPONSE", "OpenAI 返回的内容不是 JSON。") from None
-        if first_text_ms is not None:
-            raise LLMError("STREAM_INTERRUPTED", "OpenAI 的回答中途断了。")
-    raise last_error
+    return stream(client, request, path="/responses", payload=payload, reader=lambda: _reader(client.model_name), on_text=on_text)

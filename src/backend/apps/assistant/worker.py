@@ -18,7 +18,8 @@ from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.registry import get_chat_client
 from apps.ai_gateway.services import estimate_cost
 
-from . import library_tools, records, schedule_runner, task_runner, tasks, watch_runner
+from . import features, followups, library_tools, own_numbers, records, schedule_runner, task_runner, tasks, watch_runner, ways
+from .actor import actor_for
 from .history import build_history
 from .models import AssistantSettings, Conversation, FileKind, Step, Turn, TurnStatus
 from .prompts import PROMPT_VERSION
@@ -40,9 +41,10 @@ UNUSABLE = {"NOT_CONFIGURED", "NOT_OPENAI", "AUTH_FAILED", "QUOTA_EXCEEDED", "KE
 _PARTIAL_CODE = re.compile(r"客户\s*#?\s*\d*$")
 
 
-def visible_text(redactor: Redactor, partial: str) -> str:
-    """答到一半的文字：代号换回真名；停在代号中间时先不显示那一截（“客户#1”后面可能还有数字）。"""
-    return redactor.unmask(_PARTIAL_CODE.sub("", partial))
+def visible_text(redactor: Redactor, partial: str, *, numbers: bool = False) -> str:
+    """答到一半的文字：代号换回真名；停在代号中间时先不显示那一截（“客户#1”后面可能还有数字）。``numbers`` 是他点名要工作编号。"""
+    text = redactor.unmask(_PARTIAL_CODE.sub("", partial))
+    return text if numbers else own_numbers.hide_while_answering(text)
 
 
 class TurnRecorder(Observer):
@@ -83,7 +85,7 @@ class TurnRecorder(Observer):
             return
         self.saved_at = now
         rows = Turn.objects.filter(pk=self.turn.pk, lease_owner=self.owner, status=TurnStatus.RUNNING)
-        updated = rows.update(answer=visible_text(self.redactor, self.partial), actions=self.turn.actions,
+        updated = rows.update(answer=visible_text(self.redactor, self.partial, numbers=own_numbers.wanted(self.turn.question)), actions=self.turn.actions,
                               lease_expires_at=timezone.now() + LEASE, updated_at=timezone.now())
         self.cancelled = not updated or rows.filter(stop_requested=True).exists()
 
@@ -131,7 +133,7 @@ def _finish(turn: Turn, owner: UUID, **values) -> bool:
         finished_at=now, updated_at=now, lease_expires_at=None, **values))
 
 
-def _save_result(turn: Turn, owner: UUID, recorder: TurnRecorder, result: RunResult, stopping: bool) -> None:
+def _save_result(turn: Turn, owner: UUID, recorder: TurnRecorder, result: RunResult, stopping: bool, buttons: list[dict] | None = None) -> None:
     if result.stop_reason == "stopped":
         status = TurnStatus.INTERRUPTED if stopping and not recorder.cancelled else TurnStatus.STOPPED
         error = INTERRUPTED if status == TurnStatus.INTERRUPTED else ""
@@ -152,16 +154,29 @@ def _save_result(turn: Turn, owner: UUID, recorder: TurnRecorder, result: RunRes
         known.update(step.links)
         warnings += [step.result["truncated"]] if step.result.get("truncated") else []
         warnings += step.result.get("warnings", [])
-    text = result.text or visible_text(recorder.redactor, recorder.partial)
+    text = result.text or visible_text(recorder.redactor, recorder.partial, numbers=own_numbers.wanted(turn.question))
     with transaction.atomic():
         Conversation.objects.filter(pk=turn.conversation_id).update(customer_codes=recorder.redactor.codes)
         # 花了钱就记账，哪怕租约已经过期、答案不再写回。管理员的测试只算在全公司里。
         if turn.conversation.tested_by_id is None:
             record_usage(turn.conversation.employee_id, result.cost_usd)
-        _finish(turn, owner, status=status, error=error, answer=text, links=answer_links(text, known), actions=_with_records(turn.actions, text, result.steps),
+        _finish(turn, owner, status=status, error=error, answer=text, links=answer_links(text, known), actions=_with_records(turn.actions, text, result.steps), followups=buttons,
                 warnings=list(dict.fromkeys(warnings))[:20], unverified=result.unverified, stop_reason=result.stop_reason,
                 input_tokens=result.input_tokens, cached_tokens=result.cached_tokens, output_tokens=result.output_tokens,
                 cost_usd=result.cost_usd or 0, first_text_ms=result.first_text_ms, latency_ms=result.latency_ms)
+
+
+def _next_steps(turn: Turn, result: RunResult) -> list[dict] | None:
+    """挑不出来不影响回答。"""
+    conversation = turn.conversation
+    try:
+        return followups.pick(result.steps, result.tools, text=result.text, stop_reason=result.stop_reason,
+                              can_buy=lambda: followups.can_buy(actor_for(conversation.employee_id, conversation.tested_by_id)),
+                              first=lambda: ways.buttons_first(conversation.employee, tested=conversation.tested_by_id is not None),
+                              watched=lambda: followups.watched(conversation.employee_id))
+    except Exception:  # noqa: BLE001
+        logger.exception("下一步按钮没有挑出来 turn=%s", turn.pk)
+        return None
 
 
 def answer(turn: Turn, owner: UUID, stopping: threading.Event, *, client=None) -> None:
@@ -183,14 +198,25 @@ def answer(turn: Turn, owner: UUID, stopping: threading.Event, *, client=None) -
             runner = AgentRunner(
                 client or get_chat_client(config=llm), conversation.employee_id, redactor=redactor, tester_id=conversation.tested_by_id,
                 disabled_tools=config.disabled_tools, observer=recorder, turn_id=turn.pk, conversation_id=conversation.pk,
-                attachments=uploads, role_notes=config.role_notes_enabled, cost=lambda i, o, c: estimate_cost(llm, i, o, c))
-            result = runner.ask(turn.question, history, page_path=turn.page_path, attached=[file for file in uploads if file.turn_id == turn.pk])
+                attachments=uploads, role_notes=config.role_notes_enabled, next_steps=features.is_on(features.NEXT_STEPS, config.disabled_tools),
+                pick_cards=features.is_on(features.PICK_CARDS, config.disabled_tools),
+                cost=lambda i, o, c: estimate_cost(llm, i, o, c))
+            result = runner.ask(turn.question, history, page_path=turn.page_path, about=turn.about, attached=[file for file in uploads if file.turn_id == turn.pk])
         except LLMError as exc:  # 没有可用的 Key 等，还没开始问
             result = RunResult(stop_reason="model_error", error=exc.code)
-        _save_result(turn, owner, recorder, result, stopping.is_set())
+        buttons = _next_steps(turn, result) if features.is_on(features.NEXT_STEPS, config.disabled_tools) else None
+        _save_result(turn, owner, recorder, result, stopping.is_set(), buttons)
+        ways.set_up(turn)
     except Exception:  # noqa: BLE001 - 一问出错不能影响别人，也不能没有说法
         logger.exception("企业智能体回答出错 turn=%s", turn.pk)
         _finish(turn, owner, status=TurnStatus.FAILED, error="回答时出错了，请再问一次；还不行就告诉管理员。", stop_reason="error")
+
+
+def _suggest_ways() -> None:
+    try:
+        ways.suggest()
+    except Exception:  # noqa: BLE001 - 提议做不成不影响回答问题
+        logger.exception("做法提议没有做完")
 
 
 class Worker:
@@ -296,6 +322,7 @@ class Worker:
                     self.look_at_watches(eyes)
                     if time.monotonic() - cleaned_at > CLEAN_EVERY or not cleaned_at:
                         clean_up()
+                        _suggest_ways()
                         cleaned_at = time.monotonic()
                     # 位子满了就勤看一眼，好让排队的尽快接上；平时等通知。
                     wait = 0.5 if self._busy >= self.threads else IDLE_CHECK

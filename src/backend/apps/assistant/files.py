@@ -24,6 +24,7 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.ai_gateway.models import LLMProvider
 from apps.imports.security import scan_upload
 
 from .models import AssistantFile, AssistantSettings, FileKind, FileState
@@ -63,12 +64,17 @@ def source(file: AssistantFile) -> Path:
 # ── 收上传 ──
 
 
+def reads_originals(config: AssistantSettings) -> bool:
+    """PDF 和图片能不能原样发给模型：管理员开了，而且现在用的这一家接了（DeepSeek 还没有接）。"""
+    return config.raw_files_enabled and config.provider == LLMProvider.OPENAI
+
+
 def _check_type(suffix: str, consent: bool) -> None:
     if suffix in TEXT_TYPES:
         return
     if suffix not in RAW_TYPES:
         raise ValidationError("只能传 Excel、CSV、Word（docx）和文本文件。")
-    if not AssistantSettings.load().raw_files_enabled:
+    if not reads_originals(AssistantSettings.load()):
         raise ValidationError("PDF 和图片还没有开放。请改传 Excel、Word 或文本文件。")
     if not consent:
         raise ValidationError("PDF 和图片会原样发给模型公司，请先勾选同意再上传。")

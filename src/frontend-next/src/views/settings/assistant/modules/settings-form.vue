@@ -129,7 +129,7 @@ onMounted(load);
           <ElCheckbox
             v-model="form.raw_files_enabled"
             :disabled="!form.tools.includes('read_file')"
-            label="允许上传。没法先遮掉客户名，会原样发给模型公司，每次上传要本人同意"
+            label="允许上传，用 OpenAI 时才能传。没法先遮掉客户名，会原样发给模型公司，每次上传要本人同意"
           />
         </ElFormItem>
         <ElFormItem>

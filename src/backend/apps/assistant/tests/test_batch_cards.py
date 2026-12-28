@@ -139,7 +139,7 @@ class OneByOneTests(BatchCase):
         self.assertEqual([item["status"] for item in done["items"]], ["DONE", "DONE", "FAILED"])
 
     def test_nothing_can_be_done(self):
-        self.refused(self.pause("HT90004 和 HT90005 都先暂停，等客户确认颜色", numbers=["HT90004", "HT90005"]), "HT90005：")
+        self.refused(self.pause("HT90004 和 HT90005 都先暂停，等客户确认颜色", numbers=["HT90004", "HT90005"]), "HT90005 现在是“已完成”，不能暂停")
 
     def test_only_what_he_ticked(self):
         proposal = self.card()

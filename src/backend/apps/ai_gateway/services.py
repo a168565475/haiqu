@@ -15,10 +15,13 @@ from rest_framework.exceptions import ValidationError
 from apps.mailer.credentials import CredentialError, decrypt_password, encrypt_password
 
 from .llm.base import LLMError, LLMRequest
+from .llm.chat import ChatRequest, UserMessage
 from .models import AIKey, AIModule, AISettings, LLMCallLog, LLMProvider
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+DEEPSEEK_EFFORTS = ["none", "low", "high", "max"]  # none 是不想，直接答
 
 
 ASSISTANT_TASKS = "assistant."  # 企业智能体的调用都用这个开头
@@ -38,6 +41,11 @@ MODELS = {
     "gpt-6.2-astra": ModelPrice("GPT-6.2 Astra", Decimal("8"), Decimal("0.40"), Decimal("40")),
     "gpt-6.2-sol": ModelPrice("GPT-6.2 Sol", Decimal("2"), Decimal("0.10"), Decimal("10")),
     "gpt-6.0-astra": ModelPrice("GPT-6.0 Astra", Decimal("10"), Decimal("1.00"), Decimal("50")),
+}
+# DeepSeek 的型号和官方单价，只给企业智能体选。工作日白天（中国时间 9 到 12 点、14 到 18 点）是高峰价，其他时候半价；一律按高峰价算，宁可估多。
+DEEPSEEK_MODELS = {
+    "deepseek-flash": ModelPrice("DeepSeek Flash（普通）", Decimal("0.30"), Decimal("0.006"), Decimal("1.20")),
+    "deepseek-v4-pro": ModelPrice("DeepSeek V4 Pro（强）", Decimal("1.32"), Decimal("0.044"), Decimal("3.96")),
 }
 # 这些错误说明这个 Key 本身不能用了，换下一个 Key 再试；其他错误（网络、请求格式）换 Key 也没用。
 SWITCH_KEY_ERRORS = {"QUOTA_EXCEEDED", "AUTH_FAILED", "KEY_DECRYPT_FAILED"}
@@ -75,8 +83,8 @@ def _decrypt(key: AIKey) -> str:
 
 
 @sensitive_variables()
-def _active_keys(module: str) -> list[KeyChoice]:
-    return [KeyChoice(key, _decrypt(key)) for key in AIKey.objects.filter(is_active=True, module=module)]
+def _active_keys(module: str, provider: str = LLMProvider.OPENAI) -> list[KeyChoice]:
+    return [KeyChoice(key, _decrypt(key)) for key in AIKey.objects.filter(is_active=True, module=module, provider=provider)]
 
 
 @sensitive_variables()
@@ -109,7 +117,15 @@ def chat_config(*, model: str = "", reasoning_effort: str = "", own_base_url: st
 
     ``own_base_url`` 不给时，Key 和地址沿用获客的；给了（空字符串是默认地址）就只用智能体自己的 Key，
     一个都没有也不去用获客的或环境变量里的，花的是谁的钱要分清。
+    选了 DeepSeek 的型号就用智能体自己的 DeepSeek Key，和上面这些都不相干。
     """
+    if model in DEEPSEEK_MODELS:
+        price = DEEPSEEK_MODELS[model]
+        return LLMConfig(
+            provider=LLMProvider.DEEPSEEK.value, model=model, base_url=DEEPSEEK_BASE_URL,
+            keys=[KeyChoice(only_key, _decrypt(only_key))] if only_key is not None else _active_keys(AIModule.ASSISTANT, LLMProvider.DEEPSEEK),
+            reasoning_effort=reasoning_effort if reasoning_effort in DEEPSEEK_EFFORTS else "low",
+            input_price_per_m=price.input, output_price_per_m=price.output, cached_price_per_m=price.cached_input)
     config = current_config()
     if own_base_url is not None:
         config = replace(config, provider=LLMProvider.OPENAI.value, keys=_active_keys(AIModule.ASSISTANT), base_url=own_base_url or DEFAULT_OPENAI_BASE_URL,
@@ -163,7 +179,7 @@ def update_ai_settings(*, data: dict, employee=None) -> AISettings:
 
 @sensitive_variables("api_key")
 @transaction.atomic
-def create_key(*, name: str, api_key: str, employee=None, module: str = AIModule.OUTREACH) -> AIKey:
+def create_key(*, name: str, api_key: str, employee=None, module: str = AIModule.OUTREACH, provider: str = LLMProvider.OPENAI) -> AIKey:
     api_key = api_key.strip()
     try:
         encrypted = encrypt_password(api_key)
@@ -171,7 +187,7 @@ def create_key(*, name: str, api_key: str, employee=None, module: str = AIModule
         raise ValidationError({"api_key": ["服务器没有配置加密密钥（OUTREACH_MAILBOX_FERNET_KEYS），暂时不能保存 Key。"]}) from None
     last = AIKey.objects.select_for_update().filter(module=module).order_by("-priority").first()
     return AIKey.objects.create(
-        module=module, name=name.strip() or "Key", api_key_encrypted=encrypted, api_key_hint=key_hint(api_key),
+        module=module, provider=provider, name=name.strip() or "Key", api_key_encrypted=encrypted, api_key_hint=key_hint(api_key),
         priority=(last.priority + 1) if last else 0, created_by_employee=employee,
     )
 
@@ -251,20 +267,19 @@ def module_usage(module: str, since) -> dict:
 def test_connection(config: AISettings | None = None, only_key: AIKey | None = None, *, resolved: LLMConfig | None = None,
                     task: str = "connection_check") -> dict:
     """列出可用型号；已选型号时再发一句不含客户资料的测试。失败不抛异常，返回原因。智能体用 ``resolved`` 给自己的配置。"""
-    from .llm.openai import OpenAIClient
-    from .registry import FailoverOpenAIClient
+    from .registry import FailoverClient, new_client
 
-    result = {"ok": False, "models": [], "error_code": "", "error": "", "reply": "", "model": "",
+    result = {"ok": False, "models": [], "error_code": "", "error": "", "reply": "", "model": "", "balance": "",
               "latency_ms": 0, "input_tokens": 0, "output_tokens": 0, "key_name": ""}
     try:
         resolved = resolved or current_config(config, only_key)
-        if resolved.provider != LLMProvider.OPENAI:
+        if resolved.provider not in (LLMProvider.OPENAI, LLMProvider.DEEPSEEK):
             raise LLMError("NOT_OPENAI", "当前用的不是 OpenAI，请先把「模型供应商」选成 OpenAI 并保存。")
         if not resolved.keys:
             raise LLMError("NOT_CONFIGURED", "还没有可用的 API Key：请先添加一个 Key 并启用。")
         if not resolved.keys[0].secret:
             raise LLMError("KEY_DECRYPT_FAILED", "这个 Key 无法解密：服务器加密密钥变了，请重新填一次。")
-        lister = OpenAIClient(api_key=resolved.keys[0].secret, model=resolved.model or "unset", base_url=resolved.base_url)
+        lister = new_client(replace(resolved, model=resolved.model or "unset"), resolved.keys[0].secret)
         try:
             result["models"] = lister.list_models()
         except LLMError as exc:
@@ -273,17 +288,23 @@ def test_connection(config: AISettings | None = None, only_key: AIKey | None = N
             raise
         if not resolved.model:
             raise LLMError("MODEL_NOT_SET", "Key 可用。请从下拉框选一个型号保存后再测试。")
-        client = FailoverOpenAIClient(resolved)
-        response = client.complete_json(LLMRequest(
-            task=task, system="You are a connectivity test. Reply in JSON.",
-            user="Say hello in one short sentence.", prompt_version="check-1", max_tokens=400,
-            schema={"type": "object", "properties": {"greeting": {"type": "string"}},
-                    "required": ["greeting"], "additionalProperties": False},
-        ))
+        client = FailoverClient(resolved)
+        if resolved.provider == LLMProvider.DEEPSEEK:
+            response = client.chat(ChatRequest(task=task, system="You are a connectivity test.", prompt_version="check-1", max_tokens=400,
+                                               messages=(UserMessage("Say hello in one short sentence."),)))
+            reply, result["balance"] = response.message.text, lister.balance()
+        else:
+            response = client.complete_json(LLMRequest(
+                task=task, system="You are a connectivity test. Reply in JSON.",
+                user="Say hello in one short sentence.", prompt_version="check-1", max_tokens=400,
+                schema={"type": "object", "properties": {"greeting": {"type": "string"}},
+                        "required": ["greeting"], "additionalProperties": False},
+            ))
+            reply = response.data["greeting"]
         result["key_name"] = client.used_key.name if client.used_key else "服务器环境变量"
     except LLMError as exc:
         result.update(error_code=exc.code, error=str(exc))
         return result
-    result.update(ok=True, reply=response.data["greeting"], model=response.model, latency_ms=response.latency_ms,
+    result.update(ok=True, reply=reply, model=response.model, latency_ms=response.latency_ms,
                   input_tokens=response.input_tokens, output_tokens=response.output_tokens)
     return result

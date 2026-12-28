@@ -89,7 +89,7 @@ class ProposeTests(CardCase):
     def test_the_reason_may_come_in_the_next_question(self):
         shown = "暂停 HT90001 要写原因，为什么暂停？"
         self.refused(self.propose(("HT90001 先暂停", "算了，等客户确认颜色再说"), shown=shown), "没有明说要暂停生产任务")
-        self.refused(self.propose(("HT90001 先暂停", "看看附件写了什么"), shown=shown), "还缺原因")
+        self.refused(self.propose(("HT90001 先暂停", "看看附件写了什么"), shown=shown), "没有明说要暂停生产任务")  # 问的是别的，不是在补原因
         self.assertIn("data", self.propose(("HT90001 先暂停", REASON), shown=shown))
 
     def test_memories_and_role_notes_cannot_ask(self):
@@ -107,8 +107,8 @@ class ProposeTests(CardCase):
         self.refused(self.propose(), "权限")
 
     def test_what_cannot_be_done_leaves_no_card(self):
-        self.refused(self.propose("HT90001 恢复，颜色确认了", change="RESUME", reason="颜色确认了"), "只有已暂停的任务可以恢复")
-        self.refused(self.propose("HT90005 先暂停，等客户确认颜色", task_numbers=["HT90005"]), "只有已接单或生产中的任务可以暂停")
+        self.refused(self.propose("HT90001 恢复，颜色确认了", change="RESUME", reason="颜色确认了"), "没有暂停，不用恢复")
+        self.refused(self.propose("HT90005 先暂停，等客户确认颜色", task_numbers=["HT90005"]), "不能暂停")
 
 
 class ConfirmTests(CardCase):
@@ -274,7 +274,7 @@ class ConversationTests(CardCase):
     def test_starts_with_nothing_opened(self):
         self.assertEqual(AssistantSettings().enabled_actions, [])
         page = self.boss.get(BASE + "settings/").data["data"]
-        self.assertEqual({row["name"] for row in page["actions"]}, set(ACTIONS))
+        self.assertEqual({row["name"] for row in page["actions"]}, {name for name, action in ACTIONS.items() if not action.follows})
         self.assertNotIn("change_task", {row["name"] for row in page["tools"]})
         self.assertEqual(self.boss.patch(BASE + "settings/", {"enabled_actions": ["task-cancel"]}, format="json").status_code, 400)
         self.assertEqual(self.boss.patch(BASE + "settings/", {"enabled_actions": ["task-pause"]}, format="json").data["data"]["enabled_actions"], ["task-pause"])
@@ -312,7 +312,8 @@ class TwoWindowsTests(TransactionTestCase):
 class RegistryTests(CardCase):
     def test_only_the_agreed_actions_exist(self):
         self.assertLessEqual(set(ACTIONS), {"task-pause", "task-resume", "work-create", "work-update", "work-remind", "work-verify",
-                                            "schedule-create", "tube-create"})
+                                            "schedule-create", "tube-create", "lead-search", "letters-approve", "leads-unfit", "leads-restore", "letters-write"})
         self.assertTrue(all(action.impact and action.change_back and action.record for action in ACTIONS.values()))
-        self.assertTrue(all(ACTIONS[action.undo].undo == action.name for action in ACTIONS.values() if action.undo))
+        self.assertTrue(all(ACTIONS[action.undo].undo == action.name for action in ACTIONS.values() if action.undo and not ACTIONS[action.undo].follows))
+        self.assertEqual([name for name, action in ACTIONS.items() if action.follows], ["leads-restore"])  # 恢复以后要再标，得重新说原因，不给“撤回”
         self.assertTrue(import_module("apps.assistant.migrations.0007_proposals"))

@@ -3,6 +3,7 @@
 拟卡在后台程序里，用现有操作的预览算出改前改后和签名；确认在网页服务里，用同一份参数、同一个签名走现有的执行代码。
 这里没有自己的写入口：查权限、对版本、验签名、记审计都在 ``assistant_api``，走哪一条见 ``actions.py`` 的 ``run``。
 """
+import logging
 from datetime import timedelta
 
 from django.db import DatabaseError, transaction
@@ -12,17 +13,18 @@ from rest_framework.exceptions import APIException, PermissionDenied, Validation
 
 from apps.core.api.exceptions import Conflict
 
-from .actions import ACTIONS, Wording, open_actions
+from . import ways
+from .actions import ACTIONS, MOST, Wording, open_actions
 from .actor import quick_locks
 from .models import AssistantSettings, Proposal, ProposalItem, ProposalStatus
 from .tube_orders import check_prices
 
+logger = logging.getLogger(__name__)
 KEEP = timedelta(minutes=15)  # 和现有接口签名的有效期一样
 TESTING = "现在是管理员在用这位员工的身份测试，不能替他办事。"
 GONE = "没有找到这张单，或本人已经没有权限。"
 BUSY = "这张单正被别人改着，请稍后重新准备。"
 LATE = "这张卡过了 15 分钟，请重新准备。"
-MOST = 20  # 一张卡最多几条
 OPEN = (ProposalStatus.PRICING, ProposalStatus.WAITING)
 
 
@@ -194,7 +196,22 @@ def confirm(actor, pk, chosen: list[int] | None = None) -> Proposal:
         done = any(item.status == ProposalStatus.DONE for item in items)
         proposal.status, proposal.finished_at = ProposalStatus.DONE if done else ProposalStatus.FAILED, timezone.now()
         proposal.save(update_fields=["status", "finished_at", "updated_at"])
+        _afterwards(actor, proposal, [item for item in items if item.status == ProposalStatus.DONE])
+        if done:
+            ways.carried_out(proposal)
     return proposal
+
+
+def _afterwards(actor, proposal: Proposal, done: list[ProposalItem]) -> None:
+    """办完以后再做的（跑完来报一声）。它做不成不影响已经办成的。"""
+    then = ACTIONS[proposal.action].then
+    if not then or not done:
+        return
+    try:
+        with transaction.atomic():
+            then(actor, proposal, done)
+    except Exception:  # noqa: BLE001
+        logger.exception("办完以后的事没有做成 proposal=%s", proposal.pk)
 
 
 def price(actor, pk, prices: list[dict]) -> Proposal:

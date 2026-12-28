@@ -24,23 +24,25 @@ from apps.core.api.exceptions import Conflict
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.organizations.models import RoleProfile
 
-from .. import files, forms, proposals, role_notes, schedules, services, tasks, watches
+from .. import asks, features, files, followups, forms, messages, proposals, role_notes, schedules, services, shortcuts, tasks, watches
 from ..actions import supported_actions
-from ..actor import ActorDenied, actor_for
+from ..actor import ActorContext, ActorDenied, actor_for
+from ..features import FEATURES
 from ..memory import MAX_ITEMS
-from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, BackgroundTask, Conversation, DailyUsage, Draft, FileKind, Memory, Proposal, RoleNote, RoleNoteStatus, Schedule, Turn, Watch
+from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, BackgroundTask, Conversation, DailyUsage, Draft, FileKind, Memory, Pick, Proposal, RoleNote, RoleNoteStatus, Schedule, Turn, Watch
 from ..permissions import MANAGE, USE
 from ..tools import TOOLS
 from .serializers import (
     AskSerializer, CompanyAliasInputSerializer, CompanyAliasSerializer, CompanyAliasUpdateSerializer, ConfirmSerializer,
-    ConversationDetailSerializer, ConversationSerializer, DraftContentSerializer, DraftSerializer, FileSerializer, FileUploadSerializer, IssueSerializer,
-    IssueUpdateSerializer, MemorySerializer, MineSerializer, OwnAliasSerializer, PollQuerySerializer, PricesInputSerializer, ProposalSerializer, RoleNoteCreateSerializer, RoleNoteInputSerializer,
+    ConversationDetailSerializer, ConversationSerializer, DraftContentSerializer, DraftSerializer, FileSerializer, FileUploadSerializer, FollowupSerializer, IssueSerializer,
+    IssueUpdateSerializer, MemorySerializer, MessageListSerializer, MessageQuerySerializer, MineSerializer, OpenedMessageSerializer, OwnAliasSerializer, PickInputSerializer, PickSerializer, PollQuerySerializer, PricesInputSerializer, ProposalSerializer, RoleNoteCreateSerializer, RoleNoteInputSerializer,
     RoleNoteListSerializer, RoleNoteSerializer, ScheduleSerializer,
-    ProposeSerializer, ReportSerializer, SettingsSerializer, StatusSerializer, TaskSerializer, TurnSerializer, WatchSerializer,
+    ProposeSerializer, ReportSerializer, SettingsSerializer, ShortcutsSerializer, StatusSerializer, TaskSerializer, TurnSerializer, UsefulSerializer, WatchSerializer,
 )
 
+TESTING = "现在是管理员在用这位员工的身份测试，不能动他的消息。"
 PERMISSIONS = [IsAuthenticated, HasActiveEmployee, BusinessActionPermission]
-TURN_PARTS = ("steps", "memories", "aliases", "files", "drafts", "tasks", "watches", "schedules", "proposals__items", "proposals__reversals")
+TURN_PARTS = ("steps", "memories", "aliases", "files", "drafts", "tasks", "watches", "schedules", "proposals__items", "proposals__reversals", "picks__proposal", "picks__later")
 
 
 def acting_admin(request):
@@ -70,7 +72,7 @@ class AssistantStatusView(APIView):
             "can_use": can_use, "can_manage": has_permission(request, MANAGE), "enabled": config.enabled,
             "testing": acting_admin(request) is not None, "reason": reason,
             "remembers": can_use and "remember" not in config.disabled_tools, "reads_files": can_use and "read_file" not in config.disabled_tools,
-            "reads_originals": can_use and "read_file" not in config.disabled_tools and config.raw_files_enabled,
+            "reads_originals": can_use and "read_file" not in config.disabled_tools and files.reads_originals(config),
             "runs_tasks": can_use and "start_task" not in config.disabled_tools}).data})
 
 
@@ -87,7 +89,9 @@ class ConversationViewSet(viewsets.GenericViewSet):
 
     @extend_schema(responses=ConversationSerializer(many=True))
     def list(self, request):
-        return Response({"data": ConversationSerializer(self.get_queryset()[:100], many=True).data})
+        # 到点报的、他没接着问过的，在“消息”里看，不和他自己问的混在一起
+        asked = Exists(Turn.objects.filter(conversation=OuterRef("pk")).exclude(stop_reason=services.SCHEDULED))
+        return Response({"data": ConversationSerializer(self.get_queryset().filter(asked)[:100], many=True).data})
 
     @extend_schema(responses=ConversationDetailSerializer)
     def retrieve(self, request, pk=None):
@@ -114,7 +118,7 @@ def own_turn(request, pk) -> Turn:
 
 class TurnViewSet(viewsets.GenericViewSet):
     permission_classes = PERMISSIONS
-    action_permission_map = dict.fromkeys(("create", "stop", "feedback"), USE)
+    action_permission_map = dict.fromkeys(("create", "stop", "feedback", "useful", "followup"), USE)
     serializer_class = TurnSerializer
     queryset = Turn.objects.none()
     lookup_value_converter = "uuid"
@@ -123,7 +127,11 @@ class TurnViewSet(viewsets.GenericViewSet):
     def create(self, request):
         form = AskSerializer(data=request.data)
         form.is_valid(raise_exception=True)
-        turn = services.ask(employee=request.employee, question=form.validated_data["question"], tester=acting_admin(request),
+        tester, message = acting_admin(request), form.validated_data.get("message_id")
+        if message and tester:
+            raise PermissionDenied(TESTING)
+        turn = services.ask(employee=request.employee, question=form.validated_data["question"], tester=tester,
+                            about=messages.quoted(messages.find(request.employee, message), request.user) if message else None,
                             conversation_id=form.validated_data.get("conversation_id"), page_path=form.validated_data.get("page", ""),
                             file_ids=form.validated_data.get("file_ids", ()))
         return Response({"data": TurnSerializer(turn).data}, status=status.HTTP_201_CREATED)
@@ -134,12 +142,39 @@ class TurnViewSet(viewsets.GenericViewSet):
         services.stop(own_turn(request, pk))
         return Response({"data": TurnSerializer(own_turn(request, pk)).data})
 
+    @extend_schema(request=FollowupSerializer, responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["post"])
+    def followup(self, request, pk=None):
+        """点了下一步按钮。只收是哪一个：替他问什么、打开哪一页，都以服务器存的为准，权限按现在的算。"""
+        form = FollowupSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        turn, tester = own_turn(request, pk), acting_admin(request)
+        if not features.is_on(features.NEXT_STEPS, AssistantSettings.load().disabled_tools):
+            raise PermissionDenied("管理员关掉了这些按钮，请直接打字问。")
+        button = followups.find(turn, form.validated_data["key"])
+        done = {"turn": None, "action": None}
+        if button["ask"]:
+            asked = services.ask(employee=request.employee, question=button["ask"], tester=tester, conversation_id=turn.conversation_id, page_path=turn.page_path)
+            done["turn"] = TurnSerializer(asked).data
+        else:
+            done["action"] = followups.opened(ActorContext(request.user, request.employee), button)
+        services.pressed(turn, button["key"])
+        return Response({"data": done})
+
     @extend_schema(request=ReportSerializer, responses=TurnSerializer)
     @action(detail=True, methods=["post"])
     def feedback(self, request, pk=None):
         form = ReportSerializer(data=request.data)
         form.is_valid(raise_exception=True)
         services.report(own_turn(request, pk), **form.validated_data)
+        return Response({"data": TurnSerializer(own_turn(request, pk)).data})
+
+    @extend_schema(request=UsefulSerializer, responses=TurnSerializer)
+    @action(detail=True, methods=["post"])
+    def useful(self, request, pk=None):
+        form = UsefulSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        services.mark_useful(own_turn(request, pk), **form.validated_data)
         return Response({"data": TurnSerializer(own_turn(request, pk)).data})
 
 
@@ -158,6 +193,62 @@ class PollView(APIView):
         if services.settle(turn):
             turn = own_turn(request, turn.pk)
         return Response({"data": TurnSerializer(turn).data})
+
+
+class MessageViewSet(viewsets.GenericViewSet):
+    """本人的消息。管理员切换成某员工时看不到，也不能替他标成已读。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = dict.fromkeys(("list", "open", "read_all"), USE)
+    serializer_class = OpenedMessageSerializer
+    lookup_value_converter = "uuid"
+
+    @extend_schema(parameters=[MessageQuerySerializer], responses=MessageListSerializer)
+    def list(self, request):
+        form = MessageQuerySerializer(data=request.query_params)
+        form.is_valid(raise_exception=True)
+        if acting_admin(request):
+            return Response({"data": [], "count": 0, "page": 1, "unread": 0})
+        after = form.validated_data.get("after")
+        found = messages.since(request.employee, request.user, after) if after else messages.page(request.employee, request.user, form.validated_data["page"])
+        return Response(MessageListSerializer(found).data)
+
+    @extend_schema(request=None, responses=OpenedMessageSerializer)
+    @action(detail=True, methods=["post"])
+    def open(self, request, pk=None):
+        """点开一条：标成已读，给出能去的地方。"""
+        self._check(request)
+        messages.mark_read(request.employee, messages.find(request.employee, pk).pk)
+        row = messages.find(request.employee, pk)
+        shown = messages.payload(row, request.user)
+        shown["conversation_id"] = shown["conversation_id"] or messages.still_watching(row)
+        return Response({"data": OpenedMessageSerializer({**shown, "link": messages.link(row, ActorContext(request.user, request.employee))}).data})
+
+    @extend_schema(request=None, responses={204: None})
+    @action(detail=False, methods=["post"], url_path="read-all")
+    def read_all(self, request):
+        self._check(request)
+        messages.mark_read(request.employee)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @staticmethod
+    def _check(request):
+        if acting_admin(request):
+            raise PermissionDenied(TESTING)
+
+
+class ShortcutsView(APIView):
+    """打开时的快捷指令，和停在某一页时搭的话。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {"shortcuts": USE}
+    action = "shortcuts"
+
+    @extend_schema(responses=ShortcutsSerializer)
+    def get(self, request):
+        config = AssistantSettings.load()
+        found = shortcuts.for_person(ActorContext(request.user, request.employee), tuple(config.disabled_tools)) if config.enabled else {"do": [], "ask": [], "hints": []}
+        return Response({"data": ShortcutsSerializer(found).data})
 
 
 class MineViewSet(viewsets.GenericViewSet):
@@ -282,7 +373,7 @@ class WatchViewSet(viewsets.GenericViewSet):
     lookup_value_converter = "uuid"
 
     def _own(self):
-        return Watch.objects.none() if acting_admin(self.request) else Watch.objects.filter(employee=self.request.employee)
+        return Watch.objects.none() if acting_admin(self.request) else watches.his_own(Watch.objects.filter(employee=self.request.employee))
 
     @extend_schema(responses=WatchSerializer(many=True))
     def list(self, request):
@@ -393,6 +484,38 @@ class ProposalViewSet(viewsets.GenericViewSet):
     def undo(self, request, pk=None):
         """返回一张反向的确认卡，仍要本人确认。"""
         return self._run(request, pk, proposals.undo)
+
+
+class PickViewSet(viewsets.GenericViewSet):
+    """选项卡：点了哪几个。提交时重新查一遍能选的，选好由程序接着办；管理员用别人的身份测试时能选，办不成。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = dict.fromkeys(("choose", "next"), USE)
+    serializer_class = PickSerializer
+    queryset = Pick.objects.none()
+    lookup_value_converter = "uuid"
+
+    def _run(self, request, pk, work):
+        try:
+            pick, action_ = work({"employee": request.employee, "tester": acting_admin(request), "pk": pk})
+        except Pick.DoesNotExist:
+            raise Http404 from None
+        except ActorDenied as exc:
+            raise PermissionDenied(str(exc)) from None
+        return Response({"data": {"turn": TurnSerializer(own_turn(request, pick.turn_id)).data, "action": action_}})
+
+    @extend_schema(request=PickInputSerializer, responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["post"])
+    def choose(self, request, pk=None):
+        form = PickInputSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        return self._run(request, pk, lambda who: asks.choose(**who, values=form.validated_data["values"]))
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["post"])
+    def next(self, request, pk=None):
+        """这一批办完了，接着下一批。"""
+        return self._run(request, pk, lambda who: (asks.next_batch(**who), None))
 
 
 class FileViewSet(viewsets.GenericViewSet):
@@ -548,8 +671,9 @@ class ManageViewSet(viewsets.GenericViewSet):
             **SettingsSerializer(config).data, "month_cost_usd": str(services.spending()), "updated_at": config.updated_at,
             "updated_by": config.updated_by_employee.display_name if config.updated_by_employee_id else "",
             "models": [{"value": key, "label": price.name} for key, price in MODELS.items()], "efforts": REASONING_EFFORTS,
-            "tools": [{"name": name, "label": tool.label} for name, tool in TOOLS.items() if tool.topic and not tool.actions],
-            "actions": [{"name": action.name, "label": action.label, "impact": action.impact} for action in supported_actions().values()],
+            "tools": [{"name": name, "label": tool.label} for name, tool in TOOLS.items() if tool.topic and not tool.actions]
+            + [{"name": name, "label": label} for name, label in FEATURES.items()],
+            "actions": [{"name": action.name, "label": action.label, "impact": action.impact} for action in supported_actions().values() if not action.follows],
         }
 
     @extend_schema(responses=OpenApiTypes.OBJECT)

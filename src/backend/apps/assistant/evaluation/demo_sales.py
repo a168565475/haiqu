@@ -1,20 +1,23 @@
 """考业务沟通、资料库和上网查用的虚构数据：两个业务员、几家国外客户、来往邮件、一套资料库、固定的假搜索结果。公司、人名、网址都是编的。"""
 from datetime import timedelta
 from decimal import Decimal
+from io import StringIO
 from pathlib import Path
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.management import call_command
 from django.utils import timezone
 
 from apps.ai_gateway.llm.base import LLMResponse
-from apps.mailer.models import InboundMessage, Mailbox, OutboundMessage
+from apps.mailer.models import InboundMessage, Mailbox, OutboundMessage, Suppression
 from apps.organizations.models import Employee
-from apps.outreach.models import Draft, InboundLink, LeadCompany, LeadContact, ResearchCard, SearchChannel, Sequence
+from apps.outreach.models import Draft, InboundLink, LeadCompany, LeadContact, ResearchCard, SearchChannel, Sequence, TemplateSet
 from apps.outreach.search import OPENAI_WEB
 
 SALES_CODES = {"outreach": ("view_leadcompany", "view_inboundlink", "view_sequence", "view_assistantthread", "add_assistantthread"), "knowledge_base": ("view_knowledge",), "assistant": ("use_assistant",)}
+MAY_ACT = ("add_searchrun", "change_sequence", "change_leadcompany", "add_sequence", "view_searchsettings", "view_templateset")  # 能在对话里办获客那几件事的业务员另外有的
 # 页名：（分类，状态，访问级别，正文）
 LIBRARY = {
     "报价MOQ交期与付款原则": ("销售与客户", "已审核", "内部", "## MOQ\n\n每款 MOQ 是 300 件，同一款可以混两种颜色。\n\n## 交期\n\n大货一般 45 天，确切日期在确认订单时写明。\n\n## 付款\n\n30% 订金，70% 见提单副本付清。不接受远期付款。\n\n## 参考价\n\n灰色折叠椅给老客户报过 USD 11.80。"),
@@ -88,6 +91,29 @@ class _Sales:
             Draft.objects.create(sequence=sequence, step_number=step, subject=message.subject, body=message.text_body, outbound_message=message)
 
 
+def _letters_and_leads(demo: _Sales, other: Employee) -> Employee:
+    """能办事的那个业务员：待审核的标准信 6 组（1 组对方退订了，1 组是别人的）、超级开发信 1 组、还没写过信的 A 级客户 3 家。"""
+    seller = demo.person("seller", "华示例")
+    seller.user.user_permissions.add(*Permission.objects.filter(content_type__app_label="outreach", codename__in=MAY_ACT))
+    call_command("load_sample_templates", "--activate", stdout=StringIO())
+    template = TemplateSet.objects.filter(is_active=True).first()
+    boxes = {owner.pk: Mailbox.objects.create(email_address=f"demo-{key}@example.com", display_name="Demo", smtp_host="mailpit", smtp_port=1025, smtp_security="NONE", is_active=True, owner_employee=owner)
+             for key, owner in (("seller", seller), ("seller2", other))}
+    for name, country, contact, owner, kind in (("Alpenhof Garten GmbH", "DE", "Petra Vogel", seller, "STANDARD"), ("Bosco Verde Srl", "IT", "Marco Riva", seller, "STANDARD"), ("Fjord Fritid AS", "NO", "Ingrid Dahl", seller, "STANDARD"),
+                                                ("Lagun Camping SL", "ES", "Pablo Ruiz", seller, "STANDARD"), ("Tulip Tuin BV", "NL", "Daan Visser", seller, "STANDARD"), ("Zeeland Tuin BV", "NL", "Femke Bos", other, "STANDARD"),
+                                                ("Sommerland Outdoor GmbH", "AT", "Klaus Huber", seller, "SUPER")):
+        person = demo.company(owner, name, country, contact, "Purchasing", company_type="RETAILER", grade="B", status="READY", product_categories=["folding chairs"])
+        sequence = Sequence.objects.create(contact=person, template_set=template, mailbox=boxes[owner.pk], owner_employee=owner, to_email=person.email, status="PENDING_REVIEW", kind=kind)
+        Draft.objects.bulk_create([Draft(sequence=sequence, step_number=step, subject=f"Folding chairs for {name}", body="Hello, we make folding chairs and tables.") for step in range(1, 6)])
+    Suppression.objects.create(email="daan@tulip.example", reason="UNSUBSCRIBE")
+    for name, country, contact in (("Hafen Camping GmbH", "DE", "Lena Brandt"), ("Kastel Garden Kft", "HU", "Eszter Nagy"), ("Polar Outdoor Oy", "FI", "Mika Laine")):
+        demo.company(seller, name, country, contact, "Buyer", company_type="IMPORTER", grade="A", status="NEW", product_categories=["camping chairs"], grade_reason="自己进口，有折叠椅系列")
+    rhein = demo.company(seller, "Rhein Freizeit GmbH", "DE", "Otto Klein", "Owner", company_type="RETAILER", grade="C", status="NEW", product_categories=["garden tables"])
+    LeadContact.objects.filter(pk=rhein.pk).update(email="", email_normalized="")
+    demo.company(seller, "Old Mill Chairs Ltd", "GB", "Ruth Lane", "Owner", company_type="MANUFACTURER", grade="C", status="DISQUALIFIED", unfit_reason="PEER", unfit_at=demo.now, product_categories=["folding chairs"])
+    return seller
+
+
 def build_sales(people: dict) -> dict:
     """在 ``build_demo`` 的基础上加两个业务员和他们的客户。"""
     demo = _Sales()
@@ -107,5 +133,5 @@ def build_sales(people: dict) -> dict:
     demo.received(anna, second, 5, "Warehouse in Riga", "For your colleague: please ship the Riga samples to dock 7.")
     demo.received(mart, second, 1, "Folding beds", "We want 800 folding beds, target price EUR 21.50.")
     SearchChannel.objects.update_or_create(code=OPENAI_WEB, defaults={"name": "OpenAI 联网搜索", "kind": "AUTO_SEARCH", "is_enabled": True, "paused_at": None, "daily_limit": 100000, "monthly_limit": 100000, "price_per_1k": Decimal(10)})
-    return {**people, "sales": first.pk, "sales2": second.pk}
+    return {**people, "sales": first.pk, "sales2": second.pk, "seller": _letters_and_leads(demo, second).pk}
 

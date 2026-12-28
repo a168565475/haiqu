@@ -3,6 +3,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import type { ModelClient } from '@/api/ai-models';
 import { outreachErrorMessage } from '@/api/outreach';
 import type { AiKey, AiKeyInput } from '@/types/outreach';
+import { keyProvider } from './model-display';
 import type { ModelSettingsState } from './use-model-settings';
 
 export type KeyDialogMode = 'add' | 'replace' | 'balance';
@@ -10,10 +11,12 @@ export type KeyDialogMode = 'add' | 'replace' | 'balance';
 /** API Key 只写不读：填过的 Key 提交后马上从页面里清掉 */
 export function useModelKeys(
   client: ModelClient,
-  { page, apply, load }: Pick<ModelSettingsState, 'page' | 'apply' | 'load'>
+  { page, form, apply, load }: Pick<ModelSettingsState, 'page' | 'form' | 'apply' | 'load'>
 ) {
   const keyBusy = ref('');
-  const keys = computed(() => page.value?.keys ?? []);
+  /** 只列正在看的那一家的 */
+  const provider = computed(() => keyProvider(form.provider));
+  const keys = computed(() => (page.value?.keys ?? []).filter(key => key.provider === provider.value));
   const firstActiveId = computed(() => keys.value.find(key => key.is_active)?.id);
   const keyDialog = reactive({
     visible: false,
@@ -105,7 +108,8 @@ export function useModelKeys(
 
   async function addKey(apiKey: string) {
     try {
-      apply(await client.createKey({ name: keyDialog.name.trim() || defaultName(), api_key: apiKey }), true);
+      const name = keyDialog.name.trim() || defaultName();
+      apply(await client.createKey({ name, api_key: apiKey, provider: provider.value }), true);
       ElMessage.success('已添加。可以点「测试」确认能用');
       return '';
     } catch (error) {
@@ -135,6 +139,7 @@ export function useModelKeys(
 
   return {
     keyBusy,
+    provider,
     keys,
     firstActiveId,
     keyDialog,

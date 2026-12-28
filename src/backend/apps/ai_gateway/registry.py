@@ -1,6 +1,6 @@
 """按配置选择模型与知识库实现。
 
-真实供应商：openai（M3）。未实现的供应商名直接报配置错误，
+真实供应商：openai（M3）；deepseek 只有带工具的对话，给企业智能体用。未实现的供应商名直接报配置错误，
 不静默退回 fake，避免生产环境误以为在调用真实模型。
 """
 from django.conf import settings
@@ -13,6 +13,7 @@ import time
 
 from .llm.base import LLMClient, LLMError, LLMRequest, LLMResponse, WebSearchOptions
 from .llm.chat import ChatCancelled, ChatClient, ChatRequest, ChatResponse, estimate_tokens
+from .llm.deepseek import DeepSeekClient
 from .llm.fake import FakeLLMClient
 from .llm.openai import OpenAIClient
 
@@ -91,7 +92,13 @@ class LoggedLLMClient:
         return response
 
 
-class FailoverOpenAIClient:
+def new_client(config, secret: str):
+    """按供应商建一个只用这个 Key 的客户端。"""
+    client = {"openai": OpenAIClient, "deepseek": DeepSeekClient}[config.provider]
+    return client(api_key=secret, model=config.model, base_url=config.base_url, reasoning_effort=config.reasoning_effort)
+
+
+class FailoverClient:
     """按顺序用多个 Key：当前 Key 额度用完、失效或解密失败时换下一个，其他错误直接报出。"""
 
     def __init__(self, config):
@@ -122,11 +129,7 @@ class FailoverOpenAIClient:
                 _mark_key(choice, error_code="KEY_DECRYPT_FAILED")
                 last_error = LLMError("KEY_DECRYPT_FAILED", "Key 无法解密：服务器加密密钥变了，请重新填一次。")
                 continue
-            client = LoggedLLMClient(
-                OpenAIClient(api_key=choice.secret, model=self.config.model, base_url=self.config.base_url,
-                             reasoning_effort=self.config.reasoning_effort),
-                "openai", api_key=choice.key, cost=self._cost,
-            )
+            client = LoggedLLMClient(new_client(self.config, choice.secret), self.config.provider, api_key=choice.key, cost=self._cost)
             try:
                 response = call(client)
             except LLMError as exc:
@@ -151,7 +154,7 @@ def get_llm_client() -> LLMClient:
     if config.provider not in LLM_PROVIDERS:
         raise ImproperlyConfigured(f"模型供应商 {config.provider!r} 尚未实现。")
     if config.provider == "openai":
-        return FailoverOpenAIClient(config)
+        return FailoverClient(config)
     return LoggedLLMClient(LLM_PROVIDERS[config.provider](), config.provider)
 
 
@@ -160,9 +163,9 @@ def get_chat_client(*, model: str = "", reasoning_effort: str = "", config=None)
     from .services import chat_config
 
     config = config or chat_config(model=model, reasoning_effort=reasoning_effort)
-    if config.provider != "openai":
+    if config.provider not in ("openai", "deepseek"):
         raise LLMError("NOT_OPENAI", "当前用的不是 OpenAI，请先把「模型供应商」选成 OpenAI 并保存。")
-    return FailoverOpenAIClient(config)
+    return FailoverClient(config)
 
 
 def get_kb_client() -> KnowledgeBaseClient:

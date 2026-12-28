@@ -32,7 +32,13 @@ const pages: Record<string, RecordPages> = {
     details: { 'workshop-outsourcing-tube-detail': 'id', 'warehouse-outsourcing-tube-detail': 'id' },
     lists: ['workshop-outsourcing', 'warehouse-outsourcing', 'workshop-scheduling', 'production-overview']
   },
-  FACTORY_WORK: { details: { 'factory-work-detail': 'id' }, lists: ['factory-work'] }
+  FACTORY_WORK: { details: { 'factory-work-detail': 'id' }, lists: ['factory-work'] },
+  LEAD_COMPANY: { details: {}, lists: ['outreach-companies', 'outreach-workbench'] },
+  LEAD_LETTERS: {
+    details: { 'outreach-sequence-review': 'id' },
+    lists: ['outreach-sequences', 'outreach-outbound', 'outreach-companies', 'outreach-workbench']
+  },
+  LEAD_SEARCH: { details: {}, lists: ['outreach-search'] }
 };
 
 /** 页签的身份里带着路由名和参数，见 utils/pageTabs 的 createPageTab */

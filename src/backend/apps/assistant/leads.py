@@ -56,7 +56,7 @@ def _phone(match: re.Match) -> str:
     return "[电话]" if len(re.sub(r"\D", "", match[0])) >= 9 else match[0]
 
 
-def _clean(text: str, limit: int) -> str:
+def clean_name(text: str, limit: int) -> str:
     """名字、职位这类短的：外面来的，去掉联系方式和金额，再限长，免得往里面塞长指令。"""
     return without_prices(without_contacts(" ".join(str(text or "").split())))[:limit]
 
@@ -93,7 +93,7 @@ def _country(code: str) -> str:
 
 
 def _products(company, most: int) -> list[str]:
-    return [_clean(name, 40) for name in (company.product_categories or [])[:most]]
+    return [clean_name(name, 40) for name in (company.product_categories or [])[:most]]
 
 
 def _record(company) -> Record:
@@ -131,7 +131,7 @@ def find_leads(actor, args) -> Found:
         companies = companies.filter(replied=True)
     total, rows = companies.count(), list(companies.order_by("grade", "-updated_at")[:30])
     owners = visibility.sees_all(actor.user)
-    return _page([{"company": _clean(company.name, 120), "country": _country(company.country_code), "type": company.get_company_type_display(), "products": _products(company, 5),
+    return _page([{"company": clean_name(company.name, 120), "country": _country(company.country_code), "type": company.get_company_type_display(), "products": _products(company, 5),
                    "grade": company.grade, "status": company.get_status_display(), "replied": company.replied,
                    **({"owner": company.owner_employee.display_name if company.owner_employee_id else "没有负责人"} if owners else {})} for company in rows],
                  total=total, records=[_record(company) for company in rows])
@@ -153,10 +153,10 @@ def _research(company) -> dict:
 
 def lead_detail(actor, args) -> Found:
     company = _pick(actor, _companies(actor), args["company"])
-    contacts = [{"name": _clean(contact.full_name, 80) or "没有写名字", "title": _clean(contact.title, 80), "decides": contact.is_decision_maker,
+    contacts = [{"name": clean_name(contact.full_name, 80) or "没有写名字", "title": clean_name(contact.title, 80), "decides": contact.is_decision_maker,
                  "reach": "、".join(filter(None, ("有邮箱" if contact.email else "", "有电话" if contact.phone or contact.whatsapp else "", "有领英" if contact.linkedin_url else ""))) or "没有联系方式"}
                 for contact in company.contacts.filter(archived_at__isnull=True).order_by("-is_decision_maker", "full_name")[:10]]
-    data = {"company": _clean(company.name, 120), "country": _country(company.country_code), "website": company.website_domain, "type": company.get_company_type_display(),
+    data = {"company": clean_name(company.name, 120), "country": _country(company.country_code), "website": company.website_domain, "type": company.get_company_type_display(),
             "products": _products(company, 10), "grade": company.grade, "grade_reason": said(company.grade_reason, 400), "status": company.get_status_display(),
             "unfit": company.get_unfit_reason_display() if company.unfit_reason else "", "notes": said(company.notes, 800), "contacts": contacts, **_research(company),
             "seen_on_the_web": [public(item.excerpt, 500) for item in Evidence.objects.filter(company=company).order_by("-retrieved_at")[:4]],
@@ -176,15 +176,15 @@ def lead_mails(actor, args) -> Found:
         records = (Record("客户", inbox[1], what=company.name, title="打开收到的邮件"),) if inbox else ()
     for link in replies.filter(company=company).select_related("inbound", "contact").order_by("-inbound__received_at")[:MOST_MAILS]:
         mail = link.inbound
-        rows.append((mail.received_at, {"day": timezone.localdate(mail.received_at), "kind": f"来信（{mail.get_category_display()}）", "from": _clean((link.contact and link.contact.full_name) or mail.from_name, 80),
+        rows.append((mail.received_at, {"day": timezone.localdate(mail.received_at), "kind": f"来信（{mail.get_category_display()}）", "from": clean_name((link.contact and link.contact.full_name) or mail.from_name, 80),
                                         "subject": said(mail.subject, 200), "text": said(mail.text_body), "summary": said(link.ai_summary_zh, 400), "handled": link.handled_at is not None}))
-    progress = [{"to": _clean(sequence.contact.full_name, 80) or "没有写名字", "status": sequence.get_status_display(), "stopped_because": _clean(sequence.stop_reason, 200), "started": sequence.started_at and timezone.localdate(sequence.started_at)}
+    progress = [{"to": clean_name(sequence.contact.full_name, 80) or "没有写名字", "status": sequence.get_status_display(), "stopped_because": clean_name(sequence.stop_reason, 200), "started": sequence.started_at and timezone.localdate(sequence.started_at)}
                 for sequence in letters.filter(contact__company=company).select_related("contact").order_by("-created_at")[:5]]
     sent = OutboundMessage.objects.filter(draft__sequence__in=letters.filter(contact__company=company).order_by().values("pk"), sent_at__isnull=False)
     for message in sent.select_related("draft__sequence__contact").order_by("-sent_at")[:MOST_MAILS]:
-        rows.append((message.sent_at, {"day": timezone.localdate(message.sent_at), "kind": f"我们发的开发信第 {message.draft.step_number} 封", "to": _clean(message.draft.sequence.contact.full_name, 80),
+        rows.append((message.sent_at, {"day": timezone.localdate(message.sent_at), "kind": f"我们发的开发信第 {message.draft.step_number} 封", "to": clean_name(message.draft.sequence.contact.full_name, 80),
                                        "subject": said(message.subject, 200), "text": said(message.text_body, 600)}))
     rows = [row for _, row in sorted(rows, key=lambda pair: pair[0], reverse=True)]
     missing = [f"他没有权限看{name}，这部分没有查，要告诉他。" for name, code in (("来信", REPLIES), ("开发信", LETTERS)) if not has_permission(actor, code)]
     warnings = [*missing, *([] if rows or progress else ["没有查到他看得到的来往邮件；可能还没有写过信，也可能信归别的同事。"])]
-    return Found({"company": _clean(company.name, 120), "letters": progress, "mails": rows[:MOST_MAILS]}, total=len(rows), truncated=len(rows) > MOST_MAILS, warnings=tuple(warnings), records=records)
+    return Found({"company": clean_name(company.name, 120), "letters": progress, "mails": rows[:MOST_MAILS]}, total=len(rows), truncated=len(rows) > MOST_MAILS, warnings=tuple(warnings), records=records)

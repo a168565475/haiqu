@@ -1,11 +1,15 @@
 import json
+from dataclasses import replace
 from decimal import Decimal
 
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import AssistantMessage, FakeChatClient, ToolCall, ToolMessage, UserMessage
+from apps.assistant import card_claims
+from apps.assistant.actions import ACTIONS
 from apps.assistant.grounding import unverified
+from apps.assistant.models import AssistantSettings
 from apps.assistant.redactor import Redactor
-from apps.assistant.runner import AgentRunner, RunLimits
+from apps.assistant.runner import AgentRunner, Observer, RunLimits
 from apps.organizations.models import Employee
 
 from .test_tools import DemoCase
@@ -35,6 +39,65 @@ class RunnerTests(DemoCase):
         self.assertEqual(second.messages[1].raw, ({"type": "reasoning"},))  # 同一问内带回推理
         self.assertIn("320", second.messages[2].output)
         self.assertTrue(all(not getattr(item, "raw", ()) for item in result.messages))  # 留给下一问的不带
+
+    def test_what_was_said_while_opening_a_page_is_kept(self):
+        """有的型号把答案和“打开页面”放在同一步，最后一步只说一句“已打开”。答案不能丢，也不能先冒出来又消失。"""
+        class Watcher(Observer):
+            shown, rounds = "", ()
+
+            def round_started(self, number):
+                self.rounds, self.shown = (*self.rounds, self.shown), ""
+
+            def text(self, piece):
+                self.shown += piece
+
+        opens, looks = use("open_page", "c2", page="采购跟踪"), use("find_stock", keyword="圆管")
+        for steps, expected in (((looks, replace(opens, text="还有 320 根。"), say("页面已打开。")), "还有 320 根。\n\n页面已打开。"),
+                                ((looks, replace(opens, text="还有 320 根。"), say("")), "还有 320 根。"),
+                                ((replace(looks, text="我先查一下。"), say("还有 320 根。")), "还有 320 根。"),  # 查之前的过场话不留
+                                ((replace(opens, text="我带你去。"), say("页面已打开。")), "页面已打开。")):
+            with self.subTest(expected):
+                watcher = Watcher()
+                self.assertEqual(self.ask("圆管还有多少？在哪看", *steps, observer=watcher).text, expected)
+                self.assertEqual(watcher.shown.strip(), expected)
+
+    def test_what_was_said_is_dropped_when_the_page_did_not_open(self):
+        """没开成的，不能把“已经打开”那段话留给他；告诉它没给看，让它把答案说完整。"""
+        looks, refused = use("find_stock", keyword="圆管"), use("open_page", "c2", page="没有这一页")
+        result = self.ask("圆管还有多少？", looks, replace(refused, text="还有 320 根，页面已经打开。"), say("还有 320 根。页面没有开成。"))
+        self.assertEqual(result.text, "还有 320 根。页面没有开成。")
+        self.assertIn("没有给他看", self.client_.calls[2].messages[-1].output)
+        both = AssistantMessage("还有 320 根，两页都打开了。", tool_calls=(*use("open_page", "c2", page="采购跟踪").tool_calls, *refused.tool_calls))
+        self.assertEqual(self.ask("圆管还有多少？", looks, both, say("还有 320 根。")).text, "还有 320 根。")  # 开了两页，有一页没开成
+        then = use("open_page", "c3", page="采购跟踪")
+        result = self.ask("圆管还有多少？", looks, replace(refused, text="还有 320 根，页面已经打开。"), replace(then, text="圆管还有 320 根。"), say("页面开好了。"))
+        self.assertEqual(result.text, "圆管还有 320 根。\n\n页面开好了。")  # 换个写法又开成了，留开成的那一步
+        self.assertIn("已经给他看了", self.client_.calls[3].messages[-1].output)
+        self.assertFalse([item for item in result.messages if "程序核对" in getattr(item, "output", "")])  # 注只给这一步看，不留到下一问
+
+    def test_a_card_that_is_not_there(self):
+        """说卡备好了、其实什么都没有放：退回去重答一次，再这么说由程序补一句。"""
+        ready, asked = "已为你备好一张新建外发单的确认卡：前脚管、后脚管。", "HT90008 前脚管送示例明亮喷塑厂，单子开起来"
+        result = self.ask(asked, say(ready), say("还没有办，发出日期没说。"))
+        self.assertEqual((result.text, result.rounds), ("还没有办，发出日期没说。", 2))
+        self.assertIn("这一问没有出过卡", self.client_.calls[1].messages[-1].text)
+        self.assertNotIn(ready, str(self.client_.calls[1].messages))
+        result = self.ask(asked, say(ready), say(ready))
+        self.assertEqual((result.text, result.rounds), (f"{ready}\n\n{card_claims.NOTE}", 2))
+        self.assertEqual(self.ask(asked, use("open_page", page="委外管理"), say(ready)).text, ready)  # 放了别的东西的先不管
+
+    def test_what_is_said_about_cards_that_is_true(self):
+        for text in ("确认卡没有生成：这句话里没有明说要派工作。", "这张卡没有生成，客户没找到。", "你说一声原因，我把确认卡备好给你点。", "如果要恢复，告诉我是哪张，我帮你备好确认卡。", "卡片准备好后，你在卡上填单价。",
+                     "那张确认卡只是放在那里，你没有点。", "上一条只是准备好确认卡，还没有派出去。", "要不要我把确认卡放在下面？", "这张单卡在喷塑，已经放了三天。",
+                     "流转卡已经做好了。", "工艺卡都已经备好。", "考勤卡已经放在门卫室了。", "物料卡已经生成。", "HT90001 的流转卡片已经放好了。"):
+            with self.subTest(text):
+                self.assertFalse(card_claims.says_ready(text))
+        for text in ("已为你备好一张新建外发单的确认卡：", "确认卡已经放在回答下面。", "这张确认卡就放在下面，你先不要点。", "验收的卡片都准备好了。",
+                     "下面是确认卡，请核对。", "请点击下方的确认卡。", "确认卡在下方。", "我给你出了一张确认卡。", "确认卡出来了。", "退回的卡片给你放好了。", "已经帮你备好了，点下面的确认卡就行。", "退回卡已经备好了。"):
+            with self.subTest(text):
+                self.assertTrue(card_claims.says_ready(text))
+        earlier = (UserMessage("暂停 HT90001，等颜色"), use("change_task"), ToolMessage("c1", json.dumps({"data": {"card": "暂停生产任务 HT90001"}})), say("卡放好了。"))
+        self.assertEqual(self.ask("等等，先不停了", say("好，这张确认卡就放在下面，你不要点。"), history=earlier).rounds, 1)  # 说的是前一问那张
 
     def test_customer_names_never_reach_the_model(self):
         result = self.ask("北岸花园还有哪些单？", use("find_tasks", keyword="客户#1", status="OPEN"), say("客户#1 有 HT90001 等 3 张。"))
@@ -89,17 +152,53 @@ class RunnerTests(DemoCase):
 
     def test_tools_offered_match_the_person(self):
         self.ask("有几张单？", say("没有权限"), who="nobody")
-        self.assertEqual({tool.name for tool in self.client_.calls[0].tools}, {"open_page", "search_history", "remember", "read_file", "export_excel", "my_todos"})
+        self.assertEqual({tool.name for tool in self.client_.calls[0].tools}, {"open_page", "search_history", "remember", "read_file", "export_excel", "my_todos", "my_work"})
         self.assertIn("周示例", self.client_.calls[0].system)
-        self.assertIn("他不能让你查或办的只有这几类：生产任务和进度、缺料、外发加工、出勤和报工、库存、采购、还没下单的料、BOM 用料、公司资料库、开采购单、领料单。", self.client_.calls[0].system)
+        self.assertIn("他不能让你查的只有这几类：生产任务和进度、缺料、外发加工、出勤和报工、库存、采购、还没下单的料、BOM 用料、公司资料库。", self.client_.calls[0].system)
+        self.assertIn("他没有权限办的只有这几件：开采购单、领料单。", self.client_.calls[0].system)
         self.ask("有几张单？", say("3 张"))
-        self.assertNotIn("他不能让你查或办的", self.client_.calls[0].system)
+        self.assertNotIn("他不能让你查的", self.client_.calls[0].system)
+        self.assertNotIn("他没有权限办的", self.client_.calls[0].system)
+
+    def test_what_he_may_not_do_is_not_what_he_may_not_see(self):
+        """PMC 不能暂停生产任务，但看得到哪张单停了。混在一张单子里时，“暂停的是哪张单”每次都被答成没有权限。"""
+        AssistantSettings.load()
+        AssistantSettings.objects.update(enabled_actions=list(ACTIONS))
+        self.ask("暂停的是哪张单？", use("find_tasks", status="PAUSED"), say("HT90004。"), who="planner")
+        rows = self.client_.calls[0].system.splitlines()
+        look, do = (next(row for row in rows if row.startswith(start)) for start in ("- 他不能让你查的只有", "- 他没有权限办的只有"))
+        self.assertNotIn("暂停", look)
+        self.assertIn("厂长派给别人的工作", look)
+        self.assertIn("暂停和恢复生产任务、", do)
+        self.assertIn("照样去查", do)
+
+    def test_no_permission_without_looking_is_sent_back_once(self):
+        """一次都没查就说没有权限，他看不了的又不是这一类：退回去让它查。退回的那句和核对的话都不留在对话里。"""
+        wrong = say("你在 ERP 里没有查看生产任务暂停情况的权限。")
+        result = self.ask("暂停的是哪张单？", wrong, use("find_tasks", status="PAUSED"), say("暂停的是 HT90004。"), who="planner")
+        self.assertEqual((result.text, result.rounds, [step.tool for step in result.steps]), ("暂停的是 HT90004。", 3, ["find_tasks"]))
+        self.assertIn("程序核对", self.client_.calls[1].messages[-1].text)
+        self.assertNotIn("程序核对", str(result.messages))
+        self.assertNotIn("没有查看", str(result.messages))
+        self.assertNotIn("程序核对", str(self.client_.calls[2].messages))
+        again = self.ask("暂停的是哪张单？", wrong, wrong, who="planner")  # 只退一次，不会来回转
+        self.assertEqual((again.rounds, again.stop_reason, "没有查看" in again.text), (2, "answered", True))
+
+    def test_true_refusals_are_left_alone(self):
+        for who, question, answer in (
+                ("keeper", "暂停的是哪张单？", "你在 ERP 里没有查看生产任务状态的权限。"), ("planner", "喷塑厂还有多少没回来？", "你在 ERP 里没有看外发加工的权限。"),
+                ("nobody", "乌管还有多少库存？", "你在 ERP 里没有看这类内容的权限。"), ("planner", "HT90001 的管材开领料单", "你没有开领料单的权限。"),
+                ("manager", "谁能看工资？", "看工资要有对应的权限，请找管理员开。")):
+            with self.subTest(question):
+                self.assertEqual(self.ask(question, say(answer), who=who).rounds, 1)
+        looked = self.ask("打开计划排产", use("open_page", page="计划排产", now=True), say("你没有打开“计划排产”的权限。"), who="keeper")
+        self.assertEqual(looked.rounds, 2)  # 查过、被拒了的，照实说
 
     def test_what_he_may_not_look_up_is_not_taken_too_far(self):
         """查不了的只是那几类内容：页面照样去开，能查的先查。看不了缺料、但看得了采购的，要去查没下单的料，不能一口回绝。"""
         def rules(who):
             self.ask("还差什么？", say("好"), who=who)
-            return next(row for row in self.client_.calls[0].system.splitlines() if "他不能让你查或办的" in row)
+            return next(row for row in self.client_.calls[0].system.splitlines() if "他不能让你查的" in row)
 
         hint = "去查还没下单的料和采购到货"
         for who, instead in (("planner", True), ("keeper", False), ("nobody", False)):

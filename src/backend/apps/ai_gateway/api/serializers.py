@@ -4,6 +4,7 @@ from rest_framework import serializers
 
 class AIKeySerializer(serializers.Serializer):
     id = serializers.UUIDField()
+    provider = serializers.CharField()
     name = serializers.CharField()
     hint = serializers.CharField()
     is_active = serializers.BooleanField()
@@ -40,7 +41,7 @@ class AIModelOptionSerializer(serializers.Serializer):
 
 def _validate_api_key(value):
     if value and (len(value) < 20 or any(ch.isspace() for ch in value)):
-        raise serializers.ValidationError("API Key 格式不对，请完整复制 OpenAI 后台给的 Key。")
+        raise serializers.ValidationError("API Key 格式不对，请完整复制后台给的 Key。")
     return value
 
 
@@ -78,6 +79,7 @@ class AIConnectionTestSerializer(serializers.Serializer):
     latency_ms = serializers.IntegerField()
     input_tokens = serializers.IntegerField()
     output_tokens = serializers.IntegerField()
+    balance = serializers.CharField(help_text="账号还剩多少钱；只有 DeepSeek 查得到，查不到是空的")
 
 
 class AIConnectionTestResponseSerializer(serializers.Serializer):

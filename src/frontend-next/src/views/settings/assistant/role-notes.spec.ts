@@ -28,6 +28,8 @@ const note = (values: Partial<AssistantRoleNote> = {}): AssistantRoleNote => ({
   reviewed_at: null,
   created_at: '2026-12-24T06:00:00Z',
   hint: '',
+  seen: '',
+  examples: [],
   ...values
 });
 const hint = '这句像是现在的数，请确认写的是规则不是现状。';
@@ -79,6 +81,30 @@ describe('岗位知识', () => {
     expect(document.querySelector('[role="alert"].text-warning')?.textContent).toBe(hint);
     await press('通过');
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining(hint) }));
+  });
+
+  it('程序提的做法写明出现几次、附上例子，只能给岗位用', async () => {
+    const way = note({
+      kind: 'WAY',
+      kind_label: '做法',
+      text: '采购查完没下单的料后，常接着开采购单。',
+      proposer: '',
+      seen: '最近 30 天出现 5 次，3 个人',
+      examples: ['… 还有哪些料没下单']
+    });
+    mocked.fetchRoleNotes.mockResolvedValue({ rows: [way], roles });
+    mocked.saveRoleNote.mockResolvedValue({ ...way, status: 'APPROVED' });
+    await open(RoleNoteList);
+    expect(document.body.textContent).toContain('最近 30 天出现 5 次，3 个人');
+    expect(document.body.textContent).toContain('程序');
+    await press('审核');
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('… 还有哪些料没下单');
+    expect(dialog.textContent).toContain('不会因此自己去办');
+    expect(dialog.textContent).not.toContain('所有岗位都用');
+    expect(dialog.querySelector('textarea')!.getAttribute('maxlength')).toBe('80');
+    await press('通过');
+    expect(mocked.saveRoleNote).toHaveBeenCalledWith('n1', expect.objectContaining({ kind: 'WAY', role_ids: ['r1'] }));
   });
 
   it('待审核的可以不通过，生效的可以停用，停用的可以再启用', async () => {

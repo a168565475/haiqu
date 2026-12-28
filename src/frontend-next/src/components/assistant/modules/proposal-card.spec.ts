@@ -47,7 +47,9 @@ done.items = [{ ...done.items[0], status: 'DONE' }];
 function open(proposal: AssistantProposal) {
   const store = useAssistantStore();
   store.conversationId = 'c1';
-  store.turns = [{ id: 't1', conversation_id: 'c1', proposals: [proposal], tasks: [] } as unknown as AssistantTurn];
+  store.turns = [
+    { id: 't1', conversation_id: 'c1', picks: [], proposals: [proposal], tasks: [] } as unknown as AssistantTurn
+  ];
   const wrapper = mount(
     {
       components: { ProposalCard },
@@ -234,6 +236,7 @@ describe('确认卡', () => {
       mocked.pollTurn.mockResolvedValue({
         id: 't1',
         conversation_id: 'c1',
+        picks: [],
         proposals: [structuredClone(saved)],
         tasks: []
       } as never);
@@ -268,6 +271,7 @@ describe('确认卡', () => {
     mocked.pressProposal.mockResolvedValueOnce({ ...reverse, state: 'DONE' });
     mocked.pollTurn.mockResolvedValue({
       ...store.turns[0],
+      picks: [],
       proposals: [
         { ...done, can_undo: false },
         { ...reverse, state: 'DONE', can_undo: false }

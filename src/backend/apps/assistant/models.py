@@ -51,6 +51,7 @@ class Turn(TimeStampedModel):
     number = models.PositiveIntegerField()
     question = models.TextField()
     page_path = models.CharField(max_length=300, blank=True)  # 提问时正开着的页面，只作线索
+    about = models.JSONField(null=True, blank=True)  # 接着哪条消息问的，见 messages.quoted
     status = models.CharField(max_length=12, choices=TurnStatus.choices, default=TurnStatus.QUEUED)
     stop_requested = models.BooleanField(default=False)
     lease_owner = models.UUIDField(null=True, blank=True)
@@ -61,6 +62,7 @@ class Turn(TimeStampedModel):
     error = models.CharField(max_length=300, blank=True)  # 给员工看的说明
     links = models.JSONField(default=dict, blank=True)  # 单号 → 页面地址，只含工具结果里出现过的
     actions = models.JSONField(default=list, blank=True)  # 打开页面：[{title, path, now, guide}]
+    followups = models.JSONField(null=True, blank=True)  # 下一步按钮：[{key, title, ask, page, number, guide, used_at}]
     warnings = models.JSONField(default=list, blank=True)
     unverified = models.JSONField(default=list, blank=True)  # 对不上来源的单号和数字
     stop_reason = models.CharField(max_length=20, blank=True)
@@ -76,6 +78,7 @@ class Turn(TimeStampedModel):
     # 员工点“答得不对”后才给管理员看。
     reported_at = models.DateTimeField(null=True, blank=True)
     report_note = models.CharField(max_length=500, blank=True)
+    useful_at = models.DateTimeField(null=True, blank=True)  # 点了“有用”：这一问的问法去掉名字和单号后，可以给管理员当例子
     issue_kind = models.CharField(max_length=20, choices=IssueKind.choices, blank=True)
     issue_note = models.CharField(max_length=500, blank=True)
     issue_closed_at = models.DateTimeField(null=True, blank=True)
@@ -190,6 +193,7 @@ class Alias(TimeStampedModel):
 class RoleNoteKind(models.TextChoices):
     NOTE = "NOTE", "岗位说明"
     ALIAS = "ALIAS", "岗位叫法"
+    WAY = "WAY", "做法"  # 程序从办成的事里拼出来提的，见 ways.py；页面上不能新写
 
 
 class RoleNoteStatus(models.TextChoices):
@@ -212,6 +216,7 @@ class RoleNote(TimeStampedModel):
     turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")  # 从哪条错题来的
     memory = models.OneToOneField(Memory, null=True, blank=True, on_delete=models.SET_NULL, related_name="role_note")  # 员工提议的那条习惯
     alias = models.OneToOneField(Alias, null=True, blank=True, on_delete=models.SET_NULL, related_name="role_note")  # 员工提议的那条叫法
+    way = models.JSONField(null=True, blank=True)  # 只有做法才有：{role, tools, action, clicked}，都是程序登记的名字；改了字也认得是同一条
     reviewed_by = models.ForeignKey("organizations.Employee", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     reviewed_at = models.DateTimeField(null=True, blank=True)
 
@@ -223,6 +228,24 @@ class RoleNote(TimeStampedModel):
 
     def __str__(self):
         return f"{self.phrase} = {self.text}" if self.phrase else self.text
+
+
+class Way(TimeStampedModel):
+    """一次办成的事：先查了哪几样，最后办了什么。只有程序登记的名字，没有原话、单号、客户和数量，也不连到那一问。保留 180 天。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    role_code = models.CharField(max_length=50)
+    tools = models.JSONField()  # 用过的查询，按先后，去掉重复
+    action = models.CharField(max_length=30)  # 见 ways.DEEDS
+    clicked = models.JSONField(default=list, blank=True)  # 点过的下一步按钮
+
+    class Meta:
+        db_table = "assistant_way"
+        ordering = ["created_at", "id"]
+        indexes = [models.Index(fields=["created_at"], name="assistant_way_created_idx")]
+
+    def __str__(self):
+        return f"{self.role_code}：{'、'.join(self.tools)} → {self.action}"
 
 
 class FileKind(models.TextChoices):
@@ -345,6 +368,33 @@ class ProposalItem(TimeStampedModel):
         constraints = [models.UniqueConstraint(fields=["proposal", "number"], name="assistant_proposal_item_uniq")]
 
 
+class PickState(models.TextChoices):
+    WAITING = "WAITING", "等他选"
+    CHOSEN = "CHOSEN", "选好了"
+    VOID = "VOID", "作废"
+
+
+class Pick(TimeStampedModel):
+    """一张选项卡：办事还缺哪几项，列出来给他点，见 ``asks.py``。点完程序接着办，不再问模型。过期不另存状态，看 ``expires_at``。"""
+
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.CASCADE, related_name="picks")
+    operation = models.CharField(max_length=30)  # 见 asks.py
+    given = models.JSONField(default=dict)  # 工具的参数，缺的几项已经拿掉
+    fields = models.JSONField(default=list)  # 页面上的几项和能选的，提交时重新查，不以这里为准
+    chosen = models.JSONField(default=list, blank=True)  # 他点的和填的：[{field, label, choices: [{value, label}], text}]
+    state = models.CharField(max_length=10, choices=PickState.choices, default=PickState.WAITING)
+    expires_at = models.DateTimeField()
+    after = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="later")  # 接着哪一张问的
+    proposal = models.OneToOneField(Proposal, null=True, blank=True, on_delete=models.SET_NULL, related_name="pick")  # 选完放出来的确认卡
+    outcome = models.CharField(max_length=300, blank=True)  # 不出确认卡的，办成了什么
+
+    class Meta:
+        db_table = "assistant_pick"
+        ordering = ["created_at", "id"]
+        constraints = [models.CheckConstraint(condition=Q(state__in=PickState.values), name="assistant_pick_state_valid")]
+
+
 class TaskStatus(models.TextChoices):
     QUEUED = "QUEUED", "排队中"
     RUNNING = "RUNNING", "处理中"
@@ -392,6 +442,8 @@ class WatchKind(models.TextChoices):
     STATUS = "STATUS", "生产任务状态变化"
     DUE = "DUE", "交期前还没完工"
     MATERIAL = "MATERIAL", "缺料解除"
+    SEARCH = "SEARCH", "客户搜索跑完"  # 这两种由程序建，不是他要盯的，见 lead_notices.py
+    LETTERS = "LETTERS", "开发信写完"
 
 
 class WatchStatus(models.TextChoices):
@@ -470,7 +522,7 @@ class Schedule(TimeStampedModel):
 
 # 方案把库存、采购、BOM 放在第 1b 步上线：工具已经写好，默认关着，管理员可以单独打开。
 def default_disabled_tools() -> list[str]:
-    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel", "prepare_form", "my_todos", "run_flow", "start_task", "watch", "schedule", "search_library", "find_leads", "lead_detail", "lead_mails", "use_skill", "read_method", "show_draft", "search_web"]
+    return ["find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel", "prepare_form", "my_todos", "run_flow", "start_task", "watch", "schedule", "search_library", "find_leads", "lead_detail", "lead_mails", "use_skill", "read_method", "show_draft", "search_web", "next_steps", "pick_cards", "learned_ways", "my_work"]
 
 
 class AssistantSettings(TimeStampedModel):
@@ -480,6 +532,10 @@ class AssistantSettings(TimeStampedModel):
     enabled = models.BooleanField(default=False)
     model_name = models.CharField(max_length=100, default="gpt-6.2-sol")
     reasoning_effort = models.CharField(max_length=20, default="low", blank=True)
+    # 两家的设置各存各的，来回换不用重填。下面到 llm_base_url 都是 OpenAI 那份（model_name、reasoning_effort 也是）。
+    provider = models.CharField(max_length=20, choices=[("openai", "OpenAI"), ("deepseek", "DeepSeek")], default="openai", db_default="openai")
+    deepseek_model = models.CharField(max_length=100, default="deepseek-flash", db_default="deepseek-flash")
+    deepseek_effort = models.CharField(max_length=20, default="low", db_default="low")
     own_connection = models.BooleanField(default=False)  # 关着时 Key 和地址沿用获客的；开了只用自己的
     llm_base_url = models.CharField(max_length=250, blank=True)  # 单独设置时用，空表示 OpenAI 默认地址
     disabled_tools = models.JSONField(default=default_disabled_tools, blank=True)

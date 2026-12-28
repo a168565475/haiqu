@@ -34,6 +34,7 @@ class LLMCallLog(TimeStampedModel):
 class LLMProvider(models.TextChoices):
     FAKE = "fake", "假模型（只用于测试）"
     OPENAI = "openai", "OpenAI"
+    DEEPSEEK = "deepseek", "DeepSeek"  # 只给企业智能体用，获客没有接
 
 
 class AIModule(models.TextChoices):
@@ -78,9 +79,10 @@ class AISettings(TimeStampedModel):
 
 
 class AIKey(TimeStampedModel):
-    """OpenAI API Key，每个模块可以有多个：按顺序用，额度用完或 Key 失效时自动换本模块的下一个。"""
+    """API Key，每个模块、每家供应商可以有多个：按顺序用，额度用完或 Key 失效时自动换本模块同一家的下一个，不会换到另一家去。"""
 
     module = models.CharField(max_length=20, choices=AIModule.choices, default=AIModule.OUTREACH, db_default=AIModule.OUTREACH)
+    provider = models.CharField(max_length=20, choices=LLMProvider.choices, default=LLMProvider.OPENAI, db_default=LLMProvider.OPENAI)
     name = models.CharField(max_length=100)
     # Fernet 密文（OUTREACH_MAILBOX_FERNET_KEYS），明文永不入库、永不从接口返回。
     api_key_encrypted = models.TextField()

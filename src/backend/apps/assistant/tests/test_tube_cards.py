@@ -117,8 +117,50 @@ class TubeCardTests(TubeCase):
         self.assertEqual(sorted(parts), ["前脚管 黑色：240 支", "后脚管 黑色：240 支"])
         self.assertNotIn("没选的部位", str(result))
 
+    def parts_of(self, words, *names, quantity=None):
+        result = self.create(f"HT90008 {words}，发去示例明亮喷塑厂，明天发，5 天后回", parts=[{"name": name, **({"quantity": quantity} if quantity else {})} for name in names])
+        return sorted(row["after"] for row in result["data"]["changes"][0]["changes"] if row["name"] == "部位") if "data" in result and "changes" in result["data"] else result
+
+    def test_front_and_back_said_in_one_word(self):
+        """“前后脚管”是前脚管和后脚管：照抄的、模型自己拆开的都认。"""
+        both = ["前脚管 黑色：240 支", "后脚管 黑色：240 支"]
+        for words in ("前后脚管一起", "前后的脚管", "前、后脚管", "把前后脚管发出去"):
+            for names in (("前后脚管",), ("前脚管", "后脚管"), ("前后脚管", "前脚管")):
+                with self.subTest(f"{words} {names}"):
+                    self.assertEqual(self.parts_of(words, *names), sorted(both))
+
+    def test_front_and_back_with_a_number(self):
+        two_hundred = sorted(["前脚管 黑色：200 支（订单要 240 支）", "后脚管 黑色：200 支（订单要 240 支）"])
+        for words in ("前后脚管各 200 支", "前后脚管每样 200 支", "前后脚管分别 200 支"):
+            with self.subTest(words):
+                self.assertEqual(self.parts_of(words, "前后脚管", quantity=200), two_hundred)
+                self.assertEqual(self.parts_of(words, "前脚管", "后脚管", quantity=200), two_hundred)
+        self.assertEqual(self.parts_of("前脚管 200 支，后脚管 200 支", "前脚管", "后脚管", quantity=200), two_hundred)
+        for names in (("前后脚管",), ("前脚管", "后脚管")):
+            self.assertIn("前脚管、后脚管是合起来说的，分不清是各 200 支，还是一共 200 支", self.parts_of("前后脚管 200 支", *names, quantity=200)["error"])
+        self.assertIn("分不清", self.parts_of("前后脚管 200 支", "后脚管", quantity=200)["error"])
+
+    def test_one_of_the_pair_brings_the_other(self):
+        """他合着说的，模型只给了一个：另一个补上，不能只发一半。"""
+        both, words = sorted(["前脚管 黑色：240 支", "后脚管 黑色：240 支"]), "建喷塑外发单，前后脚管"
+        for name in ("前脚管", "后脚管"):
+            self.assertEqual(self.parts_of(words, name), both)
+            self.assertEqual(self.parts_of("前后脚管各 200 支", name, quantity=200), sorted(["前脚管 黑色：200 支（订单要 240 支）", "后脚管 黑色：200 支（订单要 240 支）"]))
+        self.assertEqual(self.parts_of("前后脚管都做好了，先把前脚管", "前脚管"), ["前脚管 黑色：240 支"])  # 后面又单独说了一个，就只发这个
+        self.assertEqual(self.parts_of("后脚管", "后脚管"), ["后脚管 黑色：240 支"])
+
+    def test_only_what_is_really_there_is_taken_apart(self):
+        self.assertIn("没有说过部位“后脚管”", self.parts_of("前脚管", "前脚管", "后脚管")["error"])  # 他只说了一个
+        self.assertIn("“左右脚管”没有找到", self.parts_of("左右脚管", "左右脚管")["error"])
+        BomLine.objects.filter(part_name="后脚管").update(part_name="扶手管")
+        self.assertIn("“前后脚管”没有找到", self.parts_of("前后脚管", "前后脚管")["error"])  # 只有前脚管的单，不能只发一半
+        self.assertIn("没有说过部位“前脚管”", self.parts_of("前后脚管", "前脚管")["error"])
+        BomLine.objects.filter(part_name="扶手管").update(part_name="后脚管")
+        BomLine.objects.filter(part_name="前脚管").update(part_name="扶手管")
+        self.assertIn("没有说过部位“后脚管”", self.parts_of("前后脚管", "后脚管")["error"])  # “前后脚管”里有“后脚管”三个字，不算单独说了
+
     def test_wrong_things_are_refused_before_the_price(self):
-        self.refused(self.create(ASKED.replace("HT90008", "HT90001"), task_number="HT90001"), "已有有效委外总单")
+        self.refused(self.create(ASKED.replace("HT90008", "HT90001"), task_number="HT90001"), "外发单已经建过了")
         self.refused(self.create(ASKED.replace("HT90008", "HT90003-1"), task_number="HT90003-1"), "没有喷塑工艺")
         self.refused(self.create(dispatch_date=day(5), return_date=day(1)), "不能早于计划发出日期")
         self.refused(self.create(who="follower"), "没有查看这类内容的权限")

@@ -5,13 +5,14 @@ from rest_framework import serializers
 
 from apps.outsourcing.models import PriceUnit
 
-from .. import proposals, role_notes, schedules
+from .. import asks, features, proposals, role_notes, schedules, ways
 from ..actions import ACTIONS, Wording
 from ..forms import draft_state
 from ..models import (
-    Alias, AliasStatus, AssistantFile, AssistantSettings, BackgroundTask, Conversation, Draft, FileKind, IssueKind, Memory, Proposal, ProposalItem, ProposalStatus, RoleNote, Schedule,
-    RoleNoteKind, Step, Turn, TurnStatus, Watch,
+    Alias, AliasStatus, AssistantFile, AssistantSettings, BackgroundTask, Conversation, Draft, FileKind, IssueKind, Memory, Pick, PickState, Proposal, ProposalItem, ProposalStatus, RoleNote, Schedule,
+    RoleNoteKind, RoleNoteStatus, Step, Turn, TurnStatus, Watch,
 )
+from ..operations import OPERATIONS
 from ..services import QUESTION_CHARS
 from ..tools import TOOLS
 from ..tube_orders import price_lines
@@ -254,12 +255,60 @@ class ScheduleSerializer(serializers.ModelSerializer):
         return schedules.when(obj)
 
 
+class PickSerializer(serializers.ModelSerializer):
+    """选项卡：还能选的时候带着选项，选过以后只说选了什么。"""
+
+    label = serializers.SerializerMethodField(help_text="要办的是哪件事")
+    state = serializers.SerializerMethodField(help_text="WAITING、CHOSEN、VOID、EXPIRED")
+    fields_to_pick = serializers.SerializerMethodField(help_text="[{name, label, kind, many, optional, aside, typed, hint, rows: [{value, label, note}], more}]")
+    chosen = serializers.SerializerMethodField(help_text="他选了什么：[{label, text}]")
+    outcome = serializers.SerializerMethodField(help_text="接着办成了什么；下面另有卡片写着的不重复")
+    left = serializers.SerializerMethodField(help_text="这一批办完以后还有几个，可以接着下一批")
+
+    class Meta:
+        model = Pick
+        fields = ["id", "label", "state", "expires_at", "fields_to_pick", "chosen", "outcome", "proposal_id", "left"]
+        read_only_fields = fields
+
+    def get_label(self, obj) -> str:
+        operation = OPERATIONS.get(obj.operation)
+        return operation.label if operation else "这件事"
+
+    def get_state(self, obj) -> str:
+        if obj.state == PickState.WAITING and self.context.get("off"):
+            return PickState.VOID
+        return "EXPIRED" if asks.expired(obj) else obj.state
+
+    def get_fields_to_pick(self, obj) -> list[dict]:
+        return [{key: value for key, value in row.items() if key != "only"} for row in obj.fields] if self.get_state(obj) == PickState.WAITING else []
+
+    def get_chosen(self, obj) -> list[dict]:
+        return asks.chosen_text(obj)
+
+    def get_outcome(self, obj) -> str:
+        return "" if obj.operation in {"watch", "schedule"} else obj.outcome
+
+    def get_left(self, obj) -> int:
+        return 0 if self.context.get("off") else asks.left_over(obj)
+
+
+class PickAnswerSerializer(serializers.Serializer):
+    values = serializers.ListField(child=serializers.CharField(max_length=100), required=False, default=list, max_length=asks.SHOWN)
+    text = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+
+
+class PickInputSerializer(serializers.Serializer):
+    values = serializers.DictField(child=PickAnswerSerializer(), help_text="{哪一项: {values: [规范值], text: 自己打的字}}")
+
+
 class TurnSerializer(serializers.ModelSerializer):
+    followups = serializers.SerializerMethodField(help_text="下一步按钮：{key, title, used}")
     schedules = ScheduleSerializer(many=True, read_only=True)
     tasks = TaskSerializer(many=True, read_only=True)
     watches = WatchSerializer(many=True, read_only=True)
     unfinished = serializers.SerializerMethodField(help_text="查询次数或时间用完了，还没查完；可以转到后台接着查")
     drafts = DraftSerializer(many=True, read_only=True)
+    picks = serializers.SerializerMethodField(help_text="选项卡；关掉以后还没选的一律作废，不再发选项")
     proposals = ProposalSerializer(many=True, read_only=True)
     uploads = serializers.SerializerMethodField(help_text="跟着这一问发来的文件")
     exports = serializers.SerializerMethodField(help_text="这一问导出的文件")
@@ -268,13 +317,31 @@ class TurnSerializer(serializers.ModelSerializer):
     steps = StepSerializer(many=True, read_only=True)
     active = serializers.SerializerMethodField(help_text="还在排队或回答")
     reported = serializers.SerializerMethodField(help_text="本人点过“答得不对”")
+    useful = serializers.SerializerMethodField(help_text="本人点过“有用”；空的是管理员没有开放，不显示这个按钮")
     queue_ahead = serializers.SerializerMethodField(help_text="排队时前面还有几个")
 
     class Meta:
         model = Turn
-        fields = ["id", "conversation_id", "number", "question", "status", "status_label", "active", "queue_ahead", "answer", "error",
-                  "links", "actions", "warnings", "steps", "memories", "uploads", "exports", "drafts", "proposals", "tasks", "watches", "schedules", "unfinished", "reported", "report_note", "created_at", "finished_at"]
+        fields = ["id", "conversation_id", "number", "question", "about", "status", "status_label", "active", "queue_ahead", "answer", "error",
+                  "links", "actions", "followups", "warnings", "steps", "memories", "uploads", "exports", "drafts", "picks", "proposals", "tasks", "watches", "schedules", "unfinished", "reported", "useful", "report_note", "created_at", "finished_at"]
         read_only_fields = fields
+
+    def _is_on(self, name: str) -> bool:
+        """一次请求里只看一遍设置，一段对话有几十问。"""
+        if not hasattr(self, "_disabled"):
+            self._disabled = AssistantSettings.load().disabled_tools
+        return features.is_on(name, self._disabled)
+
+    @extend_schema_field(PickSerializer(many=True))
+    def get_picks(self, obj):
+        rows = list(obj.picks.all())
+        return PickSerializer(rows, many=True, context={"off": not self._is_on(features.PICK_CARDS)}).data if rows else []
+
+    def get_followups(self, obj) -> list[dict]:
+        """替他问的那一句不给前端：点了只传 key，问什么以服务器存的为准。关掉以后，旧回答的也不给。"""
+        if not obj.followups or not self._is_on(features.NEXT_STEPS):
+            return []
+        return [{"key": row["key"], "title": row["title"], "used": bool(row["used_at"])} for row in obj.followups or []]
 
     @extend_schema_field(FileSerializer(many=True))
     def get_uploads(self, obj):
@@ -298,6 +365,9 @@ class TurnSerializer(serializers.ModelSerializer):
 
     def get_reported(self, obj) -> bool:
         return obj.reported_at is not None
+
+    def get_useful(self, obj) -> bool | None:
+        return obj.useful_at is not None if self._is_on(features.LEARNED_WAYS) else None
 
     def get_queue_ahead(self, obj) -> int:
         return Turn.objects.filter(status=TurnStatus.QUEUED, created_at__lt=obj.created_at).count() if obj.status == TurnStatus.QUEUED else 0
@@ -325,11 +395,57 @@ class AskSerializer(serializers.Serializer):
     conversation_id = serializers.UUIDField(required=False, allow_null=True)
     page = serializers.CharField(max_length=300, required=False, allow_blank=True, help_text="正开着的页面地址，只作线索")
     file_ids = serializers.ListField(child=serializers.UUIDField(), required=False, max_length=20)
+    message_id = serializers.UUIDField(required=False, allow_null=True, help_text="接着哪条消息问的")
 
 
 class ReportSerializer(serializers.Serializer):
     wrong = serializers.BooleanField()
     note = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+
+
+class UsefulSerializer(serializers.Serializer):
+    useful = serializers.BooleanField()
+
+
+class FollowupSerializer(serializers.Serializer):
+    key = serializers.CharField(max_length=30)
+
+
+class MessageQuerySerializer(serializers.Serializer):
+    page = serializers.IntegerField(min_value=1, max_value=1000, default=1)
+    after = serializers.DateTimeField(required=False, help_text="只要这个时刻以后来的、还没看过的")
+
+
+class MessageSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    source = serializers.ChoiceField(choices=["WATCH", "SCHEDULE", "TASK", "ERP"])
+    source_label = serializers.CharField()
+    event_code = serializers.CharField()
+    event_name = serializers.CharField()
+    title = serializers.CharField()
+    body = serializers.CharField(allow_blank=True)
+    created_at = serializers.DateTimeField()
+    read_at = serializers.DateTimeField(allow_null=True)
+    target = serializers.DictField(allow_null=True)
+    target_accessible = serializers.BooleanField()
+    conversation_id = serializers.UUIDField(allow_null=True, help_text="本来就是一段对话的，直接打开那一段")
+
+
+class MessageListSerializer(serializers.Serializer):
+    data = MessageSerializer(many=True)
+    count = serializers.IntegerField(required=False)
+    page = serializers.IntegerField(required=False)
+    unread = serializers.IntegerField(required=False)
+
+
+class OpenedMessageSerializer(MessageSerializer):
+    link = serializers.DictField(allow_null=True, help_text="盯的那张单，或搜完、写完该看的那一页：{title, path, label}，label 是按钮上的字")
+
+
+class ShortcutsSerializer(serializers.Serializer):
+    do = serializers.ListField(child=serializers.DictField(), help_text="带着办的：{title, path, guide}")
+    ask = serializers.ListField(child=serializers.CharField(), help_text="点了就替他问的")
+    hints = serializers.ListField(child=serializers.DictField(), help_text="停在某一页时搭的话：{path, text, do, ask}")
 
 
 class PollQuerySerializer(serializers.Serializer):
@@ -462,15 +578,23 @@ class RoleNoteSerializer(serializers.ModelSerializer):
     proposer = serializers.CharField(source="employee.display_name", default="")
     reviewer = serializers.CharField(source="reviewed_by.display_name", default="")
     hint = serializers.SerializerMethodField(help_text="保存和审核时要管理员留意的")
+    seen = serializers.SerializerMethodField(help_text="做法才有：最近出现了几次、几个人")
+    examples = serializers.SerializerMethodField(help_text="做法待审核时才有：员工点过“有用”的问法，去掉了名字和单号")
 
     class Meta:
         model = RoleNote
         fields = ["id", "kind", "kind_label", "phrase", "text", "roles", "everyone", "status", "status_label", "proposer", "reviewer",
-                  "reviewed_at", "created_at", "hint"]
+                  "reviewed_at", "created_at", "hint", "seen", "examples"]
         read_only_fields = fields
 
     def get_hint(self, obj) -> str:
         return role_notes.hint(obj)
+
+    def get_seen(self, obj) -> str:
+        return ways.seen(obj)
+
+    def get_examples(self, obj) -> list[str]:
+        return ways.examples(obj) if obj.status == RoleNoteStatus.PROPOSED else []
 
 
 class RoleNoteListSerializer(serializers.Serializer):

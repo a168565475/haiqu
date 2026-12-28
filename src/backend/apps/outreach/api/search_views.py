@@ -642,12 +642,7 @@ class SearchViewSet(viewsets.GenericViewSet):
         """指令搜索：一条指令按「国家 × 方向」排成几次；返回排上的几次。"""
         serializer = GuidedSearchSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
-            waiting = self._waiting(request)
-            runs = guided.queue_guided(**serializer.validated_data, employee=request.employee)
-            if waiting + len(runs) > self.GUIDED_QUEUE_LIMIT:
-                raise ValidationError({"detail": [f"这条指令要搜 {len(runs)} 次，加上排队的 {waiting} 次超过 "
-                                                  f"{self.GUIDED_QUEUE_LIMIT} 次。少选几个国家或方向，或等搜完再加。"]})
+        runs = guided.start(**serializer.validated_data, employee=request.employee)
         return Response({"data": SearchRunSerializer(runs, many=True).data}, status=status.HTTP_201_CREATED)
 
     @extend_schema(request=GuidedSentenceSerializer)
@@ -659,7 +654,6 @@ class SearchViewSet(viewsets.GenericViewSet):
         return Response({"data": guided_sentence.parse(serializer.validated_data["text"])})
 
     QUEUE_LIMIT = 20
-    GUIDED_QUEUE_LIMIT = 40
 
     def _waiting(self, request) -> int:
         return SearchRun.objects.filter(status__in=search.OPEN_STATUSES, requested_by_employee=request.employee).count()

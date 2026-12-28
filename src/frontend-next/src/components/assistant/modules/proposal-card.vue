@@ -15,6 +15,7 @@ import type {
   AssistantProposalState
 } from '@/types/assistant';
 import { useRecordRefresh } from '../use-record-refresh';
+import { useReport } from '../use-report';
 import ProposalPrices from './proposal-prices.vue';
 
 /** 确认卡：写清会改什么，本人点了才执行 */
@@ -22,6 +23,9 @@ const props = defineProps<{ proposal: AssistantProposal; turnId: string }>();
 const assistant = useAssistantStore();
 const router = useRouter();
 const refreshRecords = useRecordRefresh();
+const report = useReport();
+/** 整问已经标过“答得不对”的，卡上不再给一个 */
+const canReport = computed(() => !assistant.turns.find(turn => turn.id === props.turnId)?.reported);
 
 const states: Record<AssistantProposalState, { label: string; tone: StatusTone }> = {
   PRICING: { label: '等你填单价', tone: 'waiting' },
@@ -141,6 +145,14 @@ const press = (action: AssistantProposalPress) =>
     <header class="flex flex-wrap items-center gap-8px">
       <strong class="font-600">{{ proposal.label }}</strong>
       <StatusTag :tone="states[state].tone" :label="headline" />
+      <ElButton
+        v-if="canReport"
+        text
+        class="ml-auto"
+        @click="report({ id: turnId, reported: false }, `${proposal.label} ${proposal.items[0]?.title ?? ''}`)"
+      >
+        备得不对
+      </ElButton>
     </header>
     <ElCheckbox v-if="batch && isOpen(state)" v-model="allChosen" class="h-auto!" :disabled="Boolean(working)">
       全选（{{ ready.length }} 项）

@@ -22,8 +22,8 @@ from django.conf import settings
 from .base import QUOTA_CODES, LLMError, LLMFile, LLMRequest, LLMResponse, WebSearchOptions, missing_required_keys
 from .chat import ChatRequest, ChatResponse
 from .openai_chat import _input_part, stream_chat
+from .streaming import RETRY_DELAYS
 
-RETRY_DELAYS = (1.0, 4.0)
 SEARCH_TIMEOUT = 240.0  # 后台模式不能用时，直接等结果最多等这么久
 SEARCH_DEADLINE = 600.0  # 后台搜索最多等 10 分钟，到了就取消（要比 outreach 搜索的 STUCK_AFTER 15 分钟短）
 SEARCH_POLL_DELAYS = (2.0, 3.0, 5.0)  # 问结果的间隔，之后一直 5 秒
@@ -39,19 +39,63 @@ def _error_code_from_body(body: bytes) -> tuple[str, str]:
     return str(error.get("code") or error.get("type") or ""), str(error.get("message") or "")[:300]
 
 
-class OpenAIClient:
-    def __init__(self, *, api_key: str | None = None, model: str | None = None, base_url: str | None = None,
-                 timeout: float | None = None, reasoning_effort: str = "", sleep=time.sleep):
-        self.api_key = api_key if api_key is not None else settings.OUTREACH_OPENAI_API_KEY
-        self.model_name = model if model is not None else settings.OUTREACH_OPENAI_MODEL
-        self.base_url = (base_url or settings.OUTREACH_OPENAI_BASE_URL).rstrip("/")
+class ApiClient:
+    """各家共用的：Key、地址、错误怎么认、列型号。"""
+
+    company = ""
+
+    def __init__(self, *, api_key: str, model: str, base_url: str, timeout: float | None = None, reasoning_effort: str = "", sleep=time.sleep):
+        self.api_key = api_key
+        self.model_name = model
+        self.base_url = base_url.rstrip("/")
         self.timeout = timeout or settings.OUTREACH_OPENAI_TIMEOUT
         self.reasoning_effort = (reasoning_effort or "").strip()
         self._sleep = sleep
         if not self.api_key:
-            raise LLMError("NOT_CONFIGURED", "还没有填 API Key：请在「系统配置 → AI 模型」里粘贴 OpenAI 的 Key。")
+            raise LLMError("NOT_CONFIGURED", f"还没有填 API Key：请在「系统配置 → AI 模型」里粘贴 {self.company} 的 Key。")
         if not self.model_name:
             raise LLMError("NOT_CONFIGURED", "还没有选型号：请在「系统配置 → AI 模型」里选择。")
+
+    def _open(self, request, timeout):
+        return urllib.request.urlopen(request, timeout=timeout)
+
+    def _unreachable(self, exc: Exception) -> LLMError:
+        return LLMError("CONNECTION_FAILED", f"连不上 {self.company}（{type(getattr(exc, 'reason', exc)).__name__}）。")
+
+    def _http_error(self, exc: urllib.error.HTTPError) -> tuple[LLMError, bool]:
+        """换成我们的错误码；第二个值表示是不是临时错误（可以重试）。"""
+        code, message = _error_code_from_body(exc.read())
+        if code in QUOTA_CODES:
+            return LLMError("QUOTA_EXCEEDED", f"{self.company} 额度已用完，请到 {self.company} 后台充值。"), False
+        if exc.code == 401:
+            return LLMError("AUTH_FAILED", f"{self.company} 的 API Key 无效或已被停用。"), False
+        if exc.code == 404:
+            return LLMError("MODEL_NOT_FOUND", f"模型 {self.model_name!r} 不存在或当前账号不能用：{message}"), False
+        if exc.code == 400 and "reasoning" in (code + message).lower():
+            return LLMError("REASONING_UNSUPPORTED", f"这个型号不支持当前的推理强度设置：{message}"), False
+        return LLMError(f"HTTP_{exc.code}", message or f"{self.company} 返回 {exc.code}"), exc.code in TEMPORARY_STATUS
+
+    def list_models(self) -> list[str]:
+        """当前账号能用的模型名（只用于配置时挑选型号）。"""
+        request = urllib.request.Request(f"{self.base_url}/models", headers={"Authorization": f"Bearer {self.api_key}"})
+        try:
+            with self._open(request, timeout=self.timeout) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            error, _ = self._http_error(exc)
+            raise (LLMError("HTTP_404", "接口地址不对，没有找到型号列表。") if error.code == "MODEL_NOT_FOUND" else error) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
+            raise self._unreachable(exc) from None
+        return sorted(item.get("id", "") for item in body.get("data", []) if item.get("id"))
+
+
+class OpenAIClient(ApiClient):
+    company = "OpenAI"
+
+    def __init__(self, *, api_key: str | None = None, model: str | None = None, base_url: str | None = None, **options):
+        super().__init__(api_key=api_key if api_key is not None else settings.OUTREACH_OPENAI_API_KEY,
+                         model=model if model is not None else settings.OUTREACH_OPENAI_MODEL,
+                         base_url=base_url or settings.OUTREACH_OPENAI_BASE_URL, **options)
 
     def _post(self, path: str, payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
         request = urllib.request.Request(
@@ -70,40 +114,13 @@ class OpenAIClient:
                 if not temporary:
                     raise last_error from None
             except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
-                reason = getattr(exc, "reason", exc)
-                last_error = LLMError("CONNECTION_FAILED", f"连不上 OpenAI（{type(reason).__name__}）。")
+                last_error = self._unreachable(exc)
             except ValueError:
                 raise LLMError("BAD_RESPONSE", "OpenAI 返回的内容不是 JSON。") from None
         raise last_error
 
-    def _http_error(self, exc: urllib.error.HTTPError) -> tuple[LLMError, bool]:
-        """换成我们的错误码；第二个值表示是不是临时错误（可以重试）。"""
-        code, message = _error_code_from_body(exc.read())
-        if code in QUOTA_CODES:
-            return LLMError("QUOTA_EXCEEDED", "OpenAI 额度已用完，请到 OpenAI 后台充值。"), False
-        if exc.code == 401:
-            return LLMError("AUTH_FAILED", "OpenAI API Key 无效或已被停用。"), False
-        if exc.code == 404:
-            return LLMError("MODEL_NOT_FOUND", f"模型 {self.model_name!r} 不存在或当前账号不能用：{message}"), False
-        if exc.code == 400 and "reasoning" in (code + message).lower():
-            return LLMError("REASONING_UNSUPPORTED", f"这个型号不支持当前的推理强度设置：{message}"), False
-        return LLMError(f"HTTP_{exc.code}", message or f"OpenAI 返回 {exc.code}"), exc.code in TEMPORARY_STATUS
-
     def chat(self, request: ChatRequest, on_text=None) -> ChatResponse:
         return stream_chat(self, request, on_text)
-
-    def list_models(self) -> list[str]:
-        """当前账号能用的模型名（只用于配置时挑选型号）。"""
-        request = urllib.request.Request(f"{self.base_url}/models", headers={"Authorization": f"Bearer {self.api_key}"})
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                body = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            code, message = _error_code_from_body(exc.read())
-            raise LLMError("AUTH_FAILED" if exc.code == 401 else f"HTTP_{exc.code}", message or f"OpenAI 返回 {exc.code}") from None
-        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
-            raise LLMError("CONNECTION_FAILED", f"连不上 OpenAI（{type(getattr(exc, 'reason', exc)).__name__}）。") from None
-        return sorted(item.get("id", "") for item in body.get("data", []) if item.get("id"))
 
     def complete_json(self, request: LLMRequest) -> LLMResponse:
         # 严格模式要求 schema 声明 additionalProperties: false；否则用非严格模式，再由下面检查必填字段。

@@ -28,12 +28,24 @@ RECORD_PAGES = ("生产任务单", "外发单", "采购单")
 PAGE_NAMES = tuple(dict.fromkeys((*RECORD_PAGES, *LIST_PAGES)))  # “采购单”既是清单页也是一张单：给了单号开那张，没给开清单
 
 
+class Missing(ValidationError):
+    """办这件事还缺 ``field``，或模型填的那个不是他说的。开着选项卡就放选项给他点，没开就把这句话交给模型去问。
+
+    ``tell`` 是他说了、可是用不了的原因，写在卡上给他看；是模型自己猜的，不写。
+    """
+
+    def __init__(self, field: str, detail: str, tell: str = ""):
+        super().__init__(detail)
+        self.field, self.tell = field, tell
+        self.also: tuple[str, ...] = ()  # 同时还缺的
+
+
 class GoToPage(ValidationError):
     """对话里办不了，要他到页面上办。入口由程序放在回答下面，不靠模型再去开；``note`` 只说给模型。"""
 
-    def __init__(self, reason: str, page: str, note: str = ""):
-        super().__init__(f"{reason}请到“{page}”页面上办。")
-        self.page, self.note = page, note
+    def __init__(self, reason: str, page: str, note: str = "", *, number: str = ""):
+        super().__init__(f"{reason}请到“{' '.join(filter(None, (page, number)))}”页面上办。")
+        self.page, self.note, self.number = page, note, number  # number：打开的是哪张单
 
 
 def task_path(pk) -> str:

@@ -28,7 +28,9 @@ import type {
   AssistantMine,
   AssistantOwnAlias,
   AssistantRemembered,
+  AssistantRoleNoteKind,
   AssistantRoleNoteStatus,
+  AssistantRoleRule,
   AssistantSchedule,
   AssistantWatch
 } from '@/types/assistant';
@@ -45,6 +47,7 @@ const roleTexts: Record<AssistantRoleNoteStatus, string> = {
   REJECTED: '提议没有通过',
   DISABLED: '管理员已停用'
 };
+const ruleKinds: Record<AssistantRoleNoteKind, string> = { NOTE: '说明', ALIAS: '叫法', WAY: '常见做法' };
 const assistant = useAssistantStore();
 const route = useRoute();
 const router = useRouter();
@@ -211,7 +214,7 @@ watch(() => assistant.memoryChanges, load);
             </template>
           </ElTableColumn>
           <ElTableColumn label="类型" width="120">
-            <template #default="{ row }">{{ row.kind === 'ALIAS' ? '叫法' : '说明' }}</template>
+            <template #default="{ row }">{{ ruleKinds[(row as AssistantRoleRule).kind] }}</template>
           </ElTableColumn>
         </ElTable>
       </PagePanel>

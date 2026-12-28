@@ -3,13 +3,18 @@ import { defineStore } from 'pinia';
 import { isAxiosError, isCancel } from 'axios';
 import {
   askAssistant,
+  choosePick,
   deleteConversation,
   deleteFile,
   fetchAssistantStatus,
   fetchConversation,
   fetchConversations,
+  fetchShortcuts,
   forget,
+  markTurnUseful,
+  nextPicks,
   pollTurn,
+  pressFollowup,
   reportTurn,
   changeWatch as sendChangeWatch,
   pressProposal as sendPress,
@@ -22,13 +27,17 @@ import {
 import { apiErrorMessage } from '@/utils/api-error';
 import { localStg } from '@/utils/storage';
 import type {
+  AssistantAction,
   AssistantConversation,
   AssistantDraft,
   AssistantGuide,
+  AssistantOpenedMessage,
+  AssistantPickAnswer,
   AssistantPriceInput,
   AssistantProposal,
   AssistantProposalPress,
   AssistantRemembered,
+  AssistantShortcuts,
   AssistantStatus,
   AssistantTurn
 } from '@/types/assistant';
@@ -55,10 +64,15 @@ export interface Attachment {
 /** 企业智能体的对话。放在全局，换页面、切页签都不断。 */
 export const useAssistantStore = defineStore('assistant', () => {
   const status = ref<AssistantStatus | null>(null);
+  /** 问过一次能不能用了，不管问没问到 */
+  const checked = ref(false);
+  const shortcuts = ref<AssistantShortcuts | null>(null);
+  /** 点开的消息，还没接着问；问了就写进那一问里 */
+  const about = ref<AssistantOpenedMessage | null>(null);
   const opened = ref(localStg.get('assistantOpened') ?? false);
   /** 聊天窗收着的时候答完了，还没看 */
   const unread = ref(false);
-  const view = ref<'chat' | 'history'>('chat');
+  const view = ref<'chat' | 'history' | 'messages'>('chat');
   const conversations = ref<AssistantConversation[]>([]);
   const conversationId = ref('');
   const title = ref('');
@@ -90,6 +104,8 @@ export const useAssistantStore = defineStore('assistant', () => {
   });
 
   const usable = computed(() => Boolean(status.value?.can_use && status.value.enabled));
+  /** 消息在智能体里看；管理员用别人的身份测试时不行，那是别人的 */
+  const hasMessages = computed(() => usable.value && !status.value?.testing);
 
   function stopPolling() {
     clearTimeout(timer);
@@ -205,6 +221,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     conversationId.value = '';
     title.value = '';
     turns.value = [];
+    about.value = null;
     errorText.value = '';
     view.value = 'chat';
   }
@@ -221,13 +238,39 @@ export const useAssistantStore = defineStore('assistant', () => {
     draft.value = '';
     attachments.value = [];
     status.value = null;
+    shortcuts.value = null;
+    checked.value = false;
     if (!key) return;
     try {
       const value = await fetchAssistantStatus();
       if (current === generation) status.value = value;
     } catch {
       // 取不到状态就不显示入口，不影响 ERP
+    } finally {
+      if (current === generation) checked.value = true;
     }
+  }
+
+  /** 一次登录只取一回；取不到就没有快捷指令，照样能问 */
+  let loadingShortcuts: Promise<void> | undefined;
+  function loadShortcuts() {
+    if (shortcuts.value || !usable.value) return Promise.resolve();
+    const current = generation;
+    loadingShortcuts ??= fetchShortcuts()
+      .then(value => {
+        if (current === generation) shortcuts.value = value;
+      })
+      .catch(() => {})
+      .finally(() => {
+        loadingShortcuts = undefined;
+      });
+    return loadingShortcuts;
+  }
+
+  /** 点开一条消息：放在新对话最上面，下面接着问 */
+  function startAbout(message: AssistantOpenedMessage) {
+    newConversation();
+    about.value = message;
   }
 
   async function loadConversations() {
@@ -324,19 +367,44 @@ export const useAssistantStore = defineStore('assistant', () => {
         question,
         conversation_id: from || undefined,
         page,
+        ...(about.value && !from ? { message_id: about.value.id } : {}),
         ...(fileIds.length ? { file_ids: fileIds } : {})
       });
       if (current === generation) attachments.value = [];
       if (fileIds.length) memoryChanges.value += 1;
       if (current !== generation || conversationId.value !== from) return true;
       conversationId.value = turn.conversation_id;
-      title.value ||= question.trim().slice(0, 30);
+      title.value ||= (about.value?.title ?? question).trim().slice(0, 30);
+      about.value = null;
       putTurn(turn);
       startPolling(turn.id);
       return true;
     } catch (error) {
       if (current === generation) errorText.value = apiErrorMessage(error, { fallback: '没有发出去，请再试一次。' });
       return false;
+    } finally {
+      sending.value = false;
+    }
+  }
+
+  /** 点了回答下面的下一步 */
+  async function goOn(turnId: string, key: string) {
+    if (sending.value || activeTurn.value) return;
+    const current = generation;
+    sending.value = true;
+    errorText.value = '';
+    try {
+      const { turn, action } = await pressFollowup(turnId, key);
+      if (current !== generation) return;
+      const from = turns.value.find(row => row.id === turnId);
+      if (from) from.followups = from.followups.map(row => (row.key === key ? { ...row, used: true } : row));
+      if (action) openPage(action.path, action.guide);
+      if (turn && turn.conversation_id === conversationId.value) {
+        putTurn(turn);
+        startPolling(turn.id);
+      }
+    } catch (error) {
+      if (current === generation) errorText.value = apiErrorMessage(error, { fallback: '没有成功，请再试一次。' });
     } finally {
       sending.value = false;
     }
@@ -359,6 +427,10 @@ export const useAssistantStore = defineStore('assistant', () => {
     putTurn(await reportTurn(turnId, wrong, note));
   }
 
+  async function markUseful(turnId: string, useful: boolean) {
+    putTurn(await markTurnUseful(turnId, useful));
+  }
+
   async function undoRemembered(turnId: string, item: AssistantRemembered) {
     await forget(item.kind, item.id);
     const turn = turns.value.find(row => row.id === turnId);
@@ -370,6 +442,22 @@ export const useAssistantStore = defineStore('assistant', () => {
   function updateDraft(saved: AssistantDraft) {
     for (const turn of turns.value) turn.drafts = turn.drafts.map(row => (row.id === saved.id ? saved : row));
   }
+
+  /** 选项卡上选好了，或接着下一批：接着放出来的确认卡、要打开的页面，都在返回的这一问里 */
+  async function goOnFromPick(turnId: string, work: Promise<{ turn: AssistantTurn; action: AssistantAction | null }>) {
+    try {
+      const { turn, action } = await work;
+      putTurn(turn);
+      if (action?.now) openPage(action.path, action.guide);
+    } catch (error) {
+      await reloadTurn(turnId); // 选项可能已经换成现在的，或者在别的窗口选过了
+      throw error;
+    }
+  }
+
+  const choose = (turnId: string, id: string, values: Record<string, AssistantPickAnswer>) =>
+    goOnFromPick(turnId, choosePick(id, values));
+  const chooseMore = (turnId: string, id: string) => goOnFromPick(turnId, nextPicks(id));
 
   /** 点了确认卡上的按钮；撤回会多出一张卡，接在后面 */
   async function pressProposal(
@@ -393,7 +481,9 @@ export const useAssistantStore = defineStore('assistant', () => {
       ? turn.proposals.map(row => (row.id === saved.id ? saved : row))
       : [...turn.proposals, saved];
     // 撤回执行以后，原来那张就不能再撤回了
-    if (saved.state === 'DONE' && saved.reverses_id) await reloadTurn(turnId);
+    // 从选项卡来的，办完才知道有没有下一批
+    if (saved.state === 'DONE' && (saved.reverses_id || turn.picks.some(row => row.proposal_id === saved.id)))
+      await reloadTurn(turnId);
     return saved;
   }
 
@@ -411,6 +501,9 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   return {
     status,
+    checked,
+    shortcuts,
+    about,
     opened,
     unread,
     view,
@@ -428,7 +521,10 @@ export const useAssistantStore = defineStore('assistant', () => {
     activeTurn,
     visible,
     usable,
+    hasMessages,
     syncIdentity,
+    loadShortcuts,
+    startAbout,
     newConversation,
     showHistory,
     loadConversations,
@@ -437,14 +533,18 @@ export const useAssistantStore = defineStore('assistant', () => {
     attach,
     detach,
     send,
+    goOn,
     stop,
     stopTask,
     changeWatch,
     stopSchedule,
     stopPolling,
+    markUseful,
     report,
     undoRemembered,
     updateDraft,
+    choose,
+    chooseMore,
     pressProposal,
     priceProposal,
     reloadTurn,

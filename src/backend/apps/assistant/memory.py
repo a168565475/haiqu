@@ -1,6 +1,6 @@
 """记住习惯和叫法。写之前核对来源：只收本人在这次对话里说过的话，查询结果、备注、文件里的文字记不进来。"""
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 
 from django.db.models import Q
@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from .grounding import plain
-from .models import Alias, AliasStatus, Memory
+from .models import Alias, AliasStatus, Memory, RoleNoteKind
 from .tool_queries import Found
 
 MAX_ITEMS = 100  # 每人习惯加叫法一共多少条
@@ -25,6 +25,16 @@ _PICK_CHARS = 12
 
 
 @dataclass(frozen=True)
+class Choice:
+    """他在选项卡上点的一项：哪个操作、哪一项、规范值，和他看到的字。只说明他指的是哪一个，不算他说要办。"""
+
+    operation: str
+    field: str
+    value: str
+    label: str
+
+
+@dataclass(frozen=True)
 class Said:
     """本人在这次对话里说过的话，最后一句是现在这一问；``shown`` 是上一次给他看的回答。都换成代号以后再比。
 
@@ -37,6 +47,15 @@ class Said:
     page: str = ""
     meanings: tuple[str, ...] = ()
     listed: tuple[str, ...] = ()  # 上一次回答的待办卡上列出的，按先后；只用来认是哪几条，不当成他同意办事
+    chosen: tuple[Choice, ...] = ()  # 选项卡上点的，只在那个操作的那一项上认；里面的字来自单据，不能并进 words
+
+    chosen_before: tuple[Choice, ...] = ()  # 上一问的选项卡上点的
+    offered: tuple[str, ...] = ()  # 上一次回答下面放了哪几件事的选项卡，正等他补
+    outside: bool = False  # 前文或这一问里有文件、邮件、消息、网页里的字
+    names: Collection[str] = ()  # 认得的人名、厂名、料名，见 names.py；判断他是不是叫它现在办之前先去掉
+    typed: tuple[str, ...] = ()  # 他在选项卡上自己打的字，words 里也有一份
+    meant: tuple[str, ...] = ()  # 他说的单号，程序对上的是哪几张，见 task_numbers.py
+    settled: str = ""  # 他点了“现在就……”的是哪件事；这时前面几项都是他原来那一问的，见 ask_first.py
 
     def _in(self, text: str, sources: Sequence[str]) -> bool:
         text = plain(self.mask(text))
@@ -47,6 +66,10 @@ class Said:
 
     def showed(self, text: str) -> bool:
         return self._in(text, [self.shown])
+
+    def picked(self, operation: str, name: str, text: str) -> Choice | None:
+        """这个操作的这一项，他点过的里面有没有这个。"""
+        return next((row for row in (*self.chosen, *self.chosen_before) if (row.operation, row.field) == (operation, name) and text.strip() in (row.value, row.label)), None)
 
     def has_name(self, text: str) -> bool:
         """名称可以分几次说，每个词都要是他说过的；或者他刚选中了上一次回答里列出的。"""
@@ -61,6 +84,7 @@ class Recall:
     rules: tuple[str, ...] = ()  # 本岗位的约定
     habits: tuple[str, ...] = ()
     aliases: tuple[tuple[str, str], ...] = field(default=())
+    ways: tuple[str, ...] = ()  # 本岗位常见的先后，见 ways.py
 
 
 def looks_like_state(text: str) -> bool:
@@ -167,7 +191,7 @@ def recall(actor, texts: Sequence[str], *, remembers: bool = True, roles: bool =
 
     管理员测试时没有这位员工个人的内容；岗位的和全厂的照带。
     """
-    from .role_notes import for_employee
+    from .role_notes import for_employee, latest_ways
 
     now, spoken = timezone.now(), plain(" ".join(texts))
     habits, aliases, notes = [], [], for_employee(actor.employee) if roles else []
@@ -177,7 +201,7 @@ def recall(actor, texts: Sequence[str], *, remembers: bool = True, roles: bool =
             visible |= Q(employee=actor.employee)
             habits = _closest(list(Memory.objects.filter(employee=actor.employee)), texts, lambda row: row.last_used_at or row.created_at)
         aliases = list(Alias.objects.filter(visible))
-    rules = _closest([row for row in notes if not row.phrase], texts, lambda row: row.reviewed_at)
+    rules = _closest([row for row in notes if row.kind == RoleNoteKind.NOTE], texts, lambda row: row.reviewed_at)
     found = {}
     for phrase, meaning, row in (
             *((row.phrase, row.meaning, row) for row in aliases if row.status == AliasStatus.APPROVED),
@@ -187,4 +211,5 @@ def recall(actor, texts: Sequence[str], *, remembers: bool = True, roles: bool =
             found[plain(phrase)] = (phrase, meaning, row)
     Memory.objects.filter(pk__in=[row.pk for row in habits]).update(last_used_at=now)
     Alias.objects.filter(pk__in=[row.pk for _, _, row in found.values() if row]).update(last_used_at=now)
-    return Recall(tuple(row.text for row in rules), tuple(row.text for row in habits), tuple((phrase, meaning) for phrase, meaning, _ in found.values()))
+    return Recall(tuple(row.text for row in rules), tuple(row.text for row in habits), tuple((phrase, meaning) for phrase, meaning, _ in found.values()),
+                  tuple(row.text for row in latest_ways(notes)))

@@ -15,14 +15,17 @@ from apps.material_issues.models import OrderMaterialRequirement
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
+from . import lead_notices, proposals
 from . import tool_queries as queries
+from .actions import ACTIONS
 from .actor import read_only
 from .flows.base import amount
 from .models import Watch, WatchKind, WatchStatus
-from .pages import _visible_outsourcing, visible_tasks
+from .pages import Missing, _visible_outsourcing, visible_tasks
 from .records import together
 from .tool_queries import CLOSED, PAUSED, Found, paused_among
 
+TESTING = "现在是管理员在用这位员工的身份测试，不能替他盯单。"
 EVERY = timedelta(minutes=10)
 LASTS = timedelta(days=30)
 MOST = 20  # 每人同时最多盯几件
@@ -241,6 +244,11 @@ def barred(actor, kind: Kind) -> str:
 
 def look(actor, watch: Watch) -> str:
     """看一遍。满足了返回怎么跟他说，没满足返回空；再也等不到了抛 Gone。"""
+    if report := lead_notices.REPORTS.get(watch.kind):
+        with read_only():
+            if not proposals.can_do(actor, report.action):
+                raise Gone(f"你现在没有{ACTIONS[report.action].label}的权限，不再报了")
+            return report.check(actor, watch)
     kind = KINDS[watch.kind]
     with read_only():
         if why := barred(actor, kind):
@@ -259,22 +267,25 @@ def can_watch(actor, granted) -> bool:
 
 
 def watch(actor, args) -> Found:
-    if actor.tester_id is not None:
-        raise ValidationError("现在是管理员在用这位员工的身份测试，不能替他盯单。")
+    if actor.tester_id is not None and not (actor.picks and args["action"] == "START"):
+        raise ValidationError(TESTING)
     return {"START": _start, "LIST": _list, "STOP": _stop}[args["action"]](actor, args)
 
 
 def _start(actor, args) -> Found:
-    if not args.get("kind") or not args.get("task_number"):
-        raise ValidationError("要写明盯哪一种（kind）和哪张生产任务单（task_number）。")
+    for field in ("kind", "task_number"):
+        if not args.get(field, "").strip():
+            raise Missing(field, "要写明盯哪一种（kind）和哪张生产任务单（task_number）。")
     args = {**args, "task_number": args["task_number"].strip().upper()}
     kind = KINDS[args["kind"]]
     with read_only():
         if why := barred(actor, kind):
             raise ValidationError(f"{why}，盯不了。")
         what, state = kind.begin(actor, args)
-    if Watch.objects.filter(employee=actor.employee, status=WatchStatus.ACTIVE).count() >= MOST:
+    if mine(actor).count() >= MOST:
         raise ValidationError(f"他已经盯满了，最多同时盯 {MOST} 件，要先取消几件。")
+    if actor.tester_id is not None:
+        raise ValidationError(TESTING)
     now = timezone.now()
     try:
         with transaction.atomic():
@@ -287,12 +298,17 @@ def _start(actor, args) -> Found:
                          + ("。还要说明：盯的是现在这几笔，以后新下的采购单不算" if args["kind"] == WatchKind.ARRIVAL else "")})
 
 
-def _mine(actor):
-    return Watch.objects.filter(employee=actor.employee, status=WatchStatus.ACTIVE)
+def his_own(query):
+    """他自己要盯的；程序替他等搜索、写信跑完的不算。"""
+    return query.filter(kind__in=list(KINDS))
+
+
+def mine(actor):
+    return his_own(Watch.objects.filter(employee=actor.employee, status=WatchStatus.ACTIVE))
 
 
 def _list(actor, args) -> Found:
-    rows = [{"task_number": row.task_number, "watching": row.what, "since": timezone.localdate(row.created_at), "until": timezone.localdate(row.expires_at)} for row in _mine(actor)]
+    rows = [{"task_number": row.task_number, "watching": row.what, "since": timezone.localdate(row.created_at), "until": timezone.localdate(row.expires_at)} for row in mine(actor)]
     return Found(rows, total=len(rows))
 
 
@@ -300,7 +316,7 @@ def _stop(actor, args) -> Found:
     number = args.get("task_number", "").strip().upper()
     if not number:
         raise ValidationError("要写明取消哪张生产任务单的（task_number）。")
-    rows = _mine(actor).filter(task_number=number, **({"kind": args["kind"]} if args.get("kind") else {}))
+    rows = mine(actor).filter(task_number=number, **({"kind": args["kind"]} if args.get("kind") else {}))
     stopped = [row.what for row in rows if stop(row)]
     if not stopped:
         raise ValidationError(f"没有在盯 {number}。")

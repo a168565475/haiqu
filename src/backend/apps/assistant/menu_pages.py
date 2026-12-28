@@ -4,6 +4,8 @@
 """
 from dataclasses import dataclass
 
+from django.conf import settings
+
 from apps.access_control import sales_policy
 from apps.access_control.module_policy import enabled, has_permission
 
@@ -210,11 +212,25 @@ LIST_PAGES = {
     "生产大屏": _list("production-board", "/boards/production",
         about="投屏：员工报工排行、实时报工、工单进度"),
     "系统配置": _list("settings", "/settings",
-        about="各种设置的入口：国家币种单位、字典、编号规则、通知规则和接收人、企业微信、角色权限、界面主题"),
+        about="各种设置的入口：国家币种单位、字典、编号规则、通知规则和接收人、企业微信接入、企业微信通知的发送记录、角色权限、界面主题"),
     "AI 模型": _list("settings", "/settings/ai-models", "ai_gateway.view_aisettings", "assistant.manage_assistant", says=("AI 模型设置", "API Key"),
         about="获客和企业智能体用的 AI：Key、型号、余额、用量"),
     "企业智能体设置": _list("settings", "/settings/assistant", "assistant.manage_assistant",
         about="你自己的设置：开关、花费上限、开放哪些功能、错题、公司叫法、岗位知识"),
+}
+# 不在侧边菜单里、从消息那里进的页面。前端 ``assistant-pages.spec.ts`` 只核对地址在不在
+ELSEWHERE = {
+    "我的工作": ListPage("factory-work", "/factory-work", says=("已交的活", "派出去的活", "厂长交代的活"),
+        about="厂长交代的活：员工看派给自己的、接单、填进展、交结果；厂长看派出去的。新安排活不在这页，直接跟你说"),
+}
+LIST_PAGES |= ELSEWHERE
+# 工人常问、可是 ERP 里没有的：（最近的是哪一页，怎么跟他说）。以后做了，要从这里拿掉
+NOT_IN_ERP: dict[str, tuple[tuple[str, ...], str]] = {
+    "盘点单": (("材料收发",), "没有盘点单，盘多盘少在「材料收发」里登记"),
+    "抽检明细、检验原始数": (("品质检验",), "没有逐件的数，「品质检验」看得到合格、不良和退货各多少"),
+    "签收页": (("喷塑收发", "外协收发"), "没有单独的签收页，仓库收回多少在「喷塑收发」「外协收发」看"),
+    "返工记录、废料登记、首件检查、图纸、装配图": ((), "没有这一页，也没有相近的"),
+    "询盘、报价单、历史报价、客户管理、销售订单、打样申请": ((), "新版 ERP 里没有这一页"),
 }
 WAREHOUSE = frozenset(("finished-goods-inventory", "finished-goods-inbound-records", "finished-goods-outbounds", "material-inventory", "material-receipt-records",
                        "material-outbound-records", "material-transfers", "consumable-management", "purchase-inbounds", "purchase-receipt-records",
@@ -227,6 +243,7 @@ WORKSHOP_JOBS = {
     "车间领料": ("要领料", tuple(PLANS.values()), "审核领料单、发料"),
 }
 PAGES = "\n".join(f"{name}：{page.about}" + (f"（也叫{'、'.join(page.says)}）" if page.says else "") for name, page in LIST_PAGES.items())
+MISSING = "ERP 里没有的，不要选名字相近的页面顶上，照这样跟他说：" + "；".join(f"{name}：{words}" for name, (_, words) in NOT_IN_ERP.items())
 
 
 def _legacy(access, code) -> bool:
@@ -245,6 +262,8 @@ def _granted(actor, access, page: ListPage, code: str) -> bool:
 def can_open(actor, page: ListPage) -> bool:
     """和菜单显示不显示这一项同一个规则（``canOpenMenu`` 和 ``visibleModules``）。"""
     access = sales_policy.access_for(actor)
+    if page.menu == "factory-work":  # 人人能开，跟着“安排工作”这个模块走
+        return settings.FACTORY_WORK_ENABLED
     if access["is_superuser"]:
         return True
     if page.role and page.role not in {role["code"] for role in access["roles"]}:

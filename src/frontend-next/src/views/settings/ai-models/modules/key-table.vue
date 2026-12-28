@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { formatDateTime } from '@/utils/format';
 import type { RowAction } from '@/components/list/row-action';
 import RowActions from '@/components/list/row-actions.vue';
@@ -9,11 +10,17 @@ import type { ModelKeysState } from '../use-model-keys';
 import type { ModelSettingsState } from '../use-model-settings';
 
 const props = defineProps<{ state: ModelSettingsState; keysState: ModelKeysState }>();
-const { canEdit, settings, testing, runTest } = props.state;
+const { canEdit, form, settings, testing, runTest } = props.state;
 const { keyBusy, keys, firstActiveId, changeKey, rename, removeKey, openKeyDialog } = props.keysState;
 
-/** 企业智能体还在沿用获客的时，自己的 Key 加了也没在用 */
-const inUse = (row: AiKey) => row.id === firstActiveId.value && settings.value?.own_connection !== false;
+const isDeepseek = computed(() => form.provider === 'deepseek');
+/** 企业智能体还在沿用获客的、或者还没换到这一家时，Key 加了也没在用 */
+const serving = computed(() =>
+  isDeepseek.value
+    ? settings.value?.provider === 'deepseek'
+    : settings.value?.provider !== 'deepseek' && settings.value?.own_connection !== false
+);
+const inUse = (row: AiKey) => row.id === firstActiveId.value && serving.value;
 
 type ActionKey = 'test' | 'primary' | 'balance' | 'replace' | 'rename' | 'delete';
 
@@ -23,8 +30,9 @@ function rowActions(row: AiKey): Array<RowAction<ActionKey>> {
     { key: 'test', label: testing.value === row.id ? '测试中' : '测试', disabled: Boolean(testing.value) }
   ];
   if (row.id !== keys.value[0]?.id) actions.push({ key: 'primary', label: '设为首选', disabled });
+  // DeepSeek 的余额测试时直接查得到，不用抄
+  if (!isDeepseek.value) actions.push({ key: 'balance', label: '记录余额', disabled });
   actions.push(
-    { key: 'balance', label: '记录余额', disabled },
     { key: 'replace', label: '换 Key', disabled },
     { key: 'rename', label: '改名', disabled },
     { key: 'delete', label: '删除', danger: true, divided: true, disabled }
@@ -91,7 +99,7 @@ function balanceNote(row: AiKey) {
     <ElTableColumn label="累计花费" width="110" align="right">
       <template #default="{ row }">{{ money(row.cost_usd) }}</template>
     </ElTableColumn>
-    <ElTableColumn label="余额" width="130" align="right">
+    <ElTableColumn v-if="!isDeepseek" label="余额" width="130" align="right">
       <template #default="{ row }">
         <ElTooltip v-if="row.balance_usd !== null" :content="balanceNote(row)">
           <strong class="font-600" :class="{ 'text-danger': (row.remaining_usd ?? 0) < LOW_BALANCE }">

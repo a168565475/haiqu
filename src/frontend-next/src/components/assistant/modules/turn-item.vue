@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import { CircleCheck, CircleClose, CopyDocument, Loading, Right } from '@element-plus/icons-vue';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
@@ -9,9 +9,14 @@ import { formatDateTime } from '@/utils/format';
 import MarkdownText from '@/components/common/markdown-text.vue';
 import type { AssistantDraft, AssistantRemembered, AssistantTurn } from '@/types/assistant';
 import { usePageOpener } from '../use-page-opener';
+import { USEFUL_NOTE, useReport, useUseful } from '../use-report';
+import { useSmoothText } from '../use-smooth-text';
+import ChipList from './chip-list.vue';
 import FileChip from './file-chip.vue';
+import PickCard from './pick-card.vue';
 import ProposalCard from './proposal-card.vue';
 import LetterCard from './letter-card.vue';
+import MessageQuote from './message-quote.vue';
 import ScheduleCard from './schedule-card.vue';
 import TaskCard from './task-card.vue';
 import WatchCard from './watch-card.vue';
@@ -21,7 +26,13 @@ const props = defineProps<{ turn: AssistantTurn }>();
 const assistant = useAssistantStore();
 const route = useRoute();
 const openPage = usePageOpener();
+const report = useReport();
+const markUseful = useUseful();
 
+const { text: answer, typing } = useSmoothText(
+  () => props.turn.answer,
+  () => props.turn.active
+);
 const waitingText = computed(() => {
   const { turn } = props;
   if (turn.status === 'QUEUED' && turn.queue_ahead) return `前面还有 ${turn.queue_ahead} 个问题`;
@@ -68,7 +79,13 @@ const canGoOn = computed(
     Boolean(assistant.status?.runs_tasks) &&
     assistant.turns.at(-1)?.id === props.turn.id
 );
-const answered = computed(() => !props.turn.active && Boolean(props.turn.answer));
+/** 只给最后一问：往上翻的时候，旧的按钮对着旧的结果 */
+const nextSteps = computed(() =>
+  !props.turn.active && !typing.value && assistant.turns.at(-1)?.id === props.turn.id
+    ? props.turn.followups.filter(item => !item.used)
+    : []
+);
+const answered = computed(() => !props.turn.active && !typing.value && Boolean(props.turn.answer));
 
 async function copyAnswer() {
   try {
@@ -90,33 +107,17 @@ async function undo(item: AssistantRemembered) {
     undoing.value = '';
   }
 }
-
-async function report() {
-  let note = '';
-  if (!props.turn.reported) {
-    try {
-      const result = await ElMessageBox.prompt('哪里不对？管理员会看到这一问和回答。', '答得不对', {
-        inputPlaceholder: '可不写',
-        inputType: 'textarea',
-        confirmButtonText: '提交',
-        cancelButtonText: '取消',
-        inputValidator: value => (value ?? '').length <= 500 || '请控制在 500 字以内'
-      });
-      note = result.value ?? '';
-    } catch {
-      return;
-    }
-  }
-  try {
-    await assistant.report(props.turn.id, !props.turn.reported, note);
-  } catch (error) {
-    ElMessage.error(apiErrorMessage(error, { fallback: '没有提交成功，请再试一次。' }));
-  }
-}
 </script>
 
 <template>
   <article class="flex-col gap-10px">
+    <MessageQuote
+      v-if="turn.about"
+      :title="turn.about.title"
+      :body="turn.about.body"
+      :source="turn.about.source_label"
+      :at="turn.about.at"
+    />
     <p class="question">{{ turn.question }}</p>
     <div v-if="turn.uploads.length" class="flex flex-wrap justify-end gap-8px" aria-label="一起发的文件">
       <FileChip v-for="file in turn.uploads" :key="file.id" :file="file" />
@@ -132,7 +133,7 @@ async function report() {
       </li>
     </ul>
 
-    <MarkdownText v-if="turn.answer" :source="turn.answer" :links="turn.links" />
+    <MarkdownText v-if="answer" :source="answer" :links="turn.links" />
     <p v-if="turn.active" class="waiting" role="status">
       <ElIcon class="is-loading"><Loading /></ElIcon>
       {{ waitingText }}
@@ -145,6 +146,7 @@ async function report() {
       {{ stopText }}
     </p>
 
+    <PickCard v-for="pick in turn.picks" :key="pick.id" :pick="pick" :turn-id="turn.id" />
     <ProposalCard v-for="card in turn.proposals" :key="card.id" :proposal="card" :turn-id="turn.id" />
 
     <TaskCard v-for="task in turn.tasks" :key="task.id" :task="task" :turn-id="turn.id" />
@@ -211,10 +213,28 @@ async function report() {
       </ul>
     </details>
 
-    <footer v-if="answered" class="flex items-center gap-4px text-12px text-secondary">
-      <time class="mr-4px">{{ time }}</time>
+    <ChipList
+      v-if="nextSteps.length"
+      :items="nextSteps"
+      :disabled="assistant.sending"
+      aria-label="下一步"
+      @pick="assistant.goOn(turn.id, $event)"
+    />
+
+    <footer v-if="answered" class="answer-foot">
+      <time>{{ time }}</time>
       <ElButton text :icon="CopyDocument" @click="copyAnswer">复制</ElButton>
-      <ElButton text :type="turn.reported ? 'danger' : undefined" :aria-pressed="turn.reported" @click="report">
+      <ElButton
+        v-if="turn.useful !== null"
+        text
+        :type="turn.useful ? 'primary' : undefined"
+        :aria-pressed="turn.useful"
+        :title="USEFUL_NOTE"
+        @click="markUseful(turn)"
+      >
+        {{ turn.useful ? '已标记有用' : '有用' }}
+      </ElButton>
+      <ElButton text :type="turn.reported ? 'danger' : undefined" :aria-pressed="turn.reported" @click="report(turn)">
         {{ turn.reported ? '已标记答得不对' : '答得不对' }}
       </ElButton>
     </footer>
@@ -231,6 +251,23 @@ async function report() {
   color: var(--erp-color-text-primary);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.answer-foot {
+  display: flex;
+  align-items: center;
+  color: var(--erp-color-text-secondary);
+  font-size: 12px;
+
+  time {
+    margin-right: 4px;
+    white-space: nowrap;
+  }
+
+  .el-button {
+    margin-left: 0;
+    padding-inline: 8px;
+  }
 }
 
 .steps {

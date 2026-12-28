@@ -5,11 +5,14 @@
 import re
 import unicodedata
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from rest_framework.exceptions import ValidationError
 
+from .asking_now import without_names
 from .memory import Said, plain
+from .pages import Missing
 from .spoken import as_count, requests
 
 _N = r"(\d+|[一两二三四五六七八九十]+)"
@@ -39,6 +42,19 @@ class Target:
     entry: Entry
     named: Callable[[str], bool]  # 这句话里点到它的名了没有
     who: str = ""  # 是谁的活
+
+
+class NotNamed(ValidationError):
+    """他说要办几条，可是没说清是哪几条。"""
+
+
+@contextmanager
+def asks_which(field: str):
+    """没说清是哪几条时，算缺了 ``field`` 这一项；别的毛病（报错了名单、条数对不上）照原样退给模型改。"""
+    try:
+        yield
+    except NotNamed as exc:
+        raise Missing(field, str(exc.detail[0])) from None
 
 
 def _normal(text: str) -> str:
@@ -113,12 +129,18 @@ def check_one(said: Said, target: Target, known: list[Entry]) -> None:
         check_places(said, [target.entry], known)
 
 
-def check_together(said: Said, wants: re.Pattern, unless: re.Pattern | None, targets: list[Target], known: list[Entry], names=()) -> None:
-    """两条以上时核对名单。``names`` 是他手下有活的人，用来看他是不是只说了某个人的。"""
-    now, asks = said.words[-1], requests(said.words[-1], wants, unless)
-    adding = not asks and len(said.words) > 1 and requests(said.words[-2], wants, unless)  # 这一问是来补原因的，连上一问一起看
-    texts = [said.words[-2], now] if adding else [now]
-    agrees = not asks and not adding  # 只答了“好”：就是上一次回答刚列出的那几条
+def check_together(said: Said, intent, targets: list[Target], known: list[Entry], names=(), by_quote: bool = False) -> None:
+    """两条以上时核对名单。``names`` 是他手下有活的人，用来看他是不是只说了某个人的。
+
+    ``by_quote`` 是词表没认出来、凭模型指的那几个字过来的：他得点名，或者说“这几张、都”，不能当成他答了“好”。
+    """
+    def requested(text: str) -> bool:
+        return requests(without_names(text, said.names), intent.wants, intent.unless, **intent.how)
+
+    now, asks = said.words[-1], requested(said.words[-1])
+    adding = not asks and len(said.words) > 1 and requested(said.words[-2])  # 这一问是来补原因的，连上一问一起看
+    texts = list(said.words) if by_quote else [said.words[-2], now] if adding else [now]
+    agrees = not asks and not adding and not by_quote  # 只答了“好”：就是上一次回答刚列出的那几条
     named = [target for target in targets if any(target.named(text) for text in texts)]
     spoken = plain(" ".join(texts))
     if named:
@@ -127,11 +149,11 @@ def check_together(said: Said, wants: re.Pattern, unless: re.Pattern | None, tar
             raise ValidationError(f"他没有说到：{'、'.join(extra)}。只办他点了名的；要一起办，先列给他看，等他说。")
     else:
         if not agrees and not _TOGETHER.search(spoken):
-            raise ValidationError("他没有说是哪几条。先列给他看，等他说是哪几条。")
+            raise NotNamed("他没有说是哪几条。先列给他看，等他说是哪几条。")
         seen = known_in("\n".join([said.shown, *said.listed]), known)
         missing = [target.entry.shown_as for target in targets if target.entry not in seen]
         if missing:
-            raise ValidationError(f"还没有列给他看过：{'、'.join(missing)}。先列出来，等他说“这些都办”再出卡。")
+            raise NotNamed(f"还没有列给他看过：{'、'.join(missing)}。先列出来，等他说“这些都办”再出卡。")
         if _counts_by_place(_bare(now)):
             check_places(said, [target.entry for target in targets], known)
     said_names = {name for name in names if plain(name) in spoken}

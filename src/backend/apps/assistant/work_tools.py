@@ -3,6 +3,7 @@
 谁算厂长、能派给谁、能看哪些工作，都照现有规则（``workflow.factory_access``）。这里只核对是不是他说的，编号由程序查。
 """
 import re
+from dataclasses import replace
 from datetime import date, datetime, time
 from functools import partial
 
@@ -12,29 +13,37 @@ from rest_framework.exceptions import ValidationError
 from apps.workflow.factory_access import manager_work
 from apps.workflow.factory_selectors import OPEN, list_work, search_assignees, work_state
 
-from .action_tools import Intent, can_any, check, offer, one_each, said_reason
+from .action_tools import Intent, all_together, can_any, check, offer, one_each, point_out, said_reason
 from .actions import WORK_STATUS
-from .batch import Entry, Target, check_one, check_together, names_number
+from .day_parts import DAY_END, said_clock
+from .batch import Entry, Target, asks_which, check_one, check_together, names_number
 from .memory import plain
-from .pages import work_path
+from .pages import Missing, work_path
 from .prompts import as_material
 from .records import Record
+from .reasons import only_the_order
 from .spoken import knows_person, knows_task, made_of_his_words, said_dates, said_times
 from .tool_queries import Found
 
-DAY_END = time(18)  # 他没说几点时按这个，卡片上看得到
 NO_CRITERIA, NO_NOTE, APPROVED = "按安排做完并提交结果", "请尽快反馈进度。", "验收通过"
 PRIORITY_WORDS = {"URGENT": re.compile("(?<!不)(?<!不着)(?<!不用)急"), "HIGH": re.compile("优先|重要"), "NORMAL": re.compile("不急|不着急|不用急|普通|正常")}
-_FAILS = re.compile("(不|没|未|没有|不能|不给)(验收)?通过|不合格|不行|退回|打回|重做|重新做|返工|(?<!没)有问题|没做好|没做完|没弄好|再弄|不算完")
+_FAILS = re.compile("(不|没|未|没有|不能|不给)(验收)?通过|不合格|不行|退回|退给|打回|重做|重来|重新(点|做|弄|查|核|盘|交|来|数)|返工|(?<!没)有问题|没(弄|做)(好|完|清楚|到位)|再(弄|点一|做一|查一|核一|盘一|数一)|不算完|不对|对不上|驳回|退(了|掉)(?!休)|不收(?!费|款|据|货)|重.{1,2}(了|好|完)?再?交")
 
-ASSIGN = Intent("work-create", "派工作", re.compile("安排|派|让.{1,12}(去|把|做|弄|查|盘|催|送|搬|装|补|核)|叫.{1,12}(去|把|做|弄|查|盘|催|送|搬|装|补|核)|交给|布置"),
-                re.compile("(不要|不用|先不|别|取消)(再)?(安排|派)"))
+_DOES = "(去|把|做|弄|查|盘|催|送|搬|装|补|核|点|数|跟|跑|买|理|办|拿|修|量|清|对|取|贴|打|洗|换)"
+_DAY = "(今天|明天|后天|上午|下午|晚上|周[一二三四五六日]|[0-9]+号)"
+
+ASSIGN = Intent("work-create", "派工作", re.compile(
+    f"安排|派|布置|交给|交代|分给|[找叫让喊]个?人|(让|叫|喊|找|请|麻烦|通知|吩咐).{{1,14}}{_DOES}|要.{{2,10}}去|(活|事|事情|任务).{{0,3}}给|{_DAY}(之?前)?(过)?去{_DOES}?"),
+                re.compile("(不要|不用|先不|别|取消)(再)?(安排|派|让|叫)"), dated=True)
 CHANGES = {
-    "UPDATE": Intent("work-update", "改安排", re.compile("改|延|推迟|推后|提前|宽限|换|转给|交给|加急|优先|不急|调整"), re.compile("(不要|不用|先不|别|不能)(改|延|推|换|转)")),
-    "REMIND": Intent("work-remind", "催办", re.compile("催|提醒"), re.compile("(不要|不用|先不|别)(再)?(催|提醒)")),
-    "APPROVE": Intent("work-verify", "验收通过", re.compile("验收|通过|没问题|没有问题|合格|算完成|确认完成"),
-                      re.compile(f"{_FAILS.pattern}|(等|待)(我|你|他|厂长)?验收|(要|让|叫)(我|你|他|厂长)验收|(没|未|没有)验收")),
-    "RETURN": Intent("work-verify", "退回工作", _FAILS),
+    "UPDATE": Intent("work-update", "改安排", re.compile(
+        "改|延|推迟|推后|往后|往前|提前|提到|宽限|放宽|宽到|换|转给|交给|给.{1,8}(做|办|接)|接手|加急|优先|急|调|拖|(晚|早|多给|再给).{0,5}天"),
+                     re.compile("(不要|不用|先不|别|不能)(改|延|推|换|转)"), dated=True),
+    "REMIND": Intent("work-remind", "催办", re.compile("催|提醒|提个醒|追一|追着|抓紧|赶紧|快点|快一点|敦促|促一|说一声|盯紧|问问.{0,10}(弄|做|办)?到哪"),
+                     re.compile("(不要|不用|先不|别)(再)?(催|提醒)")),
+    "APPROVE": Intent("work-verify", "验收通过", re.compile("验收|通过|没问题|没有问题|合格|算.{0,4}(完成|做完|完了)|确认完成|都ok|认了|结了吧|给.{0,4}过了?$|^过(了|吧)?$", re.I),
+                      re.compile(f"{_FAILS.pattern}|(等|待)(我|你|他|厂长)?验收|(要|让|叫)(我|你|他|厂长)验收|(没|未|没有)验收"), final=True),
+    "RETURN": Intent("work-verify", "退回工作", _FAILS, dated=True, blames=True),
 }
 
 
@@ -74,39 +83,53 @@ def _with_department(row) -> str:
     return f"{row['name']}（{row['department'] or '没有部门'}）"
 
 
-def _person(actor, name: str, department: str) -> str:
+def _person(actor, action: str, name: str, department: str) -> str:
     name = name.strip()
     if not name:
-        raise ValidationError("还缺派给谁，先问他。")
+        raise Missing("assignee", "还缺派给谁，先问他。")
+    if picked := actor.said.picked(action, "assignee", name):
+        return picked.value  # 能不能派给他，拟卡和执行时现有代码会再查
     if not knows_person(actor.said, name):
-        raise ValidationError(f"他没有说过“{name}”。请先告诉他是哪位，等他确认。")
+        raise Missing("assignee", f"他没有说过“{name}”。请先告诉他是哪位，等他确认。")
     found = search_assignees(actor, name)["items"]
     rows = [row for row in found if row["name"] == name]
     if not rows:
         near = "、".join(map(_with_department, found[:5]))
-        raise ValidationError(f"没有查到能派给的员工“{name}”，可能名字不全、没有 ERP 账号，或不归他管。" + (f"名字接近的有：{near}，先问他是哪位。" if near else ""))
+        raise Missing("assignee", f"没有查到能派给的员工“{name}”，可能名字不全、没有 ERP 账号，或不归他管。" + (f"名字接近的有：{near}，先问他是哪位。" if near else ""),
+                      f"“{name}”派不了：可能名字不全、没有 ERP 账号，或不归你管。")
     if len(rows) > 1 and department.strip() and knows_person(actor.said, department):
         rows = [row for row in rows if department.strip() in row["department"]]
     if len(rows) != 1:
-        raise ValidationError(f"有几位同名：{'、'.join(_with_department(row) for row in found if row['name'] == name)}。先问他是哪个部门的。")
+        raise Missing("assignee", f"有几位同名：{'、'.join(_with_department(row) for row in found if row['name'] == name)}。先问他是哪个部门的。", f"有几位“{name}”，请选是哪个部门的。")
     return rows[0]["id"]
 
 
-def _due(actor, day: str, at: str) -> str:
-    said, now = actor.said, timezone.localtime()
+def _due(actor, action: str, day: str, at: str) -> tuple[str, str]:
+    """（截止时间，按什么填的）。他说了几点照他的；只说了哪一段的，按 day_parts 里的表填，不听模型的。"""
+    said, now, note = actor.said, timezone.localtime(), ""
     texts = [*said.words, said.shown]
     try:
-        value, clock = date.fromisoformat(day), time.fromisoformat(at) if at else DAY_END
+        value, clock = date.fromisoformat(day), time.fromisoformat(at) if at else None
     except ValueError:
         raise ValidationError("日期写成 2026-12-31，时间写成 17:00。") from None
-    if value not in said_dates(texts, now.date()):
-        raise ValidationError(f"他没有说过 {day} 这一天。截止时间只用他说的，没说就先问。")
-    if clock != DAY_END and clock not in said_times(texts):
-        raise ValidationError("他没说几点，due_time 不要填，会按当天 18:00。")
+    if value not in said_dates(texts, now.date()) and not said.picked(action, "due_date", day):
+        raise Missing("due_date", f"他没有说过 {day} 这一天。截止时间只用他说的，没说就先问。")
+    if clock is None or clock not in said_times(texts):
+        spoken = said_clock(said.words, value, now.date())
+        if spoken is None and clock not in (None, DAY_END):
+            raise ValidationError("他没说几点，due_time 不要填，会按当天 18:00。")
+        if spoken and spoken.ask:
+            raise ValidationError(spoken.ask)
+        clock, words = (spoken.clock, spoken.words) if spoken else (DAY_END, "")
+        note = f"他说的是“{words}”，截止时间按 {clock:%H:%M} 填的。回答里说一句，要改就说几点" if words else ""
     moment = timezone.make_aware(datetime.combine(value, clock))
     if moment <= now:
-        raise ValidationError(f"{moment:%m-%d %H:%M} 已经过了，先问他改到什么时候。")
-    return moment.isoformat()
+        raise Missing("due_date", f"{moment:%m-%d %H:%M} 已经过了，先问他改到什么时候。", f"{moment:%m-%d %H:%M} 已经过了。")
+    return moment.isoformat(), note
+
+
+def _noted(offered: Found, note: str) -> Found:
+    return replace(offered, data={**offered.data, "due_note": note}) if note else offered
 
 
 def _his_words(actor, text: str, what: str) -> str:
@@ -138,9 +161,12 @@ def _named_work(rows, work, text: str) -> bool:
     return [pk for pk, score in scores.items() if score == max(scores.values())] == [work.pk]
 
 
-def _works(actor, intent: Intent, numbers: list[str], *, submitted: bool) -> list:
+def _works(actor, key: str, intent: Intent, numbers: list[str], *, submitted: bool) -> list:
     said, mine = actor.said, manager_work(actor).select_related("task__assignee_employee")
-    if len(numbers) == 1:
+    if not numbers:
+        raise Missing("numbers", "还缺是哪一项工作，先问他。")
+    chosen = all(said.picked(key, "numbers", number) for number in numbers)
+    if len(numbers) == 1 and not chosen:
         work = _work(actor, numbers[0], submitted=submitted)
         check_one(said, _target(list(mine.exclude(task__status="COMPLETED")), work), [_entry(row) for row in mine])
         return [work]
@@ -149,11 +175,25 @@ def _works(actor, intent: Intent, numbers: list[str], *, submitted: bool) -> lis
     if missing:
         raise ValidationError(f"没有查到他安排的工作 {'、'.join(missing)}。先用 factory_work 查出编号。")
     works = [found[number] for number in numbers]
+    if chosen:
+        return works
     states = ("SUBMITTED",) if submitted else OPEN
     likely = [row for row in mine.exclude(task__status="COMPLETED") if row in works or work_state(row) in states]
-    check_together(said, intent.wants, intent.unless, [_target(likely, work) for work in works], [_entry(row) for row in mine],
-                   names={row.task.assignee_employee.display_name for row in likely})
+    with asks_which("numbers"):
+        check_together(said, intent, [_target(likely, work) for work in works], [_entry(row) for row in mine],
+                       names={row.task.assignee_employee.display_name for row in likely}, by_quote=actor.by_quote)
     return works
+
+
+def _able(change: str, works: list) -> list:
+    """先看办不办得了，再问缺什么。几项里有办得了的就往下走，办不了的写在卡上。"""
+    states = {work.pk: work_state(work) for work in works}
+    judging = change in ("APPROVE", "RETURN")
+    if any((state == "SUBMITTED") if judging else (state in OPEN) for state in states.values()):
+        return works
+    if judging and any(state in OPEN for state in states.values()):
+        raise ValidationError(f"还没交上来，现在是“{WORK_STATUS[next(state for state in states.values() if state in OPEN)]}”，负责人交了结果才能验收。")
+    raise ValidationError("这项工作已经验收完成了，不能再动。" if "SUBMITTED" not in states.values() else f"这项工作已经交上来了，等着验收，不能再{CHANGES[change].verb}。")
 
 
 def _entry(work) -> Entry:
@@ -183,7 +223,7 @@ def _work(actor, number: str, *, submitted: bool):
     if [pk for pk, score in scores.items() if score == best] == [work.pk] and (named or best):
         return work
     listed = "；".join(f"{row.task.task_number} {row.task.assignee_employee.display_name} {as_material(row.task.title)}" for row in (named or likely)[:8])
-    raise ValidationError(f"不能确定他说的是哪一项，先列给他选：{listed}")
+    raise Missing("numbers", f"不能确定他说的是哪一项，先列给他选：{listed}")
 
 
 # ── 拟卡 ──
@@ -191,12 +231,14 @@ def _work(actor, number: str, *, submitted: bool):
 
 def assign_work(actor, args) -> Found:
     check(actor, ASSIGN)
+    if not args.get("title", "").strip():
+        raise Missing("title", "还缺要他做什么，先问他。")
     title = _his_words(actor, args["title"], "工作内容")
-    parameters = {"title": title, "assignee_id": _person(actor, args["assignee"], args.get("department", "")),
+    parameters = {"title": title, "assignee_id": _person(actor, ASSIGN.action, args.get("assignee", ""), args.get("department", "")),
                   "criteria": _his_words(actor, args["criteria"], "验收标准") if args.get("criteria", "").strip() else NO_CRITERIA}
     if not args.get("due_date"):
-        raise ValidationError("还缺哪天要，先问他。")
-    parameters["due_at"] = _due(actor, args["due_date"], args.get("due_time", ""))
+        raise Missing("due_date", "还缺哪天要，先问他。")
+    parameters["due_at"], note = _due(actor, ASSIGN.action, args["due_date"], args.get("due_time", ""))
     if args.get("priority"):
         parameters["priority"] = _priority(actor, args["priority"])
     number = args.get("task_number", "").strip().upper()
@@ -204,35 +246,49 @@ def assign_work(actor, args) -> Found:
         if not knows_task(actor.said, number):
             raise ValidationError(f"他没有说过 {number}，task_number 不要填。")
         parameters["task_number"] = number
-    return offer(actor, ASSIGN, [(None, title)], parameters)
+    return _noted(offer(actor, ASSIGN, [(None, title)], parameters), note)
+
+
+def _why_back(actor, args) -> str:
+    """退回的原因要写给负责人看：整句都是“不收、叫谁哪天重做”的，等于没说。"""
+    reason = said_reason(actor, args.get("words", ""), "words", CHANGES["RETURN"])
+    titles = manager_work(actor).filter(task__task_number__in=args.get("numbers") or []).values_list("task__title", flat=True)
+    if only_the_order(actor.said, reason, titles):
+        point_out(actor, CHANGES["RETURN"])
+        raise Missing("words", "还缺原因：他只说了要退回重做，没说哪里不对。先问他，不要替他编。")
+    return reason
 
 
 def change_work(actor, args) -> Found:
     change = args["change"]
     intent = CHANGES[change]
     check(actor, intent)
-    works = _works(actor, intent, one_each(args["numbers"]), submitted=change in ("APPROVE", "RETURN"))
+    key = f"work-{change.lower()}"
+    works, reason = all_together(
+        lambda: _able(change, _works(actor, key, intent, one_each(args.get("numbers", [])), submitted=change in ("APPROVE", "RETURN"))),
+        lambda: _why_back(actor, args) if change == "RETURN" else said_reason(actor, args.get("words", ""), "words", intent) if change == "UPDATE" else "")
     if change == "RETURN" and len(works) > 1:
         raise ValidationError("退回一次只能一项，每项的原因要分开说。")
     words = args.get("words", "")
-    due = {"due_at": _due(actor, args["due_date"], args.get("due_time", ""))} if args.get("due_date") else {}
+    due_at, note = _due(actor, key, args["due_date"], args.get("due_time", "")) if args.get("due_date") else ("", "")
+    due = {"due_at": due_at} if due_at else {}
     if change == "UPDATE":
-        parameters = {**due, "reason": said_reason(actor, words)}
+        parameters = {**due, "reason": reason}
         if args.get("assignee"):
-            parameters["assignee_id"] = _person(actor, args["assignee"], args.get("department", ""))
+            parameters["assignee_id"] = _person(actor, key, args["assignee"], args.get("department", ""))
         if args.get("priority"):
             parameters["priority"] = _priority(actor, args["priority"])
         if len(parameters) == 1:
-            raise ValidationError("还缺改什么：换谁、改到哪天，还是急不急。先问他。")
+            raise Missing("due_date", "还缺改什么：换谁、改到哪天，还是急不急。先问他。")
     elif change == "REMIND":
         parameters = {"note": _his_words(actor, words, "催什么") if words.strip() else NO_NOTE}
     elif change == "APPROVE":
         parameters = {"decision": "approve", "note": _his_words(actor, words, "意见") if words.strip() else APPROVED}
     else:
         if not due:
-            raise ValidationError("退回要有新的截止时间，先问他改到哪天。")
-        parameters = {"decision": "return", "note": said_reason(actor, words), **due}
-    return offer(actor, intent, [(work.pk, work.task.title) for work in works], parameters)
+            raise Missing("due_date", "退回要有新的截止时间，先问他改到哪天。")
+        parameters = {"decision": "return", "note": reason, **due}
+    return _noted(offer(actor, intent, [(work.pk, work.task.title) for work in works], parameters), note)
 
 
 def can_see_work(actor) -> bool:

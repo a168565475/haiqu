@@ -19,6 +19,10 @@ class CaseRun:
     verdict: Verdict
     cost_usd: Decimal  # 这道题各问合计
     exported: str = ""  # 导出文件里的全部文字
+    buttons: tuple[str, ...] = ()  # 回答下面的下一步按钮
+    on_card: str = ""  # 选项卡上的字，模型看不到
+    earlier: tuple = ()  # 前几问查过、办过的
+    stages: tuple = ()  # 点按钮之前那几步：问的、答的、按了哪个
 
 
 @dataclass
@@ -81,7 +85,9 @@ def _case_json(run: CaseRun) -> dict:
         "input_tokens": result.input_tokens, "cached_tokens": result.cached_tokens, "output_tokens": result.output_tokens,
         "cost_usd": str(run.cost_usd),
         "steps": [{"tool": step.tool, "arguments": step.arguments, "result": step.result, "action": step.action, "ms": step.milliseconds} for step in result.steps],
-        "exported": run.exported,
+        "exported": run.exported, "buttons": run.buttons, "on_card": run.on_card,
+        "earlier_steps": [{"tool": step.tool, "arguments": step.arguments, "result": step.result} for step in run.earlier],
+        "stages": [{"question": stage["question"], "answer": stage["answer"], "pressed": stage["pressed"]} for stage in run.stages],
     }
 
 

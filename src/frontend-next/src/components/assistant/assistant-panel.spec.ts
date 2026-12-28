@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { createPinia, setActivePinia } from 'pinia';
-import ElementPlus, { ElMessageBox } from 'element-plus';
+import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/assistant';
 import { useAssistantStore } from '@/store/modules/assistant';
@@ -17,6 +17,7 @@ const answered: AssistantTurn = {
   conversation_id: 'c1',
   number: 1,
   question: 'HT90001 卡在哪？',
+  about: null,
   status: 'DONE',
   status_label: '已回答',
   active: false,
@@ -26,6 +27,7 @@ const answered: AssistantTurn = {
   links: { HT90001: '/production-tasks/1' },
   actions: [{ title: '采购跟踪', path: '/purchase-tracking', now: false }],
   warnings: ['考勤没有同步'],
+  followups: [],
   steps: [
     { position: 1, tool: 'outsourcing_status', label: '查外发', detail: 'HT90001', row_count: 1, succeeded: true }
   ],
@@ -33,12 +35,14 @@ const answered: AssistantTurn = {
   uploads: [],
   exports: [],
   drafts: [],
+  picks: [],
   proposals: [],
   tasks: [],
   watches: [],
   schedules: [],
   unfinished: false,
   reported: false,
+  useful: null,
   report_note: '',
   created_at: '2026-12-24T06:00:00Z',
   finished_at: '2026-12-24T06:00:09Z'
@@ -56,6 +60,8 @@ const exported: AssistantFile = {
 };
 
 async function mountPanel(status = {}) {
+  mocked.fetchShortcuts.mockResolvedValue({ do: [], ask: [], hints: [] });
+  mocked.fetchNewMessages.mockResolvedValue([]);
   setActivePinia(createPinia());
   const router = createRouter({
     history: createMemoryHistory(),
@@ -118,6 +124,36 @@ describe('对话栏', () => {
     const titles = wrapper.findAll('button').map(button => button.text());
     expect(titles.filter(title => title === '计划排产')).toHaveLength(1);
     expect(titles).toContain('采购跟踪');
+  });
+
+  it('开放了才有“有用”，点了说清会怎么用，再点取消', async () => {
+    const success = vi.spyOn(ElMessage, 'success').mockReturnValue(undefined as never);
+    const { wrapper, assistant } = await mountPanel();
+    const labels = () => wrapper.findAll('button').map(button => button.text());
+    const press = async (text: string) => {
+      await wrapper
+        .findAll('button')
+        .find(button => button.text() === text)!
+        .trigger('click');
+      await flushPromises();
+    };
+    assistant.conversationId = 'c1';
+    assistant.turns = [answered];
+    await flushPromises();
+    expect(labels()).not.toContain('有用');
+    assistant.turns = [{ ...answered, useful: false }];
+    await flushPromises();
+    mocked.markTurnUseful.mockResolvedValue({ ...answered, useful: true });
+    await press('有用');
+    expect(mocked.markTurnUseful).toHaveBeenLastCalledWith(answered.id, true);
+    expect(success).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('去掉名字和单号后，可能给管理员当例子看') })
+    );
+    mocked.markTurnUseful.mockResolvedValue({ ...answered, useful: false });
+    await press('已标记有用');
+    expect(mocked.markTurnUseful).toHaveBeenLastCalledWith(answered.id, false);
+    expect(success).toHaveBeenCalledTimes(1);
+    expect(labels()).toContain('有用');
   });
 
   it('备好的表写明有没有保存，保存后跟着变', async () => {

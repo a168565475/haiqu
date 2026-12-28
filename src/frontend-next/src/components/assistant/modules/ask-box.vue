@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Close, Loading, Paperclip } from '@element-plus/icons-vue';
@@ -9,6 +9,10 @@ import { MAX_FILES, acceptedFiles, fileProblem, fileSize, isOriginal } from '../
 const assistant = useAssistantStore();
 const route = useRoute();
 const picker = ref<HTMLInputElement>();
+const placeholder = computed(() => {
+  if (!assistant.usable) return assistant.status?.reason;
+  return assistant.about ? '接着这条消息问' : '想查什么，直接问';
+});
 
 async function submit() {
   const question = assistant.draft;
@@ -99,7 +103,7 @@ function onEnter(event: KeyboardEvent | Event) {
       maxlength="2000"
       :autosize="{ minRows: 2, maxRows: 8 }"
       :disabled="!assistant.usable"
-      :placeholder="assistant.usable ? '想查什么，直接问' : assistant.status?.reason"
+      :placeholder="placeholder"
       aria-label="问题"
       @keydown.enter="onEnter"
     />

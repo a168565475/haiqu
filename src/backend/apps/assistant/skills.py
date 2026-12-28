@@ -47,14 +47,17 @@ def listed() -> str:
     return "\n".join(f"  {skill.id}：{skill.name}（{skill.gives}）" for skill in SKILLS.values())
 
 
-def rules() -> str:
+def rules(tools=()) -> str:
+    writes = "write_letters" in tools
+    whom = ("只说写封开发信、给哪几家写开发信，用 write_letters 备好确认卡，写的是标准五封，他审核了才发" if writes
+            else "只说写封开发信、给某家写封开发信，用 open_page 带他去“获客客户列表”")
     return f"""业务沟通
 - 他要回客户的信、跟进、谈判、催款、找客户、写开发信这类事时，先用 use_skill 载入对应的做法，再照着做。不用问他要哪个场景，你自己选；对得上两个的，选离他眼前这件事最近的。
 {listed()}
 - 说到某家客户时，先用 lead_detail、lead_mails 看情况和来往邮件，再动手；他贴了原文的，以原文为准。看不到这家的，照他说的做。
 - 开发信一律用审定的模板，经人审核才发，你不代写：
   - 说到开发信的底稿、模板、群发、出一版新的，用 open_page 带他去“开发信模板”。
-  - 只说写封开发信、给某家写封开发信，用 open_page 带他去“获客客户列表”。
+  - {whom}。
   - 问开发信发没发出去、又没点名是哪家的，用 open_page 带他去“开发信发送记录”。
   - 只有他点了名是哪一家客户，又明说模板不合适、要单独写一封，才用 outreach 这种做法：先用 lead_detail 看这家，再写草稿。
 - 激活停了很久的老客户，要填表、出海报，一律用 open_page 带他去“获客业务助手”；没点名是哪一家的也带他去，另外只讲怎么做，不放草稿。

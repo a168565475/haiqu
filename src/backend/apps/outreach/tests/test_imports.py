@@ -51,8 +51,8 @@ def csv_bytes(rows, headers=("公司名", "官网", "国家", "联系人", "邮�
 
 class ParseTests(SimpleTestCase):
     def test_country_and_names(self):
-        self.assertEqual([country_code(v) for v in ["Germany", "德国", "de", "UK", "U.S.A.", "Atlantis", ""]],
-                         ["DE", "DE", "DE", "GB", "US", "", ""])
+        self.assertEqual([country_code(v) for v in ["Germany", "德国", "de", "UK", "U.S.A.", "Atlantis", "", "欧洲"]],
+                         ["DE", "DE", "DE", "GB", "US", "", "", ""])
         self.assertEqual(imports.loose_name("Gartenwelt Müller GmbH & Co. KG"), imports.loose_name("gartenwelt müller"))
         self.assertEqual(imports.loose_name("Casa Giardino S.r.l."), "casagiardino")
         self.assertNotEqual(imports.loose_name("Nordic Patio"), imports.loose_name("Nordic Garden"))

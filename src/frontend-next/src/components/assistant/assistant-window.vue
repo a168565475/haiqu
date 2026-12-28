@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { ElMessage } from 'element-plus';
 import { useAssistantStore } from '@/store/modules/assistant';
+import { useAssistantMessagesStore } from '@/store/modules/assistant-messages';
 import { useFloatingBox } from '@/hooks/use-floating-box';
 import type { ResizeEdge } from '@/hooks/use-floating-box';
 import { localStg } from '@/utils/storage';
@@ -12,18 +15,39 @@ import AssistantPanel from './assistant-panel.vue';
 
 /** 浮在页面上的聊天窗：不占页面宽度，换页面、点别处、开弹窗都不受影响；收起后变成小助手 */
 const assistant = useAssistantStore();
+const messages = useAssistantMessagesStore();
+const route = useRoute();
 const edges: ResizeEdge[] = ['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw'];
 
 const { style, drag, resize } = useFloatingBox({
   saved: localStg.get('assistantWindow'),
   initial: { right: 24, bottom: 72, width: 400, height: 600 },
-  min: { width: 320, height: 320 },
+  min: { width: 360, height: 320 },
   save: box => localStg.set('assistantWindow', box)
 });
 
 function grab(event: PointerEvent) {
   if (!(event.target as Element).closest('button')) drag(event);
 }
+
+/** 从企业微信的通知卡片点进来，网址里带着是哪一条。这几个页面以前由铃铛接 */
+const linkedPages = [
+  '/',
+  '/workbench/production-overview',
+  '/workbench/workshop',
+  '/workbench/purchase',
+  '/workbench/sewing-outsourcing',
+  '/workbench/merchandiser',
+  '/workbench/warehouse'
+];
+watch(
+  () => (assistant.hasMessages && linkedPages.includes(route.path) ? route.query.notification : undefined),
+  id => {
+    if (typeof id !== 'string') return;
+    messages.open(id).catch(() => ElMessage.warning('这条通知打不开了，可以在“消息”里找。'));
+  },
+  { immediate: true }
+);
 
 // 引导开始时让开：要填的地方可能就在它下面。中途自己再打开的，不再收
 watch([guideRequested, guideStarts], ([request, starts], [, before]) => {

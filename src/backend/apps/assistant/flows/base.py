@@ -43,6 +43,7 @@ class Check:
 class Flow:
     name: str
     when: str  # 他怎么说算是要跑这个，写进工具说明
+    covers: str  # 看的是哪一头、哪些不算；定时报也照这句告诉他
     allowed: Callable[[object, dict], bool]  # 本人有没有权限，参数同 tools.Tool.allowed
     needs: tuple[str, ...]  # 主要靠哪几项查询；全被管理员关掉就跑不了，关了一部分的跳过那部分
     check: Callable[[object, dict], Check]

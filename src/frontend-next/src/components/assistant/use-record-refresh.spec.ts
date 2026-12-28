@@ -60,6 +60,23 @@ describe('办完后刷新开着的页面', () => {
     expect(versions()).toEqual([1, 0, 1, 0]);
   });
 
+  it('获客：通过开发信刷新那一组和名单，标不合适刷新客户列表，搜索刷新全球猎手', () => {
+    const versions = open(
+      '/outreach/sequences/s1',
+      '/outreach/sequences/s2',
+      '/outreach/sequences',
+      '/outreach/companies',
+      '/outreach/search'
+    );
+    const refresh = useRecordRefresh();
+    refresh([{ type: 'LEAD_LETTERS', id: 's1', path: '/outreach/sequences/s1', title: 'Alpenhof Garten' }]);
+    expect(versions()).toEqual([1, 0, 1, 1, 0]);
+    refresh([{ type: 'LEAD_COMPANY', id: 'c1', path: '/outreach/companies?open=c1', title: 'Alpenhof Garten' }]);
+    expect(versions()).toEqual([1, 0, 1, 2, 0]);
+    refresh([{ type: 'LEAD_SEARCH', id: 'b1', path: '/outreach/search', title: '找德国的进口商' }]);
+    expect(versions()).toEqual([1, 0, 1, 2, 1]);
+  });
+
   it('没登记的单据类型不影响任何页面', () => {
     const versions = open('/production-tasks/a1');
     useRecordRefresh()([{ ...task, type: 'OTHER' }]);

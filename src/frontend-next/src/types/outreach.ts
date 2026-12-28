@@ -401,7 +401,7 @@ export interface SendDailyStat {
   reply_rate: number | null
 }
 
-export type LlmProvider = 'openai' | 'fake'
+export type LlmProvider = 'openai' | 'deepseek' | 'fake'
 
 export interface AiSettings {
   provider: LlmProvider | string
@@ -422,6 +422,7 @@ export interface AiSettings {
 
 export interface AiKey {
   id: string
+  provider: string
   name: string
   hint: string
   is_active: boolean
@@ -487,6 +488,8 @@ export interface AiConnectionTest {
   latency_ms: number
   input_tokens: number
   output_tokens: number
+  /** 账号还剩多少钱；只有 DeepSeek 查得到 */
+  balance?: string
 }
 
 export type TemplateStatus = 'DRAFT' | 'APPROVED' | 'ACTIVE'

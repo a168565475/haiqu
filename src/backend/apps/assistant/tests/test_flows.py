@@ -207,7 +207,8 @@ class WhoMaySeeTests(FlowCase):
         for who, flow in (("buyer", BUY), ("outsourcer", OUT), ("manager", DUE)):
             self.assertTrue(any("没有查到生产任务 HT99999" in text for text in self.run_flow(who, flow, task_numbers=["HT99999"]).result["warnings"]))
         self.assertTrue(any("HT90002 没有超期没回的外发" in text for text in self.run_flow("manager", OUT, task_numbers=["HT90002"]).result["warnings"]))
-        self.assertTrue(any("HT90007 不在这次看的日期里" in text for text in self.run_flow("manager", DUE, task_numbers=["HT90007"]).result["warnings"]))
+        tomorrow = str(timezone.localdate() + timedelta(days=1))  # 不说到哪天就看到下周日，周一、周二跑时 HT90007 也在里面
+        self.assertTrue(any("HT90007 不在这次看的日期里" in text for text in self.run_flow("manager", DUE, task_numbers=["HT90007"], due_to=tomorrow).result["warnings"]))
 
     def test_off_until_the_manager_opens_it(self):
         self.assertIn("run_flow", default_disabled_tools())

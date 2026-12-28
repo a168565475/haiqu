@@ -7,6 +7,7 @@
 """
 import logging
 import re
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 
@@ -429,6 +430,12 @@ def _pause(channel: SearchChannel, exc: LLMError, now):
     channel.save(update_fields=fields)
 
 
+# 白卷只再搜一次；两次加起来要短于 STUCK_AFTER，不然会被当成卡住
+RETRY_WITHIN, RETRY_SECONDS = timedelta(minutes=5), 420.0
+EMPTY_BEFORE = ("\n\nAn earlier attempt at this came back with no companies, which is wrong for this market. Use other words, wholesale directories, "
+                "trade-fair exhibitor lists and brand dealer lists, and open the companies' own websites to check them.")
+
+
 def execute(run: SearchRun, *, llm=None, now=None) -> SearchRun:
     now = now or timezone.now()
     channel, config = run.channel, SearchSettings.load()
@@ -462,19 +469,23 @@ def execute(run: SearchRun, *, llm=None, now=None) -> SearchRun:
                                country=run.market, price_per_call=_price_per_call(channel))
     try:
         response = (llm or get_llm_client()).search_json(request, options)
+        calls, cost = int(response.raw.get("search_calls") or 0), response.raw.get("cost_usd")
+        if not response.data.get("companies") and writing.searches_on_deepseek() and timezone.now() - now < RETRY_WITHIN:
+            # 它偶尔看到几个名字、没核实就交白卷；同样的条件再搜，能找到二十多家
+            response = (llm or get_llm_client()).search_json(replace(request, user=request.user + EMPTY_BEFORE), replace(options, seconds=RETRY_SECONDS))
+            calls, cost = calls + int(response.raw.get("search_calls") or 0), (cost or 0) + (response.raw.get("cost_usd") or 0)
     except LLMError as exc:
         _pause(channel, exc, timezone.now())
         run.status, run.error, run.finished_at = SearchRunStatus.FAILED, str(exc)[:300], timezone.now()
         run.save(update_fields=["status", "error", "finished_at", "updated_at"])
         return run
-    calls = int(response.raw.get("search_calls") or 0)
     log = LLMCallLog.objects.filter(task=SEARCH_TASK, succeeded=True, created_at__gte=run.started_at or now) \
         .order_by("-created_at").first()
     with transaction.atomic():
         counts, created = _store_candidates(run, response.data.get("companies") or [], list(response.raw.get("sources") or []),
                                             config, channel)
         run.status, run.finished_at, run.search_calls, run.counts = SearchRunStatus.DONE, timezone.now(), calls, counts
-        run.cost_usd = log.cost_usd if log else None
+        run.cost_usd = cost if cost is not None else log.cost_usd if log else None
         run.notes = clean_reason(str(response.data.get("notes_zh") or ""))[:2000]
         run.save(update_fields=["status", "finished_at", "search_calls", "counts", "cost_usd", "notes", "updated_at"])
         channel.last_ok_at, channel.last_error = timezone.now(), ""

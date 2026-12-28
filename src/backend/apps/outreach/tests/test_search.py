@@ -1,6 +1,7 @@
 import json
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -11,7 +12,7 @@ from rest_framework.test import APIClient, APITestCase
 from apps.ai_gateway.llm.base import LLMError, LLMRequest
 from apps.ai_gateway.llm.fake import FakeLLMClient
 from apps.ai_gateway.llm.openai import parse_search_response
-from apps.ai_gateway.models import LLMCallLog
+from apps.ai_gateway.models import AISettings, LLMCallLog
 from apps.ai_gateway.registry import LoggedLLMClient
 from apps.mailer.models import Suppression
 from apps.organizations.models import Employee
@@ -181,6 +182,26 @@ class SearchFlowTests(Base, TestCase):
         self.assertEqual(rows[2][0], None)  # 第二个联系人：公司信息不重复
         self.assertEqual(rows[2][11], "info@gartenwelt.de")
         self.assertEqual((rows[3][0], rows[3][5]), ("Campingwelt", "已有"))
+
+    def test_an_empty_answer_from_deepseek_is_tried_once_more(self):
+        """上线后第一次搜索：它看到几个名字没核实就交了白卷，同样的条件再搜能找到二十多家。"""
+        AISettings.load()
+        AISettings.objects.update(search_provider="deepseek")
+        found = {"companies": [company("Gartenwelt", "https://gartenwelt.de")], "notes_zh": ""}
+        for answers, stored, times in (([{"companies": [], "notes_zh": "没有核实到"}, found], 1, 2), ([{"companies": [], "notes_zh": "真没有"}] * 2, 0, 2), ([found], 0, 1)):
+            with self.subTest(times=times, stored=stored), patch("apps.outreach.search._ai_ready", return_value=(True, "")):
+                left = iter(answers)
+                fake = FakeLLMClient({"outreach.search": lambda request: next(left)})
+                run = SearchRun.objects.create(channel=self.channel, market="DE", product="camping chair", started_at=timezone.now())
+                run = search.execute(run, llm=LoggedLLMClient(fake, "deepseek", cost=lambda *args: Decimal("0.05")))
+                asked = [call.user for call in fake.calls if call.task == "outreach.search"]
+                self.assertEqual((run.status, run.counts["CREATED"], len(asked), run.search_calls, run.cost_usd), ("DONE", stored, times, times, Decimal("0.05") * times))
+                self.assertEqual("An earlier attempt" in asked[-1], times == 2)
+        AISettings.objects.update(search_provider="openai")
+        fake = FakeLLMClient({"outreach.search": {"companies": [], "notes_zh": ""}})
+        with patch("apps.outreach.search._ai_ready", return_value=(True, "")):
+            search.execute(SearchRun.objects.create(channel=self.channel, market="DE", product="camping chair"), llm=logged(fake))
+        self.assertEqual(sum(call.task == "outreach.search" for call in fake.calls), 1)  # OpenAI 照旧，按次收钱的不多搜
 
     def test_quota_error_pauses_channel(self):
         def broke(_):

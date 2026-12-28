@@ -47,7 +47,7 @@ FITS = {"STRONG": "接得住", "WEAK": "勉强", "NONE": "接不住"}
 
 MODELS = {
     "SINGLE": ("单品", "Write about the one product only."),
-    "COMBO": ("组合", "The main product plus the SECOND PRODUCT, used in the same place. Still one problem; the second product gets half a sentence."),
+    "COMBO": ("组合", "The main product plus the SECOND PRODUCT, used in the same place. Still one problem; the second product gets half a sentence in email 1. Email 2 is about the main product only, so do not promise more on the second one."),
     "SERIES": ("系列", "The main product comes in several versions the buyer can list together. Mention the versions in half a sentence."),
     "ONE_STOP": ("一站式", "The buyer can get several outdoor categories from us in one order. Name only categories in OTHER CATEGORIES, at most three."),
 }
@@ -65,7 +65,7 @@ FOLLOW_UPS = {"POSTER": "海报", "TEXT": "文字"}
 
 PAIN_TASK, WRITE_TASK, CHECK_TASK = "outreach.super_pains", "outreach.super_letter", "outreach.super_check"
 PARSE_TASK, POSTER_TASK = "outreach.super_parse", "outreach.super_poster_translate"
-VERSION = "super-4"
+VERSION = "super-5"
 
 PAIN_SYSTEM = """You prepare outreach for a Chinese manufacturer of folding outdoor furniture. Read what we know about one customer and list the problems worth opening an email with, best first.
 A problem is worth using only if all three hold: the customer cares about it, one of OUR PRODUCTS really answers it, and we can show the answer in a photo or state it as a plain fact.
@@ -402,7 +402,17 @@ OWN_MAKE = re.compile(r"\b(we|we'd|we’d|we'll|we’ll|i)\s+(can\s+|could\s+|wo
 MODEL_CODE = re.compile(r"\b(XY|HT)-?\s?\d", re.I)
 
 
-def _program_check(data: dict, company: LeadCompany, known: str, has_poster: bool, outsourced: bool = False) -> list[str]:
+KINDS = {kind: re.compile(rf"\b(?:{words})\b", re.I) for kind, words in {
+    "chair": r"(?:arm)?chairs?", "stool": "stools?", "bed": r"beds?|cots?", "table": "tables?", "swing": "swings?", "umbrella": "umbrellas?|parasols?", "wagon": "wagons?|carts?",
+    "gazebo": "gazebos?|tents?", "mat": "mats?", "lounger": "loungers?"}.items()}
+
+
+def _kinds(text: str) -> set[str]:
+    """文字里说到了哪几类产品。"""
+    return {kind for kind, words in KINDS.items() if words.search(text)}
+
+
+def _program_check(data: dict, company: LeadCompany, known: str, has_poster: bool, outsourced: bool = False, pair: tuple[str, str] | None = None) -> list[str]:
     """程序能查的：长度、句数、禁用说法、没有出处的数字。英文，直接交给 AI 改。"""
     one, two, words = data["email1"], data["email2"], data["poster"]
     body = "\n".join(line for line in one["body"].splitlines() if not re.match(r"^\s*(hi|hello|dear)\b", line, re.I)).strip()
@@ -431,6 +441,8 @@ def _program_check(data: dict, company: LeadCompany, known: str, has_poster: boo
         issues.append("sounds like a report, use everyday words")
     if outsourced and OWN_MAKE.search(text):
         issues.append("this product is bought in: do not say we make it")
+    if pair and (kinds := _kinds(pair[1]) - _kinds(pair[0])) and not kinds & _kinds(body):
+        issues.append(f"email1 must also name the SECOND PRODUCT ({pair[1]}): the salesperson sells the two together")
     if any(mark in text for mark in ("{{", "}}", MARKER)):
         issues.append("leftover placeholder")
     issues += [f"number {number} is not in the evidence or our facts" for number in sorted(set(re.findall(r"\d+", text)) - set(re.findall(r"\d+", known)))]
@@ -475,6 +487,16 @@ def _joined(parts: dict) -> str:
     return "\n\n---\n\n".join(f"{title}\n{text}" for title, text in parts.items())
 
 
+ALREADY_HAVE = ("If EVIDENCE shows this customer already has its own version of a product we offer, that is useful to the salesperson but not a mistake: "
+                "report it once as THEM with severity warn, say which product, and do not ask to remove or change anything.")
+
+
+def _check_parts(parts: dict, options: dict, cards: dict, has_poster: bool) -> dict:
+    """查的时候也要知道业务员选的是怎么卖：搭配着卖的第二个产品是故意写的，不是跑题。"""
+    return {**parts, "EMAIL 2": _second_letter(cards[options["product"]], has_poster),
+            "HOW THE SALESPERSON CHOSE TO SELL IT (on purpose: never report it as a mistake, never ask to remove it)": f"{MODELS[options['model']][1]}\n{ALREADY_HAVE}"}
+
+
 def _ai_check(shown: dict, parts: dict, llm, cards, *, keep: bool = False) -> list[dict]:
     """两道：原来那道看对方、语气、两封是不是一回事；再逐条核对我方的说法有没有套错产品、套错部位。
     ``keep``：信已经写好了，这道没查成也别丢，写明让人自己看。"""
@@ -488,7 +510,7 @@ def _ai_check(shown: dict, parts: dict, llm, cards, *, keep: bool = False) -> li
                      "problem_zh": f"AI 检查有一道没做成（{exc}）。发之前请自己看一遍：说对方的话有没有依据，两封说的是不是一回事。"}]
     texts = {name: "\n".join(line for field in SENT_FIELDS if field in piece for line in ([piece[field]] if isinstance(piece[field], str) else piece[field]))
              for name, piece in shown.items()}
-    ours = {title: text for title, text in parts.items() if not title.startswith(("PROBLEM", "EVIDENCE"))}  # 对方的资料不能当我们的出处
+    ours = {title: text for title, text in parts.items() if not title.startswith(("PROBLEM", "EVIDENCE", "HOW"))}  # 对方的资料、怎么卖的要求，不能当我们的出处
     wrong = claims.check(texts, _joined(ours), llm, cards=cards, theirs=" ".join(text for title, text in parts.items() if title not in ours))
     return [*({**item, "kind": "US"} for item in wrong), *(item for item in problems if not any(item["quote"] and item["quote"] in row["quote"] for row in wrong))]
 
@@ -518,12 +540,13 @@ def write(contact: LeadContact, options: dict, llm, *, tries: int = 3) -> tuple[
                           f"EXTRA WISHES FROM THE SALESPERSON: {options['note'] or '-'}"]),
         "CUSTOMER": f"{company.name}, {company.country_code}, {company.get_company_type_display()}\n"
                     f"RECIPIENT: greet as \"Hi {first_name(contact.full_name)},\"; title: {contact.title or '-'}", **material["parts"]})
-    extra = ""
+    extra, pushed = "", _pushed(options, cards)
     for attempt in range(1, tries + 1):
         data = _without_sign_off(_call(llm, WRITE_TASK, WRITE_SYSTEM, user + extra, WRITE_SCHEMA))
-        issues = _program_check(data, company, material["known"], has_poster, cards[options["product"]].outsourced)
+        issues = _program_check(data, company, material["known"], has_poster, cards[options["product"]].outsourced,
+                                tuple(card.name_en for card in pushed) if len(pushed) > 1 else None)
         shown = {key: data[key] for key in ("email1", "email2", *(["poster"] if has_poster else []))}
-        problems = _ai_check(shown, {**material["parts"], "EMAIL 2": _second_letter(cards[options["product"]], has_poster)}, llm, _pushed(options, cards), keep=True)
+        problems = _ai_check(shown, _check_parts(material["parts"], options, cards, has_poster), llm, pushed, keep=True)
         bad = issues + [f"{item['where']} \"{item['quote']}\": {item['problem_zh']}" for item in problems if item["severity"] == "error"]
         if not bad or attempt == tries:
             return data, issues, problems
@@ -533,7 +556,7 @@ def write(contact: LeadContact, options: dict, llm, *, tries: int = 3) -> tuple[
 
 ISSUE_ZH = [(r"email1 is (\d+) words", r"第 1 封 \1 个词，偏长"), (r"email1 has (\d+) sentences.*", r"第 1 封有 \1 句，最好 3～5 句"), (r"email2 is longer.*", "第 2 封偏长"),
             (r"not allowed: (.*)", r"用了不能写的说法：\1"), (r"no model codes", "写了型号"), (r"this product is bought in.*", "这款是外采的，不能写成我们自己生产"), (r"sounds like a report.*", "读起来像报告"),
-            (r"number (\d+) is not.*", r"数字 \1 没有出处"), (r"leftover placeholder", "有没填的占位"),
+            (r"number (\d+) is not.*", r"数字 \1 没有出处"), (r"leftover placeholder", "有没填的占位"), (r"email1 must also name.*", "第 1 封没提搭配的产品"),
             (r"(email\d subject|kicker|sub|headline line) is (\d+) characters.*", r"有一处标题或海报文字太长（\2 个字符）"), (r"headline must.*", "海报标题不是两行")]
 
 
@@ -654,8 +677,7 @@ def check(sequence: Sequence, llm=None) -> Sequence:
     if poster := LetterPoster.objects.filter(sequence=sequence).first():
         shown["poster"] = {name: poster.texts[name] for name in ("kicker", "headline", "sub")}
     try:
-        parts = _material(sequence.contact.company, options, cards)["parts"]
-        parts["EMAIL 2"] = _second_letter(cards[options["product"]], poster is not None)
+        parts = _check_parts(_material(sequence.contact.company, options, cards)["parts"], options, cards, poster is not None)
         problems = _ai_check(shown, parts, llm or get_llm_client(), _pushed(options, cards))
     except LLMError as exc:
         raise ValidationError({"detail": [f"AI 检查失败：{exc}"]}) from exc

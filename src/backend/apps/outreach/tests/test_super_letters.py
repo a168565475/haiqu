@@ -273,6 +273,30 @@ class WriteTests(World, TestCase):
         self.assertRegex(hook, r"from 200–300 pcs per item for the Aluminium Folding Table, 500 pcs per item for the Reinforced Padded Camping Chair")
         self.assertEqual(super_letters._minimum(product_cards.load()["XY-118D"], None), "500 pcs per item")
 
+    def test_the_paired_product_stays_in(self):
+        """组合小重跑：检查不知道是搭配着卖，把第二个产品当跑题，重写时整段删了。"""
+        alone = letters(body="Hi Anna,\n\nSome of your buyers say the seat fabric tore. Our table starts at 200–300 pcs. My next email will show the table. Would that fit your range?")
+        both = letters(body="Hi Anna,\n\nSome of your buyers say the seat fabric tore. Our table starts at 200–300 pcs, the chair at 500 pcs. My next email will show the table. Would that fit your range?")
+        answers = iter([alone, both])
+        llm = super_llm(**{"outreach.super_letter": lambda request: next(answers)})
+        sequence = self.generate(llm, product="XY-605A", model="COMBO", second_product="XY-118D")
+        self.assertEqual((sequence.generation["issues"], "the chair at 500 pcs" in sequence.drafts.get(step_number=1).body), ([], True))
+        writes = [call.user for call in llm.calls if call.task == "outreach.super_letter"]
+        self.assertIn("email1 must also name the SECOND PRODUCT (Reinforced Padded Camping Chair)", writes[1])
+        checks = [call.user for call in llm.calls if call.task == "outreach.super_check"]
+        self.assertIn("never ask to remove it)\nThe main product plus the SECOND PRODUCT", checks[0])
+        self.assertIn("already has its own version of a product we offer", checks[0])  # 对方自己有这类产品：提醒业务员，不逼着删
+        claims = next(call.user for call in llm.calls if call.task == "outreach.claims_check")
+        self.assertNotIn("HOW THE SALESPERSON CHOSE", claims)  # 怎么卖的要求不是我方事实的出处
+        llm.calls.clear()
+        super_letters.check(sequence, llm=llm)  # 审核页点“AI 检查”也一样知道
+        self.assertIn("HOW THE SALESPERSON CHOSE", next(call.user for call in llm.calls if call.task == "outreach.super_check"))
+
+    def test_which_kinds_of_product_a_text_names(self):
+        self.assertEqual(super_letters._kinds("Aluminium Folding Camping Cot"), {"bed"})
+        self.assertEqual(super_letters._kinds("a camp bed and two armchairs"), {"bed", "chair"})
+        self.assertEqual(super_letters._kinds("cotton material, 4 per carton, attention"), set())
+
     def test_company_named_best_is_not_a_superlative(self):
         LeadCompany.objects.filter(pk=self.company.pk).update(name="Best Garden Demo, Inc.")
         self.contact.refresh_from_db()

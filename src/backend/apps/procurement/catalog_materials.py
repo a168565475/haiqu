@@ -1,6 +1,7 @@
 """采购中的新材料保存契约；数量单位与管材米数计价分别处理。"""
 from rest_framework.exceptions import ValidationError
 
+from apps.material_catalog.mesh_yards import purchase_units
 from apps.material_catalog.saved_selection import validate_saved_material
 
 
@@ -24,10 +25,11 @@ def purchase_catalog_selection(line):
     selected = validate_saved_material(line.material_selection_snapshot, material_catalog_id=line.material_catalog_id)
     calculation = line.calculation_snapshot or {}
     hardware = calculation.get("measurement_kind") == "HARDWARE_WEIGHT"
-    expected_unit = ("KG" if line.section_type_snapshot == "PROFILE" and line.source_unit_text == "KG" else "米") if line.section_type_snapshot == "PROFILE" else ("KG" if hardware else selected["unit_name"])
+    expected_units = ({"KG" if line.source_unit_text == "KG" else "米"} if line.section_type_snapshot == "PROFILE"
+                      else {"KG"} if hardware else purchase_units(selected))
     if line.section_type_snapshot == "PROFILE" and selected["unit_name"] != "根":
         raise ValidationError({"lines": "管材保存选料须沿用根制原料单位。"})
-    if line.source_unit_text != expected_unit:
+    if line.source_unit_text not in expected_units:
         raise ValidationError({"lines": "采购数量单位与保存材料快照不一致。"})
     return selected
 

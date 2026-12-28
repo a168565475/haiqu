@@ -3,6 +3,7 @@ from rest_framework.exceptions import ValidationError
 from django.db import transaction
 from decimal import Decimal
 
+from apps.material_catalog.mesh_yards import purchase_units, stock_quantity, stock_unit
 from apps.material_catalog.saved_selection import validate_saved_material
 from .catalog_stock_identity import build_catalog_stock_identity
 from .hardware_receipts import hardware_receipt_values, is_hardware_weight, validate_hardware_inbound
@@ -62,12 +63,16 @@ def validate_catalog_inbound(line):
     if hardware_weight:
         validate_hardware_inbound(line, selected["unit_name"])
     by_roots = is_root_receipt(line)
-    expected_unit = ("KG" if by_roots or line.received_weight_kg is not None else "米") if pipe else ("KG" if hardware_weight else selected["unit_name"])
-    unit_matches = (line.source_unit_text_snapshot in {"KG", "kg", "千克", "公斤"}
-                    if by_roots else expected_unit == line.source_unit_text_snapshot)
-    if not unit_matches:
+    pipe_weight = pipe and line.received_weight_kg is not None
+    if by_roots:
+        expected_units = {"KG", "kg", "千克", "公斤"}
+    elif hardware_weight or pipe_weight:
+        expected_units = {"KG"}
+    else:
+        expected_units = {"米"} if pipe else purchase_units(selected)
+    if line.source_unit_text_snapshot not in expected_units:
         raise ValidationError({"items": "入库数量单位与保存材料不一致。"})
-    if pipe and expected_unit == "KG" and not by_roots:
+    if pipe_weight and not by_roots:
         weights = (line.received_weight_kg, line.accepted_weight_kg, line.return_weight_kg)
         if (any(value is None or not value.is_finite() or value < 0 for value in weights)
                 or weights[0] <= 0 or weights[0] != weights[1] + weights[2]):
@@ -103,7 +108,7 @@ def credit_catalog_inbound(*, line, actor_employee, on_receipt=False):
     shared_product = len({row["product_line_id"] for row in contributions}) > 1
     by_roots = is_root_receipt(line)
     pipe_weight_mode = line.measurement_kind == "PIPE" and line.source_unit_text_snapshot == "KG" and not by_roots
-    return credit_public_stock(identity=identity, zone=line.zone, quantity=line.accepted_bar_count if line.measurement_kind == "PIPE" else line.accepted_quantity,
+    return credit_public_stock(identity=identity, zone=line.zone, quantity=line.accepted_bar_count if line.measurement_kind == "PIPE" else stock_quantity(line.accepted_quantity, line.source_unit_text_snapshot),
         source_type="MATERIAL_INBOUND", source_id=line.inbound_id, source_line_id=line.pk,
         actor_employee=actor_employee, production_task=purchase.purchase_order.production_task_id if purchase else None,
         product_line=purchase.product_line_id_snapshot if purchase and not shared_product else None,
@@ -113,7 +118,7 @@ def credit_catalog_inbound(*, line, actor_employee, on_receipt=False):
         snapshot={"material_selection_snapshot": line.material_selection_snapshot, "inbound_number": line.inbound.inbound_number,
                   **({"group_source_contributions": contributions} if contributions else {}),
                   "purchase_order_number": line.purchase_order_number_snapshot,
-                  "unit_name": line.material_selection_snapshot["unit_name"] if by_roots or is_hardware_weight(line) else line.source_unit_text_snapshot,
+                  "unit_name": line.material_selection_snapshot["unit_name"] if by_roots or is_hardware_weight(line) else stock_unit(line.source_unit_text_snapshot),
                   **(ROOT_RECEIPT if by_roots else {}),
                   **({"purchase_unit": line.source_unit_text_snapshot, "accepted_weight_kg": str(line.accepted_weight_kg),
                       "measurement_kind": "HARDWARE_WEIGHT"} if is_hardware_weight(line) else {}),

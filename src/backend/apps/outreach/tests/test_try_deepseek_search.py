@@ -57,7 +57,10 @@ class SearchTrialTests(TestCase):
         self.assertEqual((found["数一数"]["CREATED"], found["数一数"]["UNSOURCED"], found["看过的网址"]), (1, 1, [SEEN]))
         self.assertEqual([row["名字"] for row in self.answer("p1")["留下的人"]], ["Anna Lind"])
         self.assertEqual(len(self.answer("p1")["它的原始回答"]["people"]), 2)
+        self.assertEqual([(row["full_name"], row["为什么"]) for row in self.answer("p1")["筛掉的"]], [("Invented Person", "出处对不上它看过的网站")])
+        self.assertEqual((self.answer("p1")["有没有打开官网"], "有没有打开官网" in found), (False, False))  # 假模型没报打开过哪页；找客户的题没有官网
         self.assertEqual([row["事"] for row in self.answer("r1")["留下的事"]], ["开了第三家店"])
+        self.assertEqual([row["fact"] for row in self.answer("r1")["筛掉的"]], ["Invented"])
         self.assertEqual((self.answer("w1")["没查到的"], len(self.answer("w1")["网页"])), ("<资料>没有查到人数</资料>", 1))  # 正式流程就是这样标的
         call = next(row for row in found["调用"] if row["task"] == search.SEARCH_TASK)
         self.assertEqual((call["ok"], call["search_calls"], "cost_cny" in call), (True, 1, True))

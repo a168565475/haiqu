@@ -52,6 +52,7 @@ class SearchTests(SimpleTestCase):
             self.assertIn(expected, rules)
         self.assertEqual(found.data, {"companies": ["Nordic Patio"]})
         self.assertEqual((found.raw["search_calls"], found.raw["sources"]), (2, ["https://nordic.example/", "https://list.example/se", "https://nordic.example/about", "https://cited.example/"]))  # 没打开的不算看过
+        self.assertEqual(found.raw["pages"], ["https://nordic.example/about"])
 
     def test_someone_waiting_gets_the_quick_way(self):
         """智能体当场等着答，只给 75 秒：慢的那种要一两分钟，真搜时超时过。"""

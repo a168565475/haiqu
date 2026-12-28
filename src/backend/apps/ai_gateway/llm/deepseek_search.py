@@ -57,18 +57,19 @@ def _json_part(text: str) -> str:
     return text[start:end + 1] if 0 <= start < end else text
 
 
-def _seen(message: dict[str, Any]) -> tuple[int, int, list[str]]:
-    """（搜成几次，读成几页，看到过的网址）。没搜成、没打开的不算看到过。"""
-    searches, pages, urls = 0, 0, []
+def _seen(message: dict[str, Any]) -> tuple[int, list[str], list[str]]:
+    """（搜成几次，打开过的网页，看到过的网址）。没搜成、没打开的不算看到过。"""
+    searches, pages, urls = 0, [], []
     for step in message.get("server_tool_calls") or []:
         for call in step.get("calls") or []:
             if call.get("status") != "completed":
                 continue
             searches += (call.get("action") or {}).get("type") == "search"
-            pages += bool((call.get("page") or {}).get("url"))
-            urls += [row.get("url") for row in call.get("sources") or []] + [(call.get("page") or {}).get("url")]
+            pages.append((call.get("page") or {}).get("url"))
+            urls += [row.get("url") for row in call.get("sources") or []] + pages[-1:]
     urls += [(note.get("url_citation") or {}).get("url") for note in message.get("annotations") or []]
-    return searches, pages, list(dict.fromkeys(url.split("#")[0] for url in urls if isinstance(url, str) and url))
+    clean = lambda rows: list(dict.fromkeys(url.split("#")[0] for url in rows if isinstance(url, str) and url))  # noqa: E731
+    return searches, clean(pages), clean(urls)
 
 
 def _words(url: str) -> set[str]:
@@ -135,4 +136,4 @@ def search_json(client, request: LLMRequest, options: WebSearchOptions, *, rules
     return LLMResponse(
         data=_real_urls(data, urls), model=body.get("model") or client.model_name, input_tokens=used["prompt_tokens"], output_tokens=used["completion_tokens"],
         cached_tokens=used["prompt_cache_hit_tokens"], latency_ms=int((time.monotonic() - started) * 1000),
-        raw={"id": body.get("id", ""), "search_calls": searches, "sources": urls, "format_retries": fixes})
+        raw={"id": body.get("id", ""), "search_calls": searches, "sources": urls, "pages": pages, "format_retries": fixes})

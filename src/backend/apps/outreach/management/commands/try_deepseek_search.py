@@ -25,6 +25,7 @@ from apps.organizations.models import Employee
 from apps.outreach import online_research, people_ai, search
 from apps.outreach.finders import FinderError
 from apps.outreach.models import LeadCompany, SearchChannel
+from apps.outreach.normalization import normalize_domain
 
 from .try_deepseek_letters import TRIAL_DATABASES
 
@@ -54,7 +55,10 @@ class Recorder:
 
     def search_json(self, request, options):
         response = self._kept(request, lambda: self.inner.search_json(request, options))
-        self.found = {"它的原始回答": response.data, "看过的网址": list(response.raw.get("sources") or [])}
+        pages = list(response.raw.get("pages") or [])
+        site = normalize_domain(options.read_first)
+        self.found = {"它的原始回答": response.data, "打开的网页": pages, "看过的网址": list(response.raw.get("sources") or []),
+                      **({"有没有打开官网": any(normalize_domain(url) == site for url in pages)} if site else {})}
         return response
 
 
@@ -72,21 +76,36 @@ def _searches(row, llm, employee) -> dict:
          "公开邮箱": item.public_email, "理由": item.reason} for item in run.candidates.order_by("created_at")]}
 
 
+def _dropped(rows: list[dict], kept: list[str], name: str, sources: list[str]) -> list[dict]:
+    """原始回答里有、最后没留下的，连原因。"""
+    gone = [row for row in rows if " ".join(str(row.get(name) or "").split()) not in kept]
+    return [{**row, "为什么": "已经不在那儿了" if row.get("still_there") is False else "出处对不上它看过的网站" if not search._seen(normalize_domain(str(row.get("source_url") or "")) or "-", sources)
+             else "重复、超过条数或内容不全"} for row in gone]
+
+
 def _people(row, llm, employee) -> dict:
+    kept = _kept_people(row, llm)
+    return {**kept, "筛掉的": _dropped(llm.found["它的原始回答"]["people"], [item["名字"] for item in kept["留下的人"]], "full_name", llm.found["看过的网址"])}
+
+
+def _kept_people(row, llm) -> dict:
     return {"留下的人": [{"名字": item.full_name, "职位": item.title, "邮箱": item.email, "领英": item.linkedin_url, "决策人": item.decision_maker, "出处": item.source_url}
                      for item in people_ai.find_people(_lead(row), llm=llm)]}
 
 
 def _research(row, llm, employee) -> dict:
     findings, _ = online_research.search_company(_lead(row), llm=llm)
-    return {"留下的事": [{"哪方面": item.topic, "事": item.fact_zh, "原文": item.fact, "产品": item.product, "出处": item.source_url} for item in findings]}
+    return {"留下的事": [{"哪方面": item.topic, "事": item.fact_zh, "原文": item.fact, "产品": item.product, "出处": item.source_url} for item in findings],
+            "筛掉的": _dropped(llm.found["它的原始回答"]["findings"], [item.fact for item in findings], "fact", llm.found["看过的网址"])}
 
 
 def _web(row, llm, employee) -> dict:
     asker = SimpleNamespace(earlier=[("use_skill", {"skill": "research"})], refused=(), tester_id=1, employee=employee)
     with patch("apps.assistant.web_search.get_llm_client", lambda: llm):
         found = web_search.search_web(asker, {"question": row["question"], "country": row.get("country", "")})
-    return {"留下的事": found.data["findings"], "没查到的": found.data["not_found"], "网页": (found.action or {}).get("pages", [])}
+    sources = llm.found["看过的网址"]
+    gone = [item for item in llm.found["它的原始回答"]["findings"] if not search._seen(normalize_domain(item["source_url"]) or "-", sources)]
+    return {"留下的事": found.data["findings"], "筛掉的": [{**item, "为什么": "出处对不上它看过的网站"} for item in gone], "没查到的": found.data["not_found"], "网页": (found.action or {}).get("pages", [])}
 
 
 KINDS = {"searches": ("找客户", _searches), "people": ("找联系人", _people), "research": ("背调", _research), "web": ("智能体上网查", _web)}
@@ -116,7 +135,7 @@ class Command(BaseCommand):
                 out = {"key": row["key"], "哪一类": title, "题": row, **self.one(work, row, llm), **llm.found, "调用": llm.calls}
                 (folder / f"{row['key']}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
                 self.stdout.write(f"{row['key']} {title}：{'没做成，' + out['failed'] if 'failed' in out else '做成了'}；"
-                                  f"搜了 {sum(call.get('search_calls', 0) for call in llm.calls)} 次，{round(sum(call['seconds'] for call in llm.calls))} 秒")
+                                  f"搜了 {sum(call.get('search_calls', 0) for call in llm.calls)} 次，打开 {len(out.get('打开的网页', []))} 页，{round(sum(call['seconds'] for call in llm.calls))} 秒")
 
     def one(self, work, row: dict, llm: Recorder) -> dict:
         """一道一道做，做完就撤回。库里原有的线索先藏起来，不把别家的网址发出去。"""

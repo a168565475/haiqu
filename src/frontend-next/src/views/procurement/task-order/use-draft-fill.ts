@@ -59,7 +59,7 @@ export function useDraftFill(order: TaskOrder) {
     });
     chosen.forEach(({ line, items }) => fillLine(line, items));
     headline.value = chosen.length
-      ? `智能体替你选了 ${chosen.length} 种料，有底色的格子是它填的。请逐项核对供应商和单价，填全的行才会下单。`
+      ? `智能体替你选了 ${chosen.length} 种料，有底色的格子是它填的。供应商和单价要自己填，填全的行才会下单。`
       : '智能体没有替你填内容。';
   }
 

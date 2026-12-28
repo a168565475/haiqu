@@ -110,11 +110,11 @@ afterEach(() => {
 });
 
 describe('打开采购单', () => {
-  it('带出上次的供应商和单价，数量默认是还没买的量，没买过的空着自己选', async () => {
+  it('以前买过的，供应商和单价也空着自己填，只带出还没买的量', async () => {
     await open();
     expect(api.openTaskOrder).toHaveBeenCalledExactlyOnceWith('task-1');
-    expect(rows()[0].text()).toContain('甲五金厂');
-    expect(input(0, 'purchase-line-unit-price').element.value).toBe('0.03');
+    expect(rows()[0].text()).not.toContain('甲五金厂');
+    expect(input(0, 'purchase-line-unit-price').element.value).toBe('');
     expect(input(0, 'purchase-line-quantity').element.value).toBe('100');
     expect(input(1, 'purchase-line-unit-price').element.value).toBe('');
     for (const text of ['折叠椅', '50*50*90', '1,200 把']) expect(wrapper.get('header').text()).toContain(text);
@@ -154,18 +154,15 @@ describe('打开采购单', () => {
     expect(bubble()).not.toContain('其他规格');
   });
 
-  it('单价是从别的规格带出来的，用提醒色标出并在气泡里说明，改过就不标', async () => {
+  it('上次买的是别的规格，气泡里说明', async () => {
     await open(
       pageFixture({ lines: [lineFixture(1, { last_purchase: { ...lastPurchase, same_specification: false } })] })
     );
-    expect(rows()[0].find('.is-other-specification').exists()).toBe(true);
     await input(0, 'purchase-line-unit-price').trigger('focusin');
     await vi.waitFor(() => expect(bubble()).toContain('请核对单价'));
-    await input(0, 'purchase-line-unit-price').setValue('0.04');
-    expect(rows()[0].find('.is-other-specification').exists()).toBe(false);
   });
 
-  it('存过的内容按存的来，不再用上次的盖掉', async () => {
+  it('自己填过、存下的内容再打开还在', async () => {
     await open(
       pageFixture({
         lines: [
@@ -532,40 +529,56 @@ describe('相同的合成一格', () => {
     expect(wrapper.get('[data-testid="set-price"]').element.closest('td')!.rowSpan).toBe(2);
   });
 
-  it('材质规格一样的，供应商选一次就填好每一样；填的一样就再合起来', async () => {
+  it('供应商默认一行一格，填了几行一样的也不合；整个分类都一样了才合成一格', async () => {
     await open(alike());
-    expect(supplierCells()).toHaveLength(3);
+    expect(supplierCells()).toHaveLength(4);
     await pick(0, 'supplier-1');
-    expect(await saved()).toEqual([
-      ['line-1', 'supplier-1'],
-      ['line-3', 'supplier-1'],
-      ['line-2', null],
-      ['line-4', null]
-    ]);
     await pick(1, 'supplier-1');
+    expect(supplierCells()).toHaveLength(4);
+    expect((await saved()).map(([, supplier]) => supplier)).toEqual(['supplier-1', 'supplier-1', null, null]);
+    await pick(2, 'supplier-1');
     expect(supplierCells()).toHaveLength(2);
     expect(supplierCells()[0].element.closest('td')!.rowSpan).toBe(3);
   });
 
-  it('点“分开选”后各填各的，用分类统一设置又合回来', async () => {
+  it('用分类统一设置就合成一格，点“分开选”后又各填各的', async () => {
     await open(alike());
-    await wrapper.get('[aria-label="这 2 行分开选供应商"]').trigger('click');
+    const unify = async () => {
+      wrapper
+        .findAllComponents({ name: 'ElSelect' })
+        .find(item => item.props('ariaLabel') === '统一设置五金类供应商')!
+        .vm.$emit('update:modelValue', 'supplier-1');
+      await flushPromises();
+    };
+    await unify();
+    expect(supplierCells()).toHaveLength(2);
+    await wrapper.get('[aria-label="这 3 行分开选供应商"]').trigger('click');
     expect(supplierCells()).toHaveLength(4);
     await pick(1, 'supplier-2');
-    expect((await saved()).map(([, supplier]) => supplier)).toEqual([null, 'supplier-2', null, null]);
-    wrapper
-      .findAllComponents({ name: 'ElSelect' })
-      .find(item => item.props('ariaLabel') === '统一设置五金类供应商')!
-      .vm.$emit('update:modelValue', 'supplier-1');
-    await flushPromises();
+    expect((await saved()).map(([, supplier]) => supplier)).toEqual(['supplier-1', 'supplier-2', 'supplier-1', null]);
+    await unify();
     expect(supplierCells()).toHaveLength(2);
   });
 
-  it('在供应商上一直按回车，一格一格往下填，光标留在合并的格子里', async () => {
+  it('交期也一样：没填时一行一格，整个分类填成同一天才合成一格', async () => {
+    await open(alike());
+    const dayCells = () => wrapper.findAll('[data-testid="purchase-line-delivery-date"]').length;
+    expect(dayCells()).toBe(4);
+    wrapper
+      .findAllComponents({ name: 'ElDatePicker' })
+      .find(item => item.props('ariaLabel') === '统一设置五金类交期')!
+      .vm.$emit('update:modelValue', '2099-01-05');
+    await flushPromises();
+    expect(dayCells()).toBe(2);
+  });
+
+  it('在供应商上一直按回车，一格一格往下填，整类填成一样后光标留在合并的格子里', async () => {
     await open(alike());
     await pick(0, 'supplier-1');
-    await input(0, 'purchase-line-supplier').trigger('keydown', { key: 'Enter' });
-    await flushPromises();
+    for (const index of [0, 1]) {
+      await input(index, 'purchase-line-supplier').trigger('keydown', { key: 'Enter' });
+      await flushPromises();
+    }
     expect(supplierCells()[0].element.closest('td')!.rowSpan).toBe(3);
     expect(document.activeElement).toBe(input(0, 'purchase-line-supplier').element);
     await input(0, 'purchase-line-supplier').trigger('keydown', { key: 'Enter' });

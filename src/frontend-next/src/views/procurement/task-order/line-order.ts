@@ -51,13 +51,6 @@ export function sharesText(a: TaskLineDraft, b: TaskLineDraft, field: MaterialFi
   return isKnown(above[field]) && compared.every(key => above[key] === below[key]);
 }
 
-const materialKey = (line: TaskLineDraft) => {
-  const { material, specification } = materialText(line);
-  return JSON.stringify([categoryOf(line), material, specification]);
-};
-/** 材质和规格都一样的料，通常向同一家一起买 */
-export const isSameMaterial = (a: TaskLineDraft, b: TaskLineDraft) => materialKey(a) === materialKey(b);
-
 function groupBy<Item>(items: Item[], keyOf: (item: Item) => string): Item[][] {
   const groups = new Map<string, Item[]>();
   for (const item of items) groups.set(keyOf(item), [...(groups.get(keyOf(item)) ?? []), item]);

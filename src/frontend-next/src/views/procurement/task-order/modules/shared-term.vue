@@ -7,7 +7,7 @@ import { needsBrace } from '../merged-cells';
 import type { TaskLineDraft } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';
 
-/** 供应商或交期。几行一样时合成一格，用右括号括住这几行，改一次都改 */
+/** 供应商或交期。默认一行一格；整个分类填成一样了才合成一格，用右括号括住，改一次都改 */
 const props = defineProps<{ line: TaskLineDraft; index: number; field: 'supplier_id' | 'delivery_date' }>();
 const { canWriteLines, taskLines, termSizes, setSizes, canSeparate, separateTerm } = useTaskOrderContext();
 

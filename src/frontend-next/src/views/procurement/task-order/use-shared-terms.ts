@@ -2,26 +2,36 @@ import { computed, reactive } from 'vue';
 import type { Ref } from 'vue';
 import type { GridTerm } from '../order-form/types';
 import { cellBounds, mergeRows } from './merged-cells';
-import { isSameMaterial } from './line-order';
 import { isSameSet, sectionTitles } from './task-lines';
 import type { TaskLineDraft } from './task-lines';
 
 /**
- * 供应商、交期：同一分类里相邻几行填的一样，就合成一格，改一次都改。
- * 都还没填时，材质和规格一样的先合着，选一次就行。点“分开选”后各填各的。
+ * 供应商、交期默认一行一格，各填各的。整个分类都填成一样了（例如用了“统一设置”）才合成一格，
+ * 改一次都改；点“分开选”又各填各的。一套的料必须同一家、同一天，一直合着。
  */
 export function useSharedTerms(lines: Ref<TaskLineDraft[]>) {
   const separate = reactive({ supplier_id: new Set<string>(), delivery_date: new Set<string>() });
   const idOf = (line: TaskLineDraft) => line.purchase_group_line_id!;
   const titles = computed(() => sectionTitles(lines.value));
 
+  /** 整个分类都填了，而且填的一样 */
+  const unifiedTitles = (field: GridTerm) =>
+    computed(() => {
+      const values = new Map<string, Set<string>>();
+      lines.value.forEach((line, index) => {
+        const title = titles.value[index];
+        values.set(title, (values.get(title) ?? new Set()).add(line[field] || ''));
+      });
+      return new Set([...values].filter(([, found]) => found.size === 1 && !found.has('')).map(([title]) => title));
+    });
+  const unified = { supplier_id: unifiedTitles('supplier_id'), delivery_date: unifiedTitles('delivery_date') };
+
   function joins(field: GridTerm, previous: number, current: number): boolean {
     const [a, b] = [lines.value[previous], lines.value[current]];
     if (isSameSet(a, b)) return true;
     if (titles.value[previous] !== titles.value[current]) return false;
     if (separate[field].has(idOf(a)) || separate[field].has(idOf(b))) return false;
-    if ((a[field] || '') !== (b[field] || '')) return false;
-    return Boolean(a[field]) || isSameMaterial(a, b);
+    return unified[field].value.has(titles.value[current]);
   }
 
   const sizesOf = (field: GridTerm) =>

@@ -6,7 +6,7 @@ import { groupDraft } from '../order-form/group-lines';
 import { isPositiveDecimal, isWeightLine } from '../order-form/line-quantity';
 import type { PurchaseLineDraft } from '../order-form/types';
 
-/** 采购明细里的一个物料：来源资料、填写内容，加上带出的上次采购 */
+/** 采购明细里的一个物料：来源资料和填写内容 */
 export interface TaskLineDraft extends PurchaseLineDraft {
   task_line: TaskOrderLine;
   extra: boolean;
@@ -43,18 +43,14 @@ export function editable(line: TaskLineDraft) {
   };
 }
 
-/** 存过的用存的；没存过的带出这个物料上次的供应商和单价，数量默认是还没买的量 */
+/** 存过的用存的；没存过的，供应商、单价、交期都空着自己填，数量默认是还没买的量 */
 export function taskDraft(line: TaskOrderLine, extra = Boolean(line.terms.extra)): TaskLineDraft {
   const draft: TaskLineDraft = { ...groupDraft(line), task_line: line, extra };
-  const { terms, last_purchase: last } = line;
+  const { terms } = line;
   if (extra) Object.assign(draft, { actual_purchase_quantity: '', actual_bar_count: '' });
-  if (Object.keys(terms).some(key => key !== 'extra')) {
-    draft.supplier_id = terms.supplier_id ?? null;
-    draft.unit_price = compactDecimal(terms.unit_price, '');
-  } else if (last) {
-    draft.supplier_id = last.supplier_id;
-    draft.unit_price = compactDecimal(last.unit_price, '');
-  }
+  // 上次跟谁买、多少钱只在气泡里给人看，不替人填（2026-12-28 用户定的）。
+  draft.supplier_id = terms.supplier_id ?? null;
+  draft.unit_price = compactDecimal(terms.unit_price, '');
   draft.delivery_date = terms.delivery_date ?? '';
   draft.set_pricing = terms.set_pricing ?? null;
   if (terms.actual_bar_count && draft.raw_bar_length_m && !isWeightLine(draft)) {
@@ -128,13 +124,6 @@ export function lastPurchaseFields(line: TaskLineDraft, priceUnit: string) {
     { key: 'day', label: '下单日期', value: last.ordered_on },
     ...(last.same_specification ? [] : [{ key: 'note', label: '注意', value: '是同品名的其他规格，请核对单价' }])
   ];
-}
-
-/** 单价是从别的规格带出来的，还没改过 */
-export function isOtherSpecificationPrice(line: TaskLineDraft): boolean {
-  const last = line.task_line.last_purchase;
-  if (!last || last.same_specification || !last.unit_price || line.set_pricing) return false;
-  return line.unit_price === compactDecimal(last.unit_price, '');
 }
 
 /** 物料在 BOM 里的分类：管材类、五金件、塑料件类…… */

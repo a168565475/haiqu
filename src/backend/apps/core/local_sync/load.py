@@ -130,6 +130,15 @@ def restore_admins(cursor, admins):
         raise SyncError("正式站里没有本机这个管理员账号，同步后会进不去。")
 
 
+def kept_sequences(cursor):
+    """本机自己留着的表，编号也接着用本机的。"""
+    cursor.execute("""
+        SELECT s.relname FROM pg_depend d JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
+        JOIN pg_class t ON t.oid = d.refobjid WHERE d.deptype IN ('a', 'i') AND t.relname = ANY(%s)
+    """, [sorted(KEPT_LOCAL)])
+    return {name for name, in cursor.fetchall()}
+
+
 def replace_data(cursor, source):
     header = read_header(source)
     check_compatible(cursor, header)
@@ -153,7 +162,10 @@ def replace_data(cursor, source):
     for table, statement in CANCEL_QUEUED:
         if table in rows:
             cursor.execute(statement)
+    kept = kept_sequences(cursor)
     for name, (last_value, is_called) in footer["sequences"].items():
+        if name in kept:
+            continue
         # 用 ALTER 而不是 setval：失败时能跟着事务一起撤回。
         cursor.execute(f"ALTER SEQUENCE {quoted(name)} RESTART WITH {int(last_value) + bool(is_called)}")
     cursor.execute("SET LOCAL session_replication_role = origin")

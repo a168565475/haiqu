@@ -121,6 +121,7 @@ class LocalSyncDataTests(TestCase):
         data = self.snapshot()
         with connection.cursor() as cursor:
             cursor.execute("SELECT setval('haiqu_work_report_seq', 5)")
+            cursor.execute("SELECT setval('django_migrations_id_seq', 90000)")
         self.admin.set_password("local-admin")
         self.admin.save()
         Employee.objects.filter(pk=self.employee.pk).update(display_name="本机改过")
@@ -145,6 +146,8 @@ class LocalSyncDataTests(TestCase):
         with connection.cursor() as cursor:
             cursor.execute("SELECT nextval('haiqu_work_report_seq')")
             self.assertEqual(cursor.fetchone()[0], 701)
+            cursor.execute("SELECT nextval('django_migrations_id_seq')")  # 本机留着的表接着用本机的编号
+            self.assertEqual(cursor.fetchone()[0], 90001)
             cursor.execute("SHOW session_replication_role")
             self.assertEqual(cursor.fetchone()[0], "origin")
 

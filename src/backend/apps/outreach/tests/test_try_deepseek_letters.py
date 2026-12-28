@@ -128,6 +128,12 @@ class TrialTests(SuperKB, TestCase):
         with self.assertRaisesMessage(CommandError, "不是假域名"):
             self.run_trial({**row, "pages": [{**page, "url": "https://real-shop.com/"}]})
 
+    def test_only_the_super_letter_with_a_chosen_product(self):
+        self.run_trial({**company(), "super": {"product": "XY-605A"}})
+        out = self.answers()
+        self.assertEqual(set(out), {"key", "company", "超级开发信", "calls"})
+        self.assertIn("桌面：", out["超级开发信"]["product_card"])
+
     def test_only_some(self):
         self.run_trial(company(), company("t02", domain="other.example"), only=["t02"])
         self.assertEqual([path.name for path in self.out.iterdir()], ["t02.json"])

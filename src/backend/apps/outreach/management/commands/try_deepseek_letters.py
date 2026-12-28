@@ -74,7 +74,7 @@ def watched(llm: Recorder):
 
     def claims_check(texts, material, client, *, cards=(), theirs=""):
         found = check(texts, material, client, cards=cards, theirs=theirs)
-        program = [*claims._large_minimum(texts), *claims._misplaced(texts, cards, theirs)]
+        program = claims.by_program(texts, cards, theirs)
         amounts = reply_drafts._amounts(texts["reply"]) if "reply" in texts else []
         llm.drafts[-1].update({"逐条核对_程序": [*amounts, *program], "逐条核对_AI": [item for item in found if item not in program]})
         return found
@@ -144,6 +144,11 @@ class Trial:
     def run(self, row: dict) -> dict:
         company, contact = self._customer(row)
         out: dict = {"key": row["key"], "company": row["name"]}
+        if "super" in row:  # 只重跑超级信；写了产品就用指定的，像业务员在页面上改选那样
+            with undone():
+                self.step(out, "超级开发信", lambda: self._super(company, contact, row["super"]))
+            out["calls"], self.llm.calls = self.llm.calls, []
+            return out
         with undone():
             self.step(out, "五封", lambda: self._five(contact))
             if "failed" not in out["五封"]:
@@ -205,13 +210,13 @@ class Trial:
         link = reply_drafts.draft(link, llm=self.llm)
         return {"subject": link.reply_subject, "body": link.reply_body, "check_zh": link.reply_check_zh}
 
-    def _super(self, company, contact) -> dict:
+    def _super(self, company, contact, chosen: dict | None = None) -> dict:
         pains = super_letters.find_pains(company, self.llm)
         if not pains:
             return {"pains": [], "skipped": "没找出能用的痛点，照规矩要业务员自己写，这里就不写了"}
         PainList.objects.create(company=company, status=VerifyStatus.DONE, items=pains)
         company = LeadCompany.objects.get(pk=company.pk)
-        options = super_letters.clean_options({"pain": 0, "product": pains[0]["product"]}, company)
+        options = super_letters.clean_options({"pain": 0, "product": pains[0]["product"], **(chosen or {})}, company)
         sequence = super_letters.generate(contact=LeadContact.objects.get(pk=contact.pk), options=options, actor_employee=self.employee, llm=self.llm)
         sequence = type(sequence).objects.get(pk=sequence.pk)  # 检查结果和海报是后来存的，重新读一遍
         poster = getattr(sequence, "poster", None)

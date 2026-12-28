@@ -91,6 +91,7 @@ EMAIL 1, plain text, first contact
   If no feature in PRODUCT deals with it, do not force a link: say plainly what we make, and ask how they would want that point built.
 - Then the HOOK, as a number or a plain offer.
 - Then say what your next email will show, named after this product or this point.
+- No sign-off: the program adds it.
 - End with one question they can answer in one line, about this problem or this product. Not "are you interested", not about quantity or placing an order.
 - Subject: at most 60 characters, lower-key, names the product and the problem or the number. No question marks, no model codes, no trick, no person "waiting for your reply".
 
@@ -477,6 +478,16 @@ def _ai_check(shown: dict, parts: dict, llm, cards) -> list[dict]:
 SENT_FIELDS = ("subject", "body", "before", "after", "kicker", "headline", "sub")  # 真发出去的那几样，中文对照不核
 
 
+SIGN_OFF = re.compile(r"\n\s*(?:(?:best|kind|warm|many)\s+)?(?:regards|wishes)\b.*\Z|\n\s*(?:此致|祝好|顺祝商祺).*\Z", re.I | re.S)
+
+
+def _without_sign_off(data: dict) -> dict:
+    """落款由程序加；它自己又写一遍的去掉，不然重复，还会被数成多一句、白白重写。"""
+    for name, field in (("email1", "body"), ("email1", "body_zh"), ("email2", "after"), ("email2", "after_zh")):
+        data = {**data, name: {**data[name], field: SIGN_OFF.sub("", data[name][field]).rstrip()}}
+    return data
+
+
 def write(contact: LeadContact, options: dict, llm, *, tries: int = 3) -> tuple[dict, list[str], list[dict]]:
     """返回（两封信和海报的字，程序没过的问题，AI 检查的问题）。有问题就带着问题重写，最多 tries 遍。"""
     company, cards = contact.company, product_cards.load()
@@ -491,7 +502,7 @@ def write(contact: LeadContact, options: dict, llm, *, tries: int = 3) -> tuple[
                     f"RECIPIENT: greet as \"Hi {first_name(contact.full_name)},\"; title: {contact.title or '-'}", **material["parts"]})
     extra = ""
     for attempt in range(1, tries + 1):
-        data = _call(llm, WRITE_TASK, WRITE_SYSTEM, user + extra, WRITE_SCHEMA)
+        data = _without_sign_off(_call(llm, WRITE_TASK, WRITE_SYSTEM, user + extra, WRITE_SCHEMA))
         issues = _program_check(data, company, material["known"], has_poster, cards[options["product"]].outsourced)
         shown = {key: data[key] for key in ("email1", "email2", *(["poster"] if has_poster else []))}
         problems = _ai_check(shown, {**material["parts"], "EMAIL 2": _second_letter(cards[options["product"]], has_poster)}, llm, _pushed(options, cards))

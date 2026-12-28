@@ -14,7 +14,7 @@ from apps.outreach.models import InboundLink, LeadCompany, PainList
 
 from .test_super_letters import DEV, World, letters, super_llm
 
-FACTS = {"moq": "500", "moq_large": "200–300"}
+FACTS = {"moq": "500", "moq_large": "200–300", "days": "45"}
 CHAIR = SimpleNamespace(name_en="Padded Folding Camping Armchair", features=(
     "框架：钢管 Ø16×0.8 mm", "座面：Double-layer 600D polyester, PE coated, padded sponge", "收纳袋：210D carry bag", "细节：带扶手冰包和侧袋", "细节：扶手杯托", "细节：支架铰接件"))
 MATERIAL = "MOQ：每款 500 个；桌子、套装等大件 200–300 个\n" + "\n".join(CHAIR.features)
@@ -83,12 +83,24 @@ class ModelTests(SimpleTestCase):
         self.assertEqual(self.found(row("steel frame, hinged", source="细节：支架铰接件\n框架：钢管 Ø16×0.8 mm"), row("bag and frame", source="收纳袋：210D carry bag；框架：钢管")), [])
         self.assertEqual(len(self.found(row("steel, no rust", source="框架：钢管\n五年不生锈"))), 1)  # 有一行是编的就不算
 
-    def test_the_standard_minimum_is_known(self):
+    def test_terms_we_settled_are_known(self):
         """第三遍试做：每款 500 件有出处，AI 却说没有，信里的起订量就被删了。"""
-        self.assertEqual(self.found(row("The minimum is 500 pcs per item.", "NONE", problem="没有起订量信息")), [])
-        for quote in ("The minimum is 300 pcs per item.", "The minimum for tables is 500 pcs.", "500 stores buy from us."):
+        def said(quote, about, problem="资料里没有"):
+            return [item["severity"] for item in self.found(row(quote, "NONE", problem=problem, about=about))]
+
+        for quote, about in (("The minimum is 500 pcs per item.", "我司每款产品的起订量"), ("For tables the minimum starts at 200 pcs.", "桌子的起订量"), ("Die Lieferzeit beträgt 45 Tage.", "大货交期"),
+                             ("500 pcs per model, about 45 days", "起订量和交期")):
             with self.subTest(quote):
-                self.assertEqual(self.found(row(quote, "NONE", problem="没有"))[0]["severity"], "error")
+                self.assertEqual(said(quote, about), [])
+        for quote, about in (("The minimum is 300 pcs per item.", "起订量"), ("The minimum for tables is 500 pcs.", "桌子的起订量"), ("Delivery in 20 days.", "交期"), ("A low minimum.", "起订量"),
+                             ("MOQ 500, stock in Hamburg", "起订量和汉堡仓库"), ("500 stores buy from us.", "客户数量")):
+            with self.subTest(quote):
+                self.assertEqual(said(quote, about), ["error"])
+
+    def test_internal_labels_stay_inside(self):
+        """第三遍试做：核对的 AI 建议改成 Hero Product，重写时照抄了。"""
+        found = self.found(row("our Hero Product", source="细节：支架铰接件"), text="XY-118 is our Hero Product for this range.")
+        self.assertEqual([(item["severity"], item["quote"]) for item in found], [("error", "Hero Product")])
 
     def test_the_minimum_is_put_first(self):
         llm = FakeLLMClient(checked())

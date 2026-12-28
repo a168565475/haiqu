@@ -216,6 +216,18 @@ class WriteTests(World, TestCase):
         self.assertEqual(sequence.generation["issues"], [])
         self.assertIn("made by a partner factory", next(call for call in llm.calls if call.task == "outreach.super_check").user)
 
+    def test_its_own_sign_off_is_dropped(self):
+        """落款由程序加。它自己又写一遍的话，成品会重复，还会被数成多一句（第三遍试做的 f08）。"""
+        ours = letters()
+        signed = letters(body=ours["email1"]["body"] + "\n\nBest regards", body_zh=ours["email1"]["body_zh"] + "\n\n此致\n敬礼")
+        signed["email2"] = {**signed["email2"], "after": signed["email2"]["after"] + "\n\nKind regards,\nLily"}
+        llm = super_llm(**{"outreach.super_letter": signed})
+        sequence = self.generate(llm)
+        self.assertEqual([call.task for call in llm.calls].count("outreach.super_letter"), 1)
+        for draft in sequence.drafts.all():
+            self.assertEqual(draft.body.lower().count("regards"), 1, draft.body)
+            self.assertEqual(draft.body_zh.count("此致"), 1, draft.body_zh)
+
     def test_rewrites_with_the_problems_until_it_passes(self):
         bad = letters(body="Hi Anna,\n\nWe offer the best price, only $9. Delivery within 15 days. Our XY-118 is certified. Order 900 now?")
         answers = iter([bad, letters()])

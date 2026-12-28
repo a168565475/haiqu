@@ -1,4 +1,4 @@
-"""DeepSeek（Chat Completions）：带工具的流式对话给企业智能体用；按格式写（``complete_json``）给获客用，见 ``writing.py``。没有联网搜索和看图。
+"""DeepSeek（Chat Completions）：带工具的流式对话给企业智能体用；按格式写（``complete_json``）给获客用，见 ``writing.py``；上网搜在 ``deepseek_search.py``。看图、看 PDF 还没接。
 
 - 直接连，不走容器里的代理：那个代理只给 OpenAI、Hunter、Snov 用，DeepSeek 在国内。
 - 它想的内容（``reasoning_content``）不给员工看，同一问的下一轮原样交回去；隔一问的不入库，交空的。
@@ -12,7 +12,8 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
-from .base import LLMError, LLMRequest, LLMResponse
+from . import deepseek_search
+from .base import LLMError, LLMRequest, LLMResponse, WebSearchOptions
 from .chat import AssistantMessage, ChatMessage, ChatRequest, ChatResponse, ToolCall, ToolMessage, UserMessage
 from .json_format import example, schema_problems
 from .openai import ApiClient
@@ -95,6 +96,10 @@ def _reader(model: str) -> Take:
     return take
 
 
+def _shape(schema: dict[str, Any]) -> dict[str, str]:
+    return {"schema": json.dumps(schema, ensure_ascii=False), "example": json.dumps(example(schema), ensure_ascii=False)}
+
+
 def _read_json(text: str, schema: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
     try:
         data = json.loads(text)
@@ -113,6 +118,8 @@ class DeepSeekClient(ApiClient):
         if exc.code == 402:
             return LLMError("QUOTA_EXCEEDED", "DeepSeek 余额不足，请到 DeepSeek 后台充值。"), False
         error, temporary = super()._http_error(exc)
+        if exc.code == 400 and "content exists risk" in str(error).lower():
+            return LLMError("REFUSED", "DeepSeek 的内容审核没放行，换个问法再试。"), False
         if exc.code == 400 and "supported api model" in str(error).lower():
             return LLMError("MODEL_NOT_FOUND", f"型号 {self.model_name!r} 不能用：{error}"), False
         return error, temporary
@@ -125,8 +132,7 @@ class DeepSeekClient(ApiClient):
         """按格式写。DeepSeek 只保证回的是 JSON，不照 Schema 卡字段，官方还写明有时会回空白；所以自己核对，不对就带着哪里不对再要一次。"""
         if request.files:
             raise LLMError("FILES_UNSUPPORTED", "现在用的 DeepSeek 还不能看 PDF 和图片。")
-        shape = {"schema": json.dumps(request.schema, ensure_ascii=False), "example": json.dumps(example(request.schema), ensure_ascii=False)}
-        messages = [{"role": "system", "content": request.system + JSON_RULES.format(**shape)}, {"role": "user", "content": request.user}]
+        messages = [{"role": "system", "content": request.system + JSON_RULES.format(**_shape(request.schema))}, {"role": "user", "content": request.user}]
         effort = self.reasoning_effort or "low"
         started, used, blank = time.monotonic(), Counter(), 0
         for tried in range(JSON_TRIES):
@@ -152,6 +158,11 @@ class DeepSeekClient(ApiClient):
         error = LLMError("SCHEMA_MISMATCH" if data is not None else "BAD_RESPONSE", f"DeepSeek 两次都没按格式回答：{'；'.join(wrong[:3])}")
         error.blank_answers = blank  # 试做时单独数
         raise error
+
+    def search_json(self, request: LLMRequest, options: WebSearchOptions) -> LLMResponse:
+        if request.files:
+            raise LLMError("FILES_UNSUPPORTED", "现在用的 DeepSeek 还不能看 PDF 和图片。")
+        return deepseek_search.search_json(self, request, options, rules=JSON_RULES.format(**_shape(request.schema)), read_json=_read_json, endings=ENDINGS, room=THINKING_ROOM)
 
     def balance(self) -> str:
         """还剩多少钱，写成给人看的；查不到就是空的。"""

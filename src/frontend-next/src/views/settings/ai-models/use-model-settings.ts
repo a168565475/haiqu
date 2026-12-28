@@ -25,6 +25,7 @@ export function useModelSettings(client: ModelClient, canEdit: boolean) {
     reasoning_effort: '',
     own_connection: undefined as boolean | undefined,
     write_provider: undefined as 'openai' | 'deepseek' | undefined,
+    search_provider: undefined as 'openai' | 'deepseek' | undefined,
     write_model: '',
     write_effort: '',
     deepseek_model: '',

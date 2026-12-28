@@ -17,6 +17,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.ai_gateway import services as ai_services
+from apps.ai_gateway import writing
 from apps.ai_gateway.llm.base import LLMError, LLMRequest, WebSearchOptions
 from apps.ai_gateway.models import LLMCallLog
 from apps.ai_gateway.registry import get_llm_client
@@ -132,6 +133,8 @@ def usage(channel: SearchChannel, now=None) -> dict:
 
 
 def _ai_ready() -> tuple[bool, str]:
+    if writing.searches_on_deepseek():
+        return (True, "") if writing.search_config().keys else (False, "「AI 模型」里获客还没有 DeepSeek 的 Key")
     config = ai_services.current_config()
     if config.provider == "openai":
         if not config.keys:
@@ -165,6 +168,16 @@ def channel_state(channel: SearchChannel, now=None, used: dict | None = None) ->
     if channel.monthly_limit and used["month"] >= channel.monthly_limit:
         return "LIMIT", "本月的搜索次数已用完"
     return "READY", ""
+
+
+def channel_title(channel: SearchChannel) -> str:
+    """AI 联网搜索这个渠道，现在用的是哪一家就写哪一家。"""
+    return channel.name.replace("OpenAI", "DeepSeek") if channel.code in AUTOMATED and writing.searches_on_deepseek() else channel.name
+
+
+def resume_after_switch() -> None:
+    """上网搜换了一家：停用多半是上一家没余额，不能连累新换的这家。"""
+    SearchChannel.objects.filter(code__in=AUTOMATED).update(paused_at=None, pause_reason="", last_error="", updated_at=timezone.now())
 
 
 def search_channel() -> SearchChannel:
@@ -203,7 +216,7 @@ def queue_search(*, market: str, product: str, buyer_type: str = "", employee=No
     channel = search_channel()
     state, reason = channel_state(channel)
     if state != "READY":
-        raise ValidationError({"detail": [f"「{channel.name}」现在不能用：{reason or '没有启用'}。"]})
+        raise ValidationError({"detail": [f"「{channel_title(channel)}」现在不能用：{reason or '没有启用'}。"]})
     return SearchRun.objects.create(channel=channel, market=market, product=product[:500], buyer_type=buyer_type[:500],
                                     trigger=trigger, requested_by_employee=employee)
 
@@ -237,7 +250,7 @@ def ready_channel() -> SearchChannel:
     channel = search_channel()
     state, reason = channel_state(channel)
     if state != "READY":
-        raise ValidationError({"detail": [f"「{channel.name}」现在不能用：{reason or '没有启用'}。"]})
+        raise ValidationError({"detail": [f"「{channel_title(channel)}」现在不能用：{reason or '没有启用'}。"]})
     return channel
 
 
@@ -285,7 +298,7 @@ def queue_lookalike(*, seed_ids: list, market: str = "", dimensions: list | None
     channel = search_channel()
     state, reason = channel_state(channel)
     if state != "READY":
-        raise ValidationError({"detail": [f"「{channel.name}」现在不能用：{reason or '没有启用'}。"]})
+        raise ValidationError({"detail": [f"「{channel_title(channel)}」现在不能用：{reason or '没有启用'}。"]})
     return SearchRun.objects.create(
         channel=channel, kind=SearchKind.LOOKALIKE, market=market, requested_by_employee=employee,
         seeds=[{"id": str(s.pk), "name": s.name, "domain": s.website_domain, "country_code": s.country_code} for s in seeds],

@@ -11,7 +11,6 @@ from rest_framework.exceptions import ValidationError
 
 from apps.ai_gateway.llm.base import LLMError, LLMRequest, WebSearchOptions
 from apps.ai_gateway.registry import get_llm_client
-from apps.ai_gateway.services import current_config, estimate_cost
 from apps.organizations.models import Employee
 from apps.outreach import search
 from apps.outreach.countries import country_code
@@ -99,7 +98,7 @@ def search_web(actor, args) -> Found:
     if not AT_ONCE.acquire(blocking=False):
         raise ValidationError("现在上网查的人多，过一会儿再试。直接告诉他网上的还没有查。")
     try:
-        config, price = current_config(), search._price_per_call(channel)
+        price = search._price_per_call(channel)
         response = get_llm_client().search_json(
             LLMRequest(task=TASK, system=SYSTEM, user=question, schema=SCHEMA, prompt_version="web-1", max_tokens=5000), WebSearchOptions(country=country, price_per_call=price, seconds=SECONDS))
     except LLMError as exc:  # 没查成的，接口不给用量，花费算不出来
@@ -107,8 +106,7 @@ def search_web(actor, args) -> Found:
     finally:
         AT_ONCE.release()
     if actor.tester_id is None:  # 管理员的测试只算在全公司里
-        cost = estimate_cost(config, response.input_tokens, response.output_tokens, response.cached_tokens) or Decimal(0)
-        services.record_usage(actor.employee.pk, cost + (price or 0) * int(response.raw.get("search_calls") or 0), questions=0)
+        services.record_usage(actor.employee.pk, response.raw.get("cost_usd") or Decimal(0), questions=0)
     # 金额不换掉：这些本来就是网上公开的，营业额和亏损是判断一家值不值得做的依据；写进草稿的金额由草稿检查拦
     seen, rows = list(response.raw.get("sources") or []), []
     for item in response.data.get("findings") or []:

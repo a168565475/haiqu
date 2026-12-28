@@ -38,7 +38,7 @@ from apps.organizations.models import Employee, EmployeeStatus
 from apps.mailer.models import ChangyouSettings, Mailbox, OutboundMessage, OutboundStatus, SendSettings, Suppression, SuppressionReason
 
 from .. import selectors, services, visibility
-from .. import finders, generation_queue, research_card, send_stats, super_letters, unfit, verification
+from .. import finders, generation_queue, research_card, search, send_stats, super_letters, unfit, verification
 from .. import imports as import_service
 from .. import replies as reply_services
 from .. import sequences as sequence_services
@@ -808,6 +808,7 @@ class AISettingsViewSet(viewsets.GenericViewSet):
                 "openai_base_url": resolved.base_url,
                 "reasoning_effort": config.reasoning_effort,
                 "write_provider": config.write_provider,
+                "search_provider": config.search_provider,
                 "write_model": config.write_model,
                 "write_effort": config.write_effort,
                 "classify_replies": config.classify_replies,
@@ -846,7 +847,9 @@ class AISettingsViewSet(viewsets.GenericViewSet):
         serializer.is_valid(raise_exception=True)
         if not serializer.validated_data:
             raise ValidationError({"detail": ["请至少提交一个需要修改的字段。"]})
-        ai_services.update_ai_settings(data=serializer.validated_data, employee=request.employee)
+        before = config.search_provider
+        if ai_services.update_ai_settings(data=serializer.validated_data, employee=request.employee).search_provider != before:
+            search.resume_after_switch()
         return self._respond()
 
     @extend_schema(request=AIKeyCreateSerializer, responses=AISettingsPageResponseSerializer)

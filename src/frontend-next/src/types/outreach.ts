@@ -412,9 +412,10 @@ export interface AiSettings {
   input_price_per_m: number | null
   output_price_per_m: number | null
   cached_price_per_m: number | null
-  /** 获客用哪家；选 DeepSeek 时，要上网搜的照旧用 OpenAI */
+  /** 写信、检查、翻译这些用哪家；上网搜的另选一家 */
   write_provider: 'openai' | 'deepseek'
-  /** 选 DeepSeek 时用的型号和思考强度 */
+  search_provider: 'openai' | 'deepseek'
+  /** 写信选 DeepSeek 时用的型号和思考强度 */
   write_model: string
   write_effort: string
   classify_replies: boolean
@@ -476,6 +477,7 @@ export interface AiSettingsInput {
   openai_base_url?: string
   reasoning_effort?: string
   write_provider?: 'openai' | 'deepseek'
+  search_provider?: 'openai' | 'deepseek'
   write_model?: string
   write_effort?: string
   classify_replies?: boolean

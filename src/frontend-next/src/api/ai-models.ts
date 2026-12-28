@@ -35,6 +35,7 @@ type SharedSettings = Pick<
 /** 只有获客有：写信那几样可以单独换一家，换了再选型号和思考强度 */
 interface OutreachOnly {
   write_provider?: 'openai' | 'deepseek';
+  search_provider?: 'openai' | 'deepseek';
   write_model?: string;
   write_effort?: string;
   classify_replies?: boolean;
@@ -60,6 +61,7 @@ export type ModelInput = Pick<
   | 'openai_base_url'
   | 'reasoning_effort'
   | 'write_provider'
+  | 'search_provider'
   | 'write_model'
   | 'write_effort'
 > &

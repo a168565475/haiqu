@@ -35,7 +35,7 @@ class WebCase(ApiCase):
         self.web = FakeLLMClient({web_search.TASK: FOUND})
         self.web.search_sources = ["https://news.example/nordic"]
         for target, value in (("apps.assistant.web_search.get_llm_client", lambda: LoggedLLMClient(self.web, "openai", cost=lambda *args: Decimal("0.02"))),
-                              ("apps.assistant.web_search.estimate_cost", lambda *args: Decimal("0.02")), ("apps.outreach.search._ai_ready", lambda: (True, ""))):
+                              ("apps.outreach.search._ai_ready", lambda: (True, ""))):
             patcher = patch(target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -109,7 +109,7 @@ class SafetyTests(WebCase):
         self.web.script(web_search.TASK, lambda request: (_ for _ in ()).throw(LLMError("TIMEOUT", "太久")))
         for _ in range(3):  # 没查成也要让出位子
             self.look()
-        with patch("apps.assistant.web_search.current_config", side_effect=RuntimeError):
+        with patch("apps.assistant.web_search.search._price_per_call", side_effect=RuntimeError):
             for _ in range(3):  # 别的地方出错也要让出
                 with self.assertRaises(RuntimeError):
                     self.look()

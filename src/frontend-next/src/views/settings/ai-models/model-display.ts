@@ -50,6 +50,7 @@ export function settingsForm(settings: ModelSettings) {
     reasoning_effort: settings.reasoning_effort,
     own_connection: settings.own_connection,
     write_provider: settings.write_provider,
+    search_provider: settings.search_provider,
     write_model: settings.write_model ?? '',
     write_effort: settings.write_effort ?? '',
     deepseek_model: settings.deepseek_model ?? '',
@@ -67,11 +68,12 @@ export function settingsPayload(form: ModelSettingsForm): ModelInput {
     reasoning_effort: form.reasoning_effort
   };
   if (form.own_connection === undefined) {
-    const { provider, write_provider, write_model, write_effort } = form;
+    const { provider, write_provider, search_provider, write_model, write_effort } = form;
     return {
       provider,
       ...shared,
       write_provider,
+      search_provider,
       write_model: write_model || undefined,
       write_effort: write_effort || undefined
     };

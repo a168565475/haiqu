@@ -18,7 +18,8 @@ const isDeepseek = computed(() => provider.value === 'deepseek');
 /** 企业智能体还在沿用获客的、或者还没换到这一家时，Key 加了也没在用 */
 const serving = computed(() =>
   isDeepseek.value
-    ? settings.value?.provider === 'deepseek' || settings.value?.write_provider === 'deepseek'
+    ? settings.value?.provider === 'deepseek' ||
+      [settings.value?.write_provider, settings.value?.search_provider].includes('deepseek')
     : settings.value?.provider !== 'deepseek' && settings.value?.own_connection !== false
 );
 const inUse = (row: AiKey) => row.id === firstActiveId.value && serving.value;

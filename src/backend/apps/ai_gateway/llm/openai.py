@@ -75,7 +75,8 @@ class ApiClient:
             return LLMError("REASONING_UNSUPPORTED", f"这个型号不支持当前的推理强度设置：{message}"), False
         return LLMError(f"HTTP_{exc.code}", message or f"{self.company} 返回 {exc.code}"), exc.code in TEMPORARY_STATUS
 
-    def _post(self, path: str, payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
+    def _post(self, path: str, payload: dict[str, Any], timeout: float | None = None, read=lambda response: response.read()) -> dict[str, Any]:
+        """``read`` 是怎么收：要等好几分钟的，自己看着时间收。"""
         request = urllib.request.Request(
             f"{self.base_url}{path}", data=json.dumps(payload).encode("utf-8"), method="POST",
             headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
@@ -86,7 +87,7 @@ class ApiClient:
                 self._sleep(RETRY_DELAYS[attempt - 1])
             try:
                 with self._open(request, timeout=timeout or self.timeout) as response:
-                    return json.loads(response.read().decode("utf-8"))
+                    return json.loads(read(response).decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 last_error, temporary = self._http_error(exc)
                 if not temporary:

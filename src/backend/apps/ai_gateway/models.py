@@ -54,6 +54,8 @@ class AISettings(TimeStampedModel):
     # 选 DeepSeek 时用的型号和思考强度，和企业智能体的分开存。默认就是考过的那一套
     write_model = models.CharField(max_length=100, default="deepseek-flash", db_default="deepseek-flash")
     write_effort = models.CharField(max_length=20, default="low", db_default="low")
+    # 上网搜（找客户、背调、找联系人、智能体上网查）用哪家，和写信的分开选
+    search_provider = models.CharField(max_length=20, choices=[("openai", "OpenAI"), ("deepseek", "DeepSeek")], default="openai", db_default="openai")
     openai_model = models.CharField(max_length=100, blank=True)
     openai_base_url = models.CharField(max_length=250, blank=True)
     # 推理强度：空 = 用型号默认；其余原样传给 OpenAI 的 reasoning_effort。

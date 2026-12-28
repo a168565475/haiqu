@@ -180,6 +180,9 @@ def update_ai_settings(*, data: dict, employee=None) -> AISettings:
     if data.get("write_provider") == LLMProvider.DEEPSEEK and config.write_provider != LLMProvider.DEEPSEEK and not outreach_deepseek_keys().exists():
         raise ValidationError({"write_provider": ["获客还没有 DeepSeek 的 Key。请先添加一个，再换成 DeepSeek。"]})
     config.write_provider = data.get("write_provider") or config.write_provider
+    if data.get("search_provider") == LLMProvider.DEEPSEEK and config.search_provider != LLMProvider.DEEPSEEK and not outreach_deepseek_keys().exists():
+        raise ValidationError({"search_provider": ["获客还没有 DeepSeek 的 Key。请先添加一个，再换成 DeepSeek。"]})
+    config.search_provider = data.get("search_provider") or config.search_provider
     if data.get("write_model", config.write_model) not in DEEPSEEK_MODELS:
         raise ValidationError({"write_model": ["请从列表里选型号。"]})
     if data.get("write_effort", config.write_effort) not in DEEPSEEK_EFFORTS:

@@ -40,7 +40,8 @@ class LoggedLLMClient:
         search = getattr(self.inner, "search_json", None)
         if search is None:
             raise LLMError("SEARCH_UNSUPPORTED", "当前模型供应商不支持联网搜索。")
-        return self._logged(request, lambda: search(request, options), price_per_call=options.price_per_call)
+        # DeepSeek 搜索不另收钱，按次的价只算 OpenAI 的
+        return self._logged(request, lambda: search(request, options), price_per_call=None if self.provider == "deepseek" else options.price_per_call)
 
     def chat(self, request: ChatRequest, on_text=None) -> ChatResponse:
         pieces: list[str] = []
@@ -89,6 +90,7 @@ class LoggedLLMClient:
             latency_ms=response.latency_ms or int((time.monotonic() - started) * 1000),
             api_key=self.api_key, cost_usd=cost, search_calls=search_calls,
         )
+        response.raw["cost_usd"] = cost
         return response
 
 
@@ -150,8 +152,10 @@ def get_llm_client() -> LLMClient:
     """按「AI 模型设置」页面（没填的项用环境变量）创建客户端，每次调用都重新读，页面改了立即生效。"""
     from . import writing
 
-    if writing.on_deepseek():
-        return writing.WritingClient(_usual_client, lambda: FailoverClient(writing.config()))
+    writer = (lambda: FailoverClient(writing.config())) if writing.on_deepseek() else None
+    searcher = (lambda: FailoverClient(writing.search_config())) if writing.searches_on_deepseek() else None
+    if writer or searcher:
+        return writing.WritingClient(_usual_client, writer, searcher)
     return _usual_client()
 
 

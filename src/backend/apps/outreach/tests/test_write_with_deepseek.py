@@ -1,4 +1,4 @@
-"""获客整块换成 DeepSeek（M11，D43）：要上网搜的照旧用 OpenAI，它写的、翻的带提醒；默认什么都不变，换回去就没有提醒。模型都是假的。"""
+"""获客换成 DeepSeek（M11，D43、D47）：写信的、上网搜的各选一家，它写的、翻的带提醒；默认什么都不变，换回去就没有提醒。模型都是假的。"""
 import json
 from dataclasses import replace
 from unittest.mock import patch
@@ -17,8 +17,8 @@ from apps.ai_gateway.models import AIModule, AISettings, LLMCallLog, LLMProvider
 from apps.ai_gateway.tests.test_deepseek import OPEN, USAGE, Wire, chunk
 from apps.assistant.models import AssistantSettings
 from apps.mailer.models import InboundCategory, InboundMessage
-from apps.outreach import generation_queue, replies, sequences, super_letters
-from apps.outreach.models import InboundLink, LeadCompany, LeadContact, PainList, Sequence
+from apps.outreach import generation_queue, replies, search, sequences, super_letters
+from apps.outreach.models import InboundLink, LeadCompany, LeadContact, PainList, SearchChannel, Sequence
 
 from .test_api import grant
 from .test_generation import RESEARCH, fill
@@ -39,9 +39,9 @@ class Two:
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def switch(self, to="deepseek"):
+    def switch(self, to="deepseek", search="openai"):
         AISettings.load()
-        AISettings.objects.update(write_provider=to, classify_replies=True)
+        AISettings.objects.update(write_provider=to, search_provider=search, classify_replies=True)
 
 
 class RouteTests(Two, TestCase):
@@ -68,12 +68,21 @@ class RouteTests(Two, TestCase):
         self.switch("openai")
         self.assertIs(registry.get_llm_client(), self.openai)
 
-    def test_search_says_why_it_still_needs_openai(self):
+    def test_searching_is_chosen_apart_from_writing(self):
+        self.switch("openai", search="deepseek")
+        registry.get_llm_client().search_json(ask("outreach.search"), None)
+        self.assertEqual(([call.task for call in self.deepseek.calls], self.went("outreach.fill")), (["outreach.search"], "openai"))  # 只换搜的，写信照旧
+        self.switch("deepseek", search="deepseek")
+        with patch.object(registry, "_usual_client", side_effect=LLMError("NOT_CONFIGURED")):  # 两样都换了，没有 OpenAI 的 Key 也行
+            registry.get_llm_client().search_json(ask("outreach.search"), None)
+            self.assertEqual(self.went("outreach.fill"), "deepseek")
+
+    def test_search_says_why_it_needs_openai(self):
         self.switch()
         for code, text in (("NOT_CONFIGURED", "还没有可用的 API Key"), ("QUOTA_EXCEEDED", "OpenAI 额度已用完")):
             with self.subTest(code), patch.object(registry, "_usual_client", side_effect=LLMError(code, text)), self.assertRaises(LLMError) as caught:
                 registry.get_llm_client().search_json(ask("outreach.search"), None)
-            self.assertEqual((caught.exception.code, str(caught.exception)), (code, f"上网搜只有 OpenAI 能做，换成 DeepSeek 也不行。{text}"))
+            self.assertEqual((caught.exception.code, str(caught.exception)), (code, f"上网搜现在用的是 OpenAI，可以在「AI 模型」里换成 DeepSeek。{text}"))
         with patch.object(registry, "_usual_client", side_effect=LLMError("NOT_CONFIGURED")):
             self.assertEqual(self.went("outreach.fill"), "deepseek")  # OpenAI 没有 Key 不耽误写信
 
@@ -174,6 +183,27 @@ class SettingsTests(World, APITestCase):
         self.assertEqual(([choice.key.name for choice in config.keys], config.model, config.reasoning_effort), (["写信"], "deepseek-flash", "low"))  # 默认就是考过的型号和强度
         self.assertEqual(ai.current_config().keys, [])  # 不会拿它去连 OpenAI
         self.assertEqual(self.save(reasoning_effort="low").data["data"]["settings"]["write_provider"], "deepseek")  # 改别的不冲掉
+
+    def test_searching_on_deepseek(self):
+        channel = search.search_channel()
+        SearchChannel.objects.filter(pk=channel.pk).update(is_enabled=True, paused_at=timezone.now(), pause_reason="OpenAI 额度已用完")
+        self.assertEqual(self.page()["settings"]["search_provider"], "openai")
+        refused = self.save(search_provider="deepseek")
+        self.assertIn("获客还没有 DeepSeek 的 Key", refused.content.decode())
+        self.assertEqual(search.channel_state(search.search_channel())[0], "PAUSED")
+        key = ai.create_key(name="写信", api_key="sk-writing-" + "b" * 24, provider=LLMProvider.DEEPSEEK)
+        saved = self.save(search_provider="deepseek", write_model="deepseek-v4-pro").data["data"]["settings"]
+        self.assertEqual((saved["search_provider"], saved["write_provider"]), ("deepseek", "openai"))
+        channel = search.search_channel()
+        self.assertEqual((search.channel_state(channel)[0], search.channel_title(channel)), ("READY", "DeepSeek 联网搜索"))  # 上一家没余额的停用跟着解除
+        self.assertEqual(writing.search_config().model, "deepseek-flash")  # 写信选了 V4 Pro，搜的还是 Flash
+        self.save(write_effort="high")
+        SearchChannel.objects.filter(pk=channel.pk).update(paused_at=timezone.now())
+        self.save(classify_replies=False)
+        self.assertEqual(search.channel_state(search.search_channel())[0], "PAUSED")  # 没换家，不替人解除
+        SearchChannel.objects.filter(pk=channel.pk).update(paused_at=None)
+        ai.update_key(key=key, data={"is_active": False})
+        self.assertEqual(search.channel_state(search.search_channel()), ("NOT_READY", "「AI 模型」里获客还没有 DeepSeek 的 Key"))
 
     def test_the_model_and_effort_can_be_chosen(self):
         page = self.page()

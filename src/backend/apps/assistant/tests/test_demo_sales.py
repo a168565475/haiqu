@@ -61,7 +61,7 @@ class DemoSalesTests(TestCase):
         self.assertIn("曹示例", self.look("manager", "find_leads", keyword="Baltic"))
 
     def test_the_web_is_fixed(self):
-        with patch("apps.assistant.web_search.get_llm_client", DemoWeb), patch("apps.assistant.web_search.estimate_cost", return_value=0), \
+        with patch("apps.assistant.web_search.get_llm_client", DemoWeb), \
                 patch("apps.outreach.search._ai_ready", return_value=(True, "")):
             def web(question, skill="intelligence"):
                 return self.look("sales", "search_web", earlier=[("use_skill", {"skill": skill})], question=question)

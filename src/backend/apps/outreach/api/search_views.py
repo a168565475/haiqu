@@ -163,6 +163,9 @@ class SearchChannelSerializer(serializers.ModelSerializer):
                   "state_reason", "usage", "companies", "companies_good", "version", "credential_fields", "has_credentials",
                   "oauth", "accounts", "auto_limits"]
 
+    def to_representation(self, obj):
+        return {**super().to_representation(obj), "name": search.channel_title(obj)}
+
     def get_oauth(self, obj) -> bool:
         return obj.code == xfindly.CHANNEL_CODE
 

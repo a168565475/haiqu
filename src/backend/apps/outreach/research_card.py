@@ -125,7 +125,7 @@ def blocked_reason(company: LeadCompany, employee, now=None) -> str:
     channel = search.search_channel()
     state, reason = search.channel_state(channel, now)
     if state != "READY":
-        return f"「{channel.name}」现在不能用：{reason or '没有启用'}。"
+        return f"「{search.channel_title(channel)}」现在不能用：{reason or '没有启用'}。"
     limit = SearchSettings.load().research_daily_limit
     if used_today(employee, now) >= limit:
         return f"今天的 {limit} 家已经用完。"

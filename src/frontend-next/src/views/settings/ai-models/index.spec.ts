@@ -285,9 +285,14 @@ it('沿用获客的时测试连接，不显示获客的 Key 叫什么', async ()
   expect(wrapper.find('[data-testid="test-result"]').text()).toContain('用的是获客的 Key');
 });
 
-const writerPage = (writer: string, keys = [key('k1')]) => {
+const writerPage = (writer: string, keys = [key('k1')], searcher = 'openai') => {
   const page = pageData();
-  Object.assign(page.data.settings, { write_provider: writer, write_model: 'ds-flash', write_effort: 'low' });
+  Object.assign(page.data.settings, {
+    write_provider: writer,
+    search_provider: searcher,
+    write_model: 'ds-flash',
+    write_effort: 'low'
+  });
   const deepseek_models = ['ds-flash', 'ds-pro'].map(id => ({ ...page.data.models[0], id, name: `型号 ${id}` }));
   Object.assign(page.data, { keys, deepseek_models, deepseek_efforts: ['none', 'low', 'high'] });
   return page as never;
@@ -301,7 +306,7 @@ const radio = (group: string, label: string) =>
 it('获客默认用 OpenAI，不写换家的说明', async () => {
   vi.mocked(fetchAiSettings).mockResolvedValue(writerPage('openai'));
   await open();
-  expect(radio('用哪家', 'OpenAI')!.classes()).toContain('is-checked');
+  expect(radio('写信用哪家', 'OpenAI')!.classes()).toContain('is-checked');
   expect(wrapper.text()).toContain('OpenAI 的型号');
   expect(wrapper.text()).not.toContain('DeepSeek 的 API Key');
 });
@@ -310,8 +315,8 @@ it('获客换成 DeepSeek：说清哪些还得用 OpenAI，先加 Key 再保存�
   vi.mocked(fetchAiSettings).mockResolvedValue(writerPage('openai'));
   vi.mocked(fetchAiKeyBalance).mockResolvedValue('¥88.80');
   await open();
-  await radio('用哪家', 'DeepSeek')!.find('input').setValue(true);
-  expect(wrapper.text()).toContain('要上网搜，只有 OpenAI 能做');
+  await radio('写信用哪家', 'DeepSeek')!.find('input').setValue(true);
+  expect(wrapper.text()).toContain('上网搜还是用 OpenAI 的 Key，没余额就用不了');
   expect(wrapper.text()).toContain('会提醒业务员仔细看');
   expect(wrapper.text()).toContain('账号 k1'); // OpenAI 的 Key 照样列着
 
@@ -326,14 +331,14 @@ it('获客换成 DeepSeek：说清哪些还得用 OpenAI，先加 Key 再保存�
   await saveKey();
   expect(createAiKey).toHaveBeenCalledWith({ name: 'Key 1', api_key: 'test-only-key', provider: 'deepseek' });
   expect(wrapper.text()).toContain('¥88.80');
-  expect(radio('用哪家', 'DeepSeek')!.classes()).toContain('is-checked'); // 加 Key 不冲掉没保存的选择
+  expect(radio('写信用哪家', 'DeepSeek')!.classes()).toContain('is-checked'); // 加 Key 不冲掉没保存的选择
 
   const both = [key('k1'), key('d1', 'deepseek')];
   for (const [label, value] of [
     ['DeepSeek', 'deepseek'],
     ['OpenAI', 'openai']
   ]) {
-    await radio('用哪家', label)!.find('input').setValue(true);
+    await radio('写信用哪家', label)!.find('input').setValue(true);
     vi.mocked(updateAiSettings).mockResolvedValue(writerPage(value, both));
     await wrapper.find('[data-testid="save-writer"]').trigger('click');
     await flushPromises();
@@ -341,16 +346,15 @@ it('获客换成 DeepSeek：说清哪些还得用 OpenAI，先加 Key 再保存�
   }
 });
 
-it('获客用 DeepSeek 时能选型号和思考强度，说明跟着变；和 OpenAI 的型号互不影响', async () => {
+it('获客用 DeepSeek 时能选型号和思考强度；和 OpenAI 的型号互不影响', async () => {
   const both = [key('k1'), key('d1', 'deepseek')];
   vi.mocked(fetchAiSettings).mockResolvedValue(writerPage('deepseek', both));
   vi.mocked(updateAiSettings).mockResolvedValue(writerPage('deepseek', both));
   vi.mocked(fetchAiKeyBalance).mockResolvedValue('');
   await open();
-  expect(wrapper.text()).toContain('都用 型号 ds-flash');
   const pro = wrapper.findAll('.model-card').find(item => item.text().includes('型号 ds-pro'))!;
   await pro.trigger('click');
-  expect(wrapper.text()).toContain('都用 型号 ds-pro');
+  expect(pro.classes()).toContain('is-on');
   const efforts = wrapper.find('[aria-label="写信的思考强度"]').findAll('.el-radio-button');
   expect(efforts.map(item => item.text())).toEqual(['不思考', '低', '高']);
   await efforts[2].find('input').setValue(true);
@@ -362,9 +366,28 @@ it('获客用 DeepSeek 时能选型号和思考强度，说明跟着变；和 Op
     openai_base_url: '',
     reasoning_effort: '',
     write_provider: 'deepseek',
+    search_provider: 'openai',
     write_model: 'ds-pro',
     write_effort: 'high'
   });
+});
+
+it('上网搜另选一家：只换它也要 DeepSeek 的 Key，写信的不跟着变', async () => {
+  vi.mocked(fetchAiSettings).mockResolvedValue(writerPage('openai', [key('k1'), key('d1', 'deepseek')]));
+  vi.mocked(updateAiSettings).mockResolvedValue(writerPage('openai', [key('k1')], 'deepseek'));
+  vi.mocked(fetchAiKeyBalance).mockResolvedValue('');
+  await open();
+  await radio('上网搜用哪家', 'DeepSeek')!.find('input').setValue(true);
+  expect(wrapper.text()).toContain('上网搜只有 DeepSeek Flash 能做，搜索不另收钱');
+  expect(wrapper.text()).toContain('DeepSeek 的 API Key');
+  expect(wrapper.find('[aria-label="写信的思考强度"]').exists()).toBe(false);
+  await wrapper.find('[data-testid="save-writer"]').trigger('click');
+  await flushPromises();
+  expect(vi.mocked(updateAiSettings).mock.lastCall![0]).toMatchObject({
+    write_provider: 'openai',
+    search_provider: 'deepseek'
+  });
+  expect(wrapper.text()).toContain('DeepSeek 没有可用的 Key，获客上网搜现在都用不了');
 });
 
 it('换成了 DeepSeek 却没有能用的 Key 时写明用不了', async () => {

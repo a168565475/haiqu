@@ -11,11 +11,13 @@ import re
 import time
 from collections import Counter
 from typing import Any
+from urllib.parse import urlsplit
 
 from .base import LLMError, LLMRequest, LLMResponse, WebSearchOptions
 
 TOOL, READ = {"type": "deepseek_web_search"}, {"type": "deepseek_read_url"}
 SECONDS = 600  # 和 OpenAI 那边一样，最多等 10 分钟
+QUICK = 120  # 给的时间比这个短的（智能体当场等着答），只搜一轮、不开网页，十几秒就回；慢的那种要一两分钟
 TRIES = 2
 RULES = """
 
@@ -66,7 +68,27 @@ def _seen(message: dict[str, Any]) -> tuple[int, int, list[str]]:
             pages += bool((call.get("page") or {}).get("url"))
             urls += [row.get("url") for row in call.get("sources") or []] + [(call.get("page") or {}).get("url")]
     urls += [(note.get("url_citation") or {}).get("url") for note in message.get("annotations") or []]
-    return searches, pages, list(dict.fromkeys(url for url in urls if isinstance(url, str) and url))
+    return searches, pages, list(dict.fromkeys(url.split("#")[0] for url in urls if isinstance(url, str) and url))
+
+
+def _words(url: str) -> set[str]:
+    return {word for word in re.split(r"[^a-z0-9]+", url.lower()) if len(word) > 3}
+
+
+def _real_urls(value: Any, urls: list[str], name: str = "") -> Any:
+    """出处要是真看过的那一页。它有时只写个网站首页，或者把网址记串了：换成同一个网站里最像的那页，没有像的就留首页。"""
+    if isinstance(value, dict):
+        return {key: _real_urls(item, urls, key) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_real_urls(item, urls, name) for item in value]
+    if not (isinstance(value, str) and name == "source_url" and value.startswith("http")) or value in urls:
+        return value
+    site = urlsplit(value)
+    same = [url for url in urls if urlsplit(url).netloc.removeprefix("www.") == site.netloc.removeprefix("www.")]
+    if not same or len(site.path) < 2:
+        return value  # 网站都没看过的，后面的筛选会去掉
+    best = max(same, key=lambda url: len(_words(url) & _words(value)))
+    return best if len(_words(urlsplit(best).path) & _words(site.path)) > 1 else f"{site.scheme}://{site.netloc}/"
 
 
 def search_json(client, request: LLMRequest, options: WebSearchOptions, *, rules: str, read_json, endings: dict, room: dict) -> LLMResponse:
@@ -74,13 +96,14 @@ def search_json(client, request: LLMRequest, options: WebSearchOptions, *, rules
     effort = client.reasoning_effort if client.reasoning_effort in ("high", "max") else "low"  # 不想的话它只搜一次，也不打开网页
     site = options.read_first if options.read_first.startswith(("http://", "https://")) else ""
     question = request.user + (f"\n\nTheir own website, read it first: {site}" if site else "")
+    seconds = options.seconds or SECONDS
+    how = {"thinking": {"type": "disabled"}} if seconds < QUICK else {"thinking": {"type": "enabled"}, "reasoning_effort": effort}
     limit = request.max_tokens + room[effort]
     messages = [{"role": "system", "content": request.system + _rules(options) + rules}, {"role": "user", "content": question}]
-    used, reader = Counter(), _reader(started + (options.seconds or SECONDS))
+    used, reader = Counter(), _reader(started + seconds)
 
     def ask(rows: list[dict], **more) -> tuple[dict, dict]:
-        body = client._post("/chat/completions", {"model": client.model_name, "messages": rows, "stream": False, "reasoning_effort": effort,
-                                                  "max_tokens": limit, **more}, read=reader)
+        body = client._post("/chat/completions", {"model": client.model_name, "messages": rows, "stream": False, "max_tokens": limit, **more}, read=reader)
         usage = body.get("usage") or {}
         used.update({name: int(usage.get(name) or 0) for name in ("prompt_tokens", "completion_tokens", "prompt_cache_hit_tokens")})
         if body.get("error"):  # 开始答了才出的错，状态照样是 200
@@ -92,7 +115,7 @@ def search_json(client, request: LLMRequest, options: WebSearchOptions, *, rules
 
     asked = messages
     for _ in range(TRIES):
-        body, message = ask(asked, thinking={"type": "enabled"}, tools=[TOOL, READ] if site else [TOOL])  # 读网址只认提问里的链接，没给官网就不开
+        body, message = ask(asked, **how, tools=[TOOL, READ] if site else [TOOL])  # 读网址只认提问里的链接，没给官网就不开
         searches, pages, urls = _seen(message)
         if searches or pages:
             break
@@ -105,11 +128,11 @@ def search_json(client, request: LLMRequest, options: WebSearchOptions, *, rules
         fixes = 1
         # 用过搜索的回答不能接着往下写（官方会回 400），所以把它找到的放进提问里，另起一次
         fix = f"{question}\n\nThe search is done, do not search again. This is what was found:\n{message.get('content') or '(nothing)'}\n\nPut it into the JSON object asked for. Do not add anything new. Problems: {'; '.join(wrong[:10])}"
-        body, message = ask([messages[0], {"role": "user", "content": fix}], response_format={"type": "json_object"})
+        body, message = ask([messages[0], {"role": "user", "content": fix}], response_format={"type": "json_object"}, reasoning_effort="low")
         data, wrong = read_json((message.get("content") or "").strip(), request.schema)
         if wrong:
             raise LLMError("SCHEMA_MISMATCH" if data is not None else "BAD_RESPONSE", f"DeepSeek 搜完没按格式回答：{'；'.join(wrong[:3])}")
     return LLMResponse(
-        data=data, model=body.get("model") or client.model_name, input_tokens=used["prompt_tokens"], output_tokens=used["completion_tokens"],
+        data=_real_urls(data, urls), model=body.get("model") or client.model_name, input_tokens=used["prompt_tokens"], output_tokens=used["completion_tokens"],
         cached_tokens=used["prompt_cache_hit_tokens"], latency_ms=int((time.monotonic() - started) * 1000),
         raw={"id": body.get("id", ""), "search_calls": searches, "sources": urls, "format_retries": fixes})

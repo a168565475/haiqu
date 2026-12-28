@@ -23,7 +23,7 @@ def request(**more):
 
 
 def answer(content=GOOD, *, searched=True, finish="stop", **message):
-    calls = [{"action": {"type": "search", "queries": ["a", "b"]}, "status": "completed", "sources": [{"url": "https://nordic.example/"}, {"url": "https://list.example/se"}]},
+    calls = [{"action": {"type": "search", "queries": ["a", "b"]}, "status": "completed", "sources": [{"url": "https://nordic.example/#1"}, {"url": "https://list.example/se"}]},
              {"action": {"type": "open_page", "url": "https://nordic.example/about"}, "status": "completed", "page": {"url": "https://nordic.example/about"}},
              {"action": {"type": "open_page", "url": "https://broken.example/"}, "status": "failed", "page": {"url": "https://broken.example/"}, "error": {"code": "x"}},
              {"action": {"type": "search", "queries": ["c"]}, "status": "completed", "sources": [{"url": "https://nordic.example/"}]}]
@@ -52,6 +52,20 @@ class SearchTests(SimpleTestCase):
             self.assertIn(expected, rules)
         self.assertEqual(found.data, {"companies": ["Nordic Patio"]})
         self.assertEqual((found.raw["search_calls"], found.raw["sources"]), (2, ["https://nordic.example/", "https://list.example/se", "https://nordic.example/about", "https://cited.example/"]))  # 没打开的不算看过
+
+    def test_someone_waiting_gets_the_quick_way(self):
+        """智能体当场等着答，只给 75 秒：慢的那种要一两分钟，真搜时超时过。"""
+        self.search(answer(), options=WebSearchOptions(seconds=75))
+        sent = self.wire.payload()
+        self.assertEqual((sent["thinking"], "reasoning_effort" in sent, sent["tools"]), ({"type": "disabled"}, False, [{"type": "deepseek_web_search"}]))
+
+    def test_sources_are_pages_it_really_saw(self):
+        """真搜时它写过 a1234567 这种记串的网址，也常只写网站首页。"""
+        seen = ["https://www.news.example/business/a74575306/camping-family-profit/", "https://www.news.example/sport/other/", "https://list.example/se"]
+        for said, kept in (("https://www.news.example/business/a1234567/camping-family-profit/", seen[0]), (seen[2], seen[2]), ("https://list.example", "https://list.example"),
+                           ("https://news.example/nothing/like/this", "https://news.example/"), ("https://never.example/x", "https://never.example/x")):
+            with self.subTest(said):
+                self.assertEqual(deepseek_search._real_urls({"people": [{"source_url": said, "website": said}]}, seen), {"people": [{"source_url": kept, "website": said}]})
 
     def test_without_thinking_it_would_not_open_pages(self):
         for chosen, used in (("none", "low"), ("low", "low"), ("high", "high")):

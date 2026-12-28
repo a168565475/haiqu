@@ -5,6 +5,7 @@ from django.db.models import Prefetch, Q
 
 from apps.boms.models import BomLine
 from apps.inventory.models import MaterialInboundLine, MaterialInboundStatus
+from apps.material_catalog.mesh_yards import stock_quantity, stock_unit
 from apps.procurement.models import PurchaseOrderLine, PurchaseOrderStatus, PurchaseQuantityParseStatus
 from apps.procurement.services import _source_quantity
 
@@ -38,8 +39,8 @@ def purchase_reference(line, purchases, *, cutting):
             if (inbound.inbound.purchase_order_id != purchase.purchase_order_id
                     or not purchase.source_unit_text.strip()
                     or inbound.source_unit_text_snapshot != purchase.source_unit_text
-                    or inbound.source_unit_text_snapshot not in {'米', '根', 'KG', 'kg', '千克'}
-                    or (cutting and inbound.source_unit_text_snapshot != '米')):
+                    or inbound.source_unit_text_snapshot not in {'米', '码', '根', 'KG', 'kg', '千克'}
+                    or (cutting and stock_unit(inbound.source_unit_text_snapshot) != '米')):
                 result['conversion_note'] = '采购入库来源或数量单位不一致，暂不能换算。'
                 return result
             if purchase.material_catalog_id:
@@ -58,7 +59,7 @@ def purchase_reference(line, purchases, *, cutting):
             if quantity is None or quantity < 0:
                 result['conversion_note'] = '采购入库记录缺少实际入库米数。' if cutting else '采购入库记录缺少实际入库根数。'
                 return result
-            quantities.append(quantity)
+            quantities.append(stock_quantity(quantity, inbound.source_unit_text_snapshot))
     with localcontext() as context:
         context.prec = 64
         purchased = sum(quantities, Decimal('0'))

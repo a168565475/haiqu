@@ -126,6 +126,17 @@ class FabricPurchaseSheetTemplateTests(SimpleTestCase):
             for example in ("HT26148", "黄秀", "400*300D/PVC", "灰色#19"):
                 self.assertNotIn(example, strings)
 
+    def test_mesh_in_yards_changes_the_headers_and_mixed_units_are_written_on_each_line(self):
+        content = deepcopy(self.content)
+        content["lines"][0]["unit"] = "码"
+        worksheet = load_workbook(BytesIO(build_fabric_purchase_sheet_xlsx(self.sheet(content)))).active
+        self.assertEqual((worksheet["D5"].value, worksheet["E5"].value), ("数量（码）", "含税单价（元/码）"))
+        content["lines"].append(deepcopy(self.line))
+        worksheet = load_workbook(BytesIO(build_fabric_purchase_sheet_xlsx(self.sheet(content)))).active
+        self.assertEqual((worksheet["D5"].value, worksheet["E5"].value), ("采购数量", "采购单价（元）"))
+        self.assertIn("码", worksheet["D6"].number_format)
+        self.assertIn("米", worksheet["D7"].number_format)
+
     def test_missing_top_level_fields_fall_back_to_snapshot_but_explicit_blank_does_not(self):
         content = deepcopy(self.content)
         line = content["lines"][0]
@@ -162,7 +173,7 @@ class FabricPurchaseSheetTemplateTests(SimpleTestCase):
             build_fabric_purchase_sheet_xlsx(self.sheet(content))
 
     def test_unsupported_or_missing_business_data_is_rejected_without_source_mutation(self):
-        for field, value in (("unit", "码"), ("quantity", "NaN"), ("unit_price", None), ("delivery_date", "不是日期")):
+        for field, value in (("unit", "片"), ("quantity", "NaN"), ("unit_price", None), ("delivery_date", "不是日期")):
             content = deepcopy(self.content)
             content["lines"][0][field] = value
             with self.subTest(field=field), self.assertRaises(FabricPurchaseSheetTemplateError):

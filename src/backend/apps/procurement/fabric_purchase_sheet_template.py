@@ -10,6 +10,8 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
+from apps.material_catalog.mesh_yards import YARD
+
 from .set_pricing import sheet_set_description
 
 TEMPLATE_PATH = Path(__file__).with_name("resources") / "fabric_purchase_contract.xlsx"
@@ -266,7 +268,7 @@ def build_fabric_purchase_sheet_xlsx(sheet):
     if order.get("source_type") == "SAMPLE" or not task_number:
         raise FabricPurchaseSheetTemplateError("布面原版需要已冻结的生产任务单号；当前采购表缺失该单号，不能用销售订单号或样品单号代替。")
     if content.get("settlement_mode") == "ACTUAL_WEIGHT":
-        raise FabricPurchaseSheetTemplateError("布面原版按米计价，不支持按实际重量结算。")
+        raise FabricPurchaseSheetTemplateError("布面原版按长度计价，不支持按实际重量结算。")
     tax_rate = _decimal(content.get("tax_rate"), "合同税率")
     freight_bearer = _text(content.get("freight_bearer"))
     if not freight_bearer:
@@ -275,10 +277,12 @@ def build_fabric_purchase_sheet_xlsx(sheet):
     if not isinstance(lines, list) or any(not isinstance(line, dict) for line in lines):
         raise FabricPurchaseSheetTemplateError("布面采购明细格式无效。")
     has_sets = any(line.get("set_pricing") for line in lines)
+    in_yards = [_text(line.get("unit")) == YARD for line in lines if not line.get("set_pricing")]
+    mixed_units = has_sets or len(set(in_yards)) > 1
     prepared, dates = [], set()
     for index, line in enumerate(lines, 1):
-        if not line.get("set_pricing") and _text(line.get("unit")).casefold() not in {"米", "m", "meter", "metre"}:
-            raise FabricPurchaseSheetTemplateError(f"第 {index} 行单位不是米，不能套用布面按米采购原版。")
+        if not line.get("set_pricing") and _text(line.get("unit")).casefold() not in {"米", "m", "meter", "metre", YARD}:
+            raise FabricPurchaseSheetTemplateError(f"第 {index} 行单位不是米或码，不能套用布面采购原版。")
         quantity = _decimal(line.get("quantity"), f"第 {index} 行数量")
         included = line.get("set_pricing") and not line["is_set_anchor"]
         price = None if included else _decimal(line.get("unit_price"), f"第 {index} 行单价")
@@ -316,9 +320,12 @@ def build_fabric_purchase_sheet_xlsx(sheet):
         _replace_original_text(cell("A4"), strings, r"\d+(?:\.\d+)?(?=%增值税)", lambda match: _decimal_text(tax_rate))
         _replace_original_text(cell("A4"), strings, r"含送货到好甲方的运费", lambda match: f"运费由{freight_bearer}承担")
         _set_value(cell("G5"), "订单编号")
-        if has_sets:
+        if mixed_units:
             _set_value(cell("D5"), "采购数量")
             _set_value(cell("E5"), "采购单价（元）")
+        elif any(in_yards):
+            _set_value(cell("D5"), "数量（码）")
+            _set_value(cell("E5"), "含税单价（元/码）")
         total, cache = Decimal("0"), {}
         for index, (fields, quantity, price, amount) in enumerate(prepared):
             row = 6 + index
@@ -330,7 +337,7 @@ def build_fabric_purchase_sheet_xlsx(sheet):
                     _set_value(target, "已含套价" if column == "E" else "—")
                     continue
                 _set_value(target, value, formula=f"ROUND(D{row}*E{row},4)" if column == "F" else None)
-                suffix = _text(lines[index].get("unit")) if has_sets and column == "D" else ""
+                suffix = _text(lines[index].get("unit")) if mixed_units and column == "D" else ""
                 _numeric_style(styles, target, value, cache, suffix=suffix)
             _set_value(cell(f"G{row}"), task_number if index == 0 else None)
             detail_rows[index].set("ht", str(max(_text_height(value, capacity, 27, "采购明细") for value, capacity in zip(fields, (25, 9, 14)))))

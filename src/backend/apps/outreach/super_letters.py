@@ -64,7 +64,7 @@ FOLLOW_UPS = {"POSTER": "海报", "TEXT": "文字"}
 
 PAIN_TASK, WRITE_TASK, CHECK_TASK = "outreach.super_pains", "outreach.super_letter", "outreach.super_check"
 PARSE_TASK, POSTER_TASK = "outreach.super_parse", "outreach.super_poster_translate"
-VERSION = "super-2"
+VERSION = "super-3"
 
 PAIN_SYSTEM = """You prepare outreach for a Chinese manufacturer of folding outdoor furniture. Read what we know about one customer and list the problems worth opening an email with, best first.
 A problem is worth using only if all three hold: the customer cares about it, one of OUR PRODUCTS really answers it, and we can show the answer in a photo or state it as a plain fact.
@@ -456,7 +456,7 @@ def _second_letter(card, has_poster: bool) -> str:
     return f"carries the poster. The picture shows the whole product ({card.photos[0].caption}); do not describe any other view."
 
 
-PARTS_NOTE = ("PARTS: each line below is only about the part it names (框架 frame, 座面 seat, or the tabletop on a table, 床面 bed surface, 桌面 tabletop, 收纳袋 carry bag, 细节 a fitting it has). "
+PARTS_NOTE = ("PARTS: each line below is only about the part it names (框架 frame, 座面 seat, 床面 bed surface, 桌面 tabletop, 伞面 canopy, 收纳袋 carry bag, 细节 a fitting it has). "
               "Never move a material to another part. The Chinese name does not say where a material is.")
 
 

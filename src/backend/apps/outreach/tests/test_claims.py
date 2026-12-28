@@ -64,8 +64,8 @@ class ProgramTests(SimpleTestCase):
         self.assertEqual(self.found("An aluminium frame with steel legs.", cards=(cot,)), [])
         other = SimpleNamespace(name_en="Aluminium Folding Table", features=("框架：铝管", "桌面：Aluminium"))
         self.assertEqual(self.found("A steel frame, and a table with an aluminium tabletop.", cards=(CHAIR, other)), [])  # 组合卖法两个产品都算
-        table = SimpleNamespace(name_en="Aluminium Slat Folding Table", features=("框架：铝管", "座面：Aluminium slats, 53 × 9 mm"))
-        self.assertEqual(self.found("It has a tabletop of aluminium slats.", cards=(table,)), [])  # 桌子的桌面填在“座面”那一栏
+        table = SimpleNamespace(name_en="Aluminium Slat Folding Table", features=("框架：铝管", "桌面：Aluminium slats, 53 × 9 mm"))
+        self.assertEqual(self.found("It has a tabletop of aluminium slats.", cards=(table,)), [])
         self.assertEqual(self.found("Some buyers say the foam in the armrest came out.", theirs="Reviews: the foam in the armrest came out."), [])  # 说的是对方的产品
 
 
@@ -78,6 +78,23 @@ class ModelTests(SimpleTestCase):
         self.assertEqual(self.found(row("hinged joints at the frame", source="细节：支架铰接件"), row("210D bag", source="收纳袋： 210D Carry Bag")), [])  # 标点、大小写差一点不算
         made_up, = self.found(row("no rust for 5 years", source="五年不生锈"))
         self.assertEqual((made_up["severity"], made_up["quote"]), ("warn", "no rust for 5 years"))
+
+    def test_two_lines_copied_as_one_are_still_a_source(self):
+        self.assertEqual(self.found(row("steel frame, hinged", source="细节：支架铰接件\n框架：钢管 Ø16×0.8 mm"), row("bag and frame", source="收纳袋：210D carry bag；框架：钢管")), [])
+        self.assertEqual(len(self.found(row("steel, no rust", source="框架：钢管\n五年不生锈"))), 1)  # 有一行是编的就不算
+
+    def test_the_standard_minimum_is_known(self):
+        """第三遍试做：每款 500 件有出处，AI 却说没有，信里的起订量就被删了。"""
+        self.assertEqual(self.found(row("The minimum is 500 pcs per item.", "NONE", problem="没有起订量信息")), [])
+        for quote in ("The minimum is 300 pcs per item.", "The minimum for tables is 500 pcs.", "500 stores buy from us."):
+            with self.subTest(quote):
+                self.assertEqual(self.found(row(quote, "NONE", problem="没有"))[0]["severity"], "error")
+
+    def test_the_minimum_is_put_first(self):
+        llm = FakeLLMClient(checked())
+        with patch("apps.outreach.claims.posters.our_facts", return_value=FACTS):
+            claims.check({"reply": "x"}, MATERIAL, llm)
+        self.assertTrue(llm.calls[0].user.startswith("MATERIAL\nOUR MINIMUM ORDER\n500 pcs per item; tables and table-and-chair sets 200–300 pcs per item\n"))
 
     def test_moved_and_unknown_are_told_in_chinese(self):
         moved, none = self.found(row("Lager in Hamburg", "NONE", problem="说我们在汉堡有仓库，资料里没有，请删掉。"), row("Garantie", "MOVED"))
@@ -186,6 +203,14 @@ class PagesTests(World, TestCase):
         material = next(call.user for call in llm.calls if call.task == claims.TASK).split("TEXTS TO CHECK")[0]
         self.assertIn("细节：扶手网兜杯托", material)  # 照片说明是出处
         self.assertNotIn("seat fabric tore", material)  # 对方的差评不是
+
+    def test_a_table_top_is_called_a_table_top(self):
+        """规格表把桌面填在“座面”那一栏（第三遍试做的 f08），卡上要改回桌面。"""
+        features = product_cards.load()["XY-605A"].features
+        self.assertTrue([line for line in features if line.startswith("桌面：")], features)
+        self.assertFalse([line for line in features if line.startswith("座面：")], features)
+        self.assertTrue([line for line in product_cards.load()["XY-118D"].features if line.startswith("座面：")])
+        self.assertEqual([product_cards._part("座面", name) for name in ("中柱庭院伞", "折叠野营车", "双人庭院秋千", "折叠凳")], ["伞面", "车厢面料", "座面和顶篷", "座面"])
 
     def test_super_letter_that_stays_wrong(self):
         wrong = letters()

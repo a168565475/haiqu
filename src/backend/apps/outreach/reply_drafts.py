@@ -27,10 +27,17 @@ from .models import InboundLink, ReplyLabel
 logger = logging.getLogger(__name__)
 
 TASK = "outreach.reply_draft"
-VERSION = "reply-draft-3"
+VERSION = "reply-draft-4"
 AUTO_LABELS = {ReplyLabel.INTERESTED, ReplyLabel.QUESTION}
 QUOTE_CHARS = 4000
 PLACEHOLDER = re.compile(r"\[[^\]\n]{2,80}\]")
+# 买家常问的都有公司定过的口径：质保、小单、样品、运费、现货、承重。这页要“已审核”才读得到
+QA_PAGE = "买家常见提问与回答"
+INTERNAL = re.compile(r"^### (?:业务员反馈|买家关注点).*?(?=^##|\Z)", re.M | re.S)  # 个人经验，不是口径
+# 300 pounds 是承重、33 Euro pallets 是托盘、法语 hauteur 45 cm 里的 eur 都不是钱
+CURRENCY = r"us\$|[$€£¥￥]|(?:usd|eur|gbp|chf|rmb|cny|jpy|sek|nok|dkk|pln|euros?(?!\s?-?\s?pal)|dollars?|pounds? sterling|yen|zł|kr)(?![^\W\d_])|美元|美金|欧元|英镑|日元|人民币|元"
+NUMBER = r"\d(?:[\d.,]*\d)?"
+AMOUNT = re.compile(rf"(?<![^\W\d_])(?:{CURRENCY})\s?{NUMBER}|{NUMBER}(?:\s?[–~-]\s?{NUMBER})?(?:,-)?\s?(?:{CURRENCY})", re.I)
 
 SYSTEM = """You draft the reply our salesperson will send to a business contact who answered our cold outreach email.
 We are a Chinese manufacturer of outdoor leisure products (folding chairs, camping beds, folding tables, swings, garden umbrellas, gazebos, folding wagons).
@@ -40,6 +47,8 @@ Rules:
 - Use only facts from COMPANY FACTS, OUR EMAIL and THEIR COMPANY. Never invent prices, MOQ, lead times, certifications, factory size, customers or stock.
   Say a number, a material or a part only of the product and the part the facts give it to: a smaller minimum for tables is not for beds.
   If a needed fact is missing, write a placeholder in square brackets in the reply's language, e.g. [price to be confirmed], and list it in check_zh.
+- COMPANY FACTS has our standard answers to common questions (warranty, small orders, samples, freight, stock, load). Give those answers, do not soften them or promise more.
+- Never write an amount of money, not even one the customer or the facts mention. The salesperson quotes; write a placeholder.
 - This reply cannot carry attachments. Never say anything is attached. If they want a catalogue, price list or photos,
   write a placeholder such as [catalogue link] where the link goes, and add a check_zh item telling the salesperson to paste it.
 - Keep it short: usually 80-180 words. Polite, direct, no hype, no exclamation marks.
@@ -75,13 +84,24 @@ def _sign_off(link: InboundLink) -> str:
     return f"{name}\n{company}".strip()
 
 
+def _common_answers() -> str:
+    """常见问答那页，去掉个人经验那几段和金额：页里写着对外不写的，不给模型看，它就写不出去。"""
+    return AMOUNT.sub("（金额由业务员报）", INTERNAL.sub("", kb_pages([QA_PAGE])[0])).strip()
+
+
+def _amounts(text: str) -> list[dict]:
+    """价格和费用只由业务员报：信里出现金额就标出来，哪怕是照着客户说的写。"""
+    return [{"where": "reply", "quote": found, "severity": "error", "problem_zh": "写了金额。价格和费用由业务员报，请删掉，或者核对好再留。"}
+            for found in dict.fromkeys(match[0].strip() for match in AMOUNT.finditer(text))]
+
+
 OURS = ("OUR EMAIL", "COMPANY FACTS", "HOW WE HANDLE")  # 能当我们出处的；客户来信和客户公司的资料不能
 
 
 def _parts(link: InboundLink) -> list[str]:
     inbound = link.inbound
     outbound = inbound.outbound_message
-    kb_text, _, _ = kb_pages(list(getattr(settings, "OUTREACH_KB_LETTER_PAGES", [])))
+    kb_text = "\n\n".join(text for text in (kb_pages(list(getattr(settings, "OUTREACH_KB_LETTER_PAGES", [])))[0], _common_answers()) if text)
     company = link.company
     parts = [f"THEIR EMAIL\nFrom: {inbound.from_name} <{inbound.from_address}>\nSubject: {inbound.subject}\n\n{inbound.text_body[:6000]}"]
     if outbound:
@@ -111,7 +131,8 @@ def _write(link: InboundLink, llm) -> tuple[dict, list[dict]]:
     extra = ""
     for last in (False, True):
         data = llm.complete_json(LLMRequest(task=TASK, system=SYSTEM, user=user + extra, schema=SCHEMA, prompt_version=VERSION, max_tokens=2500)).data
-        problems = claims.check({"reply": f"{data['subject']}\n{data['body']}"}, material, llm)
+        text = f"{data['subject']}\n{data['body']}"
+        problems = [*_amounts(text), *claims.check({"reply": text}, material, llm)]
         wrong = [item for item in problems if item["severity"] == "error"]
         if last or not wrong:
             return data, problems

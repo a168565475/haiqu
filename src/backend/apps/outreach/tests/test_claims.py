@@ -131,6 +131,39 @@ class PagesTests(World, TestCase):
         self.assertNotIn("warranty of 9 years", self.llm.calls[1].user)
         self.assertIn("warranty of 9 years", self.llm.calls[0].user)
 
+    QA = "# 问答\n\n### 有质保吗？\n\n测试口径：不提供。\n\n### 样品\n\n收费，一般 71–83 美元，下大货时退；对外不写金额。\n\n### 业务员反馈（某天）\n\n- 某某的个人经验\n\n### 承重\n\n按要求配置。\n"
+
+    def test_common_answers_come_along_without_amounts(self):
+        """常见问答那页（M11-T8）：口径给它，页里“对外不写”的金额和个人经验不给它。"""
+        with override_settings(OUTREACH_KB_DIR=str(root := self.use_kb())):
+            self.add_page(root, reply_drafts.QA_PAGE, self.QA)
+            self.reply("Hello.")
+        writing, checking = self.llm.calls[0].user, self.llm.calls[1].user
+        for given in (writing, checking):  # 核对时也有，照口径说的不会被当成没出处
+            self.assertIn("测试口径：不提供。", given)
+            self.assertIn("一般 （金额由业务员报），下大货时退", given)
+            self.assertIn("按要求配置", given)
+            for hidden in ("71", "83", "个人经验"):
+                self.assertNotIn(hidden, given)
+
+    def test_a_draft_page_is_not_used(self):
+        with override_settings(OUTREACH_KB_DIR=str(root := self.use_kb())):
+            self.add_page(root, reply_drafts.QA_PAGE, self.QA, status="草稿")
+            self.reply("Hello.")
+        self.assertNotIn("测试口径", self.llm.calls[0].user)
+
+    def test_no_amount_goes_out_unmarked(self):
+        for text in ("Samples cost $60.", "Die Muster kosten 60–80 EUR.", "US$ 12.50 per chair", "Your target of 20 euros works.", "样品 60 美元", "Muster: 60,- €", "EUR60", "1.200,50 EUR"):
+            with self.subTest(text):
+                self.assertEqual(len(reply_drafts._amounts(text)), 1)
+        for text in ("30% deposit, 70% against copy of B/L.", "500 pcs, 45 days, 600D, XY-118, EN 581, 2027.", "[price to be confirmed]", "Euro pallets, 120 kg", "33 Euro pallets per container", "It holds 300 pounds.", "Hauteur 45 cm, largeur 70 cm"):
+            with self.subTest(text):
+                self.assertEqual(reply_drafts._amounts(text), [])
+        link = self.reply("Samples cost $60.", "Samples are charged: [sample fee].")
+        self.assertEqual((link.reply_body, link.reply_check_zh), ("Samples are charged: [sample fee].", ["补目录链接"]))
+        link = self.reply("Samples cost $60.", "Samples cost $60.")
+        self.assertEqual(link.reply_check_zh[0], "要改：“$60”，写了金额。价格和费用由业务员报，请删掉，或者核对好再留。")
+
     def generate(self, llm):
         PainList.objects.create(company=self.company, status="DONE", items=super_letters.find_pains(self.company, super_llm()))
         self.company = LeadCompany.objects.get(pk=self.company.pk)

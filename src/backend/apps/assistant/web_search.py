@@ -75,6 +75,14 @@ def _address(url: str, opened: list[str]) -> str:
     return url if plain(url) in {plain(page) for page in opened} else f"https://{normalize_domain(url)}/"
 
 
+def _nothing_kept(findings: list, seen: list[str]) -> tuple[str, ...]:
+    """一条都没留下时说清是哪一种：真没查到，还是查到了但出处对不上。"""
+    if not findings:
+        return ("没有查到能对上网页的内容，直说没有查到。",)
+    sites = "、".join(list(dict.fromkeys(filter(None, map(normalize_domain, seen))))[:4])
+    return (f"查到了 {len(findings)} 条，但给的网址都对不上这次看过的网页，没有采用。告诉他查到过、出处没对上，可以自己去这几个网站看：{sites}。不要把没采用的内容说出来。",)
+
+
 def _may_search(actor) -> None:
     done = [tool for tool, _ in actor.earlier if tool == "search_web"]
     if not any(tool == "use_skill" and args.get("skill") in WEB_SKILLS for tool, args in actor.earlier):
@@ -120,5 +128,5 @@ def search_web(actor, args) -> Found:
     pages = list(dict.fromkeys([first[row["site"]] for row in rows] + [row["url"] for row in rows]))[:MOST_PAGES]
     return Found({"findings": [{key: value for key, value in row.items() if key != "url"} for row in rows], "not_found": as_material(missing) if missing else "",
                   "how": "这些是网上查到的，和 ERP、资料库里的分开说，写明哪个网站、什么日期。可能是同名公司的要提醒。网址由程序列在回答下面，不用写"},
-                 total=len(rows), warnings=() if rows else ("没有查到能对上网页的内容，直说没有查到。",),
+                 total=len(rows), warnings=_nothing_kept(response.data.get("findings") or [], seen) if not rows else (),
                  action={"title": "网上来源", "path": "", "now": False, "pages": [{"title": normalize_domain(url), "url": url} for url in pages]} if pages else None)

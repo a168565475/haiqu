@@ -3,13 +3,20 @@
 不扣 Hunter / Snov 的额度；邮箱只收对方官网上公开写着的。找到人以后，业务员挑想联系的，再用 Hunter 按名字查邮箱（一人 1 点）。
 防编造：每个人要给出看到他的网页，网页必须是模型这次真的打开过的；领英链接只收个人主页（linkedin.com/in/...）。
 """
+import re
+import unicodedata
+from urllib.parse import urlsplit
+
 from apps.ai_gateway.llm.base import LLMError, LLMRequest, WebSearchOptions
 from apps.ai_gateway.registry import get_llm_client
 
-from . import job_titles, social
+from . import job_titles, site_emails, social
 from .finders import MAX_PEOPLE, FinderError, Person, is_decision_maker
 from .models import EmailStatus, LeadCompany
-from .normalization import email_domain, normalize_email
+from .normalization import email_domain, normalize_domain, normalize_email
+from .providers.base import ProviderError
+from .providers.registry import get_page_fetcher
+from .providers.web import html_to_text
 
 VERSION = "people-3"
 
@@ -69,6 +76,28 @@ def _seen(url: str, sources: list[str]) -> bool:
     return target in seen or any(item.split("/")[0] == host for item in seen)
 
 
+def _where_seen(name: str, source: str, sources: list[str], own: str) -> str:
+    """出处只写到别家网站的首页，证明不了什么：看过的网页里有带这个人名字的就换过去，没有就不算。"""
+    if len(urlsplit(source).path) > 1 or normalize_domain(source) == own:
+        return source
+    words = [word for word in re.split(r"[^a-z]+", _plain_name(name)) if len(word) > 1]
+    return next((url for url in sources if normalize_domain(url) == normalize_domain(source) and words and all(word in _plain_name(url) for word in words)), "")
+
+
+def _plain_name(text: str) -> str:
+    return "".join(char for char in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(char))
+
+
+def _on_page(email: str, url: str, fetcher) -> bool:
+    """邮箱要在那一页上原样有，不是按人名拼出来的。"""
+    try:
+        page = (fetcher or get_page_fetcher()).fetch(url)
+    except ProviderError:
+        return False
+    _title, _description, text, links = html_to_text(page.text)
+    return email in site_emails.emails_on_page(page.text, text, links)
+
+
 def _linkedin(url: str) -> str:
     url = url.strip()
     return url[:500] if "linkedin.com/in/" in url.lower() else ""
@@ -84,7 +113,7 @@ def _save_company_pages(company: LeadCompany, data: dict) -> None:
     LeadCompany.objects.filter(pk=company.pk).update(social_links=social.merge(current, found, social.SOURCE_AI))
 
 
-def find_people(company: LeadCompany, *, llm=None) -> list[Person]:
+def find_people(company: LeadCompany, *, llm=None, fetcher=None) -> list[Person]:
     from . import search
 
     domain = company.website_domain
@@ -113,10 +142,13 @@ def find_people(company: LeadCompany, *, llm=None) -> list[Person]:
         linkedin = _linkedin(str(item.get("linkedin_url") or ""))
         if not name or name.lower() in names or item.get("still_there") is False:
             continue
+        source = _where_seen(name, source, sources, domain) or (linkedin if linkedin and _seen(linkedin, sources) else "")
         if not (_seen(source, sources) or (linkedin and _seen(linkedin, sources))):
             continue  # 说不出在哪儿看到的，不要
         email = normalize_email(str(item.get("public_email") or ""))
         if email and not (email_domain(email) == domain or email_domain(email).endswith("." + domain)):
+            email = ""
+        if email and not _on_page(email, source, fetcher):
             email = ""
         names.add(name.lower())
         people.append(Person(full_name=name, title=title, email=email, email_status=EmailStatus.UNVERIFIED,

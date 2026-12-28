@@ -38,7 +38,7 @@ TOPIC_ZH = {"AMAZON": "亚马逊", "REVIEWS": "差评", "LINKEDIN": "领英", "B
 SYSTEM = """You research one company for a Chinese manufacturer of folding chairs, camping beds and folding tables that wants to write to them.
 Use web search. Find, for this exact company (check that the brand or website matches):
 1. AMAZON: their Amazon storefront or listings under their brand (any Amazon marketplace, prefer their own country). Which folding, camping or outdoor furniture products they sell there, price range, star rating and number of ratings.
-2. REVIEWS: complaints that come up again and again in critical customer reviews (1-3 stars) of their folding / camping / outdoor furniture, on Amazon, their own shop or other retailers. For example: frame or tube breaks, joints loosen, fabric tears, plastic parts crack, too heavy, hard to fold or unfold, wobbly, damaged on arrival. Name the product each complaint is about.
+2. REVIEWS: complaints that come up again and again in critical customer reviews (1-3 stars) of their folding / camping / outdoor furniture, on Amazon, their own shop or other retailers. For example: frame or tube breaks, joints loosen, fabric tears, plastic parts crack, too heavy, hard to fold or unfold, wobbly, damaged on arrival. Name the product each complaint is about. Only what customers wrote in reviews: a shop's or brand's own product description is never a review.
 3. LINKEDIN: their LinkedIn company page: size, what they say they focus on, recent posts about new products, sourcing, expansion.
 4. BUYERS: who their end customers are and what those customers value (for example festival campers, families, RV owners, budget or premium).
 Rules:

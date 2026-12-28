@@ -24,7 +24,7 @@ from apps.ai_gateway.models import LLMCallLog
 from apps.ai_gateway.registry import get_llm_client
 from apps.mailer import queue as send_queue
 
-from . import guided, search_terms, verification
+from . import guided, search_terms, site_emails, verification
 from .countries import country_code
 from .generation.service import kb_pages
 from .guided_options import DIRECTION_BY_CODE
@@ -483,7 +483,7 @@ def execute(run: SearchRun, *, llm=None, now=None) -> SearchRun:
         .order_by("-created_at").first()
     with transaction.atomic():
         counts, created = _store_candidates(run, response.data.get("companies") or [], list(response.raw.get("sources") or []),
-                                            config, channel)
+                                            config, channel, list(response.raw.get("pages") or []))
         run.status, run.finished_at, run.search_calls, run.counts = SearchRunStatus.DONE, timezone.now(), calls, counts
         run.cost_usd = cost if cost is not None else log.cost_usd if log else None
         run.notes = clean_reason(str(response.data.get("notes_zh") or ""))[:2000]
@@ -590,7 +590,14 @@ def _company_note(run: SearchRun) -> str:
     return f"自动搜索：{run.product} / {run.buyer_type or '-'} / {run.market}"
 
 
-def _store_candidates(run, companies, sources, config, channel) -> tuple[dict, list]:
+def _own_pages(domain: str, opened: list[str], sources: list[str]) -> list[str]:
+    """搜的时候看过的、对方自己的网页：打开过的在前，像联系页的在前，核邮箱时去这几页找。"""
+    contact = re.compile("|".join(word for words in site_emails.CONTACT_PAGE_WORDS[:2] for word in words), re.I)
+    own = [url for url in dict.fromkeys([*opened, *sources]) if normalize_domain(url) == domain]
+    return sorted(own, key=lambda url: (not contact.search(url), url not in opened))[:4]
+
+
+def _store_candidates(run, companies, sources, config, channel, pages=()) -> tuple[dict, list]:
     by_domain, by_loose = _existing_index()
     counts = {result: 0 for result in CandidateResult.values} | {"found": len(companies), "contacts": 0}
     created, seen = [], set()
@@ -634,11 +641,8 @@ def _store_candidates(run, companies, sources, config, channel) -> tuple[dict, l
             candidate.result, candidate.company = CandidateResult.CREATED, company
             created.append(company.pk)
             guided.store_evidence(company, candidate.proof, timezone.now())
-            # 只收对方自己域名下的邮箱（别人网站上的、编出来的不要）
-            if email and (email_domain(email) == domain or email_domain(email).endswith("." + domain)) \
-                    and not send_queue.is_suppressed(email):
-                LeadContact.objects.create(company=company, email=email)
-                counts["contacts"] += 1
+            # 邮箱这时候不建联系人：它会按“info@域名”猜。读官网时原样找到了才算（verification.settle_search_email）
+            candidate.proof = {**candidate.proof, "pages": _own_pages(domain, pages, sources)} if email else candidate.proof
         seen.add(domain)
         counts[candidate.result] += 1
         candidate.save()

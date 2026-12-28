@@ -11,7 +11,7 @@ import re
 import time
 from collections import Counter
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from .base import LLMError, LLMRequest, LLMResponse, WebSearchOptions
 
@@ -74,8 +74,28 @@ def _seen(message: dict[str, Any]) -> tuple[int, list[str], list[str], list[str]
     return searches, clean(pages), clean(urls), asked
 
 
-def _words(url: str) -> set[str]:
-    return {word for word in re.split(r"[^a-z0-9]+", url.lower()) if len(word) > 3}
+# 网址里到处都有的词，对上了也说明不了是同一页
+COMMON = {"about", "article", "blog", "company", "html", "index", "info", "item", "news", "page", "press", "product", "products", "release", "releases", "shop"}
+
+
+def _words(path: str) -> set[str]:
+    return {word for word in re.split(r"[^a-z]+", unquote(path).lower()) if len(word) > 3} - COMMON
+
+
+def _codes(path: str) -> set[str]:
+    """商品号、文章号：六位以上的数字，或字母数字混着的长编号（像 B08PPY2JWQ）。"""
+    parts = re.split(r"[^a-z0-9]+", unquote(path).lower())
+    return {number for part in parts for number in re.findall(r"\d{6,}", part)} | {part for part in parts if len(part) >= 8 and re.search(r"\d", part) and re.search(r"[a-z].*\d.*[a-z]", part)}
+
+
+def _same_page(said: str, urls: list[str], *, least: int) -> str:
+    """看过的网页里就是它说的那一页：编号对得上，或者它网址里的词那页全都有。差一个词也不算，不然会指到别的产品上。"""
+    codes, words = _codes(urlsplit(said).path), _words(urlsplit(said).path)
+    by_code = [url for url in urls if codes and all(code in unquote(url).lower() for code in codes)]
+    enough = len(words) >= (max(least, 4) if codes else least)  # 有编号却没对上的，要更多的词才敢认
+    found = by_code or [url for url in urls if enough and words <= _words(urlsplit(url).path)]
+    label = urlsplit(said).netloc.removeprefix("www.").split(".")[0]
+    return max(found, key=lambda url: (label in urlsplit(url).netloc, len(_words(urlsplit(url).path) & words), -len(url)), default="")
 
 
 def _written(value: Any, name: str = "") -> list[str]:
@@ -88,7 +108,8 @@ def _written(value: Any, name: str = "") -> list[str]:
 
 
 def _real_urls(value: Any, urls: list[str], name: str = "") -> Any:
-    """出处要是真看过的那一页。它有时只写个网站首页，或者把网址记串了：换成同一个网站里最像的那页，没有像的就留首页。"""
+    """出处要是真看过的那一页。它有时只写个网站首页，或者把网址、域名记串：看过的里找得到同一页就换过去；
+    找不到的，网站看过就只写到网站，网站都没看过的原样留着，后面的筛选会去掉。"""
     if isinstance(value, dict):
         return {key: _real_urls(item, urls, key) for key, item in value.items()}
     if isinstance(value, list):
@@ -96,11 +117,12 @@ def _real_urls(value: Any, urls: list[str], name: str = "") -> Any:
     if not (isinstance(value, str) and name == "source_url" and value.startswith("http")) or value in urls:
         return value
     site = urlsplit(value)
+    if len(site.path) < 2:
+        return value
     same = [url for url in urls if urlsplit(url).netloc.removeprefix("www.") == site.netloc.removeprefix("www.")]
-    if not same or len(site.path) < 2:
-        return value  # 网站都没看过的，后面的筛选会去掉
-    best = max(same, key=lambda url: len(_words(url) & _words(value)))
-    return best if len(_words(urlsplit(best).path) & _words(site.path)) > 1 else f"{site.scheme}://{site.netloc}/"
+    if same:
+        return _same_page(value, same, least=2) or f"{site.scheme}://{site.netloc}/"
+    return _same_page(value, urls, least=3) or value
 
 
 def search_json(client, request: LLMRequest, options: WebSearchOptions, *, rules: str, read_json, endings: dict, room: dict) -> LLMResponse:

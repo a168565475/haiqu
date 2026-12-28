@@ -51,8 +51,10 @@ const efforts = computed(() => {
 
 /** 试用时出过的问题，用的时候一直写着 */
 const caution = computed(() => {
-  if (kind === 'writing' && onDeepseek.value)
-    return 'AI 写的回信、超级开发信和译文，试用时出过错，页面上会提醒业务员仔细看';
+  if (kind === 'writing' && onDeepseek.value) {
+    const slow = form.write_model.includes('pro') ? 'V4 Pro 更慢、更贵，试下来没有更准，回信可能要等两分钟。' : '';
+    return `${slow}AI 写的回信、超级开发信和译文，试用时出过错，页面上会提醒业务员仔细看`;
+  }
   if (kind === 'searching' && onDeepseek.value) return '上网搜用 DeepSeek 是新接的，结果请核对出处';
   return '';
 });

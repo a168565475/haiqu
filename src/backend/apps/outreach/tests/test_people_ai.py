@@ -9,6 +9,7 @@ from apps.ai_gateway.llm.fake import FakeLLMClient
 from apps.organizations.models import Employee
 from apps.outreach import finders, people_ai
 from apps.outreach.models import ContactLookup, LeadCompany, LeadContact, SearchChannel
+from apps.outreach.providers.fake import FakePageFetcher
 
 from .test_api import grant
 from .test_finders import BASE, FERNET, FakeHttp
@@ -48,6 +49,26 @@ class PeopleAiTests(TestCase):
         grant(user, "outreach.view_leadcompany", "outreach.change_leadcompany")
         self.client = APIClient()
         self.client.force_login(user)
+        page = patch("apps.outreach.people_ai.get_page_fetcher", return_value=FakePageFetcher({"https://www.reimo.com/impressum": "<p>max@reimo.com</p>"}))
+        page.start()
+        self.addCleanup(page.stop)
+
+    def test_a_directory_home_page_proves_nothing(self):
+        """考试查出来的：出处只写到 rocketreach 首页，证明不了这个人。"""
+        def person(name, source):
+            return {"full_name": name, "title": "Buyer", "linkedin_url": "", "public_email": "", "source_url": source, "still_there": True}
+
+        fake = FakeLLMClient({"outreach.find_people": {**AI_PEOPLE, "people": [person("Bianca Seiler", "https://rocketreach.example"), person("Jörg Müller", "https://xing.example/"), person("Eva Klein", "https://reimo.com/")]}})
+        fake.search_sources = ["https://rocketreach.example/top-people", "https://xing.example/profile/Joerg_Muller", "https://xing.example/profile/J%C3%B6rg_Mueller", "https://xing.example/profile/Jorg_Muller12", "https://reimo.com/"]
+        people = people_ai.find_people(self.company, llm=fake)
+        self.assertEqual([(item.full_name, item.source_url) for item in people], [("Jörg Müller", "https://xing.example/profile/Jorg_Muller12"), ("Eva Klein", "https://reimo.com/")])
+
+    def test_an_email_must_stand_on_that_page(self):
+        for text, kept in (("Max Muster, max@reimo.com", "max@reimo.com"), ("Max Muster, office@reimo.com", ""), (None, "")):
+            with self.subTest(kept or text):
+                fetcher = FakePageFetcher({"https://www.reimo.com/impressum": f"<p>{text}</p>"} if text else {})
+                people = {item.full_name: item.email for item in people_ai.find_people(self.company, llm=ai(), fetcher=fetcher)}
+                self.assertEqual(people["Max Muster"], kept)
 
     def test_find_people_filters_unseen_and_bad_data(self):
         people = people_ai.find_people(self.company, llm=ai())

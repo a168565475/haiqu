@@ -23,6 +23,7 @@ from . import scoring
 from .models import CompanyType, Evidence, EvidenceSource, GradeSource, LeadCompany, LeadGrade, VerifyStatus
 from .providers.base import ProviderError
 from . import site_emails, social
+from .normalization import normalize_email
 from .providers.web import html_to_text, same_site_links
 
 logger = logging.getLogger(__name__)
@@ -142,8 +143,8 @@ def _pick_links(base_url: str, links) -> list[str]:
     return chosen[:MAX_EXTRA_PAGES]
 
 
-def read_site(company: LeadCompany, fetcher, *, pause: float = 1.0) -> tuple[list[dict], str]:
-    """返回（读到的页面列表，首页读不了时的错误码）。"""
+def read_site(company: LeadCompany, fetcher, *, pause: float = 1.0, look_for_email: bool = False) -> tuple[list[dict], str]:
+    """返回（读到的页面列表，首页读不了时的错误码）。已经有邮箱的不去翻联系页，``look_for_email`` 要求照样翻。"""
     url = home_url(company.website_url)
     pages = []
     try:
@@ -176,7 +177,7 @@ def read_site(company: LeadCompany, fetcher, *, pause: float = 1.0) -> tuple[lis
             pages.append({"url": sub.url, "title": sub_title, "description": sub_description, "text": sub_text,
                           "social": social.from_links(sub.url, sub_links)})
     found, found_on = site_emails.usable(emails, company.website_url), page.url
-    if not found and not _has_usable_email(company):  # 还没有邮箱：再读联系 / 法律信息 / 公司信息页找
+    if not found and (look_for_email or not _has_usable_email(company)):  # 还没有邮箱：再读联系 / 法律信息 / 公司信息页找
         for extra in site_emails.contact_page_links(page.url, links, read):
             time.sleep(pause)
             try:
@@ -201,19 +202,53 @@ def _has_usable_email(company: LeadCompany) -> bool:
         .exclude(email_status=EmailStatus.INVALID).exists()
 
 
-def _add_site_email(company: LeadCompany, emails: list[str], source_url: str) -> None:
+def _add_site_email(company: LeadCompany, emails: list[str], source_url: str) -> bool:
     """这家还没有能用的邮箱时，把官网上找到的第一个邮箱加成联系人（不在禁止发送名单、没被人归档过）。"""
     from apps.mailer import queue as send_queue
 
     from .models import LeadContact
 
     if not emails or _has_usable_email(company):
-        return
+        return False
     for email in emails:
         if send_queue.is_suppressed(email) or LeadContact.objects.filter(company=company, email_normalized=email).exists():
             continue
         LeadContact.objects.create(company=company, email=email, notes=f"官网上找到：{source_url}"[:500])
-        return
+        return True
+    return False
+
+
+def settle_search_email(company: LeadCompany, on_site: list[str], fetcher):
+    """AI 搜客户时给的邮箱，官网上原样有才留，没有的清掉：考试里它按“info@域名”猜过，域名对、邮箱不对。
+    先看这次读官网找到的，再去它搜的时候看过的那几页找。返回（搜索结果那一条，(邮箱, 在哪页) 或 None）。"""
+    from .models import SearchCandidate
+
+    candidate = SearchCandidate.objects.filter(company=company).exclude(public_email="").order_by("-created_at").first()
+    if candidate is None:
+        return None, None
+    wanted = normalize_email(candidate.public_email)
+    if wanted in on_site:
+        return candidate, (wanted, "")
+    for url in (candidate.proof or {}).get("pages", []):
+        try:
+            page = fetcher.fetch(url)
+        except ProviderError:
+            continue
+        _title, _description, text, links = html_to_text(page.text)
+        if wanted in site_emails.usable(site_emails.emails_on_page(page.text, text, links), company.website_url):
+            return candidate, (wanted, page.url)
+    SearchCandidate.objects.filter(pk=candidate.pk).update(public_email="")
+    return candidate, None
+
+
+def _count_email(run_id) -> None:
+    """搜索记录上“邮箱”那一列：核到一个加一个。"""
+    from .models import SearchRun
+
+    with transaction.atomic():
+        run = SearchRun.objects.select_for_update().get(pk=run_id)
+        run.counts = {**run.counts, "contacts": int(run.counts.get("contacts") or 0) + 1}
+        run.save(update_fields=["counts", "updated_at"])
 
 
 def _store_evidence(company: LeadCompany, pages: list[dict], now) -> list[Evidence | None]:
@@ -302,6 +337,7 @@ def verify_company(company: LeadCompany, *, fetcher=None, llm: LLMClient | None 
 
         fetcher = get_page_fetcher()
     pages, fetch_error = read_site(company, fetcher, pause=pause) if company.website_url.strip() else ([], "")
+    candidate, confirmed = settle_search_email(company, pages[0].get("site_emails", []) if pages else [], fetcher)
     with transaction.atomic():
         company = LeadCompany.objects.select_for_update().get(pk=company.pk)
         stored = _store_evidence(company, pages, now)
@@ -349,7 +385,11 @@ def verify_company(company: LeadCompany, *, fetcher=None, llm: LLMClient | None 
             company.score, company.score_max = score["total"], score["assessed_max"]
         company.verify_result = verdict
         company.save()
-        _add_site_email(company, verdict["site_emails"], pages[0].get("site_email_url", "") if pages else "")
+        found_on = pages[0].get("site_email_url", "") if pages else ""
+        if confirmed and confirmed[0] not in verdict["site_emails"]:
+            verdict["site_emails"], found_on = [confirmed[0], *verdict["site_emails"]], confirmed[1]
+        if _add_site_email(company, verdict["site_emails"], found_on) and candidate:
+            _count_email(candidate.run_id)
     from . import emailcheck
 
     emailcheck.check_contacts(company.contacts.filter(archived_at__isnull=True),

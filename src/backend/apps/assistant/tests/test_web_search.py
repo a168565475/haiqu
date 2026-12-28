@@ -133,6 +133,16 @@ class ResultTests(WebCase):
         self.assertEqual(outcome.action["pages"], [{"title": "news.example", "url": "https://news.example/nordic"}])
         self.assertEqual(self.web.search_options[0].seconds, web_search.SECONDS)
 
+    def test_nothing_kept_says_whether_anything_was_found(self):
+        """考试里有一道答案查到了、网址写错，整题被筛光，只说“没有查到”会误导人。"""
+        self.web.script(web_search.TASK, {"findings": [{"fact_zh": "被别家买了", "date": "2018", "source_url": "https://never-opened.example/x"}], "not_found": ""})
+        lost = json.dumps(self.look().result, ensure_ascii=False)
+        self.assertIn("查到了 1 条，但给的网址都对不上", lost)
+        self.assertIn("news.example", lost)
+        self.assertNotIn("被别家买了", lost)
+        self.web.script(web_search.TASK, {"findings": [], "not_found": "没有"})
+        self.assertIn("直说没有查到", json.dumps(self.look().result, ensure_ascii=False))
+
     def test_an_address_that_was_not_opened_is_cut_to_the_site(self):
         self.web.script(web_search.TASK, {"findings": [{"fact_zh": "开了新店", "date": "", "source_url": "https://news.example/made-up"}, {"fact_zh": "换了采购", "date": "", "source_url": "https://news.example/nordic/?utm_source=openai"}], "not_found": ""})
         self.assertEqual([page["url"] for page in self.look().action["pages"]], ["https://news.example/", "https://news.example/nordic/?utm_source=openai"])

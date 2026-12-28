@@ -1,10 +1,12 @@
 import json
 from datetime import timedelta
 from decimal import Decimal
+from io import StringIO
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
@@ -16,10 +18,12 @@ from apps.ai_gateway.models import AISettings, LLMCallLog
 from apps.ai_gateway.registry import LoggedLLMClient
 from apps.mailer.models import Suppression
 from apps.organizations.models import Employee
-from apps.outreach import imports, search
+from apps.outreach import imports, search, verification
 from apps.outreach.models import (
     LeadCompany, LeadContact, SearchChannel, SearchRun, SearchSettings, SearchTrigger, VerifyStatus,
 )
+
+from apps.outreach.providers.fake import FakePageFetcher
 
 from .test_api import grant
 from .test_imports import Base
@@ -116,7 +120,7 @@ class SearchFlowTests(Base, TestCase):
         run, fake = self.run_search(companies, sources)
         self.assertEqual(run.status, "DONE")
         self.assertEqual(run.counts, {"found": 7, "CREATED": 3, "DUPLICATE": 1, "EXCLUDED": 1, "UNSOURCED": 1, "INVALID": 1,
-                                      "contacts": 1})
+                                      "contacts": 0})
         self.assertEqual((run.search_calls, run.notes), (1, "德国进口商不多"))
         self.assertEqual(run.cost_usd, Decimal("0.01"))  # 假模型没有 token 单价，只有搜索费 $10 / 1000 次
         self.assertEqual(LLMCallLog.objects.get(task="outreach.search").search_calls, 1)
@@ -125,7 +129,8 @@ class SearchFlowTests(Base, TestCase):
                          ("https://gartenwelt.de/", "DE", "IMPORTER", self.channel, "search"))
         self.assertEqual(garten.verify_status, VerifyStatus.PENDING)  # 入库后排队核验
         self.assertEqual(garten.owner_employee, self.employee)  # 手动搜索：新公司归发起人
-        self.assertEqual(garten.contacts.get().email, "einkauf@gartenwelt.de")
+        self.assertFalse(LeadContact.objects.exists())  # AI 给的邮箱先不建联系人，读官网时原样找到了才建
+        self.assertEqual(run.candidates.get(company=garten).proof["pages"], ["https://gartenwelt.de/"])
         self.assertFalse(LeadContact.objects.filter(email__icontains="gmail").exists())  # 不是对方域名的邮箱不要
         self.assertFalse(LeadContact.objects.filter(company__website_domain="blocked-shop.de").exists())
         dup = run.candidates.get(result="DUPLICATE")
@@ -136,6 +141,41 @@ class SearchFlowTests(Base, TestCase):
         self.assertIn("campingwelt.de", prompt)
         self.assertIn("argos.co.uk", fake.search_options[0].blocked_domains)
         self.assertEqual(fake.search_options[0].country, "DE")
+
+    def test_an_email_counts_only_when_the_website_has_it(self):
+        """考试查出来的：它按“info@域名”猜，官网上写的却是别的邮箱。"""
+        page = "<html><body><p>Camping chairs since 1990.</p>{}</body></html>".format
+        cases = (("gartenwelt.de", "einkauf@gartenwelt.de", {"https://gartenwelt.de/": page("einkauf@gartenwelt.de")}, "einkauf@gartenwelt.de", True),  # 首页就有
+                 ("zelthaus.de", "info@zelthaus.de", {"https://zelthaus.de/": page("kontakt@zelthaus.de")}, "kontakt@zelthaus.de", False),  # 猜错了，用官网上的
+                 ("campshop.de", "info@campshop.de", {"https://campshop.de/": page(""), "https://campshop.de/de/service/kontakt": page("info [at] campshop.de")}, "info@campshop.de", True),  # 在它搜的时候看过的那页
+                 ("leer.de", "info@leer.de", {"https://leer.de/": page("")}, "", False),  # 官网上没有
+                 ("zu.de", "info@zu.de", {}, "", False))  # 官网打不开，核不了
+        run, _ = self.run_search([company(domain, domain, email=email) for domain, email, *_ in cases], [url for row in cases for url in (f"https://{row[0]}/", f"https://{row[0]}/de/service/kontakt")])
+        for domain, email, pages, kept, confirmed in cases:
+            with self.subTest(domain):
+                lead = LeadCompany.objects.get(website_domain=domain)
+                verification.verify_company(lead, fetcher=FakePageFetcher(pages), llm=FakeLLMClient(), pause=0, email_lookup=lambda domain: "MX")
+                self.assertEqual("".join(lead.contacts.values_list("email", flat=True)), kept)
+                self.assertEqual(run.candidates.get(company=lead).public_email, email if confirmed else "")  # 没核到的，搜索结果里也不留
+        run.refresh_from_db()
+        self.assertEqual(run.counts["contacts"], 3)
+
+    def test_emails_taken_before_the_check_are_gone_over(self):
+        rows = (("gut.de", "info@gut.de", "Schreiben Sie an info@gut.de"), ("anders.de", "info@anders.de", "verkauf@anders.de"), ("leer.de", "info@leer.de", ""))
+        run, _ = self.run_search([company(domain, domain, email=email) for domain, email, _ in rows], [f"https://{domain}/" for domain, *_ in rows])
+        for domain, email, _ in rows:
+            LeadContact.objects.create(company=LeadCompany.objects.get(website_domain=domain), email=email, email_status="VALID")
+        pages = FakePageFetcher({f"https://{domain}/": f"<p>{text}</p>" for domain, _, text in rows})
+        since, said = (run.created_at - timedelta(minutes=1)).isoformat(), StringIO()
+        with patch("apps.outreach.management.commands.recheck_search_emails.get_page_fetcher", return_value=pages), patch("apps.outreach.verification.time.sleep"):
+            call_command("recheck_search_emails", since=since, stdout=said)
+            self.assertEqual(set(LeadContact.objects.values_list("email_status", flat=True)), {"VALID"})  # 默认只看
+            self.assertIn("只看没改", said.getvalue())
+            call_command("recheck_search_emails", "--apply", since=since, stdout=said)
+        found = {item.email: (item.email_status, item.email_check_detail) for item in LeadContact.objects.all()}
+        self.assertEqual(found["info@gut.de"][0], "VALID")
+        self.assertEqual(found["info@anders.de"], ("RISKY", "AI 搜到的邮箱，官网上没核到，发之前核实；官网上写的是 verkauf@anders.de"))
+        self.assertEqual(found["info@leer.de"], ("RISKY", "AI 搜到的邮箱，官网上没核到，发之前核实"))
 
     def test_lookalike_search(self):
         self.existing.product_categories = ["camping chairs"]
@@ -173,6 +213,7 @@ class SearchFlowTests(Base, TestCase):
                                   company("Campingwelt", "campingwelt.de")],
                                  ["https://gartenwelt.de/", "https://campingwelt.de/"])
         garten = LeadCompany.objects.get(website_domain="gartenwelt.de")
+        LeadContact.objects.create(company=LeadCompany.objects.get(website_domain="gartenwelt.de"), email="info@gartenwelt.de")
         LeadContact.objects.create(company=garten, email="anna@gartenwelt.de", full_name="Anna", title="Einkauf",
                                    is_decision_maker=True, linkedin_url="https://linkedin.com/in/anna")
         rows = list(load_workbook(BytesIO(search.export_run(run))).active.iter_rows(values_only=True))

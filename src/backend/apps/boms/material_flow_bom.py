@@ -309,8 +309,21 @@ def apply_line_quantities(line, order_quantity, *, require_complete=False, toler
             raise ValidationError({"sections": f"{label}请关联有效原材料并补齐单位。"})
 
 
+def _missing_source_details(piece):
+    """仓库靠来源原料的这几项分清裁片是哪一种货。缺了就说清楚是哪一行、缺什么。"""
+    from apps.inventory.public_stock_identity import _EMPTY_VALUES
+    source = piece.fabric_source_line
+    checks = [("specification", "还没选规格")]
+    if not source.material_catalog_id:
+        checks += [("material", "还没填材质"), ("unit", "还没选单位")]
+    title = source.section.title.strip().removesuffix("类")
+    return {(source.section.line_number, source.line_number, order): f"{title}第 {source.line_number} 行“{source.part_name}”{text}"
+            for order, (field, text) in enumerate(checks) if str(getattr(source, field) or "").strip() in _EMPTY_VALUES}
+
+
 def validate_fabric_links(lines, *, require_complete=False):
     current = {line.pk: line for line in lines}
+    missing = {}
     for line in lines:
         if is_cut_piece(line) or is_sewn_part(line):
             label = "部位" if is_sewn_part(line) else "裁片"
@@ -335,6 +348,9 @@ def validate_fabric_links(lines, *, require_complete=False):
                         raise ValidationError({"sections": f"{label}第 {line.line_number} 行的来源尚未关联有效库存原料。"})
                 # 确认时与后续库存使用相同实物属性校验，避免确认后才发现原料规格缺失。
                 if is_cut_piece(line):
+                    if found := _missing_source_details(line):
+                        missing.update(found)  # 几个裁片用同一块料，只说一次
+                        continue
                     from apps.inventory.part_flow_identity import _piece_properties
                     _piece_properties(line)
             continue
@@ -373,6 +389,8 @@ def validate_fabric_links(lines, *, require_complete=False):
                     raise ValidationError({"sections": f"裁剪第 {line.line_number} 行的来源面料第 {source.line_number} 行未关联有效米制面料原料，请补齐该面料行的材质、规格、门幅和颜色后保存。"})
         if require_complete and not line.fabric_source_line_id:
             raise ValidationError({"sections": f"裁剪第 {line.line_number} 行请关联来源面料。"})
+    if missing:
+        raise ValidationError({"sections": "；".join(missing[key] for key in sorted(missing)) + "，请补上再确认。"})
 
 
 def validate_used_components(bom, lines):

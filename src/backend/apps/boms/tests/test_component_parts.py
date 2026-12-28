@@ -297,12 +297,19 @@ class ComponentPartsApiTests(TestCase):
             result = self.verify()
             self.assertEqual(result.status_code, 400, result.data)
 
-    def test_confirmation_rejects_missing_physical_source_specification(self):
+    def test_confirmation_says_which_source_line_still_lacks_a_specification(self):
         self.cotton.specification = "/"
         self.cotton.save()
-        self.saved()
+        payload = self.payload()
+        payload[0]["lines"].insert(1, {**payload[0]["lines"][0], "part_name": "椅背棉片"})
+        response = self.save(payload)
+        self.assertEqual(response.status_code, 200, response.data)
+        source = BomLine.objects.get(section__bom=self.bom, section__title="辅料类")
         result = self.verify()
         self.assertEqual(result.status_code, 400, result.data)
+        # 两个裁片用同一块料，只说一次。
+        self.assertEqual(result.data["error"]["message"],
+                         f"辅料第 {source.line_number} 行“{source.part_name}”还没选规格，请补上再确认。")
 
     def test_units_and_old_set_fields_cannot_change_new_piece_semantics(self):
         for changes in ({"unit": "不存在的单位"}, {"cutting_pieces_per_set": 2, "cutting_sets_per_product": 1}, {"pieces_per_part": 0}):

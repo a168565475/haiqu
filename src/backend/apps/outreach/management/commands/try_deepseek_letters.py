@@ -24,7 +24,7 @@ from apps.ai_gateway.registry import new_client
 from apps.ai_gateway.services import chat_config, estimate_cost
 from apps.mailer.models import InboundCategory, InboundMessage, Mailbox, SecurityMode
 from apps.organizations.models import Employee
-from apps.outreach import letter_check, replies, reply_drafts, sequences, super_letters
+from apps.outreach import claims, letter_check, replies, reply_drafts, sequences, super_letters, verification
 from apps.outreach.client_templates import CLIENT_VERSION
 from apps.outreach.generation import localize
 from apps.outreach.models import Evidence, InboundLink, LeadCompany, LeadContact, PainList, TemplateSet, VerifyStatus
@@ -41,6 +41,7 @@ class Recorder:
     def __init__(self, inner, cost):
         self.inner, self.cost, self.step, self.calls = inner, cost, "", []
         self.product_card = ""
+        self.drafts: list[dict] = []  # 自由写的两步：每一稿原样，和这一稿查出来的全部
 
     def complete_json(self, request: LLMRequest) -> LLMResponse:
         started, row = time.monotonic(), {"step": self.step, "task": request.task}
@@ -50,13 +51,41 @@ class Recorder:
             self.calls.append({**row, "ok": False, "code": exc.code, "error": str(exc)[:300], "blank_answers": getattr(exc, "blank_answers", 0), "seconds": round(time.monotonic() - started, 1)})
             raise
         if request.task == super_letters.WRITE_TASK:  # 判有没有出处时，对着它当时看到的产品卡
-            self.product_card = request.user.partition("\nPRODUCT\n")[2].partition("\n\n---\n\n")[0]
+            parts = [request.user.partition(f"\n{title}\n")[2].partition("\n\n---\n\n")[0] for title in ("PRODUCT", "SECOND PRODUCT")]
+            self.product_card = "\n\n搭配的产品：\n".join(part for part in parts if part)
+        if request.task in (super_letters.WRITE_TASK, reply_drafts.TASK):
+            self.drafts.append({"第几稿": len(self.drafts) + 1, "写的": response.data})
+        elif self.drafts and request.task in RAW:
+            self.drafts[-1][RAW[request.task]] = response.data
         self.calls.append({
             **row, "ok": True, "format_retries": int(response.raw.get("format_retries") or 0),
             "blank_answers": int(response.raw.get("blank_answers") or 0), "seconds": round(time.monotonic() - started, 1),
             "input_tokens": response.input_tokens, "cached_tokens": response.cached_tokens, "output_tokens": response.output_tokens,
             "cost_usd": str(self.cost(response.input_tokens, response.output_tokens, response.cached_tokens) or 0)})
         return response
+
+
+RAW = {claims.TASK: "逐条核对_AI原始", super_letters.CHECK_TASK: "原来那道AI检查_原始"}
+
+
+@contextmanager
+def watched(llm: Recorder):
+    """把每一稿的核对结果记全：重写以后就看不到的第一稿的问题也留下，程序查的和 AI 查的分开放。只看，不改结果。"""
+    check, rules = claims.check, super_letters._program_check
+
+    def claims_check(texts, material, client, *, cards=(), theirs=""):
+        found = check(texts, material, client, cards=cards, theirs=theirs)
+        program = claims.by_program(texts, cards, theirs)
+        amounts = reply_drafts._amounts(texts["reply"]) if "reply" in texts else []
+        llm.drafts[-1].update({"逐条核对_程序": [*amounts, *program], "逐条核对_AI": [item for item in found if item not in program]})
+        return found
+
+    def program_check(*args, **options):
+        llm.drafts[-1]["写信规矩_程序"] = issues = rules(*args, **options)
+        return issues
+
+    with patch("apps.outreach.claims.check", claims_check), patch("apps.outreach.super_letters._program_check", program_check):
+        yield
 
 
 @contextmanager
@@ -78,7 +107,7 @@ def prepare() -> None:
 
 def check_companies(rows: list[dict]) -> None:
     for row in rows:
-        for text in (row["website_url"], row["contact"]["email"]):
+        for text in (row["website_url"], *([row["contact"]["email"]] if "contact" in row else []), *(page["url"] for page in row.get("pages", []))):
             if not text.split("/")[2 if "//" in text else 0].endswith(FAKE_DOMAINS):
                 raise CommandError(f"{row['key']} 不是假域名（只收 .example、.test），不做。")
 
@@ -95,16 +124,32 @@ class Trial:
 
     def step(self, out: dict, name: str, work) -> None:
         """一步做不成，记下原因接着做下一步。"""
-        self.llm.step = name
+        self.llm.step, self.llm.drafts = name, []
         try:
             with transaction.atomic():
                 out[name] = work()
         except TROUBLES as exc:
             out[name] = {"failed": super_letters._message(exc)}
+        if self.llm.drafts:
+            out[name].update({"重写了几遍": len(self.llm.drafts) - 1, "每一稿": self.llm.drafts})
+
+    def verify(self, row: dict) -> dict:
+        """官网核验：网页文字已经给好，直接判，不抓网页。"""
+        out: dict = {"key": row["key"], "company": row["name"]}
+        company = LeadCompany(**{name: row[name] for name in ("name", "website_url", "country_code", "notes")})
+        self.step(out, "官网核验", lambda: verification.ai_verdict(company, row["pages"], self.llm))
+        out["分级规则"] = "默认" if verification.grading_rules() == verification.DEFAULT_GRADING_RULES else "改过的（用的是这份）：" + verification.grading_rules()
+        out["calls"], self.llm.calls = self.llm.calls, []
+        return out
 
     def run(self, row: dict) -> dict:
         company, contact = self._customer(row)
         out: dict = {"key": row["key"], "company": row["name"]}
+        if "super" in row:  # 只重跑超级信；写了产品就用指定的，像业务员在页面上改选那样
+            with undone():
+                self.step(out, "超级开发信", lambda: self._super(company, contact, row["super"]))
+            out["calls"], self.llm.calls = self.llm.calls, []
+            return out
         with undone():
             self.step(out, "五封", lambda: self._five(contact))
             if "failed" not in out["五封"]:
@@ -166,13 +211,13 @@ class Trial:
         link = reply_drafts.draft(link, llm=self.llm)
         return {"subject": link.reply_subject, "body": link.reply_body, "check_zh": link.reply_check_zh}
 
-    def _super(self, company, contact) -> dict:
+    def _super(self, company, contact, chosen: dict | None = None) -> dict:
         pains = super_letters.find_pains(company, self.llm)
         if not pains:
             return {"pains": [], "skipped": "没找出能用的痛点，照规矩要业务员自己写，这里就不写了"}
         PainList.objects.create(company=company, status=VerifyStatus.DONE, items=pains)
         company = LeadCompany.objects.get(pk=company.pk)
-        options = super_letters.clean_options({"pain": 0, "product": pains[0]["product"]}, company)
+        options = super_letters.clean_options({"pain": 0, "product": pains[0]["product"], **(chosen or {})}, company)
         sequence = super_letters.generate(contact=LeadContact.objects.get(pk=contact.pk), options=options, actor_employee=self.employee, llm=self.llm)
         sequence = type(sequence).objects.get(pk=sequence.pk)  # 检查结果和海报是后来存的，重新读一遍
         poster = getattr(sequence, "poster", None)
@@ -218,7 +263,7 @@ class Command(BaseCommand):
     help = "试做：假客户各写一遍开发信、译文、检查、回信，用 DeepSeek。只在 hq_letters_trial 开头的临时库里跑，数据全部撤回。"
 
     def add_arguments(self, parser):
-        parser.add_argument("companies", help="假客户名单（JSON）")
+        parser.add_argument("companies", help="假客户名单（JSON）；带 pages 的是官网核验题")
         parser.add_argument("--out", required=True, help="答卷放哪个目录")
         parser.add_argument("--only", action="append", default=[], help="只做这几家，写 key")
         parser.add_argument("--model", default="deepseek-flash")
@@ -232,7 +277,8 @@ class Command(BaseCommand):
             return
         if settings.OUTREACH_ENVIRONMENT == "production" or not connection.settings_dict["NAME"].startswith(TRIAL_DATABASES):
             raise CommandError("只能在 hq_letters_trial 开头的临时库里跑。")
-        rows = [row for row in json.loads(Path(options["companies"]).read_text(encoding="utf-8"))["companies"] if not options["only"] or row["key"] in options["only"]]
+        rows = json.loads(Path(options["companies"]).read_text(encoding="utf-8"))
+        rows = [row for row in (rows if isinstance(rows, list) else rows["companies"]) if not options["only"] or row["key"] in options["only"]]
         check_companies(rows)
         config = chat_config(model=options["model"], reasoning_effort=options["effort"])
         if config.provider != "deepseek":
@@ -241,9 +287,11 @@ class Command(BaseCommand):
         client = self.client(config)
         before = self.balance(config)
         with transaction.atomic(), patch("apps.outreach.site_reading.deepen", return_value=0):  # 假网址，不去读官网
-            trial = Trial(Recorder(client, lambda i, o, c: estimate_cost(config, i, o, c)))
+            recorder = Recorder(client, lambda i, o, c: estimate_cost(config, i, o, c))
+            trial = Trial(recorder)
             for row in rows:
-                out = trial.run(row)
+                with watched(recorder):
+                    out = trial.verify(row) if "pages" in row else trial.run(row)  # 带网页文字的是官网核验题
                 (folder / f"{row['key']}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
                 self.stdout.write(f"{row['key']} {row['name']}：{len(out['calls'])} 次调用，没做成的步骤 {[k for k, v in out.items() if isinstance(v, dict) and 'failed' in v] or '没有'}")
             transaction.set_rollback(True)

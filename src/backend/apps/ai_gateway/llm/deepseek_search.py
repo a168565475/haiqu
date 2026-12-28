@@ -88,13 +88,14 @@ def _codes(path: str) -> set[str]:
     return {number for part in parts for number in re.findall(r"\d{6,}", part)} | {part for part in parts if len(part) >= 8 and re.search(r"\d", part) and re.search(r"[a-z].*\d.*[a-z]", part)}
 
 
-def _same_page(said: str, urls: list[str], *, least: int) -> str:
-    """看过的网页里就是它说的那一页：编号对得上，或者它网址里的词那页全都有。差一个词也不算，不然会指到别的产品上。"""
+def _same_page(said: str, urls: list[str], *, elsewhere: bool = False) -> str:
+    """看过的网页里就是它说的那一页：编号对得上，或者它网址里的词那页全都有。差一个词也不算，不然会指到别的产品上。
+    ``elsewhere``：它说的网站没看过，去别的网站找。这时还要网址里带着原来那家的名字，不然会把甲牌子的事安到乙牌子头上。"""
     codes, words = _codes(urlsplit(said).path), _words(urlsplit(said).path)
     by_code = [url for url in urls if codes and all(code in unquote(url).lower() for code in codes)]
-    enough = len(words) >= (max(least, 4) if codes else least)  # 有编号却没对上的，要更多的词才敢认
-    found = by_code or [url for url in urls if enough and words <= _words(urlsplit(url).path)]
-    label = urlsplit(said).netloc.removeprefix("www.").split(".")[0]
+    label = urlsplit(said).netloc.lower().removeprefix("www.").split(".")[0]
+    enough = len(words) >= (4 if codes else 3 if elsewhere else 2)  # 有编号却没对上的，要更多的词才敢认
+    found = by_code or [url for url in urls if enough and words <= _words(urlsplit(url).path) and (not elsewhere or label in unquote(url).lower())]
     return max(found, key=lambda url: (label in urlsplit(url).netloc, len(_words(urlsplit(url).path) & words), -len(url)), default="")
 
 
@@ -121,8 +122,8 @@ def _real_urls(value: Any, urls: list[str], name: str = "") -> Any:
         return value
     same = [url for url in urls if urlsplit(url).netloc.removeprefix("www.") == site.netloc.removeprefix("www.")]
     if same:
-        return _same_page(value, same, least=2) or f"{site.scheme}://{site.netloc}/"
-    return _same_page(value, urls, least=3) or value
+        return _same_page(value, same) or f"{site.scheme}://{site.netloc}/"
+    return _same_page(value, urls, elsewhere=True) or value
 
 
 def search_json(client, request: LLMRequest, options: WebSearchOptions, *, rules: str, read_json, endings: dict, room: dict) -> LLMResponse:

@@ -14,6 +14,7 @@ from uuid import UUID
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
+from apps.access_control.models import RoleActionGrant
 from apps.access_control.module_policy import has_permission
 from apps.boms.models import BomLine
 from apps.material_issues.scopes import PLAN_WORKSHOP_NAMES, TASK_LABELS
@@ -25,11 +26,13 @@ from apps.production_scheduling.selectors import schedule_items_for_category
 from apps.production_tasks.dashboard import source_context
 from apps.production_tasks.selectors import accessible_production_tasks
 
+from . import ways
+from .action_tools import requested
 from .actor import read_only
 from .memory import Said
 from .models import Draft, DraftForm
-from .pages import as_page, task_purchase_path
-from .spoken import as_day, asked, knows_material, knows_task, said_dates, said_numbers
+from .pages import GoToPage, Missing, as_page, task_purchase_path
+from .spoken import as_day, knows_material, knows_task, said_dates, said_numbers
 from .tool_queries import Found, _has_words, _words, category_words, not_buying
 
 KEEP = timedelta(minutes=30)
@@ -38,6 +41,7 @@ SHOWN = 30
 ADD = {DraftForm.PURCHASE: "procurement.add_purchaseorder", DraftForm.ISSUE: "material_issues.add_materialissue"}
 DENIED = {DraftForm.PURCHASE: "本人没有新建采购单的权限。", DraftForm.ISSUE: "本人没有新建领料单的权限。"}
 LEFT_TO_HIM = {DraftForm.PURCHASE: "供应商、单价", DraftForm.ISSUE: "领料人"}
+TESTING = "现在是管理员在用这位员工的身份测试，不能替他备草稿。"
 BY_SETS = "车缝和装配按套数、按颜色领，要在页面弹出的选料窗口里选料、填套数。"
 
 
@@ -45,7 +49,8 @@ def can_prepare(actor) -> bool:
     return any(has_permission(actor, code) for code in ADD.values())
 
 
-WANTS = {DraftForm.PURCHASE: re.compile("采购|下单|买|订"), DraftForm.ISSUE: re.compile("领")}
+VERBS = {DraftForm.PURCHASE: "开采购单", DraftForm.ISSUE: "开领料单"}  # 和选项卡上写的一致
+WANTS = {DraftForm.PURCHASE: re.compile("采购|下单|买|订|补.{0,3}货|进.{0,6}(料|货)|进点|叫料|要料"), DraftForm.ISSUE: re.compile("领|发料|用料|[拿提取].{0,3}料")}
 
 
 # ── 页面上有哪些行 ──
@@ -79,6 +84,7 @@ class Sheet:
     query: dict = field(default_factory=dict)
     rows: list[Row] = field(default_factory=list)
     blocked: list[tuple[Row, str]] = field(default_factory=list)
+    to_check: list[tuple[Row, list[str]]] = field(default_factory=list)  # 不能填的里面，要先核对用料的
     note: str = ""
 
 
@@ -110,8 +116,8 @@ def _purchase_sheet(actor, args, **match) -> Sheet:
     if problem:
         raise ValidationError(f"{task.task_number} {problem['message']}")
     options = _call(actor, PurchaseOrderViewSet, "source", denied, production_task_id=task.pk)["bom_options"]
-    refused = {item["bom_id"]: "；".join(reason["message"] for reason in item["blockers"]) or "现在不能新建采购"
-               for item in options if not item["can_create"]}
+    problems = {item["bom_id"]: [reason["message"] for reason in item["blockers"]] for item in options if not item["can_create"]}
+    refused = {bom: "；".join(messages) or "现在不能新建采购" for bom, messages in problems.items()}
     found = coverage_rows(task_ids=[task.pk], purchase_scope=PurchaseScope.STANDARD)
     lines, sheet = {}, Sheet(task.pk, task.task_number)
     for line in PurchaseGroupLine.objects.filter(purchase_group_id__in={row["purchase_group_id"] for row in found} - {None}):
@@ -139,6 +145,9 @@ def _purchase_sheet(actor, args, **match) -> Sheet:
                else refused.get(row.bom, "") if not home else "")
         if why:
             sheet.blocked.append((row, why))
+            notes = item["verification_notes"] or (problems.get(row.bom, []) if not home else [])
+            if notes and why == "；".join(notes):
+                sheet.to_check.append((row, notes))
         else:
             sheet.rows.append(row)
     sheet.blocked += [(make(item), "包材要到“包材采购”里填") for item in coverage_rows(task_ids=[task.pk], purchase_scope=PurchaseScope.PACKAGING)]
@@ -166,7 +175,7 @@ def _issue_sheet(actor, args, **match) -> Sheet:
     wanted = args.get("workshop") or (next(iter(plans)) if len(plans) == 1 else "")
     names = "、".join(TASK_LABELS[category] for category in plans)
     if not wanted:
-        raise ValidationError(f"{task.task_number} 有{names}的作业计划，请先问清楚领哪一道的料。")
+        raise Missing("workshop", f"{task.task_number} 有{names}的作业计划，请先问清楚领哪一道的料。")
     if wanted not in plans:
         raise ValidationError(f"{task.task_number} 没有{TASK_LABELS[wanted]}的作业计划，只有{names}。")
 
@@ -276,17 +285,27 @@ def _once(rows: list[dict]) -> list[dict]:
     return list({(row["material"], row["why"]): row for row in rows}.values())
 
 
+def _check_first(sheet: Sheet) -> str:
+    """哪几行要先核对、核对什么、谁能改。同样的话只说一遍。"""
+    names = "、".join(dict.fromkeys(_label(row) for row, _ in sheet.to_check))
+    notes = "；".join(dict.fromkeys(note.rsplit("：", 1)[-1].rstrip("。") for _, found in sheet.to_check for note in found))
+    who = "、".join(RoleActionGrant.objects.filter(permission__content_type__app_label="boms", permission__codename="change_bom", role__archived_at=None).order_by(
+        "role__display_name").values_list("role__display_name", flat=True).distinct()[:4])
+    return f"{sheet.task_number} 的采购单现在填不了：{names} 要先核对。{notes}。这些写在 BOM 里，要有改 BOM 权限的人改{f'（{who}）' if who else ''}，改好就能下单。要看是哪几行，"
+
+
 def prepare(actor, args) -> Found:
-    if actor.tester_id is not None:
-        raise ValidationError("现在是管理员在用这位员工的身份测试，不能替他备草稿。")
+    if actor.tester_id is not None and not actor.picks:
+        raise ValidationError(TESTING)
     said, form = actor.said, args["form"]
-    number = args["task_number"].strip().upper()
-    if said is None or not asked(said, WANTS[form], verb="填"):
-        raise ValidationError("他这一问没有要填这张表，不能替他填。")
+    number = args.get("task_number", "").strip().upper()
+    requested(actor, WANTS[form], None, VERBS[form], "他这一问没有要填这张表，不能替他填。", listed_only=False, said_as="填")
     if not has_permission(actor, ADD[form]):
         raise PermissionDenied(DENIED[form])
-    if not knows_task(said, number):
-        raise ValidationError(f"他没有说过 {number}。请先告诉他是哪张单，等他确认再填。")
+    if not number:
+        raise Missing("task_number", "还缺是哪张单，先问他。")
+    if not knows_task(said, number) and not said.picked(f"form-{form.lower()}", "task_number", number):
+        raise Missing("task_number", f"他没有说过 {number}。请先告诉他是哪张单，等他确认再填。")
     items = args.get("items") or []
     strange = [item["material"] for item in items if not knows_material(said, item["material"])]
     if strange:
@@ -309,8 +328,12 @@ def prepare(actor, args) -> Found:
     lines, skipped = _amounts(form, picked[:MAX_LINES])
     skipped = _once([*missed, *skipped])
     if not lines and not sheet.note:
+        if sheet.to_check:
+            raise GoToPage(_check_first(sheet), "采购单", number=sheet.task_number)
         reasons = skipped or [{"material": _label(row), "why": why} for row, why in sheet.blocked]
         raise ValidationError("没有能填的：" + ("；".join(f"{row['material']}（{row['why']}）" for row in reasons[:10]) or "这张单没有要填的料"))
+    if actor.tester_id is not None:
+        raise ValidationError(TESTING)
     draft = Draft.objects.create(
         employee=actor.employee, turn_id=actor.turn_id, form=form, task_number=sheet.task_number, expires_at=timezone.now() + KEEP,
         content={"task_id": str(sheet.task_id), "workshop": sheet.query.get("plan_category"),
@@ -390,8 +413,11 @@ def mark_saved(actor, draft: Draft) -> list[str]:
     else:
         numbers = list(PurchaseOrder.objects.filter(**match, archived_at__isnull=True).order_by("created_at").values_list("order_number", flat=True))
     if numbers:
+        first = not draft.saved_numbers
         draft.saved_numbers = numbers[:20]
         draft.save(update_fields=["saved_numbers", "updated_at"])
+        if first:
+            ways.record(draft.turn, f"form-{draft.form}")
     return draft.saved_numbers
 
 

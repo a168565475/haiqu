@@ -1,5 +1,12 @@
 import type { ApiDataResponse } from '@/types/customer';
-import type { AiConnectionTest, AiKeyInput, AiSettingsInput, AiSettingsPage, Versioned } from '@/types/outreach';
+import type {
+  AiConnectionTest,
+  AiKeyInput,
+  AiModelOption,
+  AiSettingsInput,
+  AiSettingsPage,
+  Versioned
+} from '@/types/outreach';
 import { createAiKey, deleteAiKey, fetchAiSettings, testAiConnection, updateAiKey, updateAiSettings } from './outreach';
 import { apiClient } from './request';
 
@@ -17,20 +24,27 @@ type SharedSettings = Pick<
   | 'updated_by_name'
 >;
 
-/** own_connection 只有企业智能体有：关着时沿用获客的 Key 和地址 */
-export interface ModelPage extends Omit<AiSettingsPage, 'settings'> {
-  settings: SharedSettings & { own_connection?: boolean };
+/** 只有企业智能体有：own_connection 关着时沿用获客的 Key 和地址；DeepSeek 的选择另存，换来换去不用重填 */
+interface AssistantOnly {
+  own_connection?: boolean;
+  deepseek_model?: string;
+  deepseek_effort?: string;
 }
 
-export type ModelInput = Pick<AiSettingsInput, 'provider' | 'openai_model' | 'openai_base_url' | 'reasoning_effort'> & {
-  own_connection?: boolean;
-};
+export interface ModelPage extends Omit<AiSettingsPage, 'settings'> {
+  settings: SharedSettings & AssistantOnly;
+  deepseek_models?: AiModelOption[];
+  deepseek_efforts?: string[];
+}
+
+export type ModelInput = Pick<AiSettingsInput, 'provider' | 'openai_model' | 'openai_base_url' | 'reasoning_effort'> &
+  AssistantOnly;
 
 export interface ModelClient {
   fetch: () => Promise<Versioned<ModelPage>>;
   update: (payload: ModelInput, etag: string) => Promise<Versioned<ModelPage>>;
   test: (keyId?: string) => Promise<AiConnectionTest>;
-  createKey: (payload: { name: string; api_key: string }) => Promise<Versioned<ModelPage>>;
+  createKey: (payload: { name: string; api_key: string; provider: string }) => Promise<Versioned<ModelPage>>;
   updateKey: (id: string, payload: AiKeyInput, version: string) => Promise<Versioned<ModelPage>>;
   deleteKey: (id: string, version: string) => Promise<Versioned<ModelPage>>;
 }
@@ -51,14 +65,14 @@ export const modelClients: Record<AiModule, ModelClient> = {
     fetch: () => fetchAiSettings(),
     update: (payload, etag) => updateAiSettings(payload, etag),
     test: keyId => testAiConnection(keyId),
-    createKey: payload => createAiKey(payload),
+    createKey: ({ name, api_key }) => createAiKey({ name, api_key }),
     updateKey: (id, payload, version) => updateAiKey(id, payload, version),
     deleteKey: (id, version) => deleteAiKey(id, version)
   },
   assistant: {
     fetch: () => versioned(apiClient.get(`${base}/`) as never),
     update: (payload, etag) => versioned(apiClient.patch(`${base}/settings/`, payload, match(etag)) as never),
-    // 连通测试最多要等两次 OpenAI 请求，放宽超时
+    // 连通测试最多要等三次请求，放宽超时
     test: async keyId =>
       (
         await apiClient.post<ApiDataResponse<AiConnectionTest>>(`${base}/test/`, keyId ? { key_id: keyId } : {}, {

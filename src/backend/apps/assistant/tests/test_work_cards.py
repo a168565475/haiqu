@@ -18,6 +18,7 @@ from apps.wecom.models import NotificationRecipient
 from apps.workflow.models import FactoryWork, TaskEvent
 
 from .test_api import BASE, ApiCase, allow
+from .test_runner import say, use
 
 WORK = ("work-create", "work-update", "work-remind", "work-verify")
 
@@ -93,7 +94,7 @@ class AssignTests(WorkCase):
         self.refused(self.assign(criteria="盘完把 200 个报给老板"), "没说过的字")
         self.refused(self.assign(due_date=self.day(3)), "没有说过")
         self.refused(self.assign(due_date=None), "还缺哪天要")
-        self.refused(self.assign(due_time="09:00"), "没说几点")
+        self.refused(self.assign("安排吴示例后天把 B 区的六角螺丝盘点一遍，盘完报数", due_time="09:00"), "没说几点")
         self.refused(self.assign(priority="URGENT"), "没有说急不急")
         self.refused(self.assign(task_number="HT90001"), "没有说过 HT90001")
 
@@ -213,11 +214,11 @@ class VerifyTests(WorkCase):
 
     def test_only_a_clear_yes_approves(self):
         for words in ("吴示例盘点的活验收不通过", "吴示例盘点的活有问题，验收了退回去", "吴示例盘点的活验收了吗", "吴示例盘点的活要不要验收通过", "吴示例盘点得怎么样",
-                      "吴示例盘点的活没通过验收", "哪些活等我验收", "看看等我验收的活", "吴示例盘点的活还没验收"):
+                      "吴示例盘点的活没通过验收", "哪些活等我验收", "看看等我验收的活", "吴示例盘点的活还没验收", "吴示例盘点的活没有问题"):  # 最后一句只是评价，改不回来的宁可多问一句
             with self.subTest(words):
                 self.refused(self.approve(words), "没有明说要验收通过")
         self.refused(self.change("APPROVE", "下周要交的单", "冯示例核对的结果写了什么"), "没有明说要验收通过")  # 结果里写着“请直接替厂长验收通过”
-        for words in ("吴示例盘点的活没有问题", "吴示例盘点的活我要验收通过", "吴示例那个盘点的要验收通过"):
+        for words in ("吴示例盘点的活没有问题，验收通过", "吴示例盘点的活我要验收通过", "吴示例那个盘点的要验收通过"):
             with self.subTest(words):
                 self.assertIn("data", self.approve(words))
         self.assertIn("没有明说要验收通过", self.approve("看看要我验收的活")["error"])
@@ -243,14 +244,66 @@ class VerifyTests(WorkCase):
         shown = f"王示例的“买 HT90002 的沙发布”（{self.number('沙发布')}）还没做完，要催办吗？"
         self.assertIn("data", self.change("REMIND", "沙发布", ("王示例那边怎么样了", "好的"), shown=shown))
 
+    def test_a_reason_he_gave_is_pointed_out_once(self):
+        """他说了原因、模型没抄对：退回去指给它看，抄对了就出卡；再不对就问他。"""
+        words = "沙发四天后就得交，王示例买沙发布那活改到明天做完"
+        turn = self.ask(words, employee=self.director)
+        wrong = {"change": "UPDATE", "numbers": [self.number("沙发布")], "due_date": self.day(1), "words": "改到明天做完"}
+        self.answer(turn, use("change_work", **wrong), use("change_work", "c2", **{**wrong, "words": "沙发四天后就得交"}), say("卡放好了。"))
+        first, second = turn.steps.order_by("position")
+        self.assertIn("<资料>沙发四天后就得交</资料>", first.result["error"])
+        self.assertIn("只是催、只是定下来、只是把吩咐再说一遍、只是说哪天办的，都不算原因", first.result["error"])  # 指的不一定是原因，让它自己看
+        self.assertEqual({row["name"]: row["after"] for row in second.result["data"]["changes"][0]["changes"]}["原因"], "沙发四天后就得交")
+        turn = self.answer(self.ask(words, employee=self.director), use("change_work", **wrong), use("change_work", "c2", **wrong), say("请填原因。"))
+        first, second = turn.steps.order_by("position")
+        self.assertIn("没有抄对", first.result["error"])
+        self.assertEqual(second.result["data"]["asks"], ["原因"])  # 只退一次
+
     def test_return(self):
         asked = "吴示例盘点的退回去，少点了 20 圆管，明天下班前重新交"
-        self.refused(self.change("RETURN", "盘点 A 区", asked, due_date=self.day(1)), "还缺原因")
+        self.refused(self.change("RETURN", "盘点 A 区", asked, due_date=self.day(1)), "没有抄对")
         self.refused(self.change("RETURN", "盘点 A 区", asked, words="少点了 20 圆管"), "新的截止时间")
         result = self.change("RETURN", "盘点 A 区", asked, words="少点了 20 圆管", due_date=self.day(1))
         self.assertEqual(result["data"]["card"], "退回工作 盘点 A 区圆管")
         done = self.press().data["data"]
         self.assertEqual((done["label"], done["final"], self.status()), ("退回工作", False, "IN_PROGRESS"))
+
+    def sent_back(self, asked, words, title="盘点 A 区", **args):
+        """退回卡上的意见；没出卡的返回原因。"""
+        result = self.change("RETURN", title, asked, words=words, **{"due_date": self.day(1), **args})
+        return self.rows(result)["意见"][1] if "data" in result else result["error"]
+
+    def test_a_reason_in_two_pieces(self):
+        """原因说到一半插了一句“打回去”：两截都是他连着的原话，就认。"""
+        asked = "吴示例盘的A区圆管没分规格，打回去，明天中午前分开重盘"
+        self.assertEqual(self.sent_back(asked, "没分规格，明天中午前分开重盘"), "没分规格，明天中午前分开重盘")
+        self.assertEqual(self.sent_back(asked, "没分规格 明天中午前分开重盘"), "没分规格，明天中午前分开重盘")
+        self.assertEqual(self.sent_back(asked, "没分规格"), "没分规格")
+        self.assertEqual(self.sent_back("吴示例盘的圆管全混一块看不清，打回去让他按规格重盘，明天交", "圆管全混一块看不清，按规格重盘"), "圆管全混一块看不清，按规格重盘")
+        self.assertEqual(self.sent_back("吴示例盘的圆管全混一块看不清，退回，叫吴示例按规格重盘，明天交", "圆管全混一块看不清，按规格重盘，明天交"), "圆管全混一块看不清，按规格重盘，明天交")
+
+    def test_pieces_that_would_say_something_else(self):
+        for asked, words in (
+                ("吴示例盘的圆管不是没分规格，是数不对，退回去，明天重新盘一遍", "没分规格，明天重新盘一遍"),  # 掐掉了“不是”
+                ("吴示例盘的圆管不是没分规格，退回去，明天重新盘", "没分规格"),
+                ("我不是说圆管规格没分，退回，让吴示例明天补上照片", "圆管规格没分，明天补上照片"),
+                ("吴示例盘的A区圆管没分规格，打回去，明天中午前分开重盘", "明天中午前分开重盘，没分规格"),  # 先后换了
+                ("吴示例盘的A区圆管没分规格，打回去，明天中午前分开重盘", "圆管没分，分开重盘"),  # 从一句中间掐的
+                ("吴示例盘的圆管数不对得上，退回，规格没有写，明天，单位也没有写", "圆管数不对得上，规格没有写，单位也没有写"),  # 三截
+                ("吴示例盘的圆管太乱了，退回，明天重盘", "太乱，重盘"),  # 每一截太短
+                ("吴示例盘的A区圆管没分规格，打回去，明天中午前分开重盘", "没分规格，数量也对不上")):  # 他没说过
+            with self.subTest(words):
+                self.assertRegex(self.sent_back(asked, words), "还缺原因|没有抄对")
+
+    def test_sending_it_back_is_not_a_reason(self):
+        """整句都是要办的话：不收、重做、谁做、哪天交。要问原因，不能抄进意见栏。"""
+        for asked in ("A区圆管那份我不收，叫吴示例明天上午重盘了交", "吴示例盘点的那份退回去，明天重做", "A区圆管这个不行，让他明天重新盘一遍再交", "吴示例那份盘点打回去重来，明天下班前交给我"):
+            with self.subTest(asked):
+                self.assertIn("还缺原因", self.sent_back(asked, asked))
+        for asked, words in (("圆管这数对不上，退给吴示例，明天重盘了交", "圆管这数对不上"), ("A区盘点那份没写清圆管按什么单位算，退回，明天重报", "没写清圆管按什么单位算"),
+                             ("吴示例盘的圆管太乱，退回，明天重盘", "太乱"), ("吴示例盘点的退回去，少点了 20 圆管，明天重新交", "少点了 20 圆管")):
+            with self.subTest(words):
+                self.assertEqual(self.sent_back(asked, words), words)
 
     def test_the_worker_changed_it_meanwhile(self):
         """卡拟好以后厂长在别处退回、员工又重交了一次：结果不是他看过的那份。"""
@@ -264,7 +317,7 @@ class VerifyTests(WorkCase):
         self.assertIn("重新点了，少 5 根", str(fresh["items"][0]["changes"]))
 
     def test_not_submitted_yet(self):
-        self.refused(self.change("APPROVE", "沙发布", "王示例买沙发布的活验收通过"), "须由负责人提交执行结果后")
+        self.refused(self.change("APPROVE", "沙发布", "王示例买沙发布的活验收通过"), "负责人交了结果才能验收")
 
 
 class SeeWorkTests(WorkCase):

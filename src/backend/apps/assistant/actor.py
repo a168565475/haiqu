@@ -39,6 +39,11 @@ class ActorContext:
     disabled: tuple = ()  # 管理员关掉的工具，导出时也不能绕过
     earlier: tuple = ()  # 这一问里前面做成了的：（工具名，参数）
     refused: tuple = ()  # 这一问里前面没做成的工具名
+    picks: bool = False  # 缺一项时放选项卡，见 asks.py
+    quote: str = ""  # 模型指出的、他要求办这件事的那几个字，见 spoken.pointed
+    by_quote: bool = False  # 这一次是凭 quote 认的，不是词表认得的：认是哪几条、认原因要更严
+    picking: Any = None  # 正接着哪张选项卡往下办
+    narrowed: tuple = ()  # 他说的单号有几张分单：选项卡只列这几张
     parser_context: dict = field(default_factory=dict)
     query_params: dict = field(default_factory=dict)
     data: dict = field(default_factory=dict)

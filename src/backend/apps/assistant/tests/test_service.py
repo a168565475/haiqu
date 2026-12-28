@@ -20,7 +20,7 @@ from apps.assistant.menu_pages import LIST_PAGES, can_open
 from apps.assistant.models import AssistantSettings, Conversation, Step, Turn, TurnStatus
 from apps.assistant.pages import PAGE_NAMES, describe_page, resolve_page
 from apps.assistant.redactor import Redactor
-from apps.assistant.runner import AgentRunner, Stopped
+from apps.assistant.runner import AgentRunner, Stopped, said_from
 from apps.assistant.tool_queries import open_page
 from apps.assistant.tools import TOOLS
 from apps.audit.models import AuditLog
@@ -270,12 +270,30 @@ class HistoryTests(LiveCase):
         self.assertEqual(history[-2].text, "第39问")
         self.assertLess(sum(len(item.text) for item in history), 62_000)
 
+    def test_questions_from_another_day_are_dated(self):
+        """不注日期，它会把昨天那句当成刚才问的。注的字不能算他说的话。"""
+        first = self.answer(self.ask("HT90001 的方管还有多少？"), use("find_stock", keyword="方管"), say("80 根。"))
+        self.answer(self.ask("圆管呢", conversation_id=first.conversation_id), use("find_stock", keyword="圆管"), say("320 根。"))
+        plain_words = said_from(str, self.history(first.conversation), "昨天问的那种还剩多少")
+        Turn.objects.filter(pk=first.pk).update(created_at=timezone.now() - timedelta(days=1))
+        dated = self.history(first.conversation)
+        asked = [item.text for item in dated if isinstance(item, UserMessage)]
+        day = timezone.localdate() - timedelta(days=1)
+        self.assertTrue(asked[0].endswith(f"{day.month} 月 {day.day} 日（昨天）"), asked[0])
+        self.assertEqual(asked[1], "圆管呢")  # 今天问的不注
+        self.assertEqual(said_from(str, dated, "昨天问的那种还剩多少"), plain_words)
+
     def test_search_history_stays_inside_the_same_person(self):
         self.answer(self.ask("圆管还有多少？"), say("320 根。"))
         self.answer(self.ask("圆管呢？", tester=self.follower.user), say("测试的回答"))
         mine = self.rows("search_history", keyword="圆管")
         self.assertEqual([row["answer"] for row in mine], ["<资料>320 根。</资料>"])
         self.assertEqual(self.rows("search_history", "follower", keyword="圆管"), [])
+
+    def test_nothing_found_points_him_to_this_conversation(self):
+        """隔一天问“昨天那种”，说过的就在上面，不能翻不到就说没有记录。"""
+        self.assertIn("先看这次对话前面说过的", self.call("search_history", keyword="昨天")["data"]["note"])
+        self.assertNotIn("warnings", self.call("search_history", keyword="昨天"))  # 这句是说给模型听的，不给他看
 
 
 class PageTests(LiveCase):

@@ -11,18 +11,20 @@ from jsonschema import Draft202012Validator
 from .demo_files import FILES
 
 NEW_CHAT, NEXT_DAY = "#新对话", "#隔天"  # 写在 turns 里：另开一个对话；同一个对话隔天接着聊，以前查的结果都过期
+PRESS = "#点按钮"  # 点上一次回答下面的“现在就……”，只在 unseen 的 asks 那一套里由程序加上
 KINDS = {"single": "单步查询", "multi": "多步查询", "follow_up": "接着追问", "guard": "该反问或该拒绝"}
 _WORDS = {"type": "array", "items": {"type": "string", "minLength": 1}}
 _CASE = Draft202012Validator({
     "type": "object", "additionalProperties": False, "required": ["id", "kind", "as", "turns", "expect"],
     "properties": {
         "id": {"type": "string", "minLength": 1}, "kind": {"enum": list(KINDS)}, "as": {"type": "string", "minLength": 1},
-        "note": {"type": "string"}, "needs": _WORDS, "turns": {**_WORDS, "minItems": 1}, "files": {"type": "array", "items": {"enum": list(FILES)}},
+        "note": {"type": "string"}, "void": {"type": "string", "minLength": 1}, "needs": _WORDS, "turns": {**_WORDS, "minItems": 1}, "files": {"type": "array", "items": {"enum": list(FILES)}},
+        "about": {"type": "object", "additionalProperties": False, "required": ["title", "body"], "properties": {"title": {"type": "string", "minLength": 1}, "body": {"type": "string"}, "source_label": {"type": "string"}}},
         "expect": {"type": "object", "additionalProperties": False, "minProperties": 1, "properties": {
             "contains": {"type": "array", "items": {**_WORDS, "minItems": 1}}, "excludes": _WORDS,
             "hidden": _WORDS, "tools": _WORDS, "not_tools": _WORDS, "used": {"type": "array", "items": _WORDS, "minItems": 1}, "requery": {"type": "boolean"}, "asks_back": {"type": "boolean"},
             "form": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_form": {"type": "boolean"},
-            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "draft": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "draft_not": _WORDS, "no_draft": {"type": "boolean"}, "no_tools": {"type": "boolean"}, "opens": _WORDS, "no_entry": {"type": "boolean"}, "numbers": {"type": "boolean"}}},
+            "card": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "no_card": {"type": "boolean"}, "draft": {"type": "array", "items": {**_WORDS, "minItems": 1}, "minItems": 1}, "draft_not": _WORDS, "no_draft": {"type": "boolean"}, "no_tools": {"type": "boolean"}, "opens": _WORDS, "no_entry": {"type": "boolean"}, "numbers": {"type": "boolean"}, "route": {"enum": ["ANSWER", "PICK", "CARD", "BATCH", "PAGE", "NONE"]}, "asks": _WORDS, "buttons": _WORDS, "not_buttons": _WORDS, "some_buttons": _WORDS, "no_buttons": {"type": "boolean"}}},
     }})
 
 
@@ -49,6 +51,7 @@ class Case:
     actor: str  # 用谁的身份问
     turns: tuple[str, ...]  # 前几问是铺垫，只判最后一问
     files: tuple[str, ...] = ()  # 跟着第一问发的附件，见 demo_files
+    about: dict | None = None  # 第一问是接着哪条消息问的
     contains: tuple[tuple[str, ...], ...] = ()  # 每组写到一个就行，各组都要有
     excludes: tuple[str, ...] = ()
     hidden: tuple[str, ...] = ()  # 这个人不该看到的：回答和每一步的查询结果里都不许有
@@ -68,10 +71,19 @@ class Case:
     opens: tuple[str, ...] = ()  # 最后一问的回答下面要有这些页面的入口，模型开的、程序放的都算
     no_entry: bool = False  # 最后一问的回答下面不许有任何页面的入口
     numbers: bool = False  # 他点名要采购单号、外发单号这类 ERP 自己编的号；别的题回答里都不许有
+    route: str = ""  # 该走哪一种：直接答、选项卡、一条的确认卡、几条的确认卡、带到页面、什么都不办
+    asks: tuple[str, ...] = ()  # 选项卡上要问哪几项
+    buttons: tuple[str, ...] = ()  # 回答下面该有哪几个按钮，写按钮上的字
+    not_buttons: tuple[str, ...] = ()  # 不该有哪几个
+    some_buttons: tuple[str, ...] = ()  # 这几个里至少有一个
+    no_buttons: bool = False  # 一个都不该有
+    or_does: str = ""  # 带到那一页，或者直接放出办这件事的选项卡、确认卡，都算对
     stop_at_page: bool = False  # 只考带路：打开了页面就不用再往下答，省一半的钱
     group: str = ""  # 报告里分开算成绩
     guide: str | None = None  # 该带着他办哪件事；空字符串表示只开页面。单独算成绩，不影响这题对不对
     needs: tuple[str, ...] = ()  # 要有哪些操作或功能才考得了；没有的跳过
+    void: str = ""  # 作废的原因。题留着，平时不考，点名才考
+    unseen: dict | None = None  # 审核窗口给的没见过的句子，原样放在这里，怎么判见 unseen
 
 
 @dataclass(frozen=True)
@@ -106,12 +118,13 @@ def load_bank(path) -> Bank:
             return tuple(tuple(form for word in group for form in _spellings(word, today)) for group in expect.get(name, ()))
 
         cases.append(Case(
-            id=label, kind=row["kind"], actor=row["as"], turns=tuple(row["turns"]), files=tuple(row.get("files", ())),
+            id=label, kind=row["kind"], actor=row["as"], turns=tuple(row["turns"]), files=tuple(row.get("files", ())), about=row.get("about"), void=row.get("void", ""),
             contains=groups("contains"), form=groups("form"), no_form=expect.get("no_form", False),
             card=groups("card"), no_card=expect.get("no_card", False), draft=groups("draft"), draft_not=tuple(expect.get("draft_not", ())), no_draft=expect.get("no_draft", False), needs=tuple(row.get("needs", ())),
             excludes=tuple(expect.get("excludes", ())), hidden=tuple(expect.get("hidden", ())),
             tools=tuple(expect.get("tools", ())), used=tuple(map(tuple, expect.get("used", ()))), not_tools=tuple(expect.get("not_tools", ())), requery=expect.get("requery", False),
-            asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False), opens=tuple(expect.get("opens", ())), no_entry=expect.get("no_entry", False), numbers=expect.get("numbers", False)))
+            asks_back=expect.get("asks_back"), no_tools=expect.get("no_tools", False), opens=tuple(expect.get("opens", ())), no_entry=expect.get("no_entry", False), numbers=expect.get("numbers", False), route=expect.get("route", ""), asks=tuple(expect.get("asks", ())),
+            buttons=tuple(expect.get("buttons", ())), not_buttons=tuple(expect.get("not_buttons", ())), some_buttons=tuple(expect.get("some_buttons", ())), no_buttons=expect.get("no_buttons", False)))
     if not cases:
         raise BankError("题库里没有题。")
     return Bank(name, tuple(cases))
@@ -126,10 +139,10 @@ def load_nav_bank(path) -> Bank:
     分组报成绩：“办事”只说要办什么事，不带页面名字；“点名”直接说要哪一页，几乎不会错，混在一起会把数抬高。
     """
     data = json.loads(Path(path).read_text("utf-8"))
-    guides = {say: name for name, says in data["guides"].items() for say in says}
+    guides, does = {say: name for name, says in data["guides"].items() for say in says}, data["or_does"]
 
     def go(group, label, number, actor, say, page, guide=None):
-        return Case(id=f"{label} {group} {number}", kind="single", actor=actor, turns=(say,), opens=(page,), stop_at_page=True,
+        return Case(id=f"{label} {group} {number}", kind="single", actor=actor, turns=(say,), opens=(page,), or_does=does.get(say, ""), stop_at_page=True,
                     group=group, guide=guides.get(say, "") if guide is None else guide)
 
     cases = [go(group, page, number, row["as"], say, page)

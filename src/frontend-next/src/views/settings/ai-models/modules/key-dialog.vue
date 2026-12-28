@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
+import { providerName } from '../model-display';
 import type { ModelKeysState } from '../use-model-keys';
 
 const props = defineProps<{ keysState: ModelKeysState }>();
-const { keyDialog, closeKeyDialog, submitKeyDialog } = props.keysState;
+const { keyDialog, provider, closeKeyDialog, submitKeyDialog } = props.keysState;
 
 const title = computed(
   () =>
     ({
-      add: '添加 API Key',
+      add: `添加 ${providerName(provider.value)} 的 API Key`,
       replace: `换 Key：${keyDialog.key?.name}`,
       balance: `记录余额：${keyDialog.key?.name}`
     })[keyDialog.mode]
@@ -37,7 +38,7 @@ const title = computed(
             type="password"
             show-password
             autocomplete="new-password"
-            placeholder="粘贴 OpenAI 的 Key（sk- 开头）"
+            :placeholder="`粘贴 ${providerName(provider)} 的 Key（sk- 开头）`"
           />
         </ElFormItem>
         <ElFormItem v-else label="当前余额（美元）">

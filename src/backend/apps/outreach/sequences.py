@@ -393,15 +393,22 @@ def regenerate(*, sequence: Sequence, actor_employee, force_research: bool = Fal
         return translate(_locked(sequence, SequenceStatus.PENDING_REVIEW), llm)
 
 
-@transaction.atomic
-def approve(*, sequence: Sequence, actor_employee, now=None) -> Sequence:
-    """通过：5 封按「第几天」排进发送队列（第 1 封立即排队，实际发送时间仍受发信设置里的上限和对方工作时间约束）。"""
-    sequence = _locked(sequence, SequenceStatus.PENDING_REVIEW)
+def check_can_approve(sequence: Sequence) -> None:
+    """通过之前的检查；只看不改。"""
+    if sequence.status != SequenceStatus.PENDING_REVIEW:
+        _fail(f"这组开发信现在是「{sequence.get_status_display()}」，不能这样操作。")
     blocked = send_queue.is_suppressed(sequence.to_email)
     if blocked:
         _fail(f"{sequence.to_email} 已在禁止发送名单里（{blocked.get_reason_display()}），不能通过。请放弃这组。")
     if not sequence.mailbox.is_active:
         _fail("这组信用的发件地址已停用，请先在「发信设置」里启用。")
+
+
+@transaction.atomic
+def approve(*, sequence: Sequence, actor_employee, now=None) -> Sequence:
+    """通过：5 封按「第几天」排进发送队列（第 1 封立即排队，实际发送时间仍受发信设置里的上限和对方工作时间约束）。"""
+    sequence = _locked(sequence, SequenceStatus.PENDING_REVIEW)
+    check_can_approve(sequence)
     now = now or timezone.now()
     owner_email = getattr(sequence.owner_employee, "email", "") or ""
     is_super = sequence.kind == SequenceKind.SUPER

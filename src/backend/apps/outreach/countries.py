@@ -235,7 +235,7 @@ def country_code(value: str) -> str:
         return ""
     if cleaned in _LOOKUP:
         return _LOOKUP[cleaned]
-    if len(cleaned) == 2 and cleaned.isalpha():
+    if len(cleaned) == 2 and cleaned.isascii() and cleaned.isalpha():  # “欧洲”也是两个字，不是国家代码
         code = cleaned.upper()
         return "GB" if code == "UK" else code
     stripped = cleaned.strip(" .")

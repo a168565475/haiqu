@@ -168,4 +168,5 @@ def check(actor, args) -> Check:
 
 
 MATERIALS = Flow("缺料跟催", "把缺的料、没到的料、该买的料整批过一遍（“把缺料的跟一遍”“料的事帮我理一理，哪些要催”）",
+                 "看的是买了没到的和还没下单的料，不是车间领了多少、还差多少没领",
                  lambda actor, granted: queries.can_read_purchases(actor), ("purchase_arrivals", "purchase_needs"), check)

@@ -116,7 +116,7 @@ class ScheduleCardTests(ScheduleCase):
 
     def test_what_the_page_refuses(self):
         self.refused(self.create(ASKED.replace("HT90006", "HT90003-2"), task_number="HT90003-2"), "BOM 必须已确认")
-        self.refused(self.create(ASKED.replace("HT90006", "HT90001"), task_number="HT90001"), "状态不能排产")
+        self.refused(self.create(ASKED.replace("HT90006", "HT90001"), task_number="HT90001"), "已经排过产了")
 
 
 class ScheduleChangedTests(ScheduleCase):

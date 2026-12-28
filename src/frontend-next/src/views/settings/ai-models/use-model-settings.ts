@@ -21,7 +21,9 @@ export function useModelSettings(client: ModelClient, canEdit: boolean) {
     openai_model: '',
     openai_base_url: '',
     reasoning_effort: '',
-    own_connection: undefined as boolean | undefined
+    own_connection: undefined as boolean | undefined,
+    deepseek_model: '',
+    deepseek_effort: ''
   });
 
   const settings = computed(() => page.value?.settings);

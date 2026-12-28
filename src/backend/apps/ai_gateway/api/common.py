@@ -9,7 +9,7 @@ from ..models import AIKey
 
 def key_rows(module: str) -> list[dict]:
     return [{
-        "id": key.pk, "name": key.name, "hint": key.api_key_hint, "is_active": key.is_active,
+        "id": key.pk, "provider": key.provider, "name": key.name, "hint": key.api_key_hint, "is_active": key.is_active,
         "priority": key.priority, "last_used_at": key.last_used_at, "last_error_code": key.last_error_code,
         "last_error_at": key.last_error_at, "balance_usd": key.balance_usd,
         "balance_recorded_at": key.balance_recorded_at, "version": etag_for_instance(key),
@@ -17,9 +17,9 @@ def key_rows(module: str) -> list[dict]:
     } for key in AIKey.objects.filter(module=module)]
 
 
-def model_options() -> list[dict]:
+def model_options(models=services.MODELS) -> list[dict]:
     return [{"id": key, "name": row.name, "input_price_per_m": row.input, "cached_price_per_m": row.cached_input,
-             "output_price_per_m": row.output} for key, row in services.MODELS.items()]
+             "output_price_per_m": row.output} for key, row in models.items()]
 
 
 def find_key(module: str, key_id, request=None) -> AIKey:

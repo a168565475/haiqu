@@ -4,6 +4,7 @@ import { Plus, Refresh } from '@element-plus/icons-vue';
 import type { ModelClient } from '@/api/ai-models';
 import PagePanel from '@/components/page/page-panel.vue';
 import PageState from '@/components/page/page-state.vue';
+import { providerName } from '../model-display';
 import { useModelKeys } from '../use-model-keys';
 import { useModelSettings } from '../use-model-settings';
 import KeyDialog from './key-dialog.vue';
@@ -15,13 +16,20 @@ const props = defineProps<{ title: string; client: ModelClient; canEdit: boolean
 const state = useModelSettings(props.client, props.canEdit);
 const { loading, errorMessage, page, form, settingsDirty, load } = state;
 const keysState = useModelKeys(props.client, state);
-const { keys, openKeyDialog } = keysState;
+const { provider, openKeyDialog } = keysState;
 
 /** 沿用获客的、用假模型的，都用不着自己的 Key */
-const needsKeys = computed(() => form.provider === 'openai' && form.own_connection !== false);
-const withoutKey = computed(
-  () => Boolean(page.value?.settings.own_connection) && !keys.value.some(key => key.is_active)
+const needsKeys = computed(
+  () => form.provider === 'deepseek' || (form.provider === 'openai' && form.own_connection !== false)
 );
+/** 看的是已经保存、正在生效的那一家 */
+const withoutKey = computed(() => {
+  if (!page.value) return false;
+  const { settings, keys } = page.value;
+  if (settings.provider !== 'deepseek' && !settings.own_connection) return false;
+  return !keys.some(key => key.is_active && key.provider === settings.provider);
+});
+const wayOut = computed(() => (page.value?.settings.provider === 'deepseek' ? '换回 OpenAI' : '改回沿用获客的'));
 
 onMounted(() => load());
 defineExpose({ hasChanges: () => props.canEdit && settingsDirty.value });
@@ -40,9 +48,9 @@ defineExpose({ hasChanges: () => props.canEdit && settingsDirty.value });
           type="warning"
           show-icon
           :closable="false"
-          :title="`${title}没有可用的 Key，现在用不了。请添加或启用一个，或者改回沿用获客的。`"
+          :title="`${title}没有可用的 Key，现在用不了。请添加或启用一个，或者${wayOut}。`"
         />
-        <PagePanel v-if="needsKeys" title="API Key" flush>
+        <PagePanel v-if="needsKeys" :title="`${providerName(provider)} 的 API Key`" flush>
           <template #actions>
             <ElButton v-if="canEdit" type="primary" :icon="Plus" @click="openKeyDialog('add')">添加 Key</ElButton>
           </template>

@@ -1,4 +1,7 @@
-"""核对回答：里面的单号和数字，在问题或工具结果里找得到吗。只用来标记，不拦截。"""
+"""核对回答：里面的单号和数字，在问题或工具结果里找得到吗。只用来标记，不拦截。
+
+另外看一件事：一次都没查就说没有权限，说得对不对。
+"""
 import json
 import re
 import unicodedata
@@ -9,6 +12,27 @@ _REFERENCE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{1,8}-?\d{3,}(?:-\d+)*(?![A-Za
 _NUMBER = re.compile(r"(?<![\d.])\d+(?:\.\d+)?(?![\d])")
 _FORMULA = re.compile(r"(\d+(?:\.\d+)?)\s*[^\d\s×*+＋÷/=−－–-]{0,4}\s*([×*+＋÷/−－–-])\s*(\d+(?:\.\d+)?)\s*[^\d\s=]{0,4}\s*=\s*(\d+(?:\.\d+)?)")
 _DATE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,4}\s*[年月日号点:：/]\s*\d{0,2}")
+
+
+_DENIAL = re.compile(r"[^。；！？\n]*(?:没有[^。；！？\n]{0,30}权限|没权限|无权|权限不[够足])[^。；！？\n]*")
+_LOOK, _DO = re.compile("查|看|读"), re.compile("开|建|办|派|做|发")
+_FILLER = re.compile(r"没有|权限|查看|查询|这类|内容|相关|信息|你在|ERP|[里的和或、单\s]")
+
+
+def _pairs(text: str) -> set[str]:
+    text = _FILLER.sub(" ", text)
+    return {text[place:place + 2] for place in range(len(text) - 1) if " " not in text[place:place + 2]}
+
+
+def unfounded_denial(answer: str, question: str, topics: Iterable[str], deeds: Iterable[str]) -> bool:
+    """说了没有权限，可是他看不了的内容、办不了的事里都没有这一类。只在一次都没查过时用：查过、被拒了的不归这里管。"""
+    topics, deeds = list(topics), list(deeds)
+    for claim in _DENIAL.findall(answer):
+        about = _pairs(claim) or _pairs(question)
+        known = topics if _LOOK.search(claim) and not _DO.search(claim) else topics + deeds
+        if not any(about & _pairs(topic) for topic in known):
+            return True
+    return False
 
 
 def normalize(text: str) -> str:

@@ -64,7 +64,7 @@ class ConnectionTests(ModelSettingsCase):
         self.assertEqual(self.used(), ([THEIRS], "https://proxy.example.com/v1"))
 
     def test_set_apart_uses_only_its_own(self):
-        self.assertIn("还没有自己的 Key", str(self.change(own_connection=True).data))
+        self.assertIn("还没有自己的 OpenAI Key", str(self.change(own_connection=True).data))
         key = self.add_key()
         self.assertEqual(self.change(own_connection=True).status_code, 200)
         self.assertEqual(self.used(), ([OWN], ai.DEFAULT_OPENAI_BASE_URL))
@@ -115,6 +115,85 @@ class _Broken:
 
     def chat(self, request, on_text=None):
         raise LLMError("QUOTA_EXCEEDED", "额度用完")
+
+
+class DeepSeekTests(ModelSettingsCase):
+    """两家的设置各存各的，来回换不用重填。"""
+
+    DEEP = "sk-deep-" + "d" * 24
+
+    def add_deep_key(self, name="深"):
+        response = self.boss.post(URL + "keys/", {"name": name, "api_key": self.DEEP, "provider": "deepseek"}, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        return AIKey.objects.get(name=name)
+
+    def test_there_and_back_again(self):
+        self.add_key()
+        self.change(own_connection=True, openai_model="gpt-6.2-astra", reasoning_effort="high", openai_base_url="https://own.example.com/v1")
+        before = model_config(AssistantSettings.load())
+        self.assertIn("还没有 DeepSeek 的 Key", str(self.change(provider="deepseek").data))
+        self.assertEqual(AssistantSettings.load().provider, "openai")
+        self.add_deep_key()
+        self.assertEqual(model_config(AssistantSettings.load()), before)  # 只加了 Key，还没换
+        self.assertEqual(self.change(provider="deepseek", deepseek_model="deepseek-v4-pro", deepseek_effort="max").status_code, 200)
+        config = model_config(AssistantSettings.load())
+        self.assertEqual((config.provider, config.model, config.reasoning_effort, [choice.secret for choice in config.keys], config.base_url),
+                         ("deepseek", "deepseek-v4-pro", "max", [self.DEEP], ai.DEEPSEEK_BASE_URL))
+        self.assertEqual([choice.secret for choice in ai.current_config().keys], [THEIRS])  # 获客和上网查照旧用 OpenAI
+        page = self.page()
+        self.assertEqual({row["name"]: row["provider"] for row in page["keys"]}, {"智能体": "openai", "深": "deepseek"})
+        self.assertEqual([row["id"] for row in page["deepseek_models"]], ["deepseek-flash", "deepseek-v4-pro"])
+        self.assertEqual((page["settings"]["openai_model"], page["settings"]["deepseek_effort"]), ("gpt-6.2-astra", "max"))
+        self.assertEqual(self.change(provider="openai").status_code, 200)
+        self.assertEqual(model_config(AssistantSettings.load()), before)
+
+    def test_from_following_outreach_and_back(self):
+        """正式站现在就是沿用获客的：换过去、换回来，都不用先给自己加 OpenAI 的 Key。"""
+        self.add_deep_key()
+        self.assertEqual(self.change(provider="deepseek").status_code, 200)
+        self.assertEqual(self.change(provider="openai").status_code, 200)
+        self.assertEqual(self.used(), ([THEIRS], "https://proxy.example.com/v1"))
+
+    def test_the_last_key_in_use_stays(self):
+        mine, deep = self.add_key(), self.add_deep_key()
+        self.change(provider="deepseek")
+        rows = {row["name"]: row["version"] for row in self.page()["keys"]}
+        refused = self.boss.delete(f"{URL}keys/{deep.pk}/", HTTP_IF_MATCH=rows["深"])
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("换回 OpenAI", str(refused.data))
+        self.assertEqual(self.boss.delete(f"{URL}keys/{mine.pk}/", HTTP_IF_MATCH=rows["智能体"]).status_code, 200)  # OpenAI 的没在用，可以删
+        self.change(provider="openai")
+        self.assertEqual(self.boss.delete(f"{URL}keys/{deep.pk}/", HTTP_IF_MATCH=rows["深"]).status_code, 200)
+
+    def test_trying_a_key_uses_that_companys_settings(self):
+        deep = self.add_deep_key()
+        with patch("apps.assistant.api.model_settings.ai_services.test_connection", side_effect=lambda **options: {"ok": True, "key_name": "深"}) as check:
+            self.boss.post(URL + "test/", {"key_id": str(deep.pk)}, format="json")
+            tried = check.call_args.kwargs["resolved"]
+            self.change(provider="deepseek")
+            whole = self.boss.post(URL + "test/", {}, format="json").data["data"]["key_name"]
+        self.assertEqual((tried.provider, tried.model, [choice.secret for choice in tried.keys]), ("deepseek", "deepseek-flash", [self.DEEP]))
+        self.assertEqual(whole, "深")  # 用的是自己的 Key，可以说名字
+
+    def test_bad_choices(self):
+        self.add_deep_key()
+        for data in ({"provider": "fake"}, {"deepseek_model": "gpt-6.2-sol"}, {"deepseek_effort": "medium"}, {"openai_model": "deepseek-flash"}):
+            with self.subTest(data=data):
+                self.assertEqual(self.change(**data).status_code, 400)
+
+    def test_outreach_does_not_offer_it(self):
+        response = self.boss.get(OUTREACH)
+        self.assertNotIn("deepseek", json.dumps(response.data["data"]["models"], default=str))
+        self.assertEqual(self.boss.patch(OUTREACH + "settings/", {"provider": "deepseek"}, format="json", HTTP_IF_MATCH=response["ETag"]).status_code, 400)
+
+    def test_originals_are_not_taken(self):
+        """PDF 和图片还没有接 DeepSeek：开关开着也不收，不能传上来了才说看不了。"""
+        from apps.assistant.files import reads_originals
+
+        config = AssistantSettings(raw_files_enabled=True)
+        self.assertTrue(reads_originals(config))
+        config.provider = "deepseek"
+        self.assertFalse(reads_originals(config))
 
 
 class SeparationTests(ModelSettingsCase):

@@ -98,7 +98,8 @@ class FiveKindsTests(WatchCase):
             self.later(33)
         status, text = self.settled(watch)
         self.assertEqual((status, text), ("DONE", "HT90002 的坐垫布到齐了，一共 600 米"))
-        self.assertEqual(self.notices(), [("企业智能体：你盯的事有结果了", text)])
+        day = timezone.localdate()
+        self.assertEqual(self.notices(), [(f"企业智能体：{text}", f"你 {day.month} 月 {day.day} 日让我盯的。")])  # 标题直接说结果
 
     def test_outsourced_parts_come_back(self):
         watch = self.watch(RETURN, "HT90001")
@@ -298,7 +299,7 @@ class NeverSilentTests(WatchCase):
         for _ in range(2):  # 只提醒一次
             self.later(29 * 24 * 60 + 60)
             self.later(29 * 24 * 60 + 80)
-        self.assertEqual([title for title, _ in self.notices()], ["企业智能体：你盯的事快到期了"])
+        self.assertEqual([title for title, _ in self.notices()], ["企业智能体：HT90002 的坐垫布到齐，还没等到"])
         self.boss.post(f"{BASE}watches/{watch.pk}/renew/")
         watch.refresh_from_db()
         self.assertLess(watch.expires_at - timezone.now(), timedelta(days=30, minutes=1))  # 从现在起 30 天，点几次都一样，不会越叠越长

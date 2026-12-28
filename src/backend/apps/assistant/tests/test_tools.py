@@ -14,6 +14,7 @@ from apps.assistant import flow_tools
 from apps.assistant.actor import ActorDenied, actor_for
 from apps.assistant.evaluation import demo_data
 from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
+from apps.assistant.features import FEATURES
 from apps.assistant.models import AssistantSettings, default_disabled_tools
 from apps.assistant.prompts import FOR_SOME, RULES
 from apps.assistant.redactor import Redactor
@@ -361,9 +362,9 @@ class ToolAccessTests(DemoCase):
         self.assertEqual(set(available_tools(actor_for(self.people["follower"]))),
                          {"find_tasks", "production_progress", "production_overview", "delivery_risks", "purchase_arrivals", "purchase_needs",
                           "bom_lines", "open_page", "search_history", "remember", "read_file",
-                          "export_excel", "my_todos", "run_flow", "start_task", "watch", "schedule"})
+                          "export_excel", "my_todos", "my_work", "run_flow", "start_task", "watch", "schedule"})
         self.assertEqual(set(available_tools(actor_for(self.people["nobody"]))), {"open_page", "search_history", "remember", "read_file",
-                          "export_excel", "my_todos"})  # 一样都查不了的，不给流程和后台任务
+                          "export_excel", "my_todos", "my_work"})  # 一样都查不了的，不给流程和后台任务
 
     def test_calling_a_tool_without_permission_is_refused(self):
         for who, name in (("follower", "find_stock"), ("follower", "outsourcing_status"), ("nobody", "find_tasks")):
@@ -470,16 +471,18 @@ class UpgradeTests(TestCase):
 
     def test_everything_of_this_step_is_off_after_the_upgrade(self):
         """从上一版升级上来的设置：这一步的新功能一样都不能自己打开，原来开着的不动。"""
-        migration = import_module("apps.assistant.migrations.0017_step3_off")
+        steps = [import_module(f"apps.assistant.migrations.{name}") for name in ("0017_step3_off", "0019_next_steps", "0020_pick_cards", "0022_learned_ways", "0023_my_work_off")]
+        added = [name for step in steps for name in step.NAMES]
         before = ["remember"]
         AssistantSettings.load()
         AssistantSettings.objects.update(enabled=True, disabled_tools=before)
-        migration.turn_off(apps, None)
-        migration.turn_off(apps, None)
-        self.assertEqual(AssistantSettings.objects.get().disabled_tools, [*before, *migration.NAMES])
+        for step in (*steps, *steps):
+            step.turn_off(apps, None)
+        self.assertEqual(AssistantSettings.objects.get().disabled_tools, [*before, *added])
         # 新装时默认关的，和升级时补关的是同一批；以后再加工具忘了写迁移，这里会过不去
         known = {"find_stock", "purchase_arrivals", "purchase_needs", "bom_lines", "remember", "read_file", "export_excel", "prepare_form", "my_todos", "run_flow", "start_task"}
-        self.assertEqual(set(default_disabled_tools()) - known, set(migration.NAMES))
-        self.assertLessEqual(set(migration.NAMES), set(TOOLS))
-        migration.forget(apps, None)
+        self.assertEqual(set(default_disabled_tools()) - known, set(added))
+        self.assertLessEqual(set(added), TOOLS.keys() | FEATURES.keys())
+        for step in steps:
+            step.forget(apps, None)
         self.assertEqual(AssistantSettings.objects.get().disabled_tools, before)

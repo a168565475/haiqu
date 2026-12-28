@@ -1,6 +1,7 @@
 import { downloadBlob } from '@/utils/download';
 import type { ApiDataResponse } from '@/types/customer';
 import type {
+  AssistantAction,
   AssistantAsk,
   AssistantCompanyAlias,
   AssistantConversation,
@@ -11,8 +12,12 @@ import type {
   AssistantHabit,
   AssistantIssue,
   AssistantIssueKind,
+  AssistantMessage,
+  AssistantMessagePage,
   AssistantMine,
+  AssistantOpenedMessage,
   AssistantOwnAlias,
+  AssistantPickAnswer,
   AssistantPriceInput,
   AssistantProposal,
   AssistantProposalPress,
@@ -23,6 +28,7 @@ import type {
   AssistantSchedule,
   AssistantSettings,
   AssistantSettingsPage,
+  AssistantShortcuts,
   AssistantStatus,
   AssistantTask,
   AssistantTurn,
@@ -38,6 +44,21 @@ async function read<T>(request: Promise<{ data: ApiDataResponse<T> }>): Promise<
 }
 
 export const fetchAssistantStatus = () => read<AssistantStatus>(apiClient.get(`${base}/status/`));
+
+export const fetchShortcuts = () => read<AssistantShortcuts>(apiClient.get(`${base}/shortcuts/`));
+
+export const fetchMessages = async (page: number) =>
+  (await apiClient.get<AssistantMessagePage>(`${base}/messages/`, { params: { page } })).data;
+
+/** 某个时刻以后来的、还没看过的 */
+export const fetchNewMessages = (after: string) =>
+  read<AssistantMessage[]>(apiClient.get(`${base}/messages/`, { params: { after } }));
+
+export const openMessage = (id: string) => read<AssistantOpenedMessage>(apiClient.post(`${base}/messages/${id}/open/`));
+
+export async function readAllMessages() {
+  await apiClient.post(`${base}/messages/read-all/`);
+}
 
 export const fetchConversations = () => read<AssistantConversation[]>(apiClient.get(`${base}/conversations/`));
 
@@ -55,6 +76,24 @@ export const pollTurn = (id: string, signal?: AbortSignal) =>
 
 export const stopTurn = (id: string) => read<AssistantTurn>(apiClient.post(`${base}/turns/${id}/stop/`));
 
+/** 点了下一步按钮：替他问的返回新的一问，开页面的返回地址 */
+export const pressFollowup = (id: string, key: string) =>
+  read<{ turn: AssistantTurn | null; action: AssistantAction | null }>(
+    apiClient.post(`${base}/turns/${id}/followup/`, { key })
+  );
+
+/** 单据正被别人改着时服务器最多等 5 秒，页面要等得比它久，不然会以为没成功 */
+const SLOW = { timeout: 60_000 };
+
+type Went = { turn: AssistantTurn; action: AssistantAction | null };
+
+/** 在选项卡上选好了 */
+export const choosePick = (id: string, values: Record<string, AssistantPickAnswer>) =>
+  read<Went>(apiClient.post(`${base}/picks/${id}/choose/`, { values }, SLOW));
+
+/** 这一批办完了，接着下一批 */
+export const nextPicks = (id: string) => read<Went>(apiClient.post(`${base}/picks/${id}/next/`, undefined, SLOW));
+
 export const stopTask = (id: string) => read<AssistantTask>(apiClient.post(`${base}/tasks/${id}/stop/`));
 
 export const fetchWatches = () => read<AssistantWatch[]>(apiClient.get(`${base}/watches/`));
@@ -68,6 +107,10 @@ export const stopSchedule = (id: string) => read<AssistantSchedule>(apiClient.po
 
 export const reportTurn = (id: string, wrong: boolean, note = '') =>
   read<AssistantTurn>(apiClient.post(`${base}/turns/${id}/feedback/`, { wrong, note }));
+
+/** 这一问有用；再传 false 是取消 */
+export const markTurnUseful = (id: string, useful: boolean) =>
+  read<AssistantTurn>(apiClient.post(`${base}/turns/${id}/useful/`, { useful }));
 
 export const fetchAssistantSettings = () => read<AssistantSettingsPage>(apiClient.get(`${base}/settings/`));
 
@@ -86,9 +129,6 @@ export const updateAssistantIssue = (
 export const fetchDraft = (id: string) => read<AssistantDraftContent>(apiClient.get(`${base}/drafts/${id}/`));
 
 export const reportDraftSaved = (id: string) => read<AssistantDraft>(apiClient.post(`${base}/drafts/${id}/saved/`));
-
-/** 单据正被别人改着时服务器最多等 5 秒，页面要等得比它久，不然会以为没成功 */
-const SLOW = { timeout: 60_000 };
 
 /** 确认卡上的按钮；服务器只认拟卡时存下的那份，确认时只多带勾了哪几条的序号 */
 export const pressProposal = (id: string, action: AssistantProposalPress, items?: number[]) =>

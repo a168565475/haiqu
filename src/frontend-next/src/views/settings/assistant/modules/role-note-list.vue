@@ -87,6 +87,7 @@ onMounted(load);
             <p v-if="row.hint && ['PROPOSED', 'APPROVED'].includes(row.status)" class="text-12px text-warning">
               {{ row.hint }}
             </p>
+            <p v-if="row.seen && row.status === 'PROPOSED'" class="text-12px text-secondary">{{ row.seen }}</p>
           </template>
         </ElTableColumn>
         <ElTableColumn prop="kind_label" label="类型" width="100" />
@@ -99,7 +100,7 @@ onMounted(load);
           </template>
         </ElTableColumn>
         <ElTableColumn label="提出人" width="110">
-          <template #default="{ row }">{{ row.proposer || '—' }}</template>
+          <template #default="{ row }">{{ row.kind === 'WAY' ? '程序' : row.proposer || '—' }}</template>
         </ElTableColumn>
         <ElTableColumn label="审核" min-width="210">
           <template #default="{ row }">

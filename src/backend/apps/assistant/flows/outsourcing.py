@@ -56,4 +56,5 @@ def check(actor, args) -> Check:
                  [queries.outside_record(order, more) for order, _, _ in found])
 
 
-OUTSOURCING = Flow("外发超期处理", "把超期没回的外发整批理一遍、看该催哪几家（“外发超期的理一遍，该催哪家”）", lambda actor, granted: granted["outsourcing"], ("outsourcing_status",), check)
+OUTSOURCING = Flow("外发超期处理", "把超期没回的外发整批理一遍、看该催哪几家（“外发超期的理一遍，该催哪家”）",
+                   "看的是过了约定日期还没回齐的外发，还没到日子的不算", lambda actor, granted: granted["outsourcing"], ("outsourcing_status",), check)

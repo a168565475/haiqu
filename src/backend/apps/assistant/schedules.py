@@ -16,11 +16,13 @@ from .actor import read_only
 from .flows import FLOWS, open_flows
 from .flows.base import Check, closed_note
 from .models import Schedule, ScheduleKind
+from .pages import Missing
 from .records import mentions
 from .tool_queries import Found
 
 LABELS = {kind.value: kind.label for kind in ScheduleKind}  # 三个固定检查的名字和 FLOWS 里的一样
 DAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+TESTING = "现在是管理员在用这位员工的身份测试，不能替他定时。"
 MOST_LISTED = 8  # 一类里最多点名几张单
 MOST_ADVICE = 3
 BRIEF_SECONDS = 60.0
@@ -161,26 +163,30 @@ def can_schedule(actor, granted) -> bool:
 
 
 def schedule(actor, args) -> Found:
-    if actor.tester_id is not None:
-        raise ValidationError("现在是管理员在用这位员工的身份测试，不能替他定时。")
+    if actor.tester_id is not None and not (actor.picks and args["action"] == "SET"):
+        raise ValidationError(TESTING)
     return {"SET": _set, "LIST": _list, "STOP": _stop}[args["action"]](actor, args)
 
 
 def _set(actor, args) -> Found:
-    if not args.get("what") or not args.get("time"):
-        raise ValidationError("要写明报什么（what）和几点（time）。")
+    for field in ("what", "time"):
+        if not args.get(field):
+            raise Missing(field, "要写明报什么（what）和几点（time）。")
     at = time.fromisoformat(args["time"])
     if at.minute not in (0, 30):
-        raise ValidationError("只能选整点或半点，问他要哪个。")
+        raise Missing("time", "只能选整点或半点，问他要哪个。", "只能定在整点或半点。")
     with read_only():
         if why := barred(actor, args["what"]):
             raise ValidationError(f"{why}，定不了。")
     weekdays, now = sorted({DAYS.index(day) + 1 for day in args.get("days") or []}), timezone.now()
     weekdays = [] if len(weekdays) == 7 else weekdays
+    if actor.tester_id is not None:
+        raise ValidationError(TESTING)
     row, _ = Schedule.objects.update_or_create(employee=actor.employee, what=args["what"], active=True, defaults={
         "turn_id": actor.turn_id, "at": at, "weekdays": weekdays, "next_at": next_time(at, weekdays, now), "failing_since": None, "stopped_why": ""})
-    return Found({"what": LABELS[row.what], "when": when(row), "next": timezone.localtime(row.next_at).strftime("%m-%d %H:%M"),
-                  "how": "告诉他定好了：报什么、什么时候、下一次是哪天；到点在 ERP 里通知他。以前定过同一样的，已经改成这个时间"})
+    flow = FLOWS.get(LABELS[row.what])
+    return Found({"what": LABELS[row.what], "when": when(row), "next": timezone.localtime(row.next_at).strftime("%m-%d %H:%M"), **({"covers": flow.covers} if flow else {}),
+                  "how": f"告诉他定好了：报什么{'（照 covers 讲明看的是哪些、哪些不算）' if flow else ''}、什么时候、下一次是哪天；到点在 ERP 里通知他。以前定过同一样的，已经改成这个时间"})
 
 
 def _mine(actor):

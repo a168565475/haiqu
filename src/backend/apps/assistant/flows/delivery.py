@@ -140,4 +140,5 @@ def _product(line) -> str:
     return " ".join(filter(None, (line.product_name_snapshot, line.color_name_snapshot, amount(line.quantity, ""))))
 
 
-DELIVERY = Flow("下周交期检查", "把快要交货的单整批过一遍、看有没有赶不上的（“下周要交的单过一遍”“这周交货的盘一下”）", lambda actor, granted: granted["tasks"], ("find_tasks",), check)
+DELIVERY = Flow("下周交期检查", "把快要交货的单整批过一遍、看有没有赶不上的（“下周要交的单过一遍”“这周交货的盘一下”）",
+                "看的是超期没做完的和到下周日要交的单，再往后要交的不算", lambda actor, granted: granted["tasks"], ("find_tasks",), check)

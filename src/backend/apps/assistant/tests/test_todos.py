@@ -76,13 +76,13 @@ class NumbersTests(TodoCase):
                 self.assertTrue(all(f"{group['label']} {group['count']} 件" in data["summary"] for group in groups))
 
     def test_what_he_may_not_look_up_does_not_hide_his_own_todos(self):
-        """采购查不了“厂长安排的工作”，却有派给他的；仓管查不了“外发加工”，却有该收回的。说明里不能两句打架。"""
+        """采购查不了“厂长派给别人的工作”，却有派给他的；仓管查不了“外发加工”，却有该收回的。说明里不能两句打架。"""
         def line(who, disabled=()):
             fake = FakeChatClient([say("好")])
             AgentRunner(fake, self.people[who], redactor=Redactor(), disabled_tools=disabled).ask("我要办什么？")
-            return next((row for row in fake.calls[0].system.splitlines() if "他不能让你查或办的" in row), "")
+            return next((row for row in fake.calls[0].system.splitlines() if "他不能让你查的" in row), "")
 
-        for who, topic in (("buyer", "厂长安排的工作"), ("keeper", "外发加工")):
+        for who, topic in (("buyer", "厂长派给别人的工作"), ("keeper", "外发加工")):
             with self.subTest(who):
                 self.assertIn(topic, line(who))
                 self.assertIn("待办里列出来的不算", line(who))

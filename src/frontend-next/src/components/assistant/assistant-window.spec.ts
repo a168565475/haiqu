@@ -25,12 +25,14 @@ const asking = {
   error: '',
   links: {},
   actions: [],
+  followups: [],
   warnings: [],
   steps: [],
   memories: [],
   uploads: [],
   exports: [],
   drafts: [],
+  picks: [],
   proposals: [],
   tasks: [],
   watches: [],
@@ -41,6 +43,8 @@ const asking = {
 } as unknown as AssistantTurn;
 
 async function open(status = {}) {
+  mocked.fetchShortcuts.mockResolvedValue({ do: [], ask: [], hints: [] });
+  mocked.fetchNewMessages.mockResolvedValue([]);
   setActivePinia(createPinia());
   const router = createRouter({
     history: createMemoryHistory(),
@@ -109,7 +113,7 @@ describe('浮动聊天窗', () => {
     mounted = await open();
     mounted.assistant.opened = true;
     await flushPromises();
-    dragFrom(mounted.wrapper.get('.panel-header h2').element, { x: -200, y: -50 });
+    dragFrom(mounted.wrapper.get('.panel-header').element, { x: -200, y: -50 });
     await flushPromises();
     expect(mounted.chat().element.style.right).toBe('224px');
     expect(localStg.get('assistantWindow')).toMatchObject({ right: 224, bottom: 122 });

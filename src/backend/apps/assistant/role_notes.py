@@ -11,12 +11,14 @@ from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 from apps.organizations.models import RoleProfile
 
+from . import ways
 from .memory import check_content, looks_like_state, plain
 from .models import Alias, AssistantSettings, Memory, RoleNote, RoleNoteKind, RoleNoteStatus
 from .redactor import Redactor
 from .services import check_alias, save_company_alias
 
 MAX_PER_ROLE = 30
+MAX_WAYS = 10
 STATE_HINT = "这句像是现在的数，请确认写的是规则不是现状。"
 CUSTOMER = "里面有客户名，不能给别人用：看不到这个客户的人会因此看到名字。"
 
@@ -32,7 +34,14 @@ def for_employee(employee) -> list[RoleNote]:
     if not roles:
         return []
     rows = RoleNote.objects.filter(status=RoleNoteStatus.APPROVED).filter(Q(everyone=True) | Q(roles__in=roles))
+    if not ways.is_on():
+        rows = rows.exclude(kind=RoleNoteKind.WAY)
     return list(rows.distinct().order_by("reviewed_at", "id"))
+
+
+def latest_ways(notes: Sequence[RoleNote]) -> list[RoleNote]:
+    """几个岗位的做法加在一起也只用 10 条，留最近审核的。``notes`` 是 ``for_employee`` 给的，按审核的先后。"""
+    return [note for note in notes if note.kind == RoleNoteKind.WAY][-MAX_WAYS:]
 
 
 def hint(note: RoleNote) -> str:
@@ -45,6 +54,8 @@ def _checked(kind: str, phrase: str, text: str) -> tuple[str, str]:
         return check_alias(phrase, text)
     if len(plain(text)) < 2:
         raise ValidationError({"text": "请写清楚这条约定。"})
+    if kind == RoleNoteKind.WAY and len(text) > ways.LINE:
+        raise ValidationError({"text": f"做法只写常见的先后，最多 {ways.LINE} 个字。"})
     mask = Redactor.from_database().mask
     check_content(text, mask, rule=True)
     if "客户#" in mask(text):
@@ -68,9 +79,10 @@ def _check_room(note: RoleNote, roles: list[RoleProfile]) -> None:
         if same:
             raise Conflict(f"这个岗位已经有叫法“{same}”，请直接改那一条。")
         return
+    most, what = (MAX_WAYS, "做法") if note.kind == RoleNoteKind.WAY else (MAX_PER_ROLE, "说明")
     for role in roles or RoleProfile.objects.filter(archived_at__isnull=True):
-        if live.filter(Q(everyone=True) | Q(roles=role)).distinct().count() >= MAX_PER_ROLE:
-            raise Conflict(f"“{role.display_name}”已经有 {MAX_PER_ROLE} 条生效的说明，请先停用一些。")
+        if live.filter(Q(everyone=True) | Q(roles=role)).distinct().count() >= most:
+            raise Conflict(f"“{role.display_name}”已经有 {most} 条生效的{what}，请先停用一些。")
 
 
 def _snapshot(note: RoleNote) -> dict:
@@ -97,6 +109,8 @@ def save(*, kind: str, text: str, phrase: str = "", role_ids: Sequence = (), eve
     before = _snapshot(note) if note else None
     if note is not None:
         kind = note.kind
+    if kind == RoleNoteKind.WAY and (note is None or everyone):
+        raise ValidationError("做法由程序从办成的事里提，不能在这里新写。" if note is None else {"role_ids": "做法只给用得上的岗位，请选岗位。"})
     phrase, text = _checked(kind, phrase, text)
     if kind == RoleNoteKind.ALIAS and everyone:
         save_company_alias(phrase=phrase, meaning=text, employee=employee, request=request)

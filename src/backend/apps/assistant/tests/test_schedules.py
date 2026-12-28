@@ -102,11 +102,12 @@ class ReportTests(ScheduleCase):
 
     def test_the_same_things_are_not_read_out_again(self):
         self.schedule(BUY)
-        for days in (1, 2, 3):
-            self.clock(days)
-        first, second, third = self.reports()
+        with patch("apps.assistant.schedules.timezone.localdate", return_value=self.today):  # 数据没动、日子也不算过去：连报 5 天
+            for days in range(1, 6):
+                self.clock(days)
+        first, second, *others = self.reports()
         self.assertIn("HT90001", first)
-        self.assertEqual(second, third)
+        self.assertEqual({second}, set(others))
         self.assertRegex(second, r"^和上次一样，没有新情况。一共 \d+ 张生产任务单还有料没到或没买")
         self.assertNotIn("建议", second)
 

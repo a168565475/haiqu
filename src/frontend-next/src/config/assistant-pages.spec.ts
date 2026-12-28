@@ -112,6 +112,28 @@ describe.skipIf(!existsSync(backend))('智能体带路清单和菜单', () => {
     pages.forEach(page => expect(router.resolve(page.path).matched, page.name).not.toHaveLength(0));
   });
 
+  it('菜单以外的页面，地址也要真有，而且确实不在菜单里', () => {
+    const source = readFileSync(backend, 'utf8');
+    const block = source.slice(source.indexOf('ELSEWHERE = {'), source.indexOf('LIST_PAGES |= ELSEWHERE'));
+    const elsewhere = [...block.matchAll(/^ {4}"([^"]+)": ListPage\("([^"]+)", "([^"]+)"/gm)];
+    expect(elsewhere).not.toHaveLength(0);
+    elsewhere.forEach(([, name, menu, path]) => {
+      expect(router.resolve(path).name, name).toBe(menu);
+      expect(
+        items.map(item => item.key),
+        `${name}在菜单里了，要挪到 LIST_PAGES`
+      ).not.toContain(menu);
+    });
+  });
+
+  it('写着“ERP 里没有”的，菜单里真的没有', () => {
+    const source = readFileSync(backend, 'utf8');
+    const block = source.slice(source.indexOf('NOT_IN_ERP'), source.indexOf('WAREHOUSE = frozenset'));
+    const missing = [...block.matchAll(/^ {4}"([^"]+)": \(/gm)].flatMap(([, names]) => names.split('、'));
+    expect(missing.length).toBeGreaterThan(8);
+    expect(items.map(item => item.label).filter(label => missing.includes(label))).toEqual([]);
+  });
+
   it('只因跟单才看得到的人，两边都不给入口', () => {
     const listed = readFileSync(access, 'utf8').match(/relatedReadOnly = \[([^\]]+)\]/)![1];
     const related = [...listed.matchAll(/'([^']+)'/g)]

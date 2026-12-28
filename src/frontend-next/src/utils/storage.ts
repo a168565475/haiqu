@@ -12,6 +12,10 @@ interface LocalData {
   assistantOpened: boolean;
   assistantWindow: FloatingBox;
   assistantMascot: FloatingBox;
+  /** 每个账号的消息看到哪了：用户编号 → 最后一条的时间 */
+  assistantSeen: Record<string, string>;
+  /** 停在某一页时搭过的话：今天说过的、以后不再说的 */
+  assistantHints: { day: string; said: string[]; off: string[] };
 }
 
 export const localStg = createStorage<LocalData>('local', import.meta.env.VITE_STORAGE_PREFIX);

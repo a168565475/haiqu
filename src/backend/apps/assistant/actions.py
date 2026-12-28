@@ -3,7 +3,7 @@
 现有接口的影响说明是按一类操作写的，用在单个操作上会误导，所以卡片一律用这里的说明。没登记的操作，管理员开不了，模型也看不见。
 """
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from django.conf import settings
@@ -17,12 +17,14 @@ from apps.production_tasks.models import ProductionTaskProduct, ProductionTaskSt
 from apps.workflow.factory_access import is_manager
 from apps.workshop_config.models import Craft
 
+from . import lead_actions
 from .pages import as_page, outsourcing_path, schedule_path, task_path, work_path
 from .tube_orders import may_create_tube, run_tube, tube_rows
 
 PRODUCTION_TASK, FACTORY_WORK, OUTSOURCING = "PRODUCTION_TASK", "FACTORY_WORK", "OUTSOURCING"
 WORK_STATUS = {"PENDING": "待接单", "IN_PROGRESS": "进行中", "BLOCKED": "遇到阻碍", "SUBMITTED": "待厂长验收", "COMPLETED": "已完成"}
 PRIORITY = {"NORMAL": "普通", "HIGH": "高", "URGENT": "紧急"}
+MOST = 20  # 一张卡最多几条
 RESULT = "他提交的结果"  # 这一行是别人写的话，不再给模型看一遍
 
 
@@ -48,6 +50,9 @@ class Action:
     undo: str = ""  # 反向操作；有的才给“撤回”
     priced: bool = False  # 单价要本人在卡片上填，填了才能确认
     vary: Callable[[dict], Wording | None] = lambda parameters: None  # 同一个操作，参数不同说法也不同
+    private_rows: frozenset[str] = frozenset()  # 这几行只给页面看，不给模型
+    follows: str = ""  # 跟着哪个操作开关，设置里不单独列
+    then: Callable[[object, object, list], None] | None = None  # 一张卡办完以后再做的：（本人，那张卡，办成的几条）
     supported: Callable[[], bool] = lambda: True  # 正式站可能没有打开这个模块
 
     def wording(self, parameters: dict) -> Wording:
@@ -190,6 +195,31 @@ def _work(name, label, impact, change_back, rows, **options) -> Action:
                   supported=_work_supported, **options)
 
 
+LEAD_COMPANY, LETTERS, LEAD_SEARCH = "LEAD_COMPANY", "LEAD_LETTERS", "LEAD_SEARCH"
+_SIGN_OFF = Wording("批量通过开发信", "只有标准五封。通过后排进发送队列，按发信设置里的时间和上限发，退订和退信的不发。信的内容不改。",
+                    "要停，到「开发信审核」里点“停止”，还没发出去的会取消；已经发出去的收不回。", final=True)
+
+
+def _sign_off(parameters: dict) -> Wording:
+    """没放进这张卡的也写明，免得他以为全办了。"""
+    left, supers = parameters.get("left"), parameters.get("supers")
+    return replace(_SIGN_OFF, impact=_SIGN_OFF.impact + (f"一张卡最多 {MOST} 组，还有 {left} 组没有放进来，这批办完再说一次。" if left else "")
+                   + (f"另有 {supers} 组超级开发信不在这张卡里，要到「开发信审核」逐封看。" if supers else ""))
+
+
+_company_path = lambda pk, result: f"/outreach/companies?open={pk}"  # noqa: E731
+
+
+def _later(name: str):
+    """跑完来报一声，见 ``lead_notices.py``。"""
+    def then(actor, proposal, items):
+        from . import lead_notices
+
+        getattr(lead_notices, name)(actor, proposal, items)
+
+    return then
+
+
 ACTIONS = {action.name: action for action in (
     Action("task-pause", "暂停生产任务", "暂停期间不能领料、下采购、外发和成品入库；报工照常可以录。", "可以撤回，或到生产任务页面点“恢复任务”。",
            PRODUCTION_TASK, _may("task-pause"), _on_task_page("pause"), _task_rows, _task_path, undo="task-resume"),
@@ -207,6 +237,19 @@ ACTIONS = {action.name: action for action in (
     _work("work-update", "改安排", "负责人会收到通知，到期提醒按新的来。", "不能撤回。要改回来就再改一次，负责人会再收到一次通知。", _update_rows, vary=_update_wording),
     _work("work-remind", "催办", "给负责人发一次催办，截止时间不变。", "发出去就收不回。", _remind_rows),
     _work("work-verify", "验收工作", "通过后这项工作算完成，不能改回；也可以退回让他补充。", "验收通过后不能改回。", _verify_rows, vary=_verify_wording),
+    Action(lead_actions.SEARCH, "搜索客户", "在后台上网找客户，一般要几分钟到半小时，搜到的进客户列表。搜好了在 ERP 里告诉你。", "搜了就花钱、花次数，撤不了。",
+           LEAD_SEARCH, lead_actions.allowed(lead_actions.SEARCH), lead_actions.perform, lead_actions.search_rows, lambda pk, result: "/outreach/search",
+           private_rows=frozenset({lead_actions.COST}), then=_later("tell_when_found")),
+    Action(lead_actions.APPROVE, _SIGN_OFF.label, _SIGN_OFF.impact, _SIGN_OFF.change_back,
+           LETTERS, lead_actions.allowed(lead_actions.APPROVE), lead_actions.perform, lead_actions.approve_rows, lambda pk, result: f"/outreach/sequences/{pk}",
+           private_rows=frozenset({lead_actions.EMAIL}), vary=_sign_off),
+    Action(lead_actions.UNFIT, "标不合适", "不再给他写开发信，指令搜索下次避开同类。", "可以撤回，或到客户页面点“恢复”。",
+           LEAD_COMPANY, lead_actions.allowed(lead_actions.UNFIT), lead_actions.perform, lead_actions.unfit_rows, _company_path, undo=lead_actions.RESTORE),
+    Action(lead_actions.RESTORE, "恢复客户", "去掉“不合适”，又可以给他写开发信。", "要改回，再标一次不合适。",
+           LEAD_COMPANY, lead_actions.allowed(lead_actions.RESTORE), lead_actions.perform, lead_actions.restore_rows, _company_path, follows=lead_actions.UNFIT),
+    Action(lead_actions.WRITE, "写开发信", "每家挑一个最合适的人，在后台写标准五封，写好了等你审核，不会自己发出去。写好了在 ERP 里告诉你。",
+           "写好以后不想发，到「开发信审核」里点“放弃”。",
+           LEAD_COMPANY, lead_actions.allowed(lead_actions.WRITE), lead_actions.perform, lead_actions.write_rows, _company_path, then=_later("tell_when_written")),
 )}
 
 
@@ -219,5 +262,5 @@ def supported_actions() -> dict[str, Action]:
 
 
 def open_actions(names) -> list[str]:
-    """管理员开放的，而且现在的程序还支持。"""
-    return [name for name in supported_actions() if name in set(names)]
+    """管理员开放的，而且现在的程序还支持。跟着别的操作走的，那个开了它就开。"""
+    return [name for name, action in supported_actions().items() if (action.follows or name) in set(names)]

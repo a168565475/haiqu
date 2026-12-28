@@ -243,11 +243,102 @@ export interface AssistantSchedule {
   created_at: string;
 }
 
+/** 他接着哪条消息问的 */
+export interface AssistantQuote {
+  id: string;
+  title: string;
+  body: string;
+  source_label: string;
+  at: string;
+}
+
+/** 智能体里的一条消息：就是 ERP 的站内通知，另外标明是谁交代的 */
+export interface AssistantMessage {
+  id: string;
+  source: 'WATCH' | 'SCHEDULE' | 'TASK' | 'ERP';
+  source_label: string;
+  event_code: string;
+  event_name: string;
+  title: string;
+  body: string;
+  created_at: string;
+  read_at: string | null;
+  target_accessible: boolean;
+  /** 本来就是一段对话的，直接打开那一段 */
+  conversation_id: string | null;
+}
+
+export interface AssistantOpenedMessage extends AssistantMessage {
+  /** 盯的那张单在哪 */
+  link: { title: string; path: string; label: string } | null;
+}
+
+export interface AssistantMessagePage {
+  data: AssistantMessage[];
+  count: number;
+  page: number;
+  unread: number;
+}
+
+/** 点了就打开页面、一步步带着办 */
+export interface AssistantShortcut {
+  title: string;
+  path: string;
+  guide: AssistantGuide;
+}
+
+/** 停在某一页时搭的话 */
+export interface AssistantHint {
+  path: string;
+  text: string;
+  do: AssistantShortcut[];
+  ask: string;
+}
+
+export interface AssistantShortcuts {
+  do: AssistantShortcut[];
+  ask: string[];
+  hints: AssistantHint[];
+}
+
+/** 选项卡上的一项 */
+export interface AssistantPickField {
+  name: string;
+  label: string;
+  kind: 'CHOICE' | 'TEXT' | 'DATE' | 'TIME';
+  many: boolean;
+  optional: boolean;
+  /** 写在名字旁边的一句，例如不选会怎样 */
+  aside: string;
+  /** 能自己打字时，框里的提示 */
+  typed: string;
+  hint: string;
+  rows: { value: string; label: string; note: string }[];
+  more: number;
+}
+
+export type AssistantPickAnswer = { values: string[]; text: string };
+
+/** 选项卡：办事还缺哪几项，点完程序接着办 */
+export interface AssistantPick {
+  id: string;
+  label: string;
+  state: 'WAITING' | 'CHOSEN' | 'VOID' | 'EXPIRED';
+  expires_at: string;
+  fields_to_pick: AssistantPickField[];
+  chosen: { label: string; text: string }[];
+  outcome: string;
+  proposal_id: string | null;
+  /** 这一批办完以后还有几个 */
+  left: number;
+}
+
 export interface AssistantTurn {
   id: string;
   conversation_id: string;
   number: number;
   question: string;
+  about: AssistantQuote | null;
   status: AssistantTurnStatus;
   status_label: string;
   active: boolean;
@@ -256,6 +347,8 @@ export interface AssistantTurn {
   error: string;
   links: Record<string, string>;
   actions: AssistantAction[];
+  /** 下一步按钮；点了只传是哪一个 */
+  followups: { key: string; title: string; used: boolean }[];
   warnings: string[];
   steps: AssistantStep[];
   /** 这一问记下、还没撤销的 */
@@ -264,6 +357,7 @@ export interface AssistantTurn {
   exports: AssistantFile[];
   /** 替他备好的表 */
   drafts: AssistantDraft[];
+  picks: AssistantPick[];
   /** 确认卡 */
   proposals: AssistantProposal[];
   tasks: AssistantTask[];
@@ -272,6 +366,8 @@ export interface AssistantTurn {
   /** 查询次数用完了，还没查完 */
   unfinished: boolean;
   reported: boolean;
+  /** 点过“有用”；空的是管理员没有开放，不显示按钮 */
+  useful: boolean | null;
   report_note: string;
   created_at: string;
   finished_at: string | null;
@@ -291,6 +387,8 @@ export interface AssistantConversationDetail extends AssistantConversation {
 export interface AssistantAsk {
   question: string;
   conversation_id?: string;
+  /** 接着哪条消息问的 */
+  message_id?: string;
   page?: string;
   file_ids?: string[];
 }
@@ -352,7 +450,8 @@ export interface AssistantRole {
   name: string;
 }
 
-export type AssistantRoleNoteKind = 'NOTE' | 'ALIAS';
+/** WAY 是程序从办成的事里提的做法，页面上只能审，不能新写 */
+export type AssistantRoleNoteKind = 'NOTE' | 'ALIAS' | 'WAY';
 export type AssistantRoleNoteStatus = 'PROPOSED' | 'APPROVED' | 'REJECTED' | 'DISABLED';
 
 /** 员工看到的本岗位的约定 */
@@ -377,6 +476,10 @@ export interface AssistantRoleNote extends AssistantRoleRule {
   created_at: string;
   /** 像是现在的数时，提醒管理员确认 */
   hint: string;
+  /** 做法才有：最近出现了几次、几个人 */
+  seen: string;
+  /** 做法待审核时才有：员工点过“有用”的问法，去掉了名字和单号 */
+  examples: string[];
 }
 
 export interface AssistantRoleNotes {

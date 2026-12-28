@@ -1,4 +1,4 @@
-"""「系统配置 → AI 模型」里企业智能体那一块：沿用获客的，或者用自己的 Key 和地址。只看得到、只改得了智能体自己的 Key。"""
+"""「系统配置 → AI 模型」里企业智能体那一块：OpenAI（沿用获客的，或者用自己的 Key 和地址）或 DeepSeek，两家的设置各存各的。只看得到、只改得了智能体自己的 Key。"""
 from datetime import timedelta
 
 from django.db import transaction
@@ -21,7 +21,7 @@ from apps.ai_gateway.api.serializers import (
     AIModelOptionSerializer,
     AIUsageSerializer,
 )
-from apps.ai_gateway.models import AIKey, AIModule
+from apps.ai_gateway.models import AIKey, AIModule, LLMProvider
 from apps.core.api.concurrency import etag_for_instance, require_matching_etag
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 
@@ -30,6 +30,7 @@ from ..models import AssistantSettings
 from ..permissions import MANAGE
 
 MODULE = AIModule.ASSISTANT
+PROVIDERS = [LLMProvider.OPENAI.value, LLMProvider.DEEPSEEK.value]
 CHECK_TASK = ai_services.ASSISTANT_TASKS + "connection_check"
 
 
@@ -39,6 +40,8 @@ class AssistantModelReadSerializer(serializers.Serializer):
     openai_model = serializers.CharField()
     openai_base_url = serializers.CharField(help_text="单独设置时用的地址")
     reasoning_effort = serializers.CharField()
+    deepseek_model = serializers.CharField()
+    deepseek_effort = serializers.CharField()
     env_key_available = serializers.BooleanField()
     updated_at = serializers.DateTimeField(allow_null=True)
     updated_by_name = serializers.CharField()
@@ -49,6 +52,8 @@ class AssistantModelPageSerializer(serializers.Serializer):
     keys = AIKeySerializer(many=True)
     reasoning_choices = serializers.ListField(child=serializers.CharField())
     models = AIModelOptionSerializer(many=True)
+    deepseek_efforts = serializers.ListField(child=serializers.CharField())
+    deepseek_models = AIModelOptionSerializer(many=True)
     usage_today = AIUsageSerializer()
     usage_30d = AIUsageSerializer()
 
@@ -57,11 +62,18 @@ class AssistantModelPageResponseSerializer(serializers.Serializer):
     data = AssistantModelPageSerializer()
 
 
+class AssistantKeyCreateSerializer(AIKeyCreateSerializer):
+    provider = serializers.ChoiceField(choices=PROVIDERS, default=LLMProvider.OPENAI.value)
+
+
 class AssistantModelUpdateSerializer(serializers.Serializer):
+    provider = serializers.ChoiceField(choices=PROVIDERS, required=False)
     own_connection = serializers.BooleanField(required=False)
     openai_model = serializers.ChoiceField(choices=list(ai_services.MODELS), required=False)
     openai_base_url = serializers.URLField(max_length=250, required=False, allow_blank=True)
     reasoning_effort = serializers.ChoiceField(choices=ai_services.REASONING_EFFORTS, required=False, allow_blank=True)
+    deepseek_model = serializers.ChoiceField(choices=list(ai_services.DEEPSEEK_MODELS), required=False)
+    deepseek_effort = serializers.ChoiceField(choices=ai_services.DEEPSEEK_EFFORTS, required=False)
 
     def validate_openai_base_url(self, value):
         if value and not value.startswith("https://"):
@@ -82,11 +94,13 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
         today = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
         response = Response({"data": {
             "settings": {
-                "provider": "openai",
+                "provider": config.provider,
                 "own_connection": config.own_connection,
                 "openai_model": config.model_name,
                 "openai_base_url": config.llm_base_url or ai_services.DEFAULT_OPENAI_BASE_URL,
                 "reasoning_effort": config.reasoning_effort,
+                "deepseek_model": config.deepseek_model,
+                "deepseek_effort": config.deepseek_effort,
                 "env_key_available": False,  # 单独设置后不用服务器环境变量里的 Key
                 "updated_at": config.updated_at if config.updated_by_employee_id else None,
                 "updated_by_name": getattr(config.updated_by_employee, "display_name", "") or "",
@@ -94,6 +108,8 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
             "keys": key_rows(MODULE),
             "reasoning_choices": ai_services.REASONING_EFFORTS,
             "models": model_options(),
+            "deepseek_efforts": ai_services.DEEPSEEK_EFFORTS,
+            "deepseek_models": model_options(ai_services.DEEPSEEK_MODELS),
             "usage_today": ai_services.module_usage(MODULE, today),
             "usage_30d": ai_services.module_usage(MODULE, now - timedelta(days=30)),
         }}, status=response_status)
@@ -121,11 +137,11 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
         services.update_settings(data={names.get(name, name): value for name, value in data.items()}, employee=request.employee, request=request)
         return self._respond()
 
-    @extend_schema(request=AIKeyCreateSerializer, responses=AssistantModelPageResponseSerializer)
+    @extend_schema(request=AssistantKeyCreateSerializer, responses=AssistantModelPageResponseSerializer)
     @action(detail=False, methods=["post"], url_path="keys")
     @transaction.atomic
     def create_key(self, request):
-        key = ai_services.create_key(**self._checked(AIKeyCreateSerializer, request.data), employee=request.employee, module=MODULE)
+        key = ai_services.create_key(**self._checked(AssistantKeyCreateSerializer, request.data), employee=request.employee, module=MODULE)
         services.log_key(key, "CREATED", employee=request.employee, request=request)
         return self._respond(status.HTTP_201_CREATED)
 
@@ -161,6 +177,6 @@ class ModelSettingsViewSet(viewsets.GenericViewSet):
         key = find_key(MODULE, key_id) if key_id else None
         config = AssistantSettings.load()
         result = ai_services.test_connection(only_key=key, resolved=services.model_config(config, only_key=key), task=CHECK_TASK)
-        if key is None and not config.own_connection:
+        if key is None and config.provider == LLMProvider.OPENAI and not config.own_connection:
             result["key_name"] = ""  # 用的是获客的 Key，管智能体的人不该看到它叫什么
         return Response({"data": result})

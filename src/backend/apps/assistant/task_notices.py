@@ -8,6 +8,7 @@ from apps.wecom.notification_catalog import ASSISTANT_TASK, ASSISTANT_TASK_NAME
 
 from .models import BackgroundTask, Schedule, TaskStatus, Watch
 
+PREFIX = "企业智能体："  # 铃铛里分得清是谁说的；智能体自己的消息页不显示
 NO_CONVERSATION = UUID(int=0)  # 对话删了的：页面只打开“我的智能体”，不去找对话
 
 
@@ -26,7 +27,7 @@ def _send(about: BackgroundTask | Watch | Schedule, key: str, title: str, body: 
     conversation = str(conversation_id or (about.turn.conversation_id if about.turn_id else NO_CONVERSATION))
     event, created = NotificationEvent.objects.get_or_create(idempotency_key=key, defaults={
         "event_code": ASSISTANT_TASK, "object_type": about._meta.label, "object_id": str(about.pk), "rule_version": 0, "template_name": ASSISTANT_TASK_NAME,
-        "context": {}, "rendered_title": f"企业智能体：{title}", "rendered_body": body,
+        "context": {}, "rendered_title": f"{PREFIX}{title}", "rendered_body": body,
         "target": {"target_key": "assistant-conversation", "route_name": "assistant-mine", "object_id": conversation, "params": {}}})
     if created:
         recipient = NotificationRecipient.objects.create(event=event, employee=about.employee, employee_name=about.employee.display_name, scope=ASSISTANT_TASK)

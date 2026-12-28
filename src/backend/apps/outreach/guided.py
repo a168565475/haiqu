@@ -7,6 +7,7 @@
 """
 import math
 import re
+from dataclasses import dataclass
 from datetime import timedelta
 from statistics import linear_regression
 from uuid import uuid4
@@ -23,13 +24,14 @@ from .guided_options import (
     COMPANY_SUFFIXES, DIRECTION_BY_CODE, DIRECTIONS, DIRECTORY_SITES, PACK_ALIASES, PACK_TERMS, PAINS, SIZES,
 )
 from .models import (
-    Evidence, EvidenceSource, SearchKind, SearchRun, SearchRunStatus, SearchSettings, SearchTrigger,
+    Evidence, EvidenceSource, SearchChannel, SearchKind, SearchRun, SearchRunStatus, SearchSettings, SearchTrigger,
 )
 from .normalization import normalize_domain
 from .search_options import BUYER_TYPE_NAMES, PRODUCT_NAMES
 
 MAX_PER_COUNTRY = 100
 MAX_TOTAL = 200
+QUEUE_LIMIT = 40  # 一个人同时排着的搜索最多几次
 KNOWN_LIMIT = 300  # 告诉 AI 这个国家已有哪些客户，最多带最近的几家
 TOKENS_PER_COMPANY = 700
 FACTS_PAGE = "对外事实使用规则"
@@ -120,6 +122,14 @@ def describe(request: dict) -> str:
     return "，".join(parts) + "。"
 
 
+def short(request: dict) -> str:
+    """一句话说清搜什么：确认卡的标题、搜完的通知用。"""
+    countries = [{item["value"]: item["zh"] for item in country_options()}.get(code, code) for code in request["markets"]]
+    where = "、".join(countries[:3]) + (f" 等 {len(countries)} 国" if len(countries) > 3 else "")
+    buyers = [BUYER_TYPE_NAMES.get(word.lower(), word) for word in request["buyer_types"]]
+    return f"找{where}的{'、'.join(buyers[:2]) or '买家'}{'等' if len(buyers) > 2 else ''}"
+
+
 def split(count: int, directions: list[str], limit: int) -> list[tuple[str, int]]:
     """[(方向, 找几家)]：家数平分给几次；方向比家数多时只用前面几个，家数多时方向轮着再来。"""
     times = max(min(len(directions), count), math.ceil(count / limit))
@@ -127,9 +137,18 @@ def split(count: int, directions: list[str], limit: int) -> list[tuple[str, int]
     return [(directions[index % len(directions)], base + (index < extra)) for index in range(times)]
 
 
-@transaction.atomic
-def queue_guided(*, markets: list[str], products: list[str], count: int, directions: list[str], buyer_types: list[str] | None = None,
-                 size: str = "ANY", pains: list[str] | None = None, note: str = "", preset: str = "", employee=None) -> list[SearchRun]:
+@dataclass(frozen=True)
+class Plan:
+    """一条指令怎么搜：哪个渠道、分成哪几次。只算不排队。"""
+
+    channel: SearchChannel
+    request: dict
+    text: str  # 写成一段中文的指令
+    pieces: tuple[tuple[str, int, str, int], ...]  # （国家, 第几次, 方向, 找几家）
+
+
+def plan(*, markets: list[str], products: list[str], count: int, directions: list[str], buyer_types: list[str] | None = None,
+         size: str = "ANY", pains: list[str] | None = None, note: str = "", preset: str = "") -> Plan:
     from . import search
 
     config = SearchSettings.load()
@@ -137,8 +156,7 @@ def queue_guided(*, markets: list[str], products: list[str], count: int, directi
     products, buyer_types = search._words(products), search._words(buyer_types)
     if not products:
         raise ValidationError({"products": ["请选主推品类。"]})
-    product, buyer_type = ", ".join(products), ", ".join(buyer_types)
-    if len(product) > 500 or len(buyer_type) > 500:
+    if len(", ".join(products)) > 500 or len(", ".join(buyer_types)) > 500:
         raise ValidationError({"products": ["选得太多了，少选几个。"]})
     directions = list(dict.fromkeys(directions or []))
     if not directions or any(code not in DIRECTION_BY_CODE for code in directions):
@@ -150,14 +168,38 @@ def queue_guided(*, markets: list[str], products: list[str], count: int, directi
     channel = search.ready_channel()
     request = {"preset": preset, "markets": codes, "products": products, "buyer_types": buyer_types, "size": size,
                "pains": list(dict.fromkeys(pains or [])), "directions": directions, "note": " ".join(note.split())[:300], "count": count}
-    text = describe(request)
-    batch, runs = uuid4(), []
-    for code in codes:
-        for step, (direction, target) in enumerate(split(count, directions, config.companies_per_search), 1):
-            runs.append(SearchRun.objects.create(
-                channel=channel, kind=SearchKind.GUIDED, market=code, product=product, buyer_type=buyer_type, target_count=target,
-                direction=direction, batch=batch, step=step, brief={"request": request, "text": text},
-                trigger=SearchTrigger.MANUAL, requested_by_employee=employee))
+    pieces = tuple((code, step, direction, target) for code in codes
+                   for step, (direction, target) in enumerate(split(count, directions, config.companies_per_search), 1))
+    return Plan(channel, request, describe(request), pieces)
+
+
+@transaction.atomic
+def queue_guided(*, employee=None, **request) -> list[SearchRun]:
+    planned, batch = plan(**request), uuid4()
+    product, buyer_type = ", ".join(planned.request["products"]), ", ".join(planned.request["buyer_types"])
+    return [SearchRun.objects.create(
+        channel=planned.channel, kind=SearchKind.GUIDED, market=code, product=product, buyer_type=buyer_type, target_count=target,
+        direction=direction, batch=batch, step=step, brief={"request": planned.request, "text": planned.text},
+        trigger=SearchTrigger.MANUAL, requested_by_employee=employee) for code, step, direction, target in planned.pieces]
+
+
+def waiting(employee) -> int:
+    """他还有几次搜索没搜完。"""
+    return SearchRun.objects.filter(status__in=OPEN, requested_by_employee=employee).count()
+
+
+def check_queue(adding: int, already: int) -> None:
+    if already + adding > QUEUE_LIMIT:
+        raise ValidationError({"detail": [f"这条指令要搜 {adding} 次，加上排队的 {already} 次超过 "
+                                          f"{QUEUE_LIMIT} 次。少选几个国家或方向，或等搜完再加。"]})
+
+
+@transaction.atomic
+def start(*, employee, **request) -> list[SearchRun]:
+    """页面和智能体都从这里开始搜：连排队的一共不超过 ``QUEUE_LIMIT`` 次，超过就整批退回。"""
+    already = waiting(employee)
+    runs = queue_guided(**request, employee=employee)
+    check_queue(len(runs), already)
     return runs
 
 

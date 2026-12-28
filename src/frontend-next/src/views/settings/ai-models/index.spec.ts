@@ -28,8 +28,9 @@ vi.mock('@/api/outreach', async importOriginal => ({
 }));
 
 const usage = { calls: 1, failed: 0, input_tokens: 12_000, output_tokens: 5, cost_usd: 0.01 };
-const key = (id: string) => ({
+const key = (id: string, provider = 'openai') => ({
   id,
+  provider,
   name: `账号 ${id}`,
   hint: 'sk-…ab12',
   is_active: true,
@@ -175,16 +176,28 @@ it('第一条已是首选；删除要确认后带版本号提交', async () => {
   expect(deleteAiKey).toHaveBeenCalledWith('k2', '"k2"');
 });
 
-const assistantPage = (own: boolean, keys = [key('a1')]) => {
+const deep = { deepseek_model: 'ds-flash', deepseek_effort: 'low' };
+const assistantPage = (own: boolean, keys = [key('a1')], current?: string) => {
   const { data } = pageData();
   const { provider, openai_model, openai_base_url, reasoning_effort } = data.settings;
-  const settings = { provider, openai_model, openai_base_url, reasoning_effort, own_connection: own };
-  return { data: { data: { ...data, settings, keys } }, headers: { etag: '"a-v1"' } };
+  const settings = {
+    provider: current ?? provider,
+    openai_model,
+    openai_base_url,
+    reasoning_effort,
+    own_connection: own,
+    ...deep
+  };
+  const deepseek_models = ['ds-flash', 'ds-pro'].map(id => ({ ...data.models[0], id, name: id }));
+  return {
+    data: { data: { ...data, settings, keys, deepseek_models, deepseek_efforts: ['none', 'low', 'max'] } },
+    headers: { etag: '"a-v1"' }
+  };
 };
-const openAssistant = async (own: boolean, keys = [key('a1')]) => {
+const openAssistant = async (own: boolean, keys = [key('a1')], current?: string) => {
   permissions.clear();
   permissions.add('assistant.manage_assistant');
-  vi.spyOn(apiClient, 'get').mockResolvedValue(assistantPage(own, keys));
+  vi.spyOn(apiClient, 'get').mockResolvedValue(assistantPage(own, keys, current));
   await open();
 };
 const connection = (label: string) => wrapper.findAll('.el-radio').find(item => item.text() === label)!;
@@ -202,14 +215,21 @@ it('沿用获客的：不显示 Key 和地址，型号照样能单独选', async
   await openAssistant(false);
   expect(wrapper.text()).not.toContain('添加 Key');
   expect(wrapper.text()).not.toContain('接口地址');
-  expect(wrapper.text()).not.toContain('模型供应商');
+  expect(wrapper.text()).not.toContain('假模型');
   const patch = vi.spyOn(apiClient, 'patch').mockResolvedValue(assistantPage(false));
   await wrapper.findAll('.model-card')[1].trigger('click');
   await wrapper.find('[data-testid="save-ai"]').trigger('click');
   await flushPromises();
   expect(patch).toHaveBeenCalledWith(
     `${base}settings/`,
-    { own_connection: false, openai_model: 'model-b', openai_base_url: '', reasoning_effort: '' },
+    {
+      provider: 'openai',
+      own_connection: false,
+      openai_model: 'model-b',
+      openai_base_url: '',
+      reasoning_effort: '',
+      ...deep
+    },
     { headers: { 'If-Match': '"a-v1"' } }
   );
 });
@@ -223,7 +243,11 @@ it('换成单独设置：先加 Key、先测 Key 都不会把选择冲掉，也�
   await flushPromises();
   await typeKey('test-only-key');
   await saveKey();
-  expect(post).toHaveBeenCalledWith(`${base}keys/`, { name: 'Key 1', api_key: 'test-only-key' });
+  expect(post).toHaveBeenCalledWith(`${base}keys/`, {
+    name: 'Key 1',
+    api_key: 'test-only-key',
+    provider: 'openai'
+  });
   expect(wrapper.text()).not.toContain('正在用'); // 还没换过去
   expect(connection('单独设置').classes()).toContain('is-checked');
 
@@ -257,4 +281,60 @@ it('沿用获客的时测试连接，不显示获客的 Key 叫什么', async ()
   await button(wrapper, '保存并测试连接').trigger('click');
   await flushPromises();
   expect(wrapper.find('[data-testid="test-result"]').text()).toContain('用的是获客的 Key');
+});
+
+it('获客那块没有 DeepSeek 可选', async () => {
+  await open();
+  expect(wrapper.text()).not.toContain('DeepSeek');
+});
+
+it('换成 DeepSeek：只列它的 Key 和型号，OpenAI 那份原样留着一起提交', async () => {
+  await openAssistant(false, [key('a1'), key('d1', 'deepseek')]);
+  await connection('DeepSeek').find('input').setValue(true);
+  expect(wrapper.text()).toContain('账号 d1');
+  expect(wrapper.text()).not.toContain('账号 a1');
+  expect(wrapper.text()).not.toContain('沿用获客的');
+  expect(wrapper.text()).not.toContain('正在用'); // 还没保存
+  expect(rowActionKeys(wrapper)).toEqual(['test', 'replace', 'rename', 'delete']);
+  await wrapper.findAll('.model-card')[1].trigger('click');
+  const highest = wrapper.findAll('.el-radio-button').find(item => item.text() === '最高')!;
+  await highest.find('input').setValue(true);
+  const moved = assistantPage(false, [key('d1', 'deepseek')], 'deepseek');
+  const patch = vi.spyOn(apiClient, 'patch').mockResolvedValue(moved);
+  await wrapper.find('[data-testid="save-ai"]').trigger('click');
+  await flushPromises();
+  expect(patch.mock.calls[0][1]).toEqual({
+    provider: 'deepseek',
+    own_connection: false,
+    openai_model: 'model-a',
+    openai_base_url: '',
+    reasoning_effort: '',
+    deepseek_model: 'ds-pro',
+    deepseek_effort: 'max'
+  });
+  expect(wrapper.text()).toContain('正在用');
+});
+
+it('给 DeepSeek 加 Key 要说明是哪一家的；测试后写出账号余额', async () => {
+  await openAssistant(false, [key('a1')]);
+  await connection('DeepSeek').find('input').setValue(true);
+  await button(wrapper, '添加 Key').trigger('click');
+  await flushPromises();
+  expect(view().textContent).toContain('添加 DeepSeek 的 API Key');
+  await typeKey('test-only-key');
+  const added = assistantPage(false, [key('a1'), key('d1', 'deepseek')]);
+  const post = vi.spyOn(apiClient, 'post').mockResolvedValue(added);
+  await saveKey();
+  expect(post).toHaveBeenCalledWith(`${base}keys/`, { name: 'Key 1', api_key: 'test-only-key', provider: 'deepseek' });
+  const answer = { ok: true, key_name: '账号 d1', model: 'm', latency_ms: 900, reply: 'hi', balance: '99.93 元' };
+  post.mockResolvedValue({ data: { data: answer } });
+  vi.spyOn(apiClient, 'get').mockResolvedValue(added);
+  wrapper.findComponent(RowActions).vm.$emit('select', 'test');
+  await flushPromises();
+  expect(wrapper.find('[data-testid="test-result"]').text()).toContain('账号余额 99.93 元');
+});
+
+it('正在用 DeepSeek 却没有能用的 Key 时写明用不了，别家有 Key 也不算', async () => {
+  await openAssistant(true, [key('a1'), { ...key('d1', 'deepseek'), is_active: false }], 'deepseek');
+  expect(wrapper.text()).toContain('企业智能体没有可用的 Key，现在用不了。请添加或启用一个，或者换回 OpenAI。');
 });

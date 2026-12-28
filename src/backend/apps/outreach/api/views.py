@@ -387,18 +387,8 @@ class LeadCompanyViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
                              "message": f"已把 {count} 家改为「{name}」负责。"})
         if not user.has_perm("outreach.add_sequence"):
             raise PermissionDenied("没有生成开发信的权限。")
-        sequence_services.active_template()  # 没有启用的模板就当场说，不排队
-        fresh = [c.pk for c in companies if c.letter_stage not in generation_queue.DONE_STAGES
-                 and not (c.letter_stage == LetterStage.UNDELIVERED and c.undelivered_code in sequence_services.REFUSED_US)]
-        contacts = generation_queue.best_contact_per_company(generation_queue.eligible_contacts(fresh))
-        count = generation_queue.request_generation(contacts=contacts, employee=request.employee)
-        done = len(companies) - len(fresh)
-        no_email, blocked = generation_queue.skipped_reasons(fresh, contacts)
-        message = f"已排队生成 {count} 组开发信" + ("，生成后在「开发信审核」里审核。" if count else "。") \
-            + (f"{done} 家已经生成过或正在生成，没有再生成。" if done else "") \
-            + (f"{no_email} 家没有邮箱，先补联系人邮箱。" if no_email else "") \
-            + (f"{blocked} 家的邮箱这次不能发（退订、已有进行中的开发信、排除级或不合适）。" if blocked else "")
-        return Response({"action": "generate", "count": count, "skipped": len(data["ids"]) - len(fresh), "message": message})
+        batch = generation_queue.request_batch(companies=companies, employee=request.employee)
+        return Response({"action": "generate", "count": len(batch.contacts), "skipped": len(data["ids"]) - len(companies) + batch.done, "message": batch.text})
 
     def get_serializer_class(self):
         if self.action == "create":

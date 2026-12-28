@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus';
 import { ArrowDown, Brush, Check, Expand, Fold, Moon, Sunny, SwitchButton } from '@element-plus/icons-vue';
 import { getLogoutErrorMessage } from '@/api/auth';
 import { themeOptions, useThemeStore } from '@/store/modules/theme';
+import { useAssistantStore } from '@/store/modules/assistant';
 import { isWeComBrowser } from '@/utils/wecom';
 import AssistantButton from '@/components/assistant/assistant-button.vue';
 import AccountSwitchMenuItems from '@/components/auth/AccountSwitchMenuItems.vue';
@@ -24,6 +25,7 @@ const topMenu = computed(() => layoutMode.value.startsWith('horizontal'));
 const themeDrawerVisible = ref(false);
 const router = useRouter();
 const auth = useAuthStore();
+const assistant = useAssistantStore();
 const themeStore = useThemeStore();
 const inWeCom = isWeComBrowser();
 const loggingOut = ref(false);
@@ -85,7 +87,8 @@ function handleCommand(command: string) {
       <div class="flex-1"></div>
     </template>
     <AssistantButton />
-    <HeaderMessages />
+    <!-- 用得了智能体的，消息在智能体里看 -->
+    <HeaderMessages v-if="assistant.checked && !assistant.hasMessages" />
     <ElDropdown trigger="click" placement="bottom-end" @command="themeStore.setThemeScheme">
       <button type="button" class="header-button" aria-label="选择界面主题" title="选择界面主题">
         <ElIcon :size="18"><component :is="themeStore.darkMode ? Moon : Sunny" /></ElIcon>

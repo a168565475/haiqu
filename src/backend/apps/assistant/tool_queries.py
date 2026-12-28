@@ -6,6 +6,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from functools import reduce
+from operator import or_
 from typing import Any
 
 from django.db.models import Q
@@ -212,6 +214,7 @@ def find_tasks(actor, args) -> Found:
     found = list(tasks.select_related("customer_account", "planner").prefetch_related("products__unit")[:_every_row.get() or MAX_ROWS])
     rows = [{
         "task_number": task.task_number, **_own_number(args, order_number=task.order_number), "status": task.get_status_display(),
+        **({"paused_because": as_material(task.status_reason)} if task.status == ProductionTaskStatus.PAUSED and task.status_reason else {}),
         "customer": (task.customer_account.short_name or task.customer_account.account_name) if task.customer_account_id else None,
         "delivery_date": task.delivery_date, "overdue_days": _overdue(task.delivery_date, today, task.status in CLOSED),
         "planner": task.planner.display_name if task.planner_id else None,
@@ -253,8 +256,15 @@ def _step_text(step) -> str:
     return f"{step['craft']} {orders or step['progress'] or '进度不明'}"
 
 
+def _with_parts(actor, wanted: list[str]) -> list[str]:
+    """大单号换成它的几张分单；别的查询按开头对，这里要一张张查。"""
+    known = list(visible_tasks(actor).filter(reduce(or_, (Q(task_number=item) | Q(task_number__startswith=item + "-") for item in wanted))).order_by("task_number").values_list("task_number", flat=True))
+    return list(dict.fromkeys(number for item in wanted for number in ([item] if item in known else [one for one in known if _number_matches([item], one)] or [item])))
+
+
 def production_progress(actor, args) -> Found:
     wanted = _numbers(args)
+    wanted = _with_parts(actor, wanted) if wanted else []
     warnings: list[str] = []
     if wanted:
         rows = []
@@ -692,4 +702,6 @@ def search_history(actor, args) -> Found:
         turns = turns.filter(Q(question__icontains=word) | Q(answer__icontains=word))
     rows = [{"asked_at": turn.created_at, "question": as_material(turn.question[:200]), "answer": as_material(turn.answer[:400])} for turn in turns[:10]]
     total = turns.count()
+    if not rows:  # “昨天问的那种”多半就在这次对话里，隔了一天还是同一个对话
+        return Found({"rows": [], "note": "没有翻到。先看这次对话前面说过的，他说“昨天、上次”的多半就在上面；上面也没有，再请他说是哪一个。"}, total=0)
     return Found(rows, total=total, truncated=total > len(rows), warnings=("这是以前的回答，里面的数字可能已经变了，要用请重新查。",) if rows else ())

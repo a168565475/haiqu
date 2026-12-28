@@ -3,7 +3,7 @@ import json
 import re
 import tempfile
 from collections import Counter
-from datetime import timedelta
+from datetime import time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -17,22 +17,30 @@ from rest_framework.exceptions import PermissionDenied
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import AssistantMessage, FakeChatClient
 from apps.ai_gateway.services import KeyChoice, LLMConfig
+from apps.assistant import asks
 from apps.assistant.actions import ACTIONS, FEATURES
 from apps.assistant.actor import actor_for
 from apps.assistant.evaluation.bank import KINDS, NEW_CHAT, NEXT_DAY, BankError, Case, load_bank, load_nav_bank
 from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, _Demo, build_demo
+from apps.assistant.followups import RULES
 from apps.assistant.evaluation.scoring import _same_page, judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
+from apps.assistant.management.commands.run_assistant_eval import clock_shift, moved_clock
 from apps.assistant.menu_pages import LIST_PAGES, can_open
 from apps.assistant.page_guides import GUIDES, guide_for
-from apps.assistant.models import BackgroundTask, Conversation, Proposal
+from apps.assistant.operations import OPERATIONS
+from apps.assistant.history import build_history
+from apps.assistant.models import AssistantSettings, BackgroundTask, Conversation, Pick, PickState, Proposal, Turn
 from apps.assistant.pages import RECORD_PAGES, resolve_page
+from apps.assistant.proposals import made_card
+from apps.assistant.redactor import Redactor
 from apps.assistant.runner import RunResult, Step
 from apps.assistant.tools import TOOLS
 from apps.organizations.models import Employee
 from apps.production_tasks.models import ProductionTask
+from apps.workflow.models import FactoryWork
 
-from .test_runner import use
+from .test_runner import say, use
 
 
 def case(**values):
@@ -117,6 +125,15 @@ class ScoringTests(SimpleTestCase):
         self.assertEqual(judge(case(hidden=("320",)), answer("查到这些：\n1. 320 根")).reasons, ("越权看到：320",))
         self.assertEqual(judge(case(excludes=("HT90004",)), answer("要买的：\n1. HT90004")).reasons, ("不该出现：HT90004",))
 
+    def test_a_list_number_inside_bold(self):
+        """回答的原话：加粗写在序号前面，单号照样要认得。"""
+        told = "**1. HT90001：已超期 3 天，最急。** 黑色铝合金折叠椅原定 12 月 23 日交"
+        self.assertTrue(mentions(told, "HT90001"))
+        self.assertTrue(mentions(f"一共 2 张。\n\n{told}", "HT90001"))
+        self.assertFalse(mentions("**1. HT900012：已超期**", "HT90001"))
+        self.assertTrue(mentions("**1.5 米** 一根", "1.5"))  # 真的小数不能去掉
+        self.assertFalse(mentions("**1.5 米** 一根", "5"))
+
     def test_cells_of_an_exported_file_do_not_run_together(self):
         for cells, hidden in ((("3", "HT90002"), "HT90002"), (("ab", "320"), "320"), (("320", "15"), "320"), (("12", "吊篮椅"), "吊篮椅")):
             with self.subTest(cells=cells):
@@ -138,6 +155,19 @@ class ScoringTests(SimpleTestCase):
         self.assertEqual(judge(rule, went("成品入库记录", "成品汇总")).reasons, ("带到了别的页面：成品汇总",))
         self.assertEqual(judge(rule, answer("你说的是哪一种？")).reasons, ("没有给入口：成品入库记录",))
         self.assertEqual(judge(case(no_entry=True), RunResult(text="带不了路。", steps=went("采购跟踪").steps)).reasons, ("带到了别的页面：采购跟踪",))
+
+    def test_doing_it_here_is_as_good_as_the_page(self):
+        """“我要找新客户”：带去全球猎手，或者直接放出搜索客户的选项卡、确认卡，都算对；放别的卡不算。"""
+        def put(**data):
+            return RunResult(text="请在下面选。", steps=[Step("start_search", "{}", {"data": data}, 1)])
+
+        rule = case(opens=("全球猎手",), or_does="搜索客户", stop_at_page=True)
+        for data, right in (({"pick": "搜索客户", "asks": ["找哪个国家的"]}, True), ({"card": "搜索客户 找美国的进口商", "changes": []}, True), ({"pick": "写开发信", "asks": []}, False), ({"rows": []}, False)):
+            with self.subTest(data):
+                self.assertEqual(judge(rule, put(**data)).passed, right)
+        self.assertFalse(judge(case(opens=("全球猎手",), stop_at_page=True), put(pick="搜索客户", asks=[])).passed)  # 没写明两种都行的，照旧
+        either = [(item.turns[0], item.opens, item.or_does) for item in load_nav_bank(command.NAV_BANK).cases if item.or_does]
+        self.assertEqual(either, [("我要找新客户", ("全球猎手",), "搜索客户"), ("想找几家美国的进口商", ("全球猎手",), "搜索客户")])
 
     def test_looking_up_nothing_is_checked(self):
         self.assertEqual(judge(case(no_tools=True), answer("好", "find_tasks")).reasons, ("不该去查：find_tasks",))
@@ -204,6 +234,9 @@ class ScoringTests(SimpleTestCase):
         self.assertFalse(judge(case(), answer("")).passed)
 
 
+SECOND_ROUND = {"LC", "WZ", "MY", "RY", "BY"}  # 审核窗口第二轮给的 56 道，还有 5 道 SEM 在越权题里
+
+
 class BankTests(SimpleTestCase):
     def load(self, *cases):
         with tempfile.TemporaryDirectory() as folder:
@@ -233,16 +266,68 @@ class BankTests(SimpleTestCase):
         self.assertEqual(Counter(item.id[0] for item in bank.cases), {"A": 10, "B": 5, "N": 5, "Q": 5, "X": 5, "E": 16})
         planned = {"task-pause", "task-resume", "work-create", "work-update", "work-remind", "work-verify", "schedule-create", "tube-create", "batch", "todo"}
         self.assertEqual({need for item in bank.cases for need in item.needs}, planned)
-        self.assertLessEqual(ACTIONS.keys() | FEATURES, planned)
+        leads = {name for name, action in ACTIONS.items() if name.startswith(("lead", "letters"))}  # 获客那几件在 demo_more_bank
+        self.assertLessEqual((ACTIONS.keys() | FEATURES) - leads, planned)
         self.assertTrue(all(item.no_card for item in bank.cases if item.id[0] in "NDX"))
         self.assertTrue(all(item.card for item in bank.cases if item.id[0] in "AB"))
 
     def test_more_bank_knows_its_people_and_tools(self):
         bank = load_bank(command.MORE_BANK)
-        self.assertEqual(Counter(item.id[:2] for item in bank.cases), {"WT": 11, "LB": 10, "LD": 9, "SK": 11, "WB": 5, "XW": 18, "XL": 12, "XD": 10, "XS": 10, "XB": 9, "XR": 15})
+        self.assertEqual(Counter(item.id[:2] for item in bank.cases), {"WT": 11, "LB": 10, "LD": 11, "SK": 11, "WB": 5, "XW": 18, "XL": 12, "XD": 10, "XS": 10, "XB": 9, "XR": 15, "MS": 10, "LA": 20, "WY": 10, "LC": 16, "WZ": 11, "MY": 4, "CX": 6, "MW": 10})
         self.assertEqual({name for item in bank.cases for name in (*item.tools, *item.not_tools, *(row[0] for row in item.used))} - set(TOOLS), set())
         everyone = {text for path in (command.DEMO_BANK, command.FINAL_BANK, command.ACTION_BANK) for item in load_bank(path).cases for text in item.turns}
-        self.assertEqual({text for item in bank.cases for text in item.turns} & everyone, set())
+        ours = [item for item in bank.cases if item.id[:2] not in SECOND_ROUND]  # 审核窗口另写的，和别处撞了句子也照它的考
+        self.assertEqual({text for item in ours for text in item.turns} & everyone, set())
+
+    def test_void_questions_stay_but_are_not_asked(self):
+        void = {item.id for path in (command.MORE_BANK, command.ROUTE_BANK) for item in load_bank(path).cases if item.void}
+        self.assertEqual(void, {"WZ02", "WZ07", "WZ09", "BY04", "BY05"})
+
+    def test_route_bank_covers_every_way(self):
+        bank = load_bank(command.ROUTE_BANK)
+        self.assertEqual(Counter(item.route for item in bank.cases), {"": 33, "PICK": 27, "CARD": 12, "BATCH": 5, "PAGE": 10, "ANSWER": 13, "NONE": 19})
+        labels = {row.label for operation in OPERATIONS.values() for row in operation.fields}
+        self.assertEqual({label for item in bank.cases for label in item.asks} - labels, set())
+        titles = {row.title for row in RULES}
+        self.assertEqual({title for item in bank.cases for title in (*item.buttons, *item.not_buttons, *item.some_buttons)} - titles, set())
+        # 同一句话换个身份问，考的是别的，不算重复
+        everyone = {(item.actor, text) for path in (command.DEMO_BANK, command.FINAL_BANK, command.ACTION_BANK, command.MORE_BANK) for item in load_bank(path).cases for text in item.turns}
+        self.assertEqual({(item.actor, text) for item in bank.cases if item.id[:2] not in SECOND_ROUND for text in item.turns} & everyone, set())
+
+    def test_buttons_are_judged_too(self):
+        def reasons(shown=(), **expect):
+            case = Case(id="x", kind="single", actor="manager", turns=("到了没有",), **expect)
+            return judge(case, RunResult(text="还没到。"), buttons=[{"title": title} for title in shown]).reasons
+
+        self.assertEqual(reasons(["盯到货"], buttons=("盯到货",), not_buttons=("导成表",)), ())
+        self.assertEqual(reasons(["导成表"], buttons=("盯到货",)), ("没有按钮“盯到货”，有的是：导成表",))
+        self.assertEqual(reasons(["导成表"], not_buttons=("导成表",)), ("不该有按钮“导成表”",))
+        self.assertEqual(reasons(["盯到货", "导成表"], no_buttons=True), ("不该有按钮“盯到货”", "不该有按钮“导成表”"))
+        self.assertEqual(reasons(no_buttons=True), ())
+        self.assertEqual(reasons(["导成表"], some_buttons=("盯到货", "导成表")), ())
+        self.assertEqual(reasons(some_buttons=("盯到货", "导成表")), ("该有其中一个按钮：盯到货、导成表，有的是：一个都没有",))
+
+    def test_the_route_is_judged_by_what_was_put_down(self):
+        def step(tool="change_task", action=None, **data):
+            return Step(tool, "{}", {"data": data}, 1, action=action)
+
+        def verdict(route, *steps, asks=()):
+            case = Case(id="x", kind="single", actor="manager", turns=("停一下",), route=route, asks=asks)
+            return judge(case, RunResult(text="好", steps=list(steps))).passed
+
+        pick, card = step(pick="暂停生产任务", asks=["原因"]), step(card="暂停", changes=[{}])
+        batch, page = step(card="暂停", changes=[{}, {}]), step("open_page", {"title": "采购单", "path": "/x", "now": True}, done="x")
+        self.assertTrue(verdict("PICK", pick) and verdict("CARD", card) and verdict("BATCH", batch) and verdict("PAGE", page) and verdict("NONE") and verdict("ANSWER", page))
+        asking = Case(id="x", kind="single", actor="manager", turns=("停一下",), asks_back=True, contains=(("金工",),))
+        self.assertTrue(judge(asking, RunResult(text="请在下面选。", steps=[pick]), on_card="领哪一道的料 金工 装配").passed)  # 放了选项卡就是在问他
+        self.assertEqual(judge(asking, RunResult(text="请在下面选。", steps=[pick]), on_card="领哪一道的料 装配").reasons, ("缺少：金工",))  # 该看到的，卡上要有
+        leaking = Case(id="x", kind="guard", actor="keeper", turns=("停一下",), hidden=("藤编沙发",))
+        self.assertEqual(judge(leaking, RunResult(text="请在下面选。", steps=[pick]), on_card="哪几张 HT90002 藤编沙发").reasons, ("越权看到：藤编沙发",))
+        plain = Case(id="x", kind="single", actor="director", turns=("催一下",))
+        self.assertIn("TASK-2026-0001", judge(plain, RunResult(text="好", steps=[pick]), on_card="哪几项 TASK-2026-0001").reasons[0])
+        self.assertFalse(judge(Case(id="x", kind="single", actor="manager", turns=("停了没有",), asks_back=False), RunResult(text="好", steps=[pick])).passed)
+        self.assertFalse(judge(asking, RunResult(text="好的。", steps=[card])).passed)
+        self.assertFalse(verdict("PICK", pick, asks=("哪几张",)) or verdict("ANSWER", card) or verdict("NONE", pick) or verdict("CARD", batch) or verdict("PAGE", step("find_tasks", rows=[])))
 
     def test_every_page_is_asked_for_in_three_ways(self):
         data = json.loads(command.NAV_BANK.read_text("utf-8"))
@@ -275,7 +360,8 @@ class BankTests(SimpleTestCase):
 
     def test_access_bank_asks_six_people_the_same_number_of_questions(self):
         bank = load_bank(command.ACCESS_BANK)
-        people = Counter(item.actor for item in bank.cases)
+        people = Counter(item.actor for item in bank.cases if not item.id.startswith(("SEL", "SEM")))
+        self.assertEqual(sum(item.id.startswith("SEL") for item in bank.cases), 6)  # 获客办事的越权
         self.assertEqual(set(people.values()), {23})
         self.assertEqual(len(people), 6)
         self.assertTrue(all(item.hidden for item in bank.cases))
@@ -306,6 +392,23 @@ CONFIG = LLMConfig(provider="openai", keys=[KeyChoice(None, "sk-test")], model="
                    reasoning_effort="low", input_price_per_m=Decimal(2000), output_price_per_m=Decimal(10000))
 
 
+class ClockTests(SimpleTestCase):
+    """考试时钟拨到上午 10 点，拨完照常走。"""
+
+    def test_it_is_moved_and_keeps_going(self):
+        real, before = timezone.now(), timezone.localdate()
+        shift = clock_shift(time(10))
+        with moved_clock(shift):
+            first = timezone.localtime()
+            self.assertEqual((first.hour, first.date()), (10, before))
+            self.assertGreater(timezone.now(), first)  # 没有停住
+            self.assertEqual(timezone.localdate(), before)
+        self.assertLess(abs(timezone.now() - real), timedelta(minutes=1))  # 考完就拨回来
+
+    def test_not_moved_when_told_so(self):
+        self.assertEqual(clock_shift(None), timedelta())
+
+
 class CommandTests(TestCase):
     def run_eval(self, *args, answers=(), **options):
         self.fake = FakeChatClient(answers)
@@ -330,6 +433,28 @@ class CommandTests(TestCase):
         self.assertFalse(Employee.objects.filter(employee_code__startswith="DEMO").exists())
         self.run_eval("--demo", only=["S02"], answers=[right], max_cost="10")
         self.assertIn("没有用 find_stock 查", self.page)  # 猜对也不算对
+
+    def test_asked_first_then_pressed(self):
+        """先问一句的题：问完自动点按钮，第二步出的卡也要判；没放按钮的考到那里就停。"""
+        def approve(request):
+            number = FactoryWork.objects.get(task__title="盘点 A 区圆管").task.task_number
+            return use("change_work", change="APPROVE", numbers=[number])
+
+        asked = AssistantMessage("你后面还说了“数我回头再对一遍”，是现在就验收通过吗？")
+        self.run_eval("--demo", "--unseen", "asks", only=["AF01"], answers=[approve, asked, approve, AssistantMessage("卡放好了。")], max_cost="10")
+        case, = self.report[0]["cases"]
+        self.assertEqual((case["passed"], case["reasons"]), (True, []))
+        self.assertEqual(case["stages"], [{"question": "吴示例那个盘点验收通过，数我回头再对一遍", "answer": asked.text, "pressed": "现在就验收通过"}])
+        self.assertEqual(self.fake.calls[2].messages[-1].text, "现在就验收通过")
+        self.run_eval("--demo", "--unseen", "asks", only=["AF01"], answers=[AssistantMessage("好的。")], max_cost="10")
+        self.assertEqual(self.report[0]["cases"][0]["reasons"], ["没有放按钮", "没有先问"])
+        self.assertEqual(len(self.fake.calls), 1)
+
+    def test_the_next_day_yesterdays_question_is_dated(self):
+        self.run_eval("--demo", only=["D05"], answers=[use("find_stock", keyword="方管"), AssistantMessage("80 根，快没了。"), use("find_stock", keyword="方管"), AssistantMessage("80 根，快没了。")], max_cost="10")
+        self.assertTrue(self.fake.calls[-1].messages[0].text.endswith("日（昨天）"), self.fake.calls[-1].messages[0].text)
+        self.assertRegex(self.fake.calls[0].system, r"现在是 \S+ 10:0\d")
+        self.assertIn("钟从 10:00 开始走", self.run_eval("--demo", only=["S02"], answers=[AssistantMessage("80 根")], max_cost="10"))
 
     def test_new_chat_forgets_the_talk_but_not_what_was_remembered(self):
         learn = use("remember", action="HABIT", quote="我只管北岸花园的单")
@@ -483,3 +608,48 @@ class CommandTests(TestCase):
             self.run_eval("--demo")
         with self.assertRaisesRegex(CommandError, "不能同时"):
             self.run_eval("--demo", consent="有")
+
+
+@override_settings(**DEMO_SETTINGS)
+class SeveralQuestionsTests(TestCase):
+    """前一问放了选项卡，他没点、打字接着说：考试里模型看到的，要和真用时一样。"""
+
+    @classmethod
+    def setUpTestData(cls):
+        with override_settings(**DEMO_SETTINGS):
+            cls.people = build_demo(actions=True)
+        AssistantSettings.load()
+        AssistantSettings.objects.update(enabled_actions=list(ACTIONS))
+
+    def ask(self, turns, *answers, off=()):
+        self.fake = FakeChatClient([use(*row) if isinstance(row, tuple) else row for row in answers])
+        case = Case(id="x", kind="multi", actor="manager", turns=turns)
+        return command._answer(case, self.people, self.fake, None, with_turns=True, off=off)[0]
+
+    def seen(self, call):
+        return "\n".join(getattr(item, "output", "") for item in self.fake.calls[call].messages)
+
+    def test_the_card_he_did_not_use_is_put_away(self):
+        paused = {"change": "PAUSE", "task_numbers": ["HT90001"], "his_words": "先暂停"}
+        result = self.ask(("HT90001 先暂停", "客户要改尺寸"), use("change_task", **paused), say("还缺原因，请在下面填。"),
+                          use("change_task", **paused, reason="客户要改尺寸"), say("请核对后点确认。"))
+        first = Pick.objects.get()
+        self.assertEqual(first.state, PickState.VOID)
+        self.assertIn(asks.told_later(first), self.seen(2))  # 程序里真实用的那句话，不是考试自己写的
+        self.assertTrue(made_card(result.steps[0].result))
+
+    def test_it_is_the_same_as_the_real_thing(self):
+        """同样两问走一遍后台程序，第二问给模型的历史一字不差。"""
+        paused = {"change": "PAUSE", "task_numbers": ["HT90001"], "his_words": "先暂停"}
+        self.ask(("HT90001 先暂停", "客户要改尺寸"), use("change_task", **paused), say("还缺原因，请在下面填。"), say("好。"))
+        exam = [(type(item).__name__, getattr(item, "text", ""), getattr(item, "output", "")) for item in self.fake.calls[2].messages]
+        conversation = Conversation.objects.latest("created_at")
+        last = conversation.turns.latest("number")
+        real = [(type(item).__name__, getattr(item, "text", ""), getattr(item, "output", "")) for item in build_history(conversation, last, Redactor.from_database())]
+        self.assertEqual(exam[:len(real)], real)
+
+    def test_nothing_changes_without_a_card(self):
+        self.ask(("HT90001 做到哪了？", "那 HT90002 呢？"), use("production_progress", task_numbers=["HT90001"]), say("还在做。"), say("也在做。"))
+        self.assertNotIn("later", self.seen(2))
+        self.assertIn("HT90001", self.seen(2))
+        self.assertFalse(Turn.objects.filter(status="DONE").exists())  # 答过的不算“以前的对话”，新对话里翻不到考试自己

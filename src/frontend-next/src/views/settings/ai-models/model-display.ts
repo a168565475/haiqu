@@ -5,6 +5,7 @@ export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 
 const reasoningLabels: Record<string, string> = {
   '': '默认',
+  none: '不思考',
   low: '低',
   medium: '中',
   high: '高',
@@ -13,12 +14,16 @@ const reasoningLabels: Record<string, string> = {
 };
 export const reasoningLabel = (value: string) => reasoningLabels[value] || value;
 
+/** 现在看的是哪一家的 Key 和型号；假模型用不着 Key，按 OpenAI 算 */
+export const keyProvider = (provider: string) => (provider === 'deepseek' ? 'deepseek' : 'openai');
+export const providerName = (provider: string) => (provider === 'deepseek' ? 'DeepSeek' : 'OpenAI');
+
 const keyErrors: Record<string, string> = {
   QUOTA_EXCEEDED: '额度用完',
   AUTH_FAILED: 'Key 无效或被停用',
   KEY_DECRYPT_FAILED: '无法解密，请重填',
   MODEL_NOT_FOUND: '型号不可用',
-  CONNECTION_FAILED: '连不上 OpenAI'
+  CONNECTION_FAILED: '连不上'
 };
 export const keyErrorLabel = (code: string) => keyErrors[code] || code;
 
@@ -39,26 +44,28 @@ type ModelSettings = ModelPage['settings'];
 /** 表单里的写法：接口地址是默认值时留空 */
 export function settingsForm(settings: ModelSettings) {
   return {
-    provider: (settings.provider === 'fake' ? 'fake' : 'openai') as LlmProvider,
+    provider: (['fake', 'deepseek'].includes(settings.provider) ? settings.provider : 'openai') as LlmProvider,
     openai_model: settings.openai_model,
     openai_base_url: settings.openai_base_url === DEFAULT_BASE_URL ? '' : settings.openai_base_url,
     reasoning_effort: settings.reasoning_effort,
-    own_connection: settings.own_connection
+    own_connection: settings.own_connection,
+    deepseek_model: settings.deepseek_model ?? '',
+    deepseek_effort: settings.deepseek_effort ?? ''
   };
 }
 
 export type ModelSettingsForm = ReturnType<typeof settingsForm>;
 
-/** 有 own_connection 的是企业智能体：供应商不能选，不提交 */
+/** 有 own_connection 的是企业智能体，才有 DeepSeek 那几项 */
 export function settingsPayload(form: ModelSettingsForm): ModelInput {
   const shared = {
     openai_model: form.openai_model.trim(),
     openai_base_url: form.openai_base_url.trim(),
     reasoning_effort: form.reasoning_effort
   };
-  return form.own_connection === undefined
-    ? { provider: form.provider, ...shared }
-    : { own_connection: form.own_connection, ...shared };
+  if (form.own_connection === undefined) return { provider: form.provider, ...shared };
+  const { provider, own_connection, deepseek_model, deepseek_effort } = form;
+  return { provider, own_connection, ...shared, deepseek_model, deepseek_effort };
 }
 
 export function settingsChanged(form: ModelSettingsForm, settings: ModelSettings) {

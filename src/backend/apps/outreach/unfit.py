@@ -28,10 +28,8 @@ def _fail(message: str):
     raise ValidationError({"detail": [message]})
 
 
-@transaction.atomic
-def mark(*, company: LeadCompany, reason: str, note: str = "", employee=None) -> LeadCompany:
-    company = LeadCompany.objects.select_for_update().get(pk=company.pk)
-    note = " ".join((note or "").split())[:NOTE_MAX]
+def check(company: LeadCompany, reason: str, note: str = "") -> None:
+    """现在能不能标；只看不改。"""
     if reason == UnfitReason.OTHER and not note:
         raise ValidationError({"note": ["选「其他」要写一句原因。"]})
     if company.contacts.filter(generate_status__in=[VerifyStatus.PENDING, VerifyStatus.RUNNING]).exists():
@@ -41,6 +39,13 @@ def mark(*, company: LeadCompany, reason: str, note: str = "", employee=None) ->
         _fail("这家的开发信还没发完，先停止那组再标。")
     if letters:
         _fail("这家有待审核的开发信，先放弃那组再标。")
+
+
+@transaction.atomic
+def mark(*, company: LeadCompany, reason: str, note: str = "", employee=None) -> LeadCompany:
+    company = LeadCompany.objects.select_for_update().get(pk=company.pk)
+    note = " ".join((note or "").split())[:NOTE_MAX]
+    check(company, reason, note)
     company.contact_lookups.filter(auto=True, status=ContactLookupStatus.QUEUED).update(
         status=ContactLookupStatus.FAILED, finished_at=timezone.now(), error="标了不合适，不查了")
     company.status, company.unfit_reason, company.unfit_note = LeadStatus.DISQUALIFIED, reason, note

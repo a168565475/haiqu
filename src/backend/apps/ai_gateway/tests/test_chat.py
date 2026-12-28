@@ -164,7 +164,7 @@ class OpenAIChatTests(SimpleTestCase):
 
     def test_total_time_is_limited(self):
         ticks = iter([0, 0, 31])
-        with patch("apps.ai_gateway.llm.openai_chat._now", lambda: next(ticks)), self.assertRaises(LLMError) as caught:
+        with patch("apps.ai_gateway.llm.streaming._now", lambda: next(ticks)), self.assertRaises(LLMError) as caught:
             self.run_chat(Stream([text_event("慢"), done(message("慢"))]), ask(timeout=30))
         self.assertEqual(caught.exception.code, "TIMEOUT")
 

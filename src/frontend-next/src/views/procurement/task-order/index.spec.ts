@@ -110,11 +110,11 @@ afterEach(() => {
 });
 
 describe('打开采购单', () => {
-  it('带出上次的供应商和单价，数量默认是还没买的量，没买过的空着自己选', async () => {
+  it('以前买过的，供应商和单价也空着自己填，只带出还没买的量', async () => {
     await open();
     expect(api.openTaskOrder).toHaveBeenCalledExactlyOnceWith('task-1');
-    expect(rows()[0].text()).toContain('甲五金厂');
-    expect(input(0, 'purchase-line-unit-price').element.value).toBe('0.03');
+    expect(rows()[0].text()).not.toContain('甲五金厂');
+    expect(input(0, 'purchase-line-unit-price').element.value).toBe('');
     expect(input(0, 'purchase-line-quantity').element.value).toBe('100');
     expect(input(1, 'purchase-line-unit-price').element.value).toBe('');
     for (const text of ['折叠椅', '50*50*90', '1,200 把']) expect(wrapper.get('header').text()).toContain(text);
@@ -154,18 +154,15 @@ describe('打开采购单', () => {
     expect(bubble()).not.toContain('其他规格');
   });
 
-  it('单价是从别的规格带出来的，用提醒色标出并在气泡里说明，改过就不标', async () => {
+  it('上次买的是别的规格，气泡里说明', async () => {
     await open(
       pageFixture({ lines: [lineFixture(1, { last_purchase: { ...lastPurchase, same_specification: false } })] })
     );
-    expect(rows()[0].find('.is-other-specification').exists()).toBe(true);
     await input(0, 'purchase-line-unit-price').trigger('focusin');
     await vi.waitFor(() => expect(bubble()).toContain('请核对单价'));
-    await input(0, 'purchase-line-unit-price').setValue('0.04');
-    expect(rows()[0].find('.is-other-specification').exists()).toBe(false);
   });
 
-  it('存过的内容按存的来，不再用上次的盖掉', async () => {
+  it('自己填过、存下的内容再打开还在', async () => {
     await open(
       pageFixture({
         lines: [

@@ -11,14 +11,7 @@ import { fansOut, materialText, sharesText } from '../line-order';
 import type { MaterialField } from '../line-order';
 import { mergeRows, needsBrace } from '../merged-cells';
 import type { CellSizes } from '../merged-cells';
-import {
-  isOtherSpecificationPrice,
-  isSectionRow,
-  lastPurchaseFields,
-  orderedNote,
-  remainingText,
-  sectionRows
-} from '../task-lines';
+import { isSectionRow, lastPurchaseFields, orderedNote, remainingText, sectionRows } from '../task-lines';
 import type { MaterialRow, PendingRow, SectionRow, TaskLineDraft } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';
 import MergedText from './merged-text.vue';
@@ -204,7 +197,6 @@ function leaveLast(event: Event) {
           <SetPriceCell v-if="!isSection(row) && asMaterial(row).set" :set="asMaterial(row).set!" />
           <div
             v-else-if="!isSection(row)"
-            :class="{ 'is-other-specification': isOtherSpecificationPrice(lineOf(row)) }"
             data-testid="price-with-last"
             @mouseenter="showLast(row, $event)"
             @mouseleave="leaveLast"
@@ -300,11 +292,6 @@ function leaveLast(event: Event) {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-height: 17px;
-}
-
-// 从别的规格带出来的单价，改过以前用提醒色
-.is-other-specification :deep(.el-input__inner) {
-  color: var(--erp-color-warning);
 }
 
 // 归属连线相对整个格子定位，和裁剪明细的画法一致

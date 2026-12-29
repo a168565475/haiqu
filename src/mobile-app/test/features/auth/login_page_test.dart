@@ -163,6 +163,19 @@ void main() {
     expect(value.selection.baseOffset, 3);
   });
 
+  testWidgets(
+    'the phone field opens an ordinary keyboard that changes nothing',
+    (tester) async {
+      await openLogin(tester);
+      await tester.showKeyboard(phone);
+      final asked = tester.testTextInput.setClientArgs!;
+      expect((asked['inputType'] as Map)['name'], 'TextInputType.text');
+      expect(asked['textCapitalization'], 'TextCapitalization.none');
+      expect(asked['autocorrect'], isFalse);
+      expect(asked['enableSuggestions'], isFalse);
+    },
+  );
+
   testWidgets('a login name with letters is left as it is', (tester) async {
     await openLogin(tester);
     await tester.enterText(phone, 'test01');

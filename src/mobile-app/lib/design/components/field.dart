@@ -23,7 +23,7 @@ class AppField extends StatefulWidget {
   final TextEditingController controller;
   final String hint;
 
-  /// 填的是号码：数字字体、数字键盘。
+  /// 填的是号码：用数字字体。键盘还是普通的，登录名也可能带字母。
   final bool number;
 
   /// 填的是密码：显示成圆点。
@@ -161,7 +161,7 @@ class PlainInput extends StatelessWidget {
       obscureText: secret,
       autocorrect: false,
       enableSuggestions: false,
-      keyboardType: number ? TextInputType.phone : null,
+      keyboardType: TextInputType.text,
       textAlign: alignEnd ? TextAlign.end : TextAlign.start,
       style: style.copyWith(color: tokens.ink),
       strutStyle: fixedLine(context, style),

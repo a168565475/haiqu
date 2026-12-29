@@ -9,7 +9,7 @@ import DialogRecords from './dialog-records.vue';
 import DialogRoles from './dialog-roles.vue';
 import DialogTeams from './dialog-teams.vue';
 
-const peopleDialogs: DialogKind[] = ['employeeName', 'assign', 'account', 'password', 'status'];
+const peopleDialogs: DialogKind[] = ['employeeName', 'assign', 'account', 'username', 'password', 'status'];
 const teamDialogs: DialogKind[] = ['newTeam', 'editTeam', 'teamStatus', 'members'];
 const recordDialogs: DialogKind[] = ['effective', 'audit'];
 

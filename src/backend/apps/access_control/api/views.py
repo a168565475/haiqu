@@ -27,7 +27,7 @@ from .serializers import (
     AccessEmployeeSerializer, CatalogEntrySerializer, EffectiveAccessSerializer,
     EmployeeRolesSerializer, GrantReplaceSerializer, RoleCreateSerializer,
     RoleSerializer, RoleUpdateSerializer,
-    AccountCreateSerializer, AccountStatusSerializer, PasswordResetSerializer,
+    AccountCreateSerializer, AccountStatusSerializer, PasswordResetSerializer, UsernameSerializer,
     TeamCreateSerializer, TeamUpdateSerializer, TeamMembersSerializer, TeamSerializer,
 )
 
@@ -107,7 +107,7 @@ class AccessEmployeeViewSet(DeletionActions, EmployeeDepartmentActions, Employee
             return [IsAuthenticated(), HasActiveEmployee(), CanManageAccounts(), SuperadministratorOnly()]
         if self.action in {'list', 'roles', 'effective'}:
             return [IsAuthenticated(), HasActiveEmployee(), CanReadAccessDirectory()]
-        if self.action in {'account', 'account_status', 'reset_password', 'delete_preview', 'delete_selected'}:
+        if self.action in {'account', 'account_status', 'reset_password', 'set_username', 'delete_preview', 'delete_selected'}:
             return [IsAuthenticated(), HasActiveEmployee(), CanManageAccounts()]
         return super().get_permissions()
 
@@ -143,6 +143,13 @@ class AccessEmployeeViewSet(DeletionActions, EmployeeDepartmentActions, Employee
         serializer = PasswordResetSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return self.respond(account_services.reset_password(request, pk, serializer.validated_data["password"]))
+
+    @extend_schema(request=UsernameSerializer, responses=AccessEmployeeSerializer, parameters=[IF_MATCH])
+    @action(detail=True, methods=["post"], url_path="set-username")
+    def set_username(self, request, pk=None):
+        serializer = UsernameSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self.respond(account_services.set_username(request, pk, serializer.validated_data["username"]))
 
     @action(detail=True, methods=["get"])
     def roles(self, request, pk=None):

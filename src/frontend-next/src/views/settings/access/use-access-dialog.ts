@@ -20,7 +20,7 @@ interface Sources {
   reload: () => Promise<void>;
 }
 
-const accountDialogs: DialogKind[] = ['account', 'password', 'status'];
+const accountDialogs: DialogKind[] = ['account', 'username', 'password', 'status'];
 const organizationDialogs: DialogKind[] = ['roleDepartment', 'employeeName'];
 const readOnlyDialogs: DialogKind[] = ['effective', 'special', 'audit'];
 
@@ -211,6 +211,7 @@ export function useAccessDialog({ data, text, roleGrants, team, teamId, reload }
       if (!employee) throw new Error('employee');
       await api.createAccount(employee, { username: form.username.trim(), password: form.password });
     },
+    username: async () => subject.value && api.setUsername(subject.value, form.username.trim()),
     password: async () => subject.value && api.resetPassword(subject.value, form.password),
     status: async () => subject.value && api.setAccountStatus(subject.value, !subject.value.account_active),
     newTeam: async () => {
@@ -232,6 +233,10 @@ export function useAccessDialog({ data, text, roleGrants, team, teamId, reload }
     if (kind === 'assign' && !subject.value?.department_ids?.length) return;
     if (kind === 'employeeName' && !form.name.trim()) {
       dialogError.value = '请输入员工姓名。';
+      return;
+    }
+    if (kind === 'username' && !form.username.trim()) {
+      dialogError.value = '请输入登录名。';
       return;
     }
     saving.value = true;

@@ -22,7 +22,8 @@ const api = vi.hoisted(() => ({
   getTeams: vi.fn(),
   getCatalog: vi.fn(),
   adjustEmployees: vi.fn(),
-  renameEmployee: vi.fn()
+  renameEmployee: vi.fn(),
+  setUsername: vi.fn()
 }));
 vi.mock('@/api/access', async original => ({ ...(await original<object>()), ...api }));
 const departments = [
@@ -168,6 +169,41 @@ describe('员工主列表', () => {
     grant('access_control.manage_accounts');
     const { wrapper } = await render();
     expect(button(wrapper, '修改姓名')).toBeUndefined();
+  });
+  it('账号管理员可设置登录名，只提交所选员工和去除空格的登录名', async () => {
+    const username = 'wecom_0123456789abcdef0123456789abcdef';
+    api.getEmployees.mockResolvedValue([employee(1, { username })]);
+    grant('access_control.manage_accounts');
+    const { wrapper } = await render();
+    await button(wrapper, '设置登录名').trigger('click');
+    expect(wrapper.get('[role="dialog"]').text()).toContain(username);
+    await wrapper.get('[aria-label="登录名"]').setValue('  13800138000  ');
+    await button(wrapper, '确认保存').trigger('click');
+    await flushPromises();
+    expect(api.setUsername).toHaveBeenCalledExactlyOnceWith(employee(1, { username }), '13800138000');
+    expect(wrapper.find('[aria-label="登录名"]').exists()).toBe(false);
+    expect(api.getEmployees).toHaveBeenCalledTimes(2);
+  });
+  it('空登录名不发送请求', async () => {
+    const { wrapper } = await render();
+    await button(wrapper, '设置登录名').trigger('click');
+    await wrapper.get('[aria-label="登录名"]').setValue('  ');
+    await button(wrapper, '确认保存').trigger('click');
+    await flushPromises();
+    expect(api.setUsername).not.toHaveBeenCalled();
+    expect(wrapper.get('[role="alert"]').text()).toContain('请输入登录名');
+  });
+  it('受保护的账号和没有账号权限时不能设置登录名，没有账号的员工不显示', async () => {
+    api.getEmployees.mockResolvedValue([employee(1, { account_protected: true })]);
+    const { wrapper } = await render();
+    expect(button(wrapper, '设置登录名').attributes('disabled')).toBeDefined();
+    grant('organizations.manage_organization');
+    api.getEmployees.mockResolvedValue([employee(1)]);
+    const other = await render();
+    expect(button(other.wrapper, '设置登录名').attributes('disabled')).toBeDefined();
+    api.getEmployees.mockResolvedValue([employee(4, { username: null, account_active: null })]);
+    const none = await render();
+    expect(button(none.wrapper, '设置登录名')).toBeUndefined();
   });
   it('使用统一员工列表，标题位于筛选卡片内，不自动读取企微', async () => {
     const { wrapper } = await render();

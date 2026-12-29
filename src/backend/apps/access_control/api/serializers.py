@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from rest_framework import serializers
 from django.db.models import Count
 
@@ -160,6 +161,16 @@ class AccountStatusSerializer(StrictSerializer):
 
 class PasswordResetSerializer(StrictSerializer):
     password = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True)
+
+
+class UsernameSerializer(StrictSerializer):
+    username = serializers.CharField(max_length=150)
+
+    def validate_username(self, value):
+        user_model = get_user_model()
+        username = user_model.normalize_username(value)  # 全角数字、字母换成半角
+        user_model.username_validator(username)
+        return username
 
 
 class TeamCreateSerializer(StrictSerializer):

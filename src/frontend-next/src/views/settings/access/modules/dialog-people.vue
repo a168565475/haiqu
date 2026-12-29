@@ -52,6 +52,20 @@ const { dialog, form, subject, assignableRoles, retainedRoles } = dialogs;
     <p class="text-secondary">不新建员工档案。账号创建后按该员工已分配的角色使用权限。</p>
   </template>
 
+  <template v-else-if="dialog === 'username'">
+    <p>员工：{{ subject?.display_name }}（{{ subject?.username }}）</p>
+    <ElFormItem label="登录名">
+      <ElInput
+        v-model="form.username"
+        class="w-240px!"
+        aria-label="登录名"
+        autocomplete="off"
+        maxlength="150"
+        :disabled="saving"
+      />
+    </ElFormItem>
+  </template>
+
   <template v-else-if="dialog === 'password'">
     <p>员工：{{ subject?.display_name }}（{{ subject?.username }}）</p>
     <ElFormItem label="新密码">

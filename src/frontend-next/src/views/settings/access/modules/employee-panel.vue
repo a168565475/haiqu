@@ -11,7 +11,7 @@ import { accountStatusTag, employeeStatusTag, lastLoginText, loginCountText } fr
 import EmployeeBatch from './employee-batch.vue';
 import EmployeeFilters from './employee-filters.vue';
 
-type ActionKey = 'assign' | 'effective' | 'departments' | 'employeeName' | 'account' | 'password' | 'status' | 'delete';
+type ActionKey = 'assign' | 'effective' | 'departments' | 'employeeName' | 'account' | 'username' | 'password' | 'status' | 'delete';
 
 const page = useAccessContext();
 const { data, list, dialogs, load, mappingOpen, departmentEmployee, readEmployees, requestDeletion } = page;
@@ -34,6 +34,7 @@ function accountActions(employee: AccessEmployee) {
   }
   const disabled = employee.account_protected || !canManageAccounts.value;
   return [
+    { key: 'username' as const, label: '设置登录名', disabled },
     { key: 'password' as const, label: '重置密码', disabled },
     { key: 'status' as const, label: employee.account_active ? '停用' : '启用', disabled }
   ];

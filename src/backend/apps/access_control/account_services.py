@@ -90,3 +90,21 @@ def reset_password(request, pk, password):
     employee.save(update_fields=["updated_at"])
     audit(request, employee, "ACCOUNT_PASSWORD_RESET", {}, {"password_reset": True}, "ACCESS_EMPLOYEE")
     return employee
+
+
+@transaction.atomic
+def set_username(request, pk, username):
+    employee = checked_employee(request, pk)
+    user = ordinary_account(employee)
+    if username == user.username:
+        return employee
+    before = account_snapshot(user)
+    user.username = username
+    try:
+        with transaction.atomic():
+            user.save(update_fields=["username"])
+    except IntegrityError as exc:
+        raise Conflict("登录账号已存在，请换一个账号。") from exc
+    employee.save(update_fields=["updated_at"])
+    audit(request, employee, "ACCOUNT_USERNAME", before, account_snapshot(user), "ACCESS_EMPLOYEE")
+    return employee

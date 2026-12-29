@@ -15,9 +15,14 @@ from .pending_relations import clear_pending_report, protect_pending
 class WageSchemeStatus(models.TextChoices):
     DRAFT = "DRAFT", "草稿"
     PENDING_APPROVAL = "PENDING_APPROVAL", "待审批"
+    PENDING_FINAL = "PENDING_FINAL", "待总经理审批"
     APPROVED = "APPROVED", "已批准"
     RETURNED = "RETURNED", "已退回"
     SUPERSEDED = "SUPERSEDED", "已被替代"
+
+
+# 已经送审、还没批完的两个阶段。
+WAITING_SCHEME_STATUSES = (WageSchemeStatus.PENDING_APPROVAL, WageSchemeStatus.PENDING_FINAL)
 
 
 class WageSchemeLineStatus(models.TextChoices):
@@ -42,6 +47,7 @@ class WageSchemeAction(models.TextChoices):
     UPDATED = "UPDATED", "修改"
     SUBMITTED = "SUBMITTED", "送审"
     WITHDRAWN = "WITHDRAWN", "撤回"
+    FORWARDED = "FORWARDED", "厂长批准"
     APPROVED = "APPROVED", "批准"
     RETURNED = "RETURNED", "退回"
     CHANGE_CREATED = "CHANGE_CREATED", "发起变更"
@@ -332,6 +338,42 @@ class WageSchemeLineCuttingGroup(models.Model):
 
     class Meta:
         db_table = "workshop_wage_scheme_cutting_group"
+
+
+class WageSchemeLinePiecePrice(models.Model):
+    """做一件要做几次的工序：单价 × 次数 = 明细里的申报工价。只做一次的不存。"""
+
+    line = models.OneToOneField(WageSchemeLine, primary_key=True, on_delete=models.DO_NOTHING, related_name="+")
+    unit_price = models.DecimalField(max_digits=18, decimal_places=4)
+    times_per_product = models.PositiveIntegerField()
+
+    class Meta:
+        db_table = "workshop_wage_scheme_piece_price"
+        default_permissions = ()
+        constraints = [
+            models.CheckConstraint(condition=Q(unit_price__gte=0), name="wage_piece_price_nonnegative"),
+            models.CheckConstraint(condition=Q(times_per_product__gt=1), name="wage_piece_price_times_valid"),
+        ]
+
+
+class WageFinalApprover(models.Model):
+    """厂长批准以后再由谁批；全厂只有一位，没有指定时厂长批准就生效。"""
+
+    slot = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    employee = models.ForeignKey("organizations.Employee", on_delete=models.PROTECT, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "workshop_wage_final_approver"
+        default_permissions = ()
+        constraints = [models.CheckConstraint(condition=Q(slot=1), name="wage_final_approver_single")]
+
+
+def approval_storage_available():
+    from django.db import connection
+    from django.db.migrations.recorder import MigrationRecorder
+    return MigrationRecorder(connection).migration_qs.filter(
+        app="workshop_reporting", name="0025_wage_piece_price_and_final_approver").exists()
 
 
 class WageSchemeEvent(TimeStampedModel):

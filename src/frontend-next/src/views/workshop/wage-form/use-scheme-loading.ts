@@ -24,6 +24,8 @@ export function useSchemeLoading(scope: SchemeScope, { lines, picker, source, et
   const loading = ref(false);
   const hydrating = ref(false);
   const loadError = ref('');
+  /** 被退回的方案，退回时写的原因 */
+  const returnReason = ref('');
   /** 选项有三处会重新读取，共用一个序号，只采用最后一次的结果 */
   let contextRequestSequence = 0;
 
@@ -123,7 +125,7 @@ export function useSchemeLoading(scope: SchemeScope, { lines, picker, source, et
         ElMessage.warning('工价方案已更换，请重新填写本方案的明细。');
       }
       const operations = value ? scope.operationOptions(selectedCraftId.value) : [];
-      form.lines = operations.map(operation => lines.emptyLine(operation));
+      form.lines = operations.map(lines.emptyLine);
     }
   );
 
@@ -139,6 +141,8 @@ export function useSchemeLoading(scope: SchemeScope, { lines, picker, source, et
     form.operationProductName = scheme.operation_product_name;
     form.remark = scheme.remark;
     form.lines = scheme.lines.map(line => savedLine(line, scheme.status));
+    const returned = scheme.events?.filter(event => event.action === 'RETURNED').at(-1);
+    returnReason.value = scheme.status === 'RETURNED' ? returned?.comment || '没写原因，可以问一下退回的人。' : '';
     return scheme;
   }
 
@@ -191,5 +195,5 @@ export function useSchemeLoading(scope: SchemeScope, { lines, picker, source, et
     }
   }
 
-  return { loading, loadError, load };
+  return { loading, loadError, returnReason, load };
 }

@@ -156,7 +156,7 @@ describe('工价详情弹窗', () => {
       .map(cell => cell.textContent?.trim())
       .filter(Boolean)
     expect(headers).toEqual([
-      '名称 / 部位', '颜色', '订单量', '申报工序', '制作工序描述', '申报工价',
+      '名称 / 部位', '颜色', '订单量', '申报工序', '制作工序描述', '单价', '每件做几次', '每件工价',
       '需完成次数', '已完成次数', '已完成金额', '金额总计', '状态',
       '以往工价', '修改工价', '备注',
     ])
@@ -166,7 +166,7 @@ describe('工价详情弹窗', () => {
     const rowCells = Array.from(dialog?.querySelectorAll('.el-table__body tbody tr:first-child td') || [])
       .map(cell => cell.textContent?.trim())
     expect(rowCells.slice(1, 3)).toEqual(['红色 +1', '2,000 张'])
-    expect(rowCells.slice(6, 10)).toEqual(['10', '3', '¥5.5', '¥22'])
+    expect(rowCells.slice(8, 12)).toEqual(['10', '3', '¥5.5', '¥22'])
     expect(dialog?.textContent).toContain('¥2.2')
     expect(dialog?.textContent).not.toContain('¥2.2000')
 
@@ -238,9 +238,9 @@ describe('工价详情弹窗', () => {
     await flushPromises()
 
     const rows = document.body.querySelectorAll('.wage-detail-dialog__table .el-table__body tbody tr')
-    expect(Array.from(rows[0]!.querySelectorAll('td')).slice(7, 10).map(cell => cell.textContent?.trim()))
+    expect(Array.from(rows[0]!.querySelectorAll('td')).slice(9, 12).map(cell => cell.textContent?.trim()))
       .toEqual(['—', '—', '—'])
-    expect(Array.from(rows[1]!.querySelectorAll('td')).slice(7, 10).map(cell => cell.textContent?.trim()))
+    expect(Array.from(rows[1]!.querySelectorAll('td')).slice(9, 12).map(cell => cell.textContent?.trim()))
       .toEqual(['0', '¥0', '¥0'])
 
     wrapper.unmount()

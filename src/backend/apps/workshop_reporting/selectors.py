@@ -140,6 +140,15 @@ def wage_line_cutting_components(lines):
     return dict(WageSchemeLineCuttingGroup.objects.filter(line_id__in=group_line_ids).values_list("line_id", "components"))
 
 
+def wage_line_piece_prices(lines):
+    """做一件要做几次的明细：{明细编号: (单价, 次数)}。"""
+    from .models import WageSchemeLinePiecePrice, approval_storage_available
+    if not lines or not approval_storage_available():
+        return {}
+    return {pk: (price, times) for pk, price, times in WageSchemeLinePiecePrice.objects.filter(
+        line_id__in=[line.pk for line in lines]).values_list("line_id", "unit_price", "times_per_product")}
+
+
 def require_wage_line_storage(*, grouped):
     applied = set(MigrationRecorder(connection).migration_qs.filter(
         app="workshop_reporting", name__in=[CUTTING_GROUP_COLUMN_MIGRATION, CUTTING_GROUP_STORAGE_MIGRATION],

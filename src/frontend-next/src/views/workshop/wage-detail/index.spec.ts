@@ -44,6 +44,7 @@ const scheme = {
   version: 1,
   revision: 2,
   can_create_change: false,
+  can_decide: true,
   created_by_id: 'employee-1',
   production_task: { task_number: 'SC-001' },
   product: { name: '围炉桌', number: 'P-88', specification: '80cm' },
@@ -163,12 +164,12 @@ describe('工价方案审批', () => {
     auth.user.is_superuser = false;
     auth.user.employee.id = 'manager';
     auth.user.effective_access.actions[permission] = { scopes: ['MODULE'] };
-    await open({ status: 'DRAFT' });
+    await open({ status: 'DRAFT', can_decide: false });
     expect(labels()).toContain('编辑');
     wrapper.unmount();
 
     auth.user.effective_access.actions[permission] = { scopes: ['WORKSHOP'] };
-    await open({ status: 'DRAFT' });
+    await open({ status: 'DRAFT', can_decide: false });
     expect(labels()).not.toContain('编辑');
     wrapper.unmount();
 
@@ -176,25 +177,25 @@ describe('工价方案审批', () => {
     expect(labels()).toContain('编辑');
   });
 
-  it('批准、退回只给有审批权限的人，提交和变更同样看权限', async () => {
+  it('批准、退回只给现在轮到的人，提交和变更看权限', async () => {
     auth.user.is_superuser = false;
     await open();
     expect(labels()).toEqual(['返回列表', '退回', '批准']);
     wrapper.unmount();
-    auth.denied.add('workshop_reporting.approve_wagescheme');
-    await open();
+    await open({ can_decide: false, status: 'PENDING_FINAL', status_display: '待总经理审批' });
+    expect(wrapper.text()).toContain('待总经理审批');
     expect(labels()).toEqual(['返回列表']);
     wrapper.unmount();
-    await open({ status: 'APPROVED', can_create_change: true, pending_change_id: 'next' });
+    await open({ status: 'APPROVED', can_decide: false, can_create_change: true, pending_change_id: 'next' });
     expect(labels()).toEqual(['返回列表', '查看待处理变更', '变更工价']);
     await press('查看待处理变更');
     expect(router.push).toHaveBeenCalledWith({ name: 'wage-schemes', query: { detail: 'next' } });
     wrapper.unmount();
     auth.denied.add('workshop_reporting.submit_wagescheme');
-    await open({ status: 'APPROVED', can_create_change: true });
+    await open({ status: 'APPROVED', can_decide: false, can_create_change: true });
     expect(labels()).toEqual(['返回列表']);
     wrapper.unmount();
-    await open({ status: 'DRAFT' });
+    await open({ status: 'DRAFT', can_decide: false });
     expect(labels()).toEqual(['返回列表', '编辑']);
   });
 

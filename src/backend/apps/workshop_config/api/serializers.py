@@ -218,11 +218,11 @@ class OperationSerializer(serializers.ModelSerializer):
         fields = [
             "id", "operation_number", "product_name", "craft", "craft_name", "craft_type",
             "craft_type_display", "workshop", "workshop_name", "name", "reporting_unit", "reporting_unit_name",
-            "status", "status_display",
+            "status", "status_display", "unit_price", "times_per_product",
             "created_at", "updated_at",
         ]
         read_only_fields = [
-            "id", "craft_name", "craft_type", "craft_type_display", "workshop", "workshop_name",
+            "id", "craft_name", "craft_type", "unit_price", "times_per_product", "craft_type_display", "workshop", "workshop_name",
             "reporting_unit_name", "status_display", "created_at", "updated_at",
         ]
 
@@ -277,3 +277,63 @@ class OperationSchemeCopySerializer(serializers.Serializer):
 
 class OperationSchemeCopyResultSerializer(serializers.Serializer):
     copied_count = serializers.IntegerField()
+
+
+class OperationPriceSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=4, min_value=0, required=False, allow_null=True)
+    times_per_product = serializers.IntegerField(min_value=1, max_value=9999, required=False, allow_null=True)
+
+
+class OperationSchemeRowSerializer(OperationPriceSerializer):
+    id = serializers.UUIDField(required=False, allow_null=True)
+    name = serializers.CharField(max_length=150)
+
+
+def _checked_rows(serializer_class, rows):
+    """逐行检查，出错时说清是第几行。"""
+    labels = {"name": "工序名称", "unit_price": "单价", "times_per_product": "次数"}
+    checked = []
+    for number, row in enumerate(rows, 1):
+        serializer = serializer_class(data=row)
+        if not serializer.is_valid():
+            field, errors = next(iter(serializer.errors.items()))
+            raise serializers.ValidationError(f"第 {number} 行{labels.get(field, '')}不对：{errors[0]}")
+        checked.append(dict(serializer.validated_data))
+    return checked
+
+
+def _scheme_craft():
+    return serializers.PrimaryKeyRelatedField(queryset=Craft.objects.filter(
+        craft_type=CraftType.INTERNAL, status=RecordStatus.ACTIVE))
+
+
+class OperationSchemeQuerySerializer(serializers.Serializer):
+    craft = _scheme_craft()
+    name = serializers.CharField(max_length=200, allow_blank=True, default="")
+
+
+class OperationSchemeSaveSerializer(OperationSchemeQuerySerializer):
+    version = serializers.CharField(max_length=32, allow_blank=True, default="")
+    rows = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=200)
+
+    def validate_rows(self, rows):
+        rows = _checked_rows(OperationSchemeRowSerializer, rows)
+        names = [row["name"] for row in rows]
+        if repeated := next((name for name in names if names.count(name) > 1), None):
+            raise serializers.ValidationError(f"工序“{repeated}”重复了，同一个方案里只留一行。")
+        ids = [row["id"] for row in rows if row.get("id")]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError("有工序重复提交，请刷新后再保存。")
+        return rows
+
+
+class OperationSchemePricesSerializer(serializers.Serializer):
+    craft = _scheme_craft()
+    rows = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=200)
+
+    def validate_rows(self, rows):
+        rows = _checked_rows(OperationPriceSerializer, rows)
+        if len({row["id"] for row in rows}) != len(rows):
+            raise serializers.ValidationError("同一道工序只能存一个单价。")
+        return rows

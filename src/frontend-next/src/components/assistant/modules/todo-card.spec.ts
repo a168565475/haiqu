@@ -98,11 +98,7 @@ describe('待办卡', () => {
       store.plans = { [category]: 1 };
       expect(linkOf('workshop-internal-plan')).toBe(`/workshop/plans/${page}?late=1`);
     }
-    for (const path of [
-      '/factory-work',
-      '/workshop/scheduling/new',
-      '/workshop/wage-schemes?status=PENDING_APPROVAL'
-    ]) {
+    for (const path of ['/factory-work', '/workshop/scheduling/new', '/workshop/wage-schemes?status=TO_APPROVE']) {
       expect(router.resolve(path).matched.length, path).toBeGreaterThan(0);
     }
   });

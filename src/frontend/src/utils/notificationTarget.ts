@@ -22,6 +22,7 @@ const routes: Record<string, [string, string?]> = {
   ASSEMBLY_FINISHED_RECEIPT_CONFIRMED: ['finished-goods-inventory'],
   FINISHED_GOODS_OUTBOUND_CONFIRMED: ['finished-goods-outbound-detail', 'outboundId'],
   WAGE_SCHEME_SUBMITTED: ['wage-scheme-detail', 'schemeId'],
+  WAGE_SCHEME_FORWARDED: ['wage-scheme-detail', 'schemeId'],
   WAGE_SCHEME_DECIDED: ['wage-scheme-detail', 'schemeId'],
   WORK_REPORT_SAVED: ['work-report-day-detail', 'productionDate'],
   WORK_REPORT_CORRECTED: ['work-report-day-detail', 'productionDate'],

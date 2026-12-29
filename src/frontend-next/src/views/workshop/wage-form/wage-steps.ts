@@ -1,5 +1,5 @@
 import type { GuideStep } from '@/hooks/use-step-guide';
-import { isPlainWageMoney } from '@/utils/wageMoney';
+import { isUnitPrice } from '@/utils/wage-total';
 import { fromRow, tableRows } from '@/components/guide/table-rows';
 import { linesProblem, scopeProblem } from './submit-check';
 import { suggestScheme } from './suggest-scheme';
@@ -11,6 +11,8 @@ export interface WageGuideState {
   line: number;
   /** 用户已说明其余工序不做 */
   restSkipped: boolean;
+  /** 被退回的方案，用户说已经照原因改好了 */
+  corrected: boolean;
   /** 金工正在给第几根管子选工序；等于管子数时说明都看过了 */
   pipe: number;
 }
@@ -18,6 +20,7 @@ export interface WageGuideState {
 export interface WageGuideActions {
   release: () => void;
   skipRest: () => void;
+  corrected: () => void;
   showPipe: (index: number) => void;
   changeTask: () => void;
 }
@@ -33,22 +36,24 @@ const cell = (index: number, testIds: string[]) => () => {
   return input?.closest('.el-input, .el-select');
 };
 
-export function wageGuidePhases({ isMetalWorkshop }: WageForm) {
+export function wageGuidePhases({ isMetalWorkshop, returnReason }: WageForm) {
+  if (returnReason.value) return ['照原因改', '核对提交'];
   return ['选任务单', isMetalWorkshop.value ? '选工序' : '选方案', '填工价', '核对提交'];
 }
 
 /** 选完单和工艺仍做不下去的原因；还能继续时为空 */
 function deadEnd(form: WageForm) {
-  const { context, usesBomName, bomItemsForCraft, isMetalWorkshop, metalOperationOptions } = form;
+  const { context, usesBomName, bomItemsForCraft, isMetalWorkshop, metalOperationOptions, canEditOperations } = form;
   const noProduct = context.value?.task_member_ids?.length === 0;
   const noPart = usesBomName.value && !bomItemsForCraft.value.length;
   if (noProduct || noPart) {
     // 方案还没选时，检查会先提示选方案，这里要的是真正的原因
     return noProduct ? scopeProblem(form) : '这个产品的 BOM 里还没有可选的部件，请先让技术把 BOM 配齐。';
   }
-  if (isMetalWorkshop.value)
-    return metalOperationOptions.value.length ? '' : '这道工艺还没有工序，请管理员先建好工序。';
-  return form.operationProductNameOptions.value.length ? '' : '这道工艺还没有工价方案，请管理员先建好方案。';
+  // 能自己建的，带他去建，不用等别人
+  if (canEditOperations.value) return '';
+  if (isMetalWorkshop.value) return metalOperationOptions.value.length ? '' : '这道工艺还没有工序，请车间主任先建好。';
+  return form.operationProductNameOptions.value.length ? '' : '这道工艺还没有工价方案，请车间主任先建好。';
 }
 
 function scopeSteps({ form, selectedCraftId }: WageForm): GuideStep[] {
@@ -80,9 +85,30 @@ function scopeSteps({ form, selectedCraftId }: WageForm): GuideStep[] {
 
 const pipeSections = () => document.querySelectorAll('[data-testid="metal-pipe"]');
 
+/** 一道工序都还没有：先去建 */
+function noOperationStep({ metalOperationPickerVisible }: WageForm): GuideStep {
+  const base = { phase: 1, done: false };
+  if (metalOperationPickerVisible.value) {
+    return {
+      ...base,
+      key: 'close-metal',
+      text: '还没有管材工序，先关掉这个窗口去建。',
+      target: find('.metal-operation-dialog [aria-label="关闭"]')
+    };
+  }
+  return {
+    ...base,
+    key: 'create-operations',
+    text: '还没有管材工序，点「编辑工序」先建几道。',
+    tip: '可以一次加多道，存完接着选。',
+    target: byTestId('add-operation-button')
+  };
+}
+
 function metalSteps(wage: WageForm, { pipe: current }: WageGuideState, { showPipe }: WageGuideActions): GuideStep[] {
   const { form, metalOperationPickerVisible, selectedMetalOperationKeys, bomItemsForCraft: pipes } = wage;
   const selected = [...selectedMetalOperationKeys.value];
+  if (!wage.metalOperationOptions.value.length) return [noOperationStep(wage)];
   if (!metalOperationPickerVisible.value) {
     return [
       {
@@ -123,14 +149,23 @@ function metalSteps(wage: WageForm, { pipe: current }: WageGuideState, { showPip
 
 /** 选方案窗口里名字对得上的那张卡片 */
 const schemeCard = (name: string) => () =>
-  [...document.querySelectorAll('.wage-operation-dialog .operation-scheme-card')].find(
-    card => card.querySelector('h3')?.title === name
+  [...document.querySelectorAll<HTMLElement>('.wage-operation-dialog [data-scheme]')].find(
+    card => card.dataset.scheme === name
   );
 
 function pickSchemeStep({ scheduleProduct, operationProductNameOptions }: WageForm): GuideStep {
   const product = scheduleProduct.value?.product_name ?? '';
   const suggested = suggestScheme(product, operationProductNameOptions.value);
   const base = { key: 'pick-scheme', phase: 1, done: false };
+  if (!operationProductNameOptions.value.length) {
+    return {
+      ...base,
+      key: 'create-scheme',
+      text: '还没有方案，点「新建方案」先建一个。',
+      tip: '建好以后回到这里，点「选用」。',
+      target: find('.wage-operation-dialog [data-testid="scheme-new"]')
+    };
+  }
   if (suggested) {
     return {
       ...base,
@@ -142,8 +177,8 @@ function pickSchemeStep({ scheduleProduct, operationProductNameOptions }: WageFo
   return {
     ...base,
     text: `这张单做的是「${product}」，找做法一样的方案，点它上面的「选用」。`,
-    tip: '看方案里列的工序，和你车间实际做的一样就对了。拿不准先问厂长。',
-    target: find('.wage-operation-dialog .operation-scheme-grid')
+    tip: '看方案里列的工序，和你车间实际做的一样就对了。没有合适的，点「新建方案」，或者复制一个来改。',
+    target: find('.wage-operation-dialog .scheme-grid')
   };
 }
 
@@ -174,8 +209,9 @@ function schemeSteps(wage: WageForm): GuideStep[] {
 }
 
 const partIds = ['cutting-group-select', 'metal-bom-display-select', 'bom-display-select'];
-const perTime = (line: FormLine) => (line.counting_mode === 'SET' || line.counting_mode === 'GROUP' ? '套' : '次');
-const isPriced = ({ declared_price: price }: FormLine) => price.trim() !== '' && isPlainWageMoney(price);
+const units: Partial<Record<FormLine['counting_mode'], string>> = { SET: '套', GROUP: '套', PIECE: '根' };
+const perTime = (line: FormLine) => units[line.counting_mode] ?? '件';
+const isPriced = ({ price }: FormLine) => isUnitPrice(price);
 
 interface LineView {
   line: FormLine;
@@ -216,14 +252,14 @@ function partStep(wage: WageForm, view: LineView, release: () => void): GuideSte
 }
 
 function priceStep(wage: WageForm, { line, index, name, skipped, hint, skip }: LineView): GuideStep {
-  const wrong = line.declared_price.trim() !== '' && !isPriced(line);
+  const wrong = line.price.trim() !== '' && !isPriced(line);
   const part = wage.usesBomName.value && line.display_name ? `${line.display_name}。` : '';
   return {
     key: `price:${index}`,
     phase: 2,
-    text: wrong ? '工价只能填数字，比如 0.5。' : `「${name}」做一${perTime(line)}给多少钱？`,
-    tip: `${part}填数字就行，比如 0.5，填完按回车。${hint}`,
-    target: cell(index, ['wage-declared-price']),
+    text: wrong ? '单价只能填数字，比如 0.5。' : `「${name}」做一次给多少钱？`,
+    tip: `${part}填数字就行，比如 0.5，填完按回车。一件要做几次的，再改后面一格的次数。${hint}`,
+    target: cell(index, ['wage-unit-price']),
     done: skipped || isPriced(line),
     hold: 'typing',
     autoFocus: true,
@@ -267,6 +303,7 @@ function lineSteps(wage: WageForm, state: WageGuideState, actions: WageGuideActi
 
 function submitStep(wage: WageForm): GuideStep {
   const lines = wage.form.lines.filter(wage.lineStarted);
+  const count = (line: FormLine) => (Number(line.times) > 1 ? `（${line.price} × ${line.times} 次）` : '');
   const problem = scopeProblem(wage) || linesProblem(wage, lines);
   const base = { key: 'submit', phase: 3, target: byTestId('submit-wage'), done: false };
   if (problem) return { ...base, text: '还差一点才能提交。', tip: problem };
@@ -277,14 +314,31 @@ function submitStep(wage: WageForm): GuideStep {
       .filter(line => line.status === 'ACTIVE')
       .map(line => {
         const part = wage.usesBomName.value && line.display_name ? `${line.display_name} · ` : '';
-        return `${part}${wage.operationName(line.operation_id)}：${line.declared_price} 元 / ${perTime(line)}`;
+        return `${part}${wage.operationName(line.operation_id)}：${line.declared_price} 元 / ${perTime(line)}${count(line)}`;
       }),
     tip: '不对就直接在表格里改。提交后交给厂长审批。'
   };
 }
 
+/** 被退回的方案：先说为什么退回，改好了再核对提交 */
+function correctionSteps(wage: WageForm, { corrected }: WageGuideState, actions: WageGuideActions): GuideStep[] {
+  return [
+    {
+      key: 'correct',
+      phase: 0,
+      text: `退回原因：${wage.returnReason.value}`,
+      tip: '直接在表格里改单价、次数，或者加行、删行。改好了点「改好了」。',
+      target: find(wageTable),
+      done: corrected,
+      action: { label: '改好了', run: actions.corrected }
+    },
+    { ...submitStep(wage), phase: 1 }
+  ];
+}
+
 /** 新建工价的每一步，全部由表单当前的内容推出 */
 export function wageSteps(wage: WageForm, state: WageGuideState, actions: WageGuideActions): GuideStep[] {
+  if (wage.returnReason.value) return correctionSteps(wage, state, actions);
   const scope = scopeSteps(wage);
   if (scope.some(step => !step.done)) return scope;
   const reason = deadEnd(wage);

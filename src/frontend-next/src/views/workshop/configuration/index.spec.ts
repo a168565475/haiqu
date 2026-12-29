@@ -3,6 +3,7 @@ import type { VueWrapper } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EmployeeRoster from '../employee-roster/index.vue';
+import OperationSchemes from '../operation-schemes/index.vue';
 import WorkshopConfiguration from './index.vue';
 
 const routerState = vi.hoisted(() => ({ route: { query: {} as Record<string, string> }, push: vi.fn() }));
@@ -20,15 +21,16 @@ function open(query: Record<string, string> = {}) {
     attachTo: document.body,
     global: {
       plugins: [ElementPlus],
-      stubs: { WorkshopConfigManager: true, EmployeeRoster: true }
+      stubs: { WorkshopConfigManager: true, EmployeeRoster: true, OperationSchemes: true }
     }
   });
 }
 const entries = () => wrapper.findAll('[data-testid^="workshop-entry-"]').map(item => item.attributes('data-testid'));
-const managerKind = () =>
-  wrapper.findComponent(EmployeeRoster).exists()
-    ? 'employees'
-    : wrapper.getComponent({ name: 'WorkshopConfigManager' }).props('kind');
+const managerKind = () => {
+  if (wrapper.findComponent(EmployeeRoster).exists()) return 'employees';
+  if (wrapper.findComponent(OperationSchemes).exists()) return 'operations';
+  return wrapper.getComponent({ name: 'WorkshopConfigManager' }).props('kind');
+};
 function allow(...permissions: string[]) {
   auth.user.is_superuser = false;
   auth.hasPermission.mockImplementation((permission: string) => permissions.includes(permission));

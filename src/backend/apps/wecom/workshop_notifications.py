@@ -5,7 +5,7 @@ from .notification_services import register_business_event
 
 
 WORKSHOP_EVENTS = {
-    "MATERIAL_ISSUE_SUBMITTED", "WAGE_SCHEME_SUBMITTED", "WAGE_SCHEME_DECIDED",
+    "MATERIAL_ISSUE_SUBMITTED", "WAGE_SCHEME_SUBMITTED", "WAGE_SCHEME_FORWARDED", "WAGE_SCHEME_DECIDED",
     "WORK_REPORT_SAVED", "TUBE_OUTSOURCING_ORDER_CREATED",
 }
 
@@ -14,7 +14,7 @@ def workshop_object(event_code, object_id):
     if event_code == "MATERIAL_ISSUE_SUBMITTED":
         from apps.material_issues.models import MaterialIssue
         return MaterialIssue.objects.filter(pk=object_id).first()
-    if event_code in {"WAGE_SCHEME_SUBMITTED", "WAGE_SCHEME_DECIDED"}:
+    if event_code in {"WAGE_SCHEME_SUBMITTED", "WAGE_SCHEME_FORWARDED", "WAGE_SCHEME_DECIDED"}:
         from apps.workshop_reporting.models import WageScheme
         return WageScheme.objects.filter(pk=object_id).first()
     if event_code == "WORK_REPORT_SAVED":
@@ -35,12 +35,13 @@ def current_workshop_object(event_code, object_id, object_version=None):
     obj = workshop_object(event_code, object_id)
     if obj is None:
         return None
-    version = obj.revision if event_code in {"WAGE_SCHEME_SUBMITTED", "WAGE_SCHEME_DECIDED", "WORK_REPORT_SAVED"} else obj.version
+    version = obj.revision if event_code in {"WAGE_SCHEME_SUBMITTED", "WAGE_SCHEME_FORWARDED", "WAGE_SCHEME_DECIDED", "WORK_REPORT_SAVED"} else obj.version
     if object_version is not None and str(version) != str(object_version):
         return None
     expected = {
         "MATERIAL_ISSUE_SUBMITTED": {"PENDING_REVIEW"},
         "WAGE_SCHEME_SUBMITTED": {"PENDING_APPROVAL"},
+        "WAGE_SCHEME_FORWARDED": {"PENDING_FINAL"},
         "WAGE_SCHEME_DECIDED": {"APPROVED", "RETURNED"},
         "TUBE_OUTSOURCING_ORDER_CREATED": {"PENDING_DISPATCH"},
     }
@@ -80,6 +81,46 @@ def scheme_changed(scheme, actor, *, submitted=False):
         scheme, actor, scheme.scheme_number, scheme.revision,
         workshop_id=str(scheme.workshop_id), workshop_name=scheme.workshop.name,
         product_name=scheme.product_name_snapshot, status=scheme.get_status_display())
+
+
+def _wage_totals(scheme):
+    """做一件的工价合计和订单数量；整单工价按各款色合起来算，同一道工序只算一次。"""
+    from apps.workshop_reporting.task_wages import group_versions
+    versions = group_versions(scheme)
+    prices = {}
+    for version in versions:
+        for line in version.lines.filter(status="ACTIVE"):
+            prices[line.task_line_number if scheme.task_group_id else line.pk] = line.declared_price
+    quantity = sum(version.schedule_product.source_quantity_snapshot if version.schedule_product_id
+                   else version.product_line.quantity for version in versions)
+    return sum(prices.values()), quantity
+
+
+def scheme_forwarded(scheme, actor, approver):
+    """厂长批准后只通知指定的总经理；收件人不按岗位规则找。"""
+    from .models import NotificationEvent
+    from .notification_catalog import WAGE_FINAL_SCOPE, WAGE_FORWARDED, get_event, target_for
+    from .notification_services import create_recipient_deliveries
+    price, quantity = _wage_totals(scheme)
+    context = {
+        "document_no": scheme.scheme_number, "operator": actor.display_name,
+        "occurred_at": timezone.localtime().isoformat(timespec="seconds"), "workshop_name": scheme.workshop.name,
+        "product_name": scheme.product_name_snapshot, "status": scheme.get_status_display(),
+        "object_version": str(scheme.revision),
+    }
+    body = (f"{scheme.product_name_snapshot} · {scheme.workshop.name}\n"
+            f"做一件 {price.normalize():f} 元，订单 {quantity:,} 件\n厂长 {actor.display_name} 已批准")
+    event, created = NotificationEvent.objects.get_or_create(
+        idempotency_key=f"{WAGE_FORWARDED}:{scheme.pk}:{scheme.revision}", defaults={
+            "event_code": WAGE_FORWARDED, "object_type": scheme._meta.label, "object_id": str(scheme.pk),
+            "object_version": str(scheme.revision), "context": context, "rule_version": 0,
+            "template_name": get_event(WAGE_FORWARDED)["display_name"], "rendered_title": "工价待你审批",
+            "rendered_body": body, "target": target_for(WAGE_FORWARDED, scheme.pk), "status": "CREATED",
+        })
+    if created:
+        create_recipient_deliveries(event, [{"employee": approver, "roles": []}], scope=WAGE_FINAL_SCOPE,
+                                    permissions=("workshop_reporting.approve_wagescheme",))
+    return event
 
 
 def report_saved(report, actor):

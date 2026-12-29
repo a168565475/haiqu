@@ -27,6 +27,7 @@ EVENT_OBJECT_PERMISSIONS = {
     "ASSEMBLY_FINISHED_RECEIPT_CONFIRMED": ("inventory.view_finishedgoodsreceipt",),
     "FINISHED_GOODS_OUTBOUND_CONFIRMED": ("inventory.view_finishedgoodsoutbound",),
     "WAGE_SCHEME_SUBMITTED": ("workshop_reporting.approve_wagescheme",),
+    "WAGE_SCHEME_FORWARDED": ("workshop_reporting.approve_wagescheme",),
     "WAGE_SCHEME_DECIDED": ("workshop_reporting.view_wagescheme",),
     "WORK_REPORT_SAVED": ("workshop_reporting.view_workreport",),
     "WORK_REPORT_CORRECTED": ("workshop_reporting.view_workreport",),
@@ -155,7 +156,7 @@ def _object_queryset(event_code, request, permission):
         from apps.inventory.selectors import finished_goods_outbounds
         return finished_goods_outbounds()
 
-    if event_code in {"WAGE_SCHEME_SUBMITTED", "WAGE_SCHEME_DECIDED"}:
+    if event_code in {"WAGE_SCHEME_SUBMITTED", "WAGE_SCHEME_FORWARDED", "WAGE_SCHEME_DECIDED"}:
         from apps.workshop_reporting.selectors import accessible_wage_schemes
 
         return accessible_wage_schemes(request, permission=permission)
@@ -248,7 +249,8 @@ def event_object_accessible(event_code, object_id, user, *, role_codes=None, obj
         if event_code == 'SAMPLE_RETURNED' and sample_for_event(event_code, identifier)[0].requested_by_employee_id != employee.pk:
             return False
     is_superuser_submitter = current_user.is_superuser and str(employee.pk) == str(submitter_id)
-    if role_codes is not None and not is_superuser_submitter and not current_assignments(employee).filter(
+    named_person = event_code == "WAGE_SCHEME_FORWARDED"  # 只认指定的那一位，不看岗位，下面单独核对
+    if role_codes is not None and not is_superuser_submitter and not named_person and not current_assignments(employee).filter(
         role_profile__role_code__in=role_codes,
     ).exists():
         return False
@@ -267,6 +269,11 @@ def event_object_accessible(event_code, object_id, user, *, role_codes=None, obj
         if (event_code == "MATERIAL_ISSUE_SUBMITTED"
                 and obj.submitted_by_employee_id == employee.pk and not current_user.is_superuser):
             return False
+        if event_code == "WAGE_SCHEME_FORWARDED":
+            from apps.workshop_reporting.approval import final_approver
+            approver = final_approver()
+            if approver is None or approver.pk != employee.pk:
+                return False
         if event_code == "WAGE_SCHEME_SUBMITTED":
             submitter = obj.events.filter(action="SUBMITTED").order_by(
                 "-scheme_revision", "-created_at", "-id").values_list("actor_employee_id", flat=True).first()

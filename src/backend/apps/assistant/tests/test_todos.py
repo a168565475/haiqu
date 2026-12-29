@@ -114,14 +114,14 @@ class NumbersTests(TodoCase):
 
         with patch("apps.workshop_reporting.api.views.WageSchemeViewSet.list", listing):
             found = self.todos("manager")
-        self.assertEqual(asked[0]["status"], "PENDING_APPROVAL")
+        self.assertEqual(asked[0]["status"], "TO_APPROVE")
         group = next(group for group in found.action["todos"] if group["label"] == "待审批的工价方案")
         self.assertEqual((group["count"], group["rows"]), (3, []))
         self.assertIn("不经手", json.dumps(found.result, ensure_ascii=False))
         for text in ("GJ-1", "7.77"):
             self.assertNotIn(text, json.dumps([found.result, found.action], ensure_ascii=False))
         # 没有打补丁时，和页面上“待审批”的条数一样
-        page = self.boss.get(reverse("wage-scheme-list"), {"status": "PENDING_APPROVAL"}).data["meta"]["total"]
+        page = self.boss.get(reverse("wage-scheme-list"), {"status": "TO_APPROVE"}).data["meta"]["total"]
         self.assertEqual(todos._wages_to_approve(actor_for(self.people["manager"]), None)[0], page)
 
     def test_letters_only_as_a_number(self):
@@ -198,7 +198,7 @@ class WhatHeSeesTests(TodoCase):
             "purchase-inbounds": "/purchase-inbound?status=WAITING_RECEIPT", "purchase-receipt-records": "/purchase-inbound/records",
             "warehouse-outsourcing": "/warehouse/outsourcing?waiting=1", "material-issues": "/workshop/material-issues?status=PENDING_REVIEW",
             "semi-receipt-records": "/inventory/semi-finished/receipts?pending=1", "workshop-outsourcing": "/workshop/outsourcing",
-            "outreach-sequences": "/outreach/sequences", "待审批的工价方案": "/workshop/wage-schemes?status=PENDING_APPROVAL"})
+            "outreach-sequences": "/outreach/sequences", "待审批的工价方案": "/workshop/wage-schemes?status=TO_APPROVE"})
 
 
 class PausedTaskTests(TodoCase):

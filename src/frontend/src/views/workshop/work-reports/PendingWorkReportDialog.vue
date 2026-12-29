@@ -22,6 +22,7 @@ const selectedDate = ref('')
 const status = ref<PendingWorkReport['status']>('PENDING')
 const loading = ref(false)
 const confirming = ref('')
+const confirmedCount = ref(0)
 const loadError = ref('')
 let request = 0
 let interval: ReturnType<typeof setInterval>
@@ -115,6 +116,7 @@ async function confirm(order: PendingWorkReportOrder) {
       await confirmPendingWorkReportOrder(order, true)
     }
     ElMessage.success(`${order.task_number} 的报工已全部核实。`)
+    confirmedCount.value += 1
     if (order.rows.some(line => line.quantity > 0)) emit('confirmed')
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') ElMessage.error(errorBody(error)?.message || '提交结果未确认，请刷新核对。')
@@ -138,6 +140,8 @@ onBeforeUnmount(() => {
   clearInterval(interval)
   document.removeEventListener('visibilitychange', refreshVisible)
 })
+// 只给新界面的操作引导用：打开窗口，看进行到哪一步。
+defineExpose({ openPending, open, loading, confirming, orders, selectedOrder, status, confirmedCount })
 </script>
 
 <template>

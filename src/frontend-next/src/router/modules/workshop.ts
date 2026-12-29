@@ -243,6 +243,13 @@ export const workshopRoutes: RouteRecordRaw[] = [
     }
   },
   {
+    // 企业微信的审批通知直接打开这一页，手机上也能用，所以不带菜单
+    path: '/workshop/wage-approval/:schemeId',
+    name: 'wage-approval',
+    component: () => import('@/views/workshop/wage-approval/index.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/workshop/work-reports',
     name: 'work-report-days',
     component: () => import('@/views/workshop/report-list/index.vue'),

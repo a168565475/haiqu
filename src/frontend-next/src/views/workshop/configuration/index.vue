@@ -5,6 +5,7 @@ import { QuestionFilled } from '@element-plus/icons-vue';
 import WorkshopConfigManager from '@/components/workshop/WorkshopConfigManager.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { EditableResourceKind } from '@/types/workshopConfig';
+import OperationSchemes from '../operation-schemes/index.vue';
 import EmployeeRoster from '../employee-roster/index.vue';
 import { cardDefinitions } from './config-cards';
 
@@ -78,6 +79,7 @@ function openManager(kind: EditableResourceKind) {
 
     <div v-if="activeCard" class="min-h-0 flex-1">
       <EmployeeRoster v-if="activeCard.kind === 'employees'" />
+      <OperationSchemes v-else-if="activeCard.kind === 'operations'" />
       <WorkshopConfigManager v-else :key="activeCard.kind" :kind="activeCard.kind" />
     </div>
     <p v-else class="text-secondary">当前账号没有可维护的配置。</p>

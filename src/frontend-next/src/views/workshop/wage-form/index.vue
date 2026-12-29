@@ -25,20 +25,24 @@ const {
   loading,
   loadError,
   load,
+  returnReason,
   saving,
   canSubmit,
   moneyTotal,
   isMetalWorkshop,
   addLine,
   openHistory,
-  openOperationManager,
+  editOperations,
+  skippedCount,
+  savePrices,
+  canSavePrices,
   openMetalOperationPicker,
   submitForApproval
 } = wageForm;
 
 const back = () => router.push({ name: 'wage-schemes' });
 
-const { guiding, closeGuide } = useGuideSwitch(() => !isChange.value);
+const { guiding, closeGuide } = useGuideSwitch(() => true);
 
 onMounted(load);
 </script>
@@ -49,13 +53,23 @@ onMounted(load);
       <div class="min-h-0 flex-col flex-1 gap-12px overflow-auto pb-12px">
         <div class="flex-y-center shrink-0 gap-12px">
           <h1 class="text-20px font-600 leading-28px">{{ title }}</h1>
-          <ElButton v-if="canSubmit && !isChange && !guiding" :icon="Guide" @click="guiding = true">教我填</ElButton>
+          <ElButton v-if="canSubmit && (!isChange || returnReason) && !guiding" :icon="Guide" @click="guiding = true">
+            教我填
+          </ElButton>
         </div>
+        <ElAlert
+          v-if="returnReason"
+          class="shrink-0"
+          type="warning"
+          show-icon
+          :closable="false"
+          :title="`退回原因：${returnReason}`"
+        />
         <PagePanel title="基本信息" class="shrink-0"><SchemeFields /></PagePanel>
         <PagePanel title="工价明细" class="lines-panel" :note="`${form.lines.length} 条`" flush>
           <template #actions>
             <ElButton data-testid="choose-history" @click="openHistory">选择历史数据</ElButton>
-            <ElButton data-testid="add-operation-button" @click="openOperationManager">管理工序</ElButton>
+            <ElButton data-testid="add-operation-button" @click="editOperations">编辑工序</ElButton>
             <ElButton
               v-if="isMetalWorkshop"
               data-testid="choose-metal-operations"
@@ -74,10 +88,17 @@ onMounted(load);
         class="flex-y-center shrink-0 gap-8px border-t-1 border-line border-solid bg-surface px-16px py-8px"
         data-testid="form-actions"
       >
-        <span class="mr-auto" data-testid="wage-total">
-          工价合计：
+        <span data-testid="wage-total">
+          每件工价合计：
           <strong class="text-18px font-600">¥{{ moneyTotal }}</strong>
         </span>
+        <span v-if="skippedCount" class="text-secondary" data-testid="wage-skipped">
+          还有 {{ skippedCount }} 道没选部位，提交时不算
+        </span>
+        <span class="ml-auto" />
+        <ElCheckbox v-if="canSubmit && canSavePrices" v-model="savePrices" data-testid="save-prices">
+          改过的单价和次数存回方案，下次直接带出
+        </ElCheckbox>
         <ElButton @click="back">返回</ElButton>
         <ElButton
           v-if="canSubmit"

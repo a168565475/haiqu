@@ -91,7 +91,7 @@ describe('选任务单', () => {
     await vi.advanceTimersByTimeAsync(400);
     expect(api.items).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'HT' }));
     expect(tasks()).toHaveLength(2);
-    expect(tasks()[1]!.text()).toContain('工价待审批');
+    expect(tasks()[1]!.text()).toContain('工价待厂长批');
     await tasks()[1]!.trigger('click');
     expect(api.push).not.toHaveBeenCalled();
   });
@@ -138,7 +138,7 @@ describe('选任务单', () => {
     await page.get('input[aria-label="生产任务单号"]').setValue('HT');
     await vi.advanceTimersByTimeAsync(400);
     expect(tasks()[1]!.text()).toContain('已经报完');
-    expect(tasks()[2]!.text()).toContain('工价待审批');
+    expect(tasks()[2]!.text()).toContain('工价待厂长批');
     await tasks()[0]!.trigger('click');
     expect(api.push).toHaveBeenCalledWith(expect.objectContaining({ name: 'work-report-new', state: { guide: true } }));
   });

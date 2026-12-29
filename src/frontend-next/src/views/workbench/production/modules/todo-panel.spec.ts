@@ -101,7 +101,7 @@ describe('生产总览待处理事项', () => {
       expect.any(AbortSignal)
     );
     expect(fetchWages).toHaveBeenCalledWith(
-      { page: 1, page_size: 5, status: 'PENDING_APPROVAL', ordering: 'created_at' },
+      { page: 1, page_size: 5, status: 'TO_APPROVE', ordering: 'created_at' },
       expect.any(AbortSignal)
     );
     const samples = wrapper.get('[data-testid="todo-samples"]');

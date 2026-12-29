@@ -1,8 +1,13 @@
+import re
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
+
+
+# 除首页外，正式通知只能直接打开工价审批页。
+APPROVAL_PATH = re.compile(r"/workshop/wage-approval/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 def build_preview_card(title, body, url):
@@ -26,8 +31,9 @@ def build_text_notice_card(title, body, url, *, preview):
     try:
         URLValidator(schemes=["https"])(url)
         parsed = urlsplit(url)
+        approval = not preview and bool(APPROVAL_PATH.fullmatch(parsed.path))
         if (parsed.username or parsed.password or parsed.port not in (None, 443)
-                or parsed.path not in ("", "/") or parsed.fragment):
+                or not (parsed.path in ("", "/") or approval) or parsed.fragment):
             raise ValueError
         if preview:
             if parsed.query:
@@ -45,6 +51,6 @@ def build_text_notice_card(title, body, url, *, preview):
         "source": {"desc": "HAIQU ERP · 测试" if preview else "HAIQU ERP"},
         "main_title": {"title": title, "desc": "预览试发 · 示例内容" if preview else "业务通知"},
         "sub_title_text": body,
-        "jump_list": [{"type": 1, "title": "查看详情", "url": url}],
+        "jump_list": [{"type": 1, "title": "去审批" if approval else "查看详情", "url": url}],
         "card_action": {"type": 1, "url": url},
     }

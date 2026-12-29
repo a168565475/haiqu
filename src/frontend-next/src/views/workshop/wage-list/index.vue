@@ -13,10 +13,13 @@ import StatusTag from '@/components/list/status-tag.vue';
 import TitleCell from '@/components/list/title-cell.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { WageScheme } from '@/types/workshopReporting';
+import DocGuideEntry from '@/components/guide/doc-guide-entry.vue';
+import { guideState } from '@/components/guide/guide-start';
 import GuideEntry from '../guide/guide-entry.vue';
 import WageSchemeDetailDialog from '../wage-schemes/WageSchemeDetailDialog.vue';
 import SchemeFilters from './modules/scheme-filters.vue';
-import { craftNames, schemeType, wageListError, wageStatusTone } from './scheme-display';
+import { craftNames, schemeType, wageListError, wageStatusText, wageStatusTone } from './scheme-display';
+import { returnedGuide } from './returned-docs';
 import { buildSchemeQuery, newSchemeFilters, orderingOptions } from './scheme-query';
 import type { SchemeFilters as SchemeFilterValues, SchemeOrdering } from './scheme-query';
 import { useWorkshopOptions } from './use-workshop-options';
@@ -31,7 +34,6 @@ const allowed = (permission: string) =>
 const canSubmit = computed(() => allowed('submit_wagescheme'));
 const canCreate = computed(() => allowed('add_wagescheme') && canSubmit.value);
 const canChange = computed(() => allowed('change_wagescheme'));
-const canApprove = computed(() => allowed('approve_wagescheme'));
 
 const list = useListPage<WageScheme, SchemeFilterValues, SchemeOrdering>({
   filters: newSchemeFilters,
@@ -63,11 +65,10 @@ function closeDetail() {
   router.replace({ query });
 }
 
-const statusText = (row: WageScheme) => (row.status === 'PENDING_APPROVAL' ? '待厂长审批' : row.status_display);
 const productNote = ({ product }: WageScheme) => [product.number, product.specification].filter(Boolean).join(' · ');
 
 function canProcess(row: WageScheme) {
-  if (row.status === 'PENDING_APPROVAL') return canApprove.value || row.can_withdraw;
+  if (row.can_decide || row.can_withdraw) return true;
   return ['DRAFT', 'RETURNED'].includes(row.status) && canSubmit.value;
 }
 
@@ -95,6 +96,11 @@ onMounted(() => {
       </ElSelect>
       <ElButton :icon="Refresh" :loading="loading" @click="list.load">刷新</ElButton>
       <GuideEntry v-if="canCreate" :topics="['wage']" />
+      <DocGuideEntry
+        v-if="canChange && canSubmit"
+        :guides="[returnedGuide]"
+        @pick="router.push({ name: 'wage-scheme-change', params: { schemeId: $event }, state: guideState })"
+      />
       <ElButton v-if="canCreate" type="primary" :icon="Plus" @click="router.push({ name: 'wage-scheme-new' })">
         新增工价方案
       </ElButton>
@@ -158,7 +164,7 @@ onMounted(() => {
       </ElTableColumn>
       <ElTableColumn label="审批状态" width="96">
         <template #default="{ row }">
-          <StatusTag :label="statusText(row)" :tone="wageStatusTone[(row as WageScheme).status]" />
+          <StatusTag :label="wageStatusText(row)" :tone="wageStatusTone[(row as WageScheme).status]" />
         </template>
       </ElTableColumn>
       <ElTableColumn label="更新时间" width="130">

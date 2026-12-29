@@ -26,8 +26,8 @@ export const cardDefinitions: ConfigCard[] = [
   {
     kind: 'operations',
     permission: 'workshop_config.view_operation',
-    title: '工序信息',
-    description: '按工艺查看和维护方案名称、工序名称。',
-    source: '工作簿来源 947 条（正式导入尚有阻断项）'
+    title: '工价方案和工序',
+    description: '一个方案里的工序、单价和次数，一张表填完。',
+    source: '新建工价时选用，工价自动带出。'
   }
 ];

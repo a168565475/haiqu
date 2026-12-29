@@ -23,6 +23,7 @@ vi.mock('@/api/productionScheduling', () => ({
   fetchSchedulePlanCategories: vi.fn().mockResolvedValue(['METAL']),
   fetchScheduleItems: vi.fn().mockResolvedValue({ data: [], meta: { total: 0 } })
 }));
+vi.mock('@/api/operationSchemes', () => ({ saveOperationPrices: vi.fn() }));
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { is_superuser: true }, hasPermission: () => true }) }));
 
 type Category = 'METAL' | 'CUTTING' | 'SEWING' | 'ASSEMBLY';
@@ -93,10 +94,11 @@ async function openWithGuide(context: ReturnType<typeof reportingContext>) {
     global: {
       plugins: [ElementPlus],
       stubs: {
-        WorkshopConfigManager: {
-          props: ['selectableSchemeNames'],
-          emits: ['select-scheme'],
-          template: `<button v-for="name in selectableSchemeNames" :key="name" class="pick" @click="$emit('select-scheme', name)">{{ name }}</button>`
+        SchemeEditor: true,
+        OperationSchemes: {
+          emits: ['select'],
+          data: () => ({ names: [...new Set(context.operations.map(item => item.product_name))] }),
+          template: `<button v-for="name in names" :key="name" class="pick" @click="$emit('select', name)">{{ name }}</button>`
         }
       }
     }
@@ -115,7 +117,7 @@ async function choose(wrapper: ReturnType<typeof mount>, testId: string, value: 
   await flushPromises();
 }
 
-const prices = () => page.findAll<HTMLInputElement>('[data-testid="wage-declared-price"]');
+const prices = () => page.findAll<HTMLInputElement>('[data-testid="wage-unit-price"]');
 async function typePrice(index: number, value: string) {
   prices()[index]!.element.focus();
   await prices()[index]!.setValue(value);
@@ -166,7 +168,7 @@ describe('教我新建工价', () => {
         .get('[data-testid="guide-list"]')
         .findAll('li')
         .map(item => item.text())
-    ).toEqual(['床头管 · 割管：0.05 元 / 次', '床头管 · 弯管：0.08 元 / 次']);
+    ).toEqual(['床头管 · 割管：0.05 元 / 根', '床头管 · 弯管：0.08 元 / 根']);
     expect(api.create).not.toHaveBeenCalled();
   });
 
@@ -178,7 +180,7 @@ describe('教我新建工价', () => {
     expect(bubble().text()).toContain('「订中皮」做的是哪个部位？');
     expect(action('其余的不做，去提交')).toBeUndefined();
     await choose(wrapper, 'bom-display-select', 'part-1');
-    expect(bubble().text()).toContain('「订中皮」做一套给多少钱？');
+    expect(bubble().text()).toContain('「订中皮」做一次给多少钱？');
     await typePrice(0, '0.5');
     await pressEnter(0);
     expect(bubble().text()).toContain('「包边」做的是哪个部位？');
@@ -197,7 +199,7 @@ describe('教我新建工价', () => {
     await flushPromises();
     expect(bubble().text()).toContain('「车袋」做的是哪个部位？');
     await choose(wrapper, 'bom-display-select', 'part-2', 2);
-    expect(bubble().text()).toContain('「车袋」做一套给多少钱？');
+    expect(bubble().text()).toContain('「车袋」做一次给多少钱？');
   });
 
   it('裁剪可以勾好几种裁片，显示已勾几种，点“勾好了”才去填价', async () => {
@@ -211,7 +213,7 @@ describe('教我新建工价', () => {
     expect(bubble().text()).toContain('已勾 2 种');
     await action('勾好了')!.trigger('click');
     await flushPromises();
-    expect(bubble().text()).toContain('「整套」做一套给多少钱？');
+    expect(bubble().text()).toContain('「整套」做一次给多少钱？');
   });
 
   it('装配不用选部位，直接填单价；填错格式时说明白', async () => {
@@ -220,7 +222,7 @@ describe('教我新建工价', () => {
     await flushPromises();
     expect(bubble().text()).toContain('「堆架子」做一次给多少钱？');
     await typePrice(0, '五毛');
-    expect(bubble().text()).toContain('工价只能填数字，比如 0.5');
+    expect(bubble().text()).toContain('单价只能填数字，比如 0.5');
   });
 
   it('BOM 没有可选部件时说明原因，可以换一张单', async () => {
@@ -264,6 +266,51 @@ describe('教我新建工价', () => {
       .find(item => item.text() === '教我填')!
       .trigger('click');
     await vi.waitFor(() => expect(bubble().exists()).toBe(true));
+  });
+});
+
+describe('教我改退回的工价', () => {
+  it('先说退回原因，改好再核对提交', async () => {
+    const context = reportingContext('ASSEMBLY', ['堆架子'], []);
+    api.detail.mockResolvedValue({
+      data: {
+        id: 'scheme-1',
+        status: 'RETURNED',
+        schedule_product_id: 'product-1',
+        workshop: context.workshops[0],
+        crafts: context.crafts,
+        operation_product_name: '行军床',
+        remark: '',
+        events: [{ action: 'RETURNED', comment: '堆架子高了' }],
+        lines: [
+          {
+            work_item_id: 'work-1',
+            craft_id: 'craft-1',
+            operation_id: 'operation-1',
+            display_name: '堆架子',
+            counting_mode: 'ORDER',
+            production_description: '',
+            previous_price: null,
+            revised_price: null,
+            unit_price: '0.2000',
+            times_per_product: 2,
+            declared_price: '0.4000',
+            status: 'ACTIVE',
+            note: ''
+          }
+        ]
+      },
+      etag: '"3"'
+    });
+    route.params = { schemeId: 'scheme-1' };
+    const wrapper = await openWithGuide(context);
+    expect(wrapper.text()).toContain('退回原因：堆架子高了');
+    expect(bubble().text()).toContain('退回原因：堆架子高了');
+    await typePrice(0, '0.15');
+    await action('改好了')!.trigger('click');
+    await flushPromises();
+    expect(bubble().text()).toContain('核对一下，对了就点「提交」');
+    expect(page.get('[data-testid="guide-list"]').text()).toBe('堆架子：0.3 元 / 件（0.15 × 2 次）');
   });
 });
 

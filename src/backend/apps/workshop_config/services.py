@@ -68,6 +68,8 @@ def _snapshot(instance):
             "craft_id": str(instance.craft_id),
             "name": instance.name,
             "status": instance.status,
+            "unit_price": str(instance.unit_price) if instance.unit_price is not None else None,
+            "times_per_product": instance.times_per_product,
         }
     raise TypeError("不支持的车间配置类型。")
 
@@ -131,7 +133,8 @@ def copy_operation_scheme(*, craft, source_name, target_name, actor_employee, re
             model_class=Operation,
             validated_data={
                 "craft": craft, "product_name": target_name, "name": row.name,
-                "reporting_unit_id": row.reporting_unit_id, "status": row.status,
+                "reporting_unit_id": row.reporting_unit_id, "status": row.status, "line_order": row.line_order,
+                "unit_price": row.unit_price, "times_per_product": row.times_per_product,
             },
             actor_employee=actor_employee,
             request=request,

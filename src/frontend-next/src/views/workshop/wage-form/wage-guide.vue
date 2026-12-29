@@ -15,13 +15,15 @@ const wage = injectWageForm();
 const pageActive = usePageActive();
 const picking = ref(false);
 const line = ref(0);
-const progress = reactive({ restSkipped: false, pipe: 0 });
+const progress = reactive({ restSkipped: false, pipe: 0, corrected: false });
 
 const running = computed(
   () =>
     pageActive.value &&
     Boolean(wage.context.value) &&
-    ![wage.loading, wage.loadError, wage.saving, wage.historyVisible, picking].some(item => item.value)
+    ![wage.loading, wage.loadError, wage.saving, wage.historyVisible, wage.editingScheme, picking].some(
+      item => item.value
+    )
 );
 const phases = computed(() => wageGuidePhases(wage));
 const planCategory = computed(() => (wage.selectedPlanCategory.value || undefined) as PlanCategory | undefined);
@@ -29,6 +31,10 @@ const actions = {
   release: leaveField,
   skipRest: () => {
     progress.restSkipped = true;
+    leaveField();
+  },
+  corrected: () => {
+    progress.corrected = true;
     leaveField();
   },
   showPipe: (index: number) => {
@@ -60,8 +66,10 @@ watch(
     progress.restSkipped = false;
   }
 );
-useGuideFinish(wage.submitted, { title: '工价交上去了', message: '等厂长批准。批准以后，就能按这个工价报工。' }, () =>
-  emit('close')
+useGuideFinish(
+  wage.submitted,
+  { title: '工价交上去了', message: '先等厂长批准，再等总经理批准。都批了，就能按这个工价报工。' },
+  () => emit('close')
 );
 </script>
 

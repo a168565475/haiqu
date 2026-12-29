@@ -16,6 +16,7 @@ const {
   bomItemsForCraft,
   operationOptions,
   operationName,
+  priceChanged,
   requiredQuantity,
   cuttingIds,
   cuttingOptions,
@@ -98,7 +99,7 @@ function bomPlaceholder(line: FormLine) {
         <span data-testid="counting-mode">{{ countingModeText(row) }}</span>
       </template>
     </ElTableColumn>
-    <ElTableColumn label="需完成次数" width="96" align="right">
+    <ElTableColumn label="应做数量" width="88" align="right">
       <template #default="{ row }">
         <span data-testid="required-quantity">{{ quantityText(requiredQuantity(row)) }}</span>
       </template>
@@ -113,15 +114,32 @@ function bomPlaceholder(line: FormLine) {
         />
       </template>
     </ElTableColumn>
-    <ElTableColumn label="申报工价" width="92">
+    <ElTableColumn label="单价" width="92">
       <template #default="{ row }">
         <ElInput
-          v-model="row.declared_price"
-          data-testid="wage-declared-price"
+          v-model="row.price"
+          data-testid="wage-unit-price"
           :data-operation="operationName(row.operation_id)"
-          aria-label="申报工价"
+          aria-label="单价"
           inputmode="decimal"
+          @update:model-value="priceChanged(row)"
         />
+      </template>
+    </ElTableColumn>
+    <ElTableColumn label="每件做几次" width="92">
+      <template #default="{ row }">
+        <ElInput
+          v-model="row.times"
+          data-testid="wage-times"
+          aria-label="每件做几次"
+          inputmode="numeric"
+          @update:model-value="priceChanged(row)"
+        />
+      </template>
+    </ElTableColumn>
+    <ElTableColumn label="每件总价" width="84" align="right">
+      <template #default="{ row }">
+        <strong class="font-500" data-testid="wage-line-total">{{ row.declared_price || '—' }}</strong>
       </template>
     </ElTableColumn>
     <ElTableColumn label="以往工价" width="92">

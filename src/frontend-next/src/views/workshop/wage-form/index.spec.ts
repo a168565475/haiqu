@@ -13,6 +13,8 @@ const api = vi.hoisted(() => ({
   submit: vi.fn(),
   update: vi.fn()
 }));
+const store = vi.hoisted(() => ({ save: vi.fn() }));
+const editor = vi.hoisted(() => ({ open: vi.fn() }));
 const router = vi.hoisted(() => ({ back: vi.fn(), push: vi.fn(), replace: vi.fn() }));
 const auth = vi.hoisted(() => ({ user: { is_superuser: true }, permissions: new Set<string>() }));
 const route = vi.hoisted(() => ({ params: {} as Record<string, string>, query: {} as Record<string, string> }));
@@ -30,6 +32,7 @@ vi.mock('@/api/workshopReporting', () => ({
   submitWageScheme: api.submit,
   updateWageScheme: api.update
 }));
+vi.mock('@/api/operationSchemes', () => ({ saveOperationPrices: store.save }));
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ user: auth.user, hasPermission: (name: string) => auth.permissions.has(name) })
 }));
@@ -61,7 +64,9 @@ function reportingContext(productIds: string[]) {
         name: '切管',
         craft_id: 'craft-1',
         unit_id: 'unit-1' as string | null,
-        unit_name: '件' as string | null
+        unit_name: '件' as string | null,
+        unit_price: null as string | null,
+        times_per_product: null as number | null
       }
     ]
   };
@@ -78,7 +83,9 @@ function metalReportingContext(productIds: string[]) {
     name: '弯管',
     craft_id: 'craft-1',
     unit_id: null,
-    unit_name: null
+    unit_name: null,
+    unit_price: null,
+    times_per_product: null
   });
   return {
     ...context,
@@ -209,14 +216,29 @@ async function render(attachTo?: HTMLElement) {
     global: {
       plugins: [ElementPlus],
       stubs: {
-        WorkshopConfigManager: {
-          props: ['kind', 'initialWorkshop', 'initialCraft', 'initialSchemeName', 'selectableSchemeNames'],
-          emits: ['saved', 'select-scheme', 'schemes-changed'],
+        SchemeEditor: {
+          emits: ['saved', 'editing'],
+          methods: { open: editor.open },
+          template: `<button data-testid="stub-scheme-saved" @click="$emit('saved', '标准工序品名')">存好方案</button>`
+        },
+        OperationSchemes: {
+          props: ['craftId', 'selected', 'selectable'],
+          emits: ['select', 'changed', 'editing'],
+          data: () => ({ names: [] as string[] }),
+          async created() {
+            await (this as unknown as { load: () => Promise<void> }).load();
+          },
+          methods: {
+            async load(this: { craftId: string; names: string[] }) {
+              const context = await api.context.mock.results.at(-1)?.value;
+              const own = context.operations.filter((item: { craft_id: string }) => item.craft_id === this.craftId);
+              this.names = [...new Set<string>(own.map((item: { product_name: string }) => item.product_name))].sort();
+            }
+          },
           template: `
-            <div data-testid="operation-manager-stub" :data-initial-workshop="initialWorkshop" :data-initial-craft="initialCraft" :data-initial-scheme="initialSchemeName">
-              <button v-for="name in selectableSchemeNames" :key="name" data-testid="stub-select-scheme" @click="$emit('select-scheme', name)">{{ name }}</button>
-              <button data-testid="stub-schemes-changed" @click="$emit('schemes-changed')">刷新方案</button>
-              <button data-testid="stub-operation-saved" @click="$emit('saved')">保存工序</button>
+            <div data-testid="operation-manager-stub" :data-craft="craftId" :data-selected="selected" :data-selectable="selectable">
+              <button v-for="name in names" :key="name" data-testid="stub-select-scheme" @click="$emit('select', name)">{{ name }}</button>
+              <button data-testid="stub-schemes-changed" @click="$emit('changed', '复制的方案')">刷新方案</button>
             </div>
           `
         }
@@ -250,6 +272,35 @@ async function pickOperationScheme(wrapper: ReturnType<typeof mount>, name = '�
   );
   if (!button) throw new Error(`找不到可选方案：${name}`);
   button.click();
+  await flushPromises();
+}
+
+function pricedContext() {
+  const context = reportingContext(['product-a']);
+  const [first] = context.operations;
+  context.operations = [
+    { ...first!, unit_price: '0.0400', times_per_product: 3 },
+    { ...first!, id: 'operation-2', name: '套袋', unit_price: null, times_per_product: null }
+  ];
+  return context;
+}
+
+/** 方案里有两道工序，只有第一道定过价 */
+async function openPriced() {
+  route.query = { schedule_product_id: 'product-a', workshop_id: 'workshop-1', craft_id: 'craft-1' };
+  api.context.mockResolvedValue(pricedContext());
+  const wrapper = await render();
+  await pickOperationScheme(wrapper);
+  return wrapper;
+}
+
+const rowTexts = (wrapper: ReturnType<typeof mount>, testId: string) =>
+  wrapper.findAll<HTMLInputElement>(`input[data-testid="${testId}"]`).map(item => item.element.value);
+
+async function submitForm(wrapper: ReturnType<typeof mount>) {
+  api.create.mockResolvedValue({ data: { id: 'scheme-new' }, etag: '"1"' });
+  api.submit.mockResolvedValue({ data: { id: 'scheme-new' }, etag: '"2"' });
+  await wrapper.get('[data-testid="submit-wage"]').trigger('click');
   await flushPromises();
 }
 
@@ -306,11 +357,11 @@ describe('工价方案产品上下文切换', () => {
     const warning = vi.spyOn(ElMessage, 'warning');
     const manageOperations = wrapper.get('[data-testid="add-operation-button"]');
 
-    expect(manageOperations.text()).toBe('管理工序');
+    expect(manageOperations.text()).toBe('编辑工序');
     await manageOperations.trigger('click');
 
     expect(warning).toHaveBeenCalledWith('请先选择车间和工艺。');
-    expect(wrapper.find('[data-testid="stub-operation-saved"]').exists()).toBe(false);
+    expect(editor.open).not.toHaveBeenCalled();
   });
 
   it('管理工序使用当前范围并刷新上下文但保留已有明细', async () => {
@@ -325,17 +376,18 @@ describe('工价方案产品上下文切换', () => {
     await nextTick();
 
     const manager = document.body.querySelector<HTMLElement>('[data-testid="operation-manager-stub"]');
-    expect(manager).not.toBeNull();
-    expect(manager?.closest('[role="dialog"]')?.textContent).toContain('工序信息管理');
-    expect(manager?.closest('[role="dialog"]')?.classList.contains('is-maximized')).toBe(true);
-    expect(manager?.dataset.initialWorkshop).toBe('workshop-1');
-    expect(manager?.dataset.initialCraft).toBe('craft-1');
-    expect(manager?.dataset.initialScheme).toBe('');
+    expect(manager?.dataset.craft).toBe('craft-1');
+    expect(manager?.dataset.selected).toBe('');
+    // 普通大小的窗口，不再占满全屏，免得看着像跳到了生产配置
+    const dialog = manager?.closest('[role="dialog"]');
+    expect(dialog?.textContent).toContain('选工价方案');
+    expect(dialog?.classList.contains('is-maximized')).toBe(false);
 
-    document.body.querySelector<HTMLButtonElement>('[data-testid="stub-operation-saved"]')?.click();
+    document.body.querySelector<HTMLButtonElement>('[data-testid="stub-schemes-changed"]')?.click();
     await flushPromises();
     expect(api.context).toHaveBeenCalledTimes(2);
-    expect(document.body.querySelector('[data-testid="operation-manager-stub"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="operation-manager-stub"]')).not.toBeNull();
+    expect(router.push).not.toHaveBeenCalled();
     expect(wrapper.findAll('[data-testid="wage-lines"] .el-table__row')).toHaveLength(1);
   });
 
@@ -347,22 +399,89 @@ describe('工价方案产品上下文切换', () => {
     expect(wrapper.get('[data-testid="choose-operation-scheme"]').text().trim()).toBe('标准工序品名');
     expect(wrapper.find('[data-testid="choose-metal-operations"]').exists()).toBe(false);
     expect(document.body.querySelector('[data-testid="operation-manager-stub"]')).toBeNull();
+    await wrapper.get('[data-testid="choose-operation-scheme"]').trigger('click');
+    await nextTick();
+    const manager = document.body.querySelector<HTMLElement>('[data-testid="operation-manager-stub"]');
+    expect(manager?.dataset.selected).toBe('标准工序品名');
+  });
+
+  it('选用方案后单价、次数、总价直接带入，不用再填就能提交', async () => {
+    const wrapper = await openPriced();
+    expect(rowTexts(wrapper, 'wage-unit-price')).toEqual(['0.04', '']);
+    expect(rowTexts(wrapper, 'wage-times')).toEqual(['3', '1']);
+    expect(wrapper.findAll('[data-testid="wage-line-total"]').map(item => item.text())).toEqual(['0.12', '—']);
+    expect(wrapper.get('[data-testid="wage-total"]').text()).toContain('¥0.12');
+    expect(wrapper.find('[data-testid="save-prices"]').exists()).toBe(false);
+    await submitForm(wrapper);
+    expect(api.create.mock.calls[0]![0].lines).toEqual([
+      expect.objectContaining({ operation_id: 'operation-1', unit_price: '0.04', times_per_product: 3 })
+    ]);
+    expect(store.save).not.toHaveBeenCalled();
+  });
+
+  it('改过的单价和次数提交后存回方案，取消勾选就不存', async () => {
+    const wrapper = await openPriced();
+    await wrapper.findAll<HTMLInputElement>('input[aria-label="每件做几次"]')[0]!.setValue('4');
+    await wrapper.findAll<HTMLInputElement>('input[aria-label="单价"]')[1]!.setValue('0.03');
+    expect(wrapper.get('[data-testid="wage-total"]').text()).toContain('¥0.19');
+    await submitForm(wrapper);
+    expect(store.save).toHaveBeenCalledExactlyOnceWith('craft-1', [
+      { id: 'operation-1', unit_price: '0.04', times_per_product: 4 },
+      { id: 'operation-2', unit_price: '0.03', times_per_product: 1 }
+    ]);
+
+    store.save.mockClear();
+    const other = await openPriced();
+    await other.findAll<HTMLInputElement>('input[aria-label="单价"]')[1]!.setValue('0.03');
+    await other.get('[data-testid="save-prices"] input').setValue(false);
+    await submitForm(other);
+    expect(store.save).not.toHaveBeenCalled();
+  });
+
+  it('同一道工序填了两种单价，不知道存哪个就不存', async () => {
+    const wrapper = await openPriced();
+    await wrapper.get('[data-testid="add-line"]').trigger('click');
+    const selects = wrapper
+      .findAllComponents(ElSelect)
+      .filter(item => item.attributes('data-testid') === 'wage-operation-select');
+    selects[2]!.vm.$emit('update:modelValue', 'operation-1');
+    selects[2]!.vm.$emit('change', 'operation-1');
+    await nextTick();
+    expect(rowTexts(wrapper, 'wage-unit-price')[2]).toBe('0.04');
+    await wrapper.findAll<HTMLInputElement>('input[aria-label="单价"]')[2]!.setValue('0.09');
+    expect(wrapper.find('[data-testid="save-prices"]').exists()).toBe(false);
+  });
+
+  it('直接编辑当前方案，存完留在本页：新工序补上，自己改过的价不动', async () => {
+    const wrapper = await openPriced();
+    await wrapper.findAll<HTMLInputElement>('input[aria-label="单价"]')[0]!.setValue('0.05');
     await wrapper.get('[data-testid="add-operation-button"]').trigger('click');
     await nextTick();
-
-    const manager = document.body.querySelector<HTMLElement>('[data-testid="operation-manager-stub"]');
-    expect(manager?.dataset.initialScheme).toBe('标准工序品名');
-
-    const refreshed = reportingContext(['product-a']);
-    refreshed.operations.push({ ...refreshed.operations[0], id: 'operation-copied', product_name: '复制的方案' });
-    api.context.mockResolvedValueOnce(refreshed);
-    document.body.querySelector<HTMLButtonElement>('[data-testid="stub-schemes-changed"]')?.click();
+    expect(editor.open).toHaveBeenCalledWith({ craftId: 'craft-1', craftName: '装配', name: '标准工序品名' });
+    const context = pricedContext();
+    context.operations[0]!.unit_price = '0.0600';
+    context.operations[1]!.unit_price = '0.0200';
+    context.operations.push({ ...context.operations[1]!, id: 'operation-3', name: '装箱', unit_price: '0.1000' });
+    api.context.mockResolvedValue(context);
+    await wrapper.get('[data-testid="stub-scheme-saved"]').trigger('click');
     await flushPromises();
-    const options = [...document.body.querySelectorAll('[data-testid="stub-select-scheme"]')].map(item =>
-      item.textContent?.trim()
-    );
-    expect(options).toContain('复制的方案');
-    expect(document.body.querySelector('[data-testid="operation-manager-stub"]')).not.toBeNull();
+    expect(rowTexts(wrapper, 'wage-unit-price')).toEqual(['0.05', '0.02', '0.1']);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('车缝带出了单价、还没选部位的不算，并写明有几道', async () => {
+    const context = componentReportingContext('SEWING');
+    Object.assign(context.operations[0]!, { unit_price: '0.5000', times_per_product: 1 });
+    api.context.mockResolvedValue(context);
+    route.query = { schedule_product_id: 'product-a', workshop_id: 'workshop-1', craft_id: 'craft-1' };
+    const wrapper = await render();
+    await pickOperationScheme(wrapper);
+    expect(wrapper.get('[data-testid="wage-skipped"]').text()).toContain('还有 1 道没选部位');
+    expect(wrapper.get('[data-testid="wage-total"]').text()).not.toContain('0.5');
+    selectByTestId(wrapper, 'bom-display-select').vm.$emit('update:modelValue', 'sewn-part-1');
+    await nextTick();
+    expect(wrapper.find('[data-testid="wage-skipped"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="wage-total"]').text()).toContain('¥0.5');
   });
 
   it('排产产品选项显示产品编码', async () => {
@@ -546,7 +665,7 @@ describe('工价方案产品上下文切换', () => {
     expect(productIds).not.toContain('stale-product');
   });
 
-  it('底部只有返回和提交，明细列与旧页一致', async () => {
+  it('底部只有返回和提交，明细列出单价、次数和总价', async () => {
     const wrapper = await render();
     expect(wrapper.findAll('[data-testid="form-actions"] button').map(button => button.text())).toEqual([
       '返回',
@@ -555,9 +674,11 @@ describe('工价方案产品上下文切换', () => {
     expect(wrapper.findAll('[data-testid="wage-lines"] thead th').map(cell => cell.text())).toEqual([
       '名称 / 部位',
       '申报工序',
-      '需完成次数',
+      '应做数量',
       '制作工序描述',
-      '申报工价',
+      '单价',
+      '每件做几次',
+      '每件总价',
       '以往工价',
       '修改工价',
       '状态',
@@ -644,8 +765,7 @@ describe('工价方案产品上下文切换', () => {
       const wrapper = await render(document.body);
       const body = new DOMWrapper(document.body);
       const manager = body.get('[data-testid="operation-manager-stub"]');
-      expect(manager.attributes('data-initial-craft')).toBe('craft-1');
-      expect(manager.attributes('data-initial-workshop')).toBe('workshop-1');
+      expect(manager.attributes('data-craft')).toBe('craft-1');
       expect(body.find('[aria-label="选择金工工序"]').exists()).toBe(false);
       expect(wrapper.findAll('[data-testid="wage-lines"] .el-table__row')).toHaveLength(0);
       await manager.get('[data-testid="stub-select-scheme"]').trigger('click');
@@ -692,8 +812,8 @@ describe('工价方案产品上下文切换', () => {
       selectByTestId(wrapper, 'wage-craft-select').vm.$emit('update:modelValue', craftId);
       await flushPromises();
       const manager = body.get('[data-testid="operation-manager-stub"]');
-      expect(manager.attributes('data-initial-craft')).toBe(craftId);
-      expect(manager.attributes('data-initial-scheme')).toBe('');
+      expect(manager.attributes('data-craft')).toBe(craftId);
+      expect(manager.attributes('data-selected')).toBe('');
       await manager.get('[data-testid="stub-select-scheme"]').trigger('click');
       await flushPromises();
       expect(selectByTestId(wrapper, 'wage-operation-select').props('modelValue')).toBe(operationId);
@@ -817,7 +937,7 @@ describe('工价方案产品上下文切换', () => {
         .map(select => select.props('modelValue'))
     ).toEqual(['bom-line-3', 'bom-line-1', 'bom-line-1', 'bom-line-2']);
     const table = wrapper.get('[data-testid="wage-lines"]');
-    const priceColumn = table.findAll('thead th').findIndex(cell => cell.text() === '申报工价');
+    const priceColumn = table.findAll('thead th').findIndex(cell => cell.text() === '单价');
     const declaredPrices = table
       .findAll('tbody tr')
       .map(row => row.findAll('td')[priceColumn].get<HTMLInputElement>('input').element.value);
@@ -985,7 +1105,9 @@ describe('工价方案产品上下文切换', () => {
       name: '其他工序',
       craft_id: 'craft-1',
       unit_id: 'unit-1',
-      unit_name: '件'
+      unit_name: '件',
+      unit_price: null,
+      times_per_product: null
     });
     api.context.mockResolvedValue(context);
     const wrapper = await render();
@@ -1180,7 +1302,7 @@ describe('修改和变更已有工价', () => {
       expect(selectByTestId(wrapper, id).props('disabled')).toBe(true);
     }
     expect(wrapper.get('[data-testid="wage-total"]').text()).toContain('¥0.5');
-    await wrapper.get('input[aria-label="申报工价"]').setValue('0.65');
+    await wrapper.get('input[aria-label="单价"]').setValue('0.65');
     await submit(wrapper);
     expect(api.createChange).toHaveBeenCalledExactlyOnceWith(
       'scheme-1',
@@ -1204,6 +1326,8 @@ describe('修改和变更已有工价', () => {
             previous_price: '0.5000',
             revised_price: null,
             declared_price: '0.65',
+            unit_price: '0.65',
+            times_per_product: 1,
             status: 'ACTIVE',
             note: ''
           }
@@ -1226,7 +1350,12 @@ describe('修改和变更已有工价', () => {
       'scheme-1',
       expect.objectContaining({
         lines: [
-          expect.objectContaining({ previous_price: '0.4000', revised_price: '0.4500', declared_price: '0.5000' })
+          expect.objectContaining({
+            previous_price: '0.4000',
+            revised_price: '0.4500',
+            unit_price: '0.5',
+            times_per_product: 1
+          })
         ]
       }),
       '"7"'
@@ -1259,9 +1388,7 @@ describe('修改和变更已有工价', () => {
     api.update.mockResolvedValue(saved);
     api.submit.mockResolvedValue(saved);
     await submit(wrapper);
-    expect(api.update.mock.calls[0][1].lines).toEqual([
-      expect.objectContaining({ status: 'VOID', declared_price: '0.5000' })
-    ]);
+    expect(api.update.mock.calls[0][1].lines).toEqual([expect.objectContaining({ status: 'VOID', unit_price: '0.5' })]);
   });
 
   it('读取失败时可以重试；没有提交权限时不显示提交', async () => {

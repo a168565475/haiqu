@@ -1,6 +1,8 @@
+import { isTimes, isUnitPrice } from '@/utils/wage-total';
 import { isPlainWageMoney } from '@/utils/wageMoney';
 import type { WageSchemeLineInput } from '@/types/workshopReporting';
 import type { SchemeScope } from './use-scheme-scope';
+import type { FormLine } from './wage-line';
 
 /** 提交前按固定顺序检查，返回第一条问题；没有问题返回空字符串 */
 export function scopeProblem(scope: SchemeScope): string {
@@ -19,19 +21,20 @@ export function scopeProblem(scope: SchemeScope): string {
   return '';
 }
 
-const incomplete = (line: WageSchemeLineInput) =>
+const incomplete = (line: FormLine) =>
   !line.craft_id ||
   !line.operation_id ||
   (line.counting_mode !== 'GROUP' && !line.display_name.trim()) ||
-  line.declared_price === '';
+  !line.price.trim();
 
 const missingBom = (line: WageSchemeLineInput) =>
   line.counting_mode === 'GROUP' ? !line.bom_line_ids?.length : !line.bom_line_id;
 
-const invalidMoney = (line: WageSchemeLineInput) =>
-  [line.declared_price, line.previous_price, line.revised_price].some(value => value && !isPlainWageMoney(value));
+const invalidMoney = (line: FormLine) =>
+  !isUnitPrice(line.price) ||
+  [line.previous_price, line.revised_price].some(value => value && !isPlainWageMoney(value));
 
-export function linesProblem(scope: SchemeScope, lines: WageSchemeLineInput[]): string {
+export function linesProblem(scope: SchemeScope, lines: FormLine[]): string {
   const usesBomName = scope.usesBomName.value;
   if (!lines.length) return '至少填写一条工价明细。';
   if (lines.some(incomplete)) return '请补齐工价明细。';
@@ -40,7 +43,8 @@ export function linesProblem(scope: SchemeScope, lines: WageSchemeLineInput[]): 
   if (lines.some(line => scope.requiredQuantity(line) === null)) {
     return '请选择当前 BOM 中资料齐全的裁片或部位。';
   }
-  if (lines.some(invalidMoney)) return '工价金额仅支持普通数字格式，例如 0.5，不能使用科学计数法。';
+  if (lines.some(invalidMoney)) return '工价金额只能填数字，最多四位小数，例如 0.05。';
+  if (lines.some(line => !isTimes(line.times))) return '次数要填 1 或更大的整数。';
   if (usesBomName && !scope.isCuttingCraft.value) {
     const allowed = new Set(scope.bomItemsForCraft.value.map(item => item.label));
     if (lines.some(line => !allowed.has(line.display_name))) return '名称 / 部位必须从当前产品 BOM 中选择。';

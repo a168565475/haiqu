@@ -19,11 +19,15 @@ FACTORY_WORK_NAME = "厂长工作安排"
 # 企业智能体的后台任务做完了，只发给交代的人。
 ASSISTANT_TASK = "ASSISTANT_TASK"
 ASSISTANT_TASK_NAME = "企业智能体"
+# 厂长批准后的工价只发给指定的那一位总经理，不按岗位规则配置。
+WAGE_FORWARDED = "WAGE_SCHEME_FORWARDED"
+WAGE_FINAL_SCOPE = "WAGE_FINAL"
 # 已退役业务的历史通知仍保留在收件箱；事件定义已移除，只显示固定名称且不可打开。
 RETIRED_EVENT_NAME = "已停用的通知"
 
 
 RECIPIENT_SCOPES = {
+    WAGE_FINAL_SCOPE: "仅指定的工价最后审批人",
     replies.OWNER_SCOPE: "仅回信负责业务员",
     "ROLE_MEMBERS": "所选角色的合法成员",
     "WORKSHOP": "对应车间的合法成员",
@@ -86,6 +90,7 @@ MULTILINE_DEFAULT_BODIES = {
     "ASSEMBLY_FINISHED_RECEIPT_CONFIRMED": "入库单号：{{document_no}}\n入库人：{{operator}}\n入库时间：{{occurred_at}}\n后续操作：请核对成品入库记录",
     "FINISHED_GOODS_OUTBOUND_CONFIRMED": "出库单号：{{document_no}}\n出库人：{{operator}}\n出库时间：{{occurred_at}}\n出库状态：已完成实际出库",
     "WAGE_SCHEME_SUBMITTED": "工价单号：{{document_no}}\n送审人：{{operator}}\n送审时间：{{occurred_at}}",
+    "WAGE_SCHEME_FORWARDED": "工价单号：{{document_no}}\n产品：{{product_name}}\n车间：{{workshop_name}}\n厂长 {{operator}} 已批准",
     "WAGE_SCHEME_DECIDED": "工价单号：{{document_no}}\n审批结果：{{status}}",
     "WORK_REPORT_SAVED": "报工单号：{{document_no}}\n保存人：{{operator}}\n保存时间：{{occurred_at}}",
     "WORK_REPORT_CORRECTED": "报工单号：{{document_no}}\n更正人：{{operator}}\n更正时间：{{occurred_at}}\n后续操作：请查看当前明细",
@@ -231,6 +236,11 @@ EVENTS = {
         ["FACTORY_MANAGER"], ["ROLE_MEMBERS"], "workshop_reporting.view_wagescheme", "wage-scheme-detail",
         variables=("document_no", "operator", "occurred_at", "workshop_name", "product_name", "status", "object_version"),
     ),
+    WAGE_FORWARDED: {**_event(
+        WAGE_FORWARDED, "工价待你审批", "工价方案 {{document_no}} 厂长 {{operator}} 已批准，等你审批。",
+        [], [WAGE_FINAL_SCOPE], "workshop_reporting.approve_wagescheme", "wage-scheme-detail",
+        variables=("document_no", "operator", "occurred_at", "workshop_name", "product_name", "status", "object_version"),
+    ), "display_name": "工价待总经理审批"},
     "WAGE_SCHEME_DECIDED": _event(
         "WAGE_SCHEME_DECIDED", "工价批准/退回", "工价方案 {{document_no}} 的结果为 {{status}}。",
         ["METAL_DIRECTOR", "ASSEMBLY_DIRECTOR", "SEWING_DIRECTOR"], ["WORKSHOP"],
@@ -364,7 +374,7 @@ def all_events():
     from .notification_plan_catalog import PLAN_EVENTS
     from .notification_role_policy import enabled
     policy_only = {*PLAN_EVENTS, PACKAGING_EVENT_CODE}
-    return [get_event(code) for code in EVENTS if enabled() or code not in policy_only]
+    return [get_event(code) for code in EVENTS if code != WAGE_FORWARDED and (enabled() or code not in policy_only)]
 
 
 def target_for(event_code, object_id):
@@ -389,6 +399,7 @@ def target_for(event_code, object_id):
         "ASSEMBLY_FINISHED_RECEIPT_CONFIRMED": ("finished-goods-inventory", None),
         "FINISHED_GOODS_OUTBOUND_CONFIRMED": ("finished-goods-outbound-detail", "outboundId"),
         "WAGE_SCHEME_SUBMITTED": ("wage-scheme-detail", "schemeId"),
+        WAGE_FORWARDED: ("wage-scheme-detail", "schemeId"),
         "WAGE_SCHEME_DECIDED": ("wage-scheme-detail", "schemeId"),
         "WORK_REPORT_SAVED": ("work-report-day-detail", "productionDate"),
         "WORK_REPORT_CORRECTED": ("work-report-day-detail", "productionDate"),

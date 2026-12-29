@@ -81,6 +81,7 @@ function schemeStatusClass(status: string) {
   return ({
     APPROVED: 'is-success',
     PENDING_APPROVAL: 'is-warning',
+    PENDING_FINAL: 'is-warning',
     RETURNED: 'is-danger',
     SUPERSEDED: 'is-neutral',
     DRAFT: 'is-neutral',
@@ -238,7 +239,13 @@ onBeforeUnmount(() => linesSectionObserver?.disconnect())
             <ElTableColumn prop="production_description" label="制作工序描述" min-width="154" show-overflow-tooltip>
               <template #default="{ row }">{{ row.production_description || '—' }}</template>
             </ElTableColumn>
-            <ElTableColumn prop="declared_price" label="申报工价" width="88" align="center" class-name="is-money">
+            <ElTableColumn prop="unit_price" label="单价" width="80" align="center" class-name="is-money">
+              <template #default="{ row }">{{ formatWageMoney(row.unit_price ?? row.declared_price) }}</template>
+            </ElTableColumn>
+            <ElTableColumn label="每件做几次" width="88" align="center">
+              <template #default="{ row }">{{ row.times_per_product ?? 1 }}</template>
+            </ElTableColumn>
+            <ElTableColumn prop="declared_price" label="每件工价" width="88" align="center" class-name="is-money">
               <template #default="{ row }">{{ formatWageMoney(row.declared_price) }}</template>
             </ElTableColumn>
             <ElTableColumn prop="required_quantity" label="需完成次数" width="110" align="right"><template #default="{ row }">{{ compactDecimal(row.required_quantity) }}</template></ElTableColumn>

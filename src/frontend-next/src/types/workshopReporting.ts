@@ -1,6 +1,6 @@
 import type { PageMeta } from './referenceData'
 
-export type WageSchemeStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'RETURNED' | 'SUPERSEDED'
+export type WageSchemeStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'PENDING_FINAL' | 'APPROVED' | 'RETURNED' | 'SUPERSEDED'
 export type WageSchemeLineStatus = 'ACTIVE' | 'VOID'
 export type WorkCountingMode = 'ORDER' | 'SET' | 'PIECE' | 'GROUP'
 
@@ -31,6 +31,8 @@ export interface OperationOption extends ReportingOption {
   craft_id: string
   unit_id: string | null
   unit_name: string | null
+  unit_price?: string | null
+  times_per_product?: number | null
 }
 export interface ReportingContext {
   task_member_ids?: string[]
@@ -167,6 +169,9 @@ export interface WageSchemeLine {
   previous_price: string | null
   revised_price: string | null
   declared_price: string
+  /** 单价 × 每件做几次 = declared_price */
+  unit_price?: string
+  times_per_product?: number
   cumulative_quantity?: string
   production_date_quantity?: string
   last_workshop_employee_id?: string | null
@@ -186,6 +191,8 @@ export interface WageScheme {
   revision: number
   can_create_change: boolean
   can_withdraw?: boolean
+  /** 现在轮到当前这个人批 */
+  can_decide?: boolean
   withdrawn_by_me?: boolean
   pending_change_id?: string | null
   parent_scheme: null | { id: string; scheme_number: string; version: number; effective_from: string; effective_to: string | null }
@@ -225,6 +232,8 @@ export interface WageSchemeLineInput {
   previous_price: string | null
   revised_price: string | null
   declared_price: string
+  unit_price?: string
+  times_per_product?: number
   status: WageSchemeLineStatus
   note: string
 }

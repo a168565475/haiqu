@@ -2,7 +2,7 @@ import uuid
 from copy import deepcopy
 from datetime import timedelta
 from decimal import Decimal
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
@@ -332,7 +332,9 @@ class WageSchemeEstimatedAmountPrecisionTests(SimpleTestCase):
         scheme.events.all.return_value = []
         scheme.scheme_crafts.all.return_value = []
 
-        result = wage_scheme_data(scheme)
+        # 这里不连数据库，只核对金额精度
+        with patch('apps.workshop_reporting.api.serializers.wage_line_piece_prices', return_value={}):
+            result = wage_scheme_data(scheme)
 
         self.assertEqual(
             result['lines'][0]['estimated_amount'],

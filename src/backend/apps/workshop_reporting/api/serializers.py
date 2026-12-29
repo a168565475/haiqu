@@ -5,8 +5,9 @@ from rest_framework import serializers
 
 from apps.workshop_config.models import PlanCategory
 
-from ..models import WageSchemeAction, WageSchemeLineStatus, WageSchemeStatus, WorkCountingMode
-from ..selectors import wage_line_cutting_components
+from ..approval import can_decide
+from ..models import WAITING_SCHEME_STATUSES, WageSchemeAction, WageSchemeLineStatus, WageSchemeStatus, WorkCountingMode
+from ..selectors import wage_line_cutting_components, wage_line_piece_prices
 from ..services import add_cutting_summary, resolve_cutting_names, wage_scheme_line_display_labels
 
 
@@ -37,7 +38,9 @@ class WageSchemeLineWriteSerializer(serializers.Serializer):
     production_description = serializers.CharField(max_length=500, required=False, allow_blank=True)
     previous_price = serializers.DecimalField(max_digits=18, decimal_places=4, required=False, allow_null=True, min_value=Decimal("0"))
     revised_price = serializers.DecimalField(max_digits=18, decimal_places=4, required=False, allow_null=True, min_value=Decimal("0"))
-    declared_price = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0"))
+    declared_price = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0"), required=False)
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=4, min_value=Decimal("0"), required=False, allow_null=True)
+    times_per_product = serializers.IntegerField(min_value=1, max_value=9999, required=False, allow_null=True)
     status = serializers.ChoiceField(choices=WageSchemeLineStatus.choices, required=False, default=WageSchemeLineStatus.ACTIVE)
     note = serializers.CharField(max_length=500, required=False, allow_blank=True)
 
@@ -50,6 +53,14 @@ class WageSchemeLineWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError({"bom_line_ids": "请选择要计入这一组的裁片。"})
         elif not attrs.get("display_name"):
             raise serializers.ValidationError({"display_name": "名称/部位不能为空。"})
+        if attrs.get("unit_price") is not None:
+            # 申报工价是做一件的总价，由后端算，不信页面传来的结果。
+            attrs["times_per_product"] = attrs.get("times_per_product") or 1
+            attrs["declared_price"] = attrs["unit_price"] * attrs["times_per_product"]
+        elif attrs.get("declared_price") is None:
+            raise serializers.ValidationError({"unit_price": "请填写单价。"})
+        elif (attrs.get("times_per_product") or 1) > 1:
+            raise serializers.ValidationError({"unit_price": "填了次数，请把单价也填上。"})
         return attrs
 
 
@@ -191,6 +202,7 @@ def wage_scheme_data(scheme, *, detail=True, line_metrics=None, include_display_
     if detail:
         scheme_lines = list(scheme.lines.all())
         cutting_components = wage_line_cutting_components(scheme_lines)
+        piece_prices = wage_line_piece_prices(scheme_lines)
         if cutting_components and include_display_labels:
             resolve_cutting_names(scheme, cutting_components)
         display_labels = wage_scheme_line_display_labels(scheme, scheme_lines) if include_display_labels else {}
@@ -235,6 +247,8 @@ def wage_scheme_data(scheme, *, detail=True, line_metrics=None, include_display_
                 "previous_price": str(line.previous_price) if line.previous_price is not None else None,
                 "revised_price": str(line.revised_price) if line.revised_price is not None else None,
                 "declared_price": str(line.declared_price),
+                "unit_price": str(piece_prices.get(line.pk, (line.declared_price, 1))[0]),
+                "times_per_product": piece_prices.get(line.pk, (None, 1))[1],
                 "status": line.status,
                 "note": line.note,
             }
@@ -255,7 +269,7 @@ def wage_scheme_data(scheme, *, detail=True, line_metrics=None, include_display_
         ]
     task = scheme.product_line.production_task
     can_withdraw = withdrawn_by_me = False
-    if request is not None and scheme.status in {WageSchemeStatus.PENDING_APPROVAL, WageSchemeStatus.DRAFT}:
+    if request is not None and scheme.status in {*WAITING_SCHEME_STATUSES, WageSchemeStatus.DRAFT}:
         from apps.access_control.module_policy import has_permission
         from ..selectors import allowed_workshop_ids
         permission = "workshop_reporting.submit_wagescheme"
@@ -265,13 +279,13 @@ def wage_scheme_data(scheme, *, detail=True, line_metrics=None, include_display_
         )
         if latest_transition and latest_transition.actor_employee_id == request.employee.pk:
             withdrawn_by_me = latest_transition.action == WageSchemeAction.WITHDRAWN
-            if scheme.status == WageSchemeStatus.PENDING_APPROVAL and has_permission(request, permission):
+            if scheme.status in WAITING_SCHEME_STATUSES and has_permission(request, permission):
                 workshops = allowed_workshop_ids(request, permission=permission)
                 can_withdraw = workshops is None or scheme.workshop_id in workshops
     change_versions = list(scheme.change_versions.all())
     pending_change = next(
         (version for version in change_versions if version.status in {
-            WageSchemeStatus.DRAFT, WageSchemeStatus.RETURNED, WageSchemeStatus.PENDING_APPROVAL,
+            WageSchemeStatus.DRAFT, WageSchemeStatus.RETURNED, *WAITING_SCHEME_STATUSES,
         }), None,
     )
     return {
@@ -282,6 +296,7 @@ def wage_scheme_data(scheme, *, detail=True, line_metrics=None, include_display_
         "version": scheme.version,
         "revision": scheme.revision,
         "can_withdraw": can_withdraw,
+        "can_decide": request is not None and can_decide(request, scheme),
         "withdrawn_by_me": withdrawn_by_me,
         "pending_change_id": str(pending_change.pk) if pending_change else None,
         "can_create_change": (

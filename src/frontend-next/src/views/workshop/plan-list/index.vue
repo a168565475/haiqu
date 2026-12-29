@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from 'vue';
+import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Refresh } from '@element-plus/icons-vue';
 import EmployeeAssignmentsDialog from '@/components/workshop/EmployeeAssignmentsDialog.vue';
@@ -79,6 +79,23 @@ const guides = computed(() => {
   return topics;
 });
 
+/** 点了引导才加载 */
+const AssignGuide = defineAsyncComponent(() => import('./assign-guide.vue'));
+const assignments = ref<InstanceType<typeof EmployeeAssignmentsDialog>>();
+const assignGuiding = ref(false);
+const canAssign = computed(() =>
+  Boolean(canViewWorkReport.value && planCategories.value?.includes(config.value.category))
+);
+const extraGuides = computed(() => (canAssign.value ? [{ key: 'assign', title: '教我派工' }] : []));
+
+function startAssignGuide() {
+  assignGuiding.value = true;
+  assignmentsOpen.value = true;
+}
+watch(assignmentsOpen, open => {
+  if (!open) assignGuiding.value = false;
+});
+
 const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boolean(wageStatusError.value) }));
 </script>
 
@@ -86,7 +103,7 @@ const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boole
   <ListPage title="作业计划" :data-testid="`workshop-plan-${config.category.toLowerCase()}`">
     <template #actions>
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
-      <GuideEntry :topics="guides" :category="config.category" />
+      <GuideEntry :topics="guides" :category="config.category" :extras="extraGuides" @extra="startAssignGuide" />
       <ElButton
         v-if="canViewWorkReport && planCategories?.includes(config.category)"
         type="primary"
@@ -187,9 +204,15 @@ const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boole
 
     <EmployeeAssignmentsDialog
       v-if="assignmentsOpen && canViewWorkReport && owned.isCurrent()"
+      ref="assignments"
       v-model="assignmentsOpen"
       :category="config.category"
       :plan-categories="planCategories ?? []"
+    />
+    <AssignGuide
+      v-if="assignGuiding && assignmentsOpen && assignments"
+      :dialog="assignments"
+      @close="assignGuiding = false"
     />
     <WageSchemeDetailDialog v-model="wageDetailVisible" :scheme-id="wageDetailSchemeId" />
     <AssemblyFinishedReceiptDialog

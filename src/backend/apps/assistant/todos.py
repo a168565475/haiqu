@@ -185,7 +185,8 @@ def _wages_to_approve(actor, today):
     if not has_permission(actor, "workshop_reporting.approve_wagescheme"):
         return None
     with as_page(actor, WageSchemeViewSet, "list", "本人没有查看工价方案的权限。") as view:
-        actor.query_params = {"status": "PENDING_APPROVAL", "page_size": "1"}
+        # 厂长和总经理各看各的：只算现在轮到本人批的
+        actor.query_params = {"status": "TO_APPROVE", "page_size": "1"}
         try:
             return view.list(actor).data["meta"]["total"], []
         finally:
@@ -221,7 +222,7 @@ KINDS = (
       for category, name, page in (("METAL", "金工", "metalworking"), ("CUTTING", "裁剪", "cutting"), ("SEWING", "车缝", "sewing"), ("ASSEMBLY", "装配", "assembly"))),
     Kind("该开、还没开的车缝外协单", "/workshop/outsourcing", _unordered_sewing, "workshop-outsourcing"),
     Kind("待审核的开发信", "/outreach/sequences", badge="outreach-sequences"),
-    Kind("待审批的工价方案", "/workshop/wage-schemes?status=PENDING_APPROVAL", query=_wages_to_approve),
+    Kind("待审批的工价方案", "/workshop/wage-schemes?status=TO_APPROVE", query=_wages_to_approve),
 )
 
 

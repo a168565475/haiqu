@@ -15,7 +15,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.boms.models import Bom, BomLine, BomSectionType, BomStatus
 from apps.core.api.concurrency import require_matching_etag
-from apps.core.api.exceptions import Conflict
+from apps.core.api.exceptions import Conflict, DatabaseMigrationRequired
 from apps.core.numbering import next_business_number
 from apps.production_scheduling.models import (
     ProductionSchedule, ProductionScheduleProduct, ProductionScheduleProductCraft, ScheduleStatus,
@@ -30,9 +30,11 @@ from apps.workshop_config.selectors import locked_active_employees
 
 from .models import (
     WageScheme, WageSchemeAction, WageSchemeCraft, WageSchemeEvent, WageSchemeLine, WageSchemeLineCuttingGroup,
+    WageSchemeLinePiecePrice, WAITING_SCHEME_STATUSES, approval_storage_available,
     WageSchemeLineStatus, WageSchemeStatus, WorkCountingMode, WorkItem, WorkReport, WorkReportLine,
     WorkshopPlanExecution, WorkshopPlanStatus,
 )
+from .approval import final_approver, require_turn
 from .report_history import history_enabled, existing_submission, remember_report, scheme_was_used
 from .selectors import require_wage_line_storage, wage_line_cutting_components
 
@@ -536,6 +538,8 @@ def _replace_scheme_lines(scheme, items, crafts, *, preview=False):
     if not preview:
         if scheme.lines.filter(counting_mode=WorkCountingMode.GROUP).exists():
             WageSchemeLineCuttingGroup.objects.filter(line__scheme=scheme).delete()
+        if approval_storage_available():
+            WageSchemeLinePiecePrice.objects.filter(line__scheme=scheme).delete()
         scheme.lines.all().delete()
     craft_map = {item.pk: item for item in crafts}
     is_metal_scope = _is_metal_craft_scope(crafts)
@@ -607,6 +611,12 @@ def _replace_scheme_lines(scheme, items, crafts, *, preview=False):
     if preview:
         return created
     WageSchemeLine.objects.bulk_create(created)
+    piece_prices = [WageSchemeLinePiecePrice(line=line, unit_price=item["unit_price"], times_per_product=item["times_per_product"])
+                    for line, item in zip(created, items) if (item.get("times_per_product") or 1) > 1]
+    if piece_prices:
+        if not approval_storage_available():
+            raise DatabaseMigrationRequired("请先完成工价单价次数的数据库迁移，再填写次数。")
+        WageSchemeLinePiecePrice.objects.bulk_create(piece_prices)
     from .models import WageTaskLineColumn
     positions = [WageTaskLineColumn(pk=line.pk, number=item["task_line_number"])
                  for line, item in zip(created, items) if "task_line_number" in item]
@@ -870,7 +880,7 @@ def withdraw_scheme(*, scheme_id, actor, request, etag_owner=None):
     scheme = WageScheme.objects.select_for_update().get(pk=scheme_id)
     require_workshop(request, "workshop_reporting.submit_wagescheme", scheme.workshop_id)
     require_matching_etag(request, etag_owner or scheme)
-    if scheme.status != WageSchemeStatus.PENDING_APPROVAL:
+    if scheme.status not in WAITING_SCHEME_STATUSES:
         raise Conflict("只有待审批方案可以撤回。")
     submitter = scheme.events.filter(action=WageSchemeAction.SUBMITTED).order_by(
         "-scheme_revision", "-created_at", "-id",
@@ -882,6 +892,21 @@ def withdraw_scheme(*, scheme_id, actor, request, etag_owner=None):
     scheme.updated_by_employee = actor
     scheme.save(update_fields=["status", "revision", "updated_by_employee", "updated_at"])
     _event(scheme, WageSchemeAction.WITHDRAWN, actor)
+    return scheme
+
+
+def _forward_scheme(scheme, actor, comment, *, preview, notify):
+    """厂长批准：还不生效，交给指定的总经理。"""
+    scheme.status = WageSchemeStatus.PENDING_FINAL
+    scheme.revision += 1
+    scheme.updated_by_employee = actor
+    if preview:
+        return scheme
+    scheme.save()
+    _event(scheme, WageSchemeAction.FORWARDED, actor, comment)
+    if notify:
+        from apps.wecom.workshop_notifications import scheme_forwarded
+        scheme_forwarded(scheme, actor, final_approver())
     return scheme
 
 
@@ -899,8 +924,10 @@ def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_
         submitter = scheme.events.filter(action=WageSchemeAction.SUBMITTED).order_by('-scheme_revision', '-created_at', '-id').values_list('actor_employee_id', flat=True).first()
         prohibit_self_approval(actor, submitter)
     require_matching_etag(request, etag_owner or scheme)
-    if scheme.status != WageSchemeStatus.PENDING_APPROVAL:
+    if scheme.status not in WAITING_SCHEME_STATUSES:
         raise Conflict("只有待审批方案可以批准。")
+    approver = final_approver()
+    require_turn(scheme, actor, approver)
     _refresh_scheme_required_quantities(scheme, preview=preview)
     effective_from = effective_from or timezone.localdate()
     approved_versions = list(WageScheme.objects.select_for_update().filter(
@@ -913,6 +940,11 @@ def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_
             raise Conflict("该订单产品和车间已有批准方案，请从最新批准版发起变更。")
         if latest.pk != scheme.parent_scheme_id:
             raise Conflict("变更方案不再基于最新批准版本，请重新发起。")
+    elif scheme.parent_scheme_id:
+        raise Conflict("变更方案的来源批准版本不存在。")
+    if approver and scheme.status == WageSchemeStatus.PENDING_APPROVAL:
+        return _forward_scheme(scheme, actor, comment, preview=preview, notify=etag_owner is None or etag_owner.pk == scheme.pk)
+    if approved_versions:
         if preview:
             scheme.status = WageSchemeStatus.APPROVED
             return scheme
@@ -935,8 +967,6 @@ def approve_scheme(*, scheme_id, actor, request, effective_from=None, effective_
                 else f"批准新版本 {scheme.scheme_number}，旧版自动截止到 {latest.effective_to.isoformat()}。"
             ),
         )
-    elif scheme.parent_scheme_id:
-        raise Conflict("变更方案的来源批准版本不存在。")
     scheme.status = WageSchemeStatus.APPROVED
     scheme.effective_from = effective_from
     scheme.effective_to = effective_to
@@ -980,8 +1010,9 @@ def return_scheme(*, scheme_id, actor, request, comment="", etag_owner=None):
         submitter = scheme.events.filter(action=WageSchemeAction.SUBMITTED).order_by('-scheme_revision', '-created_at', '-id').values_list('actor_employee_id', flat=True).first()
         prohibit_self_approval(actor, submitter)
     require_matching_etag(request, etag_owner or scheme)
-    if scheme.status != WageSchemeStatus.PENDING_APPROVAL:
+    if scheme.status not in WAITING_SCHEME_STATUSES:
         raise Conflict("只有待审批方案可以退回。")
+    require_turn(scheme, actor, final_approver())
     scheme.status = WageSchemeStatus.RETURNED
     scheme.revision += 1
     scheme.updated_by_employee = actor

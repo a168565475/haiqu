@@ -29,6 +29,7 @@ from apps.production_tasks.selectors import accessible_production_tasks, product
 from apps.workshop_config.models import Craft, Operation, PlanCategory, RecordStatus, Workshop
 from apps.workshop_config.selectors import roster_employees
 
+from ..approval import waiting_for
 from ..models import (
     task_wage_columns_available, WageScheme, WageSchemeAction, WageSchemeEvent, WageSchemeLineStatus, WageSchemeStatus, WorkReport, WorkReportLine,
     WorkshopPlanExecution, WorkshopPlanStatus,
@@ -197,6 +198,8 @@ class ReportingContextView(generics.GenericAPIView):
                 "name": item.name, "craft_id": str(item.craft_id),
                 "unit_id": str(item.reporting_unit_id) if item.reporting_unit_id else None,
                 "unit_name": item.reporting_unit.unit_name if item.reporting_unit_id else None,
+                "unit_price": str(item.unit_price) if item.unit_price is not None else None,
+                "times_per_product": item.times_per_product,
             } for item in operations],
             "bom_items": task_catalog if task_mode else cutting_choices(bom_items),
             "employees": [{"id": str(item.pk), "name": item.display_name, "workshop_id": str(item.workshop_id)} for item in employees],
@@ -510,9 +513,12 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
             queryset = queryset.filter(product_line__production_task__task_number__iexact=task_number)
         status_value = request.query_params.get("status", "").strip().upper()
         if status_value:
-            if status_value not in WageSchemeStatus.values:
+            if status_value == "TO_APPROVE":  # 等当前这个人批的
+                queryset = queryset.filter(waiting_for(request))
+            elif status_value in WageSchemeStatus.values:
+                queryset = queryset.filter(status=status_value)
+            else:
                 raise ValidationError({"status": "工价方案状态参数不正确。"})
-            queryset = queryset.filter(status=status_value)
         workshop_id = _uuid(request.query_params.get("workshop_id"), "workshop_id")
         craft_id = _uuid(request.query_params.get("craft_id"), "craft_id")
         if workshop_id:
@@ -574,7 +580,7 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
             raise ValidationError({"history_source_scheme_id": "历史方案不存在、未批准或不可访问。"})
         scheme = save_task_wage(data=dict(serializer.validated_data), actor=request.employee, request=request)
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme)}, status=status.HTTP_201_CREATED)
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme, request=request)}, status=status.HTTP_201_CREATED)
         response["ETag"] = etag_for_instance(scheme)
         return response
 
@@ -591,7 +597,7 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
             source=source, change=True, data=dict(serializer.validated_data), actor=request.employee, request=request
         )
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme)}, status=status.HTTP_201_CREATED)
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme, request=request)}, status=status.HTTP_201_CREATED)
         response["ETag"] = etag_for_instance(scheme)
         return response
 
@@ -604,7 +610,7 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
             source=current, data=dict(serializer.validated_data), actor=request.employee, request=request
         )
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme)})
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme, request=request)})
         response["ETag"] = etag_for_instance(scheme)
         return response
 
@@ -641,7 +647,7 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
             scheme_id=current.pk, actor=request.employee, request=request, **serializer.validated_data
         )
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme)}); response["ETag"] = etag_for_instance(scheme)
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme, request=request)}); response["ETag"] = etag_for_instance(scheme)
         return response
 
     @action(detail=True, methods=["post"], url_path="return")
@@ -653,7 +659,7 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
             comment=serializer.validated_data.get("comment", ""),
         )
         scheme = self.get_queryset().get(pk=scheme.pk)
-        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme)}); response["ETag"] = etag_for_instance(scheme)
+        response = Response({"data": task_wage_data(scheme, request) if scheme.task_group_id else wage_scheme_data(scheme, request=request)}); response["ETag"] = etag_for_instance(scheme)
         return response
 
     @action(detail=False, methods=["get"], url_path="history-schemes")

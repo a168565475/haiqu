@@ -26,10 +26,17 @@ const toneStatuses: Array<[StatusTone, string[]]> = [
   ['done', ['APPROVED', 'COMPLETED', 'ISSUED', 'ENDED']],
   ['active', ['PROCESSING', 'IN_PROGRESS', 'PENDING_REVIEW']],
   ['danger', ['RETURNED', 'CONFLICT', 'UNAVAILABLE', 'CANCELLED']],
-  ['waiting', ['PENDING_APPROVAL', 'NO_EFFECTIVE_VERSION', 'PENDING_DISPATCH']]
+  ['waiting', ['PENDING_APPROVAL', 'PENDING_FINAL', 'NO_EFFECTIVE_VERSION', 'PENDING_DISPATCH']]
 ];
 
-const waitingForWage = ['NOT_CREATED', 'DRAFT', 'PENDING_APPROVAL', 'RETURNED', 'NO_EFFECTIVE_VERSION'];
+const waitingForWage = [
+  'NOT_CREATED',
+  'DRAFT',
+  'PENDING_APPROVAL',
+  'PENDING_FINAL',
+  'RETURNED',
+  'NO_EFFECTIVE_VERSION'
+];
 
 export function statusTone(status: string): StatusTone {
   return toneStatuses.find(([, statuses]) => statuses.includes(status))?.[0] ?? 'neutral';

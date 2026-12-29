@@ -7,7 +7,8 @@ import type { WorkshopPlanTask } from '../workshopPlanTasks';
 
 export const wageStatusLabels: Record<string, string> = {
   APPROVED: '工价已批准',
-  PENDING_APPROVAL: '工价待审批',
+  PENDING_APPROVAL: '工价待厂长批',
+  PENDING_FINAL: '工价待总经理批',
   DRAFT: '工价草稿',
   RETURNED: '工价已退回',
   NO_EFFECTIVE_VERSION: '日期无工价',
@@ -21,6 +22,7 @@ export const wageStatusLabels: Record<string, string> = {
 const wageStatusTones: Record<string, StatusTone> = {
   APPROVED: 'done',
   PENDING_APPROVAL: 'waiting',
+  PENDING_FINAL: 'waiting',
   RETURNED: 'danger',
   NO_EFFECTIVE_VERSION: 'waiting',
   CONFLICT: 'danger',

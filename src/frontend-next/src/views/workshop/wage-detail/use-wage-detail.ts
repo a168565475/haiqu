@@ -30,7 +30,6 @@ export function useWageDetail() {
   const allowed = (permission: string) => Boolean(auth.user?.is_superuser) || auth.hasPermission(permission);
   const canChange = computed(() => allowed(CHANGE_PERMISSION));
   const canSubmit = computed(() => allowed('workshop_reporting.submit_wagescheme'));
-  const canApprove = computed(() => allowed('workshop_reporting.approve_wagescheme'));
 
   /** 草稿只能由申请人、撤回人或有全模块修改授权的人改；车间授权不包括他人的草稿 */
   const ownsDraft = computed(() => {
@@ -46,7 +45,7 @@ export function useWageDetail() {
   const showEdit = computed(() => isDraft.value && canChange.value && ownsDraft.value);
   const showChange = computed(() => Boolean(scheme.value?.can_create_change) && canChange.value && canSubmit.value);
   const showSubmit = computed(() => isDraft.value && canSubmit.value);
-  const showApproval = computed(() => scheme.value?.status === 'PENDING_APPROVAL' && canApprove.value);
+  const showApproval = computed(() => Boolean(scheme.value?.can_decide));
 
   function apply(result: Versioned<WageScheme>) {
     scheme.value = result.data;
@@ -108,7 +107,7 @@ export function useWageDetail() {
       acting.value = true;
       const result = await approveWageScheme(schemeId(), etag.value);
       apply(result);
-      ElMessage.success('方案已批准。');
+      ElMessage.success(result.data.status === 'APPROVED' ? '方案已批准。' : '已批准，接下来等总经理批准。');
       await router.push({ name: 'wage-schemes', query: { detail: result.data.id } });
     } catch (error) {
       reportFailure(error);

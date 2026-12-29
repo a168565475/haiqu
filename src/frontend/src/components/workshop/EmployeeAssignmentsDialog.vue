@@ -55,6 +55,7 @@ const selectionError = ref('')
 const failedLookup = ref<{ search: string } | { schedule_product_id: string }>()
 const saveError = ref('')
 const conflict = ref(false)
+const savedCount = ref(0)
 let boardRequest = 0
 let productRequest = 0
 let operationRequest = 0
@@ -255,6 +256,7 @@ async function save() {
     await saveEmployeeAssignments({ category: editCategory.value, changes: changes.value })
     if (request !== boardRequest) return
     ElMessage.success('已保存员工派工。')
+    savedCount.value += 1
     await reloadAfterEdit()
   } catch (error) {
     if (request !== boardRequest) return
@@ -264,6 +266,8 @@ async function save() {
     if (request === boardRequest) saving.value = false
   }
 }
+// 只给新界面的操作引导看进行到哪一步，不能从外面改。
+defineExpose({ loading, loadingOperations, saving, employees, editing, product, pickable, draft, changes, needsLine, savedCount })
 </script>
 
 <template>

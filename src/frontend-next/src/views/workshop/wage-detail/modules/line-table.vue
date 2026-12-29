@@ -35,13 +35,19 @@ const showCountingMode = computed(() => ['CUTTING', 'SEWING'].includes(props.sch
     <ElTableColumn v-if="showCountingMode" label="计数方式" width="80">
       <template #default="{ row }">{{ row.counting_mode === 'GROUP' ? '按套' : row.counting_mode_display }}</template>
     </ElTableColumn>
-    <ElTableColumn label="需完成次数" width="96" align="right">
+    <ElTableColumn label="应做数量" width="96" align="right">
       <template #default="{ row }">{{ compactDecimal(row.required_quantity) }}</template>
     </ElTableColumn>
     <ElTableColumn label="制作工序描述" min-width="136" show-overflow-tooltip>
       <template #default="{ row }">{{ row.production_description || '—' }}</template>
     </ElTableColumn>
-    <ElTableColumn label="申报工价" width="84" align="right">
+    <ElTableColumn label="单价" width="76" align="right">
+      <template #default="{ row }">{{ formatWageMoney(row.unit_price ?? row.declared_price) }}</template>
+    </ElTableColumn>
+    <ElTableColumn label="每件做几次" width="88" align="right">
+      <template #default="{ row }">{{ row.times_per_product ?? 1 }}</template>
+    </ElTableColumn>
+    <ElTableColumn label="每件工价" width="84" align="right">
       <template #default="{ row }">
         <strong class="font-600">{{ formatWageMoney(row.declared_price) }}</strong>
       </template>

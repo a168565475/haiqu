@@ -6,7 +6,7 @@ import { formatWageMoney } from '@/utils/wageMoney';
 import DetailHeader from '@/components/page/detail-header.vue';
 import PagePanel from '@/components/page/page-panel.vue';
 import PageState from '@/components/page/page-state.vue';
-import { craftNames, schemeType, wageStatusTone } from '../wage-list/scheme-display';
+import { craftNames, schemeType, wageStatusText, wageStatusTone } from '../wage-list/scheme-display';
 import LineTable from './modules/line-table.vue';
 import { useWageDetail } from './use-wage-detail';
 
@@ -77,7 +77,7 @@ onMounted(load);
       <DetailHeader
         class="sticky top-0 z-10"
         :title="`工价方案 ${scheme.scheme_number}`"
-        :status="{ label: scheme.status_display, tone: wageStatusTone[scheme.status] }"
+        :status="{ label: wageStatusText(scheme), tone: wageStatusTone[scheme.status] }"
         :facts="headline"
       >
         <template #actions>

@@ -49,9 +49,9 @@ export function useTodo(refreshKey: () => string) {
 
   async function loadWages(signal: AbortSignal) {
     try {
-      const { data, meta } = await fetchWageSchemes({ ...FIRST_PAGE, status: 'PENDING_APPROVAL' }, signal);
+      const { data, meta } = await fetchWageSchemes({ ...FIRST_PAGE, status: 'TO_APPROVE' }, signal);
       if (signal.aborted) return;
-      wages.value = data.filter(row => row.status === 'PENDING_APPROVAL');
+      wages.value = data;
       wageTotal.value = meta.total;
       wageState.value = 'ready';
     } catch (error) {

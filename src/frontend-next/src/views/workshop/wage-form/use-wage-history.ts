@@ -5,7 +5,7 @@ import type { WageScheme, WageSchemeLine } from '@/types/workshopReporting';
 import { wageActionError } from '../wage-list/scheme-display';
 import type { SchemeLines } from './use-scheme-lines';
 import type { SchemeScope } from './use-scheme-scope';
-import { historyBomOption } from './wage-line';
+import { historyBomOption, linePrice } from './wage-line';
 import type { FormLine } from './wage-line';
 
 /** 引用同车间已批准的历史工价 */
@@ -79,7 +79,7 @@ export function useWageHistory(scope: SchemeScope, lines: SchemeLines) {
       production_description: line.production_description,
       previous_price: line.declared_price,
       revised_price: null,
-      declared_price: line.declared_price,
+      ...linePrice(line),
       status: 'ACTIVE',
       note: line.note
     };

@@ -23,7 +23,7 @@ from .message_serializers import validate_plain_text
 from .models import NotificationDelivery, NotificationEvent, NotificationRecipient, NotificationRule, WeComBinding, WeComConfig
 from .notification_access import EVENT_OBJECT_PERMISSIONS, UNAVAILABLE_EVENT_OBJECTS, event_object_accessible, plan_workshop_ids
 from .notification_catalog import (
-    FACTORY_WORK, RECIPIENT_SCOPES, VARIABLE, current_body_template, get_event, registered_event, target_for,
+    FACTORY_WORK, RECIPIENT_SCOPES, VARIABLE, WAGE_FORWARDED, current_body_template, get_event, registered_event, target_for,
 )
 from .notification_display import render_notification_template
 from .notification_selectors import rule_etag, rule_warnings
@@ -166,6 +166,11 @@ def _eligible_employees(event, rule, context, object_id, *, employee_id=None):
         if owner is None or not event_object_accessible(event_code, object_id, owner.user):
             return []
         return [{"employee": owner, "roles": []}]
+    if event_code == WAGE_FORWARDED:
+        approver = Employee.objects.select_related("user").filter(pk=employee_id, user__is_active=True).first()
+        accessible = approver and event_object_accessible(event_code, object_id, approver.user,
+                                                          object_version=context.get("object_version"))
+        return [{"employee": approver, "roles": []}] if accessible else []
     if rule.recipient_scope == POLICY_SCOPE:
         if not enabled():
             return []
@@ -414,6 +419,12 @@ def _admin_uses_in_app_only(employee, scope=None):
     return employee.user.is_superuser and employee.user.get_username() == "admin"
 
 
+def _card_url(config, event, recipient):
+    """等人审批的工价，卡片直接打开审批页；其他通知先进首页的消息。"""
+    path = f"workshop/wage-approval/{event.object_id}" if event.event_code in {WAGE_FORWARDED, "WAGE_SCHEME_SUBMITTED"} else ""
+    return f"{config.erp_origin}/{path}?notification={recipient.pk}"
+
+
 def _fail_delivery(delivery, code):
     delivery.status, delivery.error_code, delivery.finished_at = "FAILED", code, timezone.now()
     delivery.save(update_fields=["status", "error_code", "finished_at", "updated_at"])
@@ -493,7 +504,7 @@ def process_delivery(delivery, *, allow_uncertain=False, allow_failed=False, def
             if body == legacy:
                 body = _render(definition["default_body"], definition["allowed_variables"], event.context)
         result = WeComClient(config).send_text_notice(binding.user_id, title=event.rendered_title,
-            body=body, url=f"{config.erp_origin}/?notification={recipient.pk}", preview=False)
+            body=body, url=_card_url(config, event, recipient), preview=False)
         status, error_code, msgid = "ACCEPTED", "", result["msgid"]
     except WeComSendUncertain:
         status, error_code, msgid = "UNCERTAIN", "SEND_UNCERTAIN", ""

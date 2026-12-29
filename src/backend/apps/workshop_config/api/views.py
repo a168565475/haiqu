@@ -3,6 +3,7 @@ from uuid import UUID
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
 from django.db.models import Case, Count, IntegerField, Q, Value, When
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view, inline_serializer
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
@@ -10,15 +11,17 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from apps.access_control.resource_scopes import require_workshop
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.organizations.models import Employee
 
 from ..constants import FIXED_WORKSHOP_NAMES
 from ..models import Craft, CraftType, Operation, RecordStatus, Workshop
+from ..operation_schemes import save_scheme, save_scheme_prices, scheme_payload
 from ..selectors import roster_hidden, accessible_role_workshop_employees, accessible_workshop_employees, crafts_with_context, employee_workshop_ids, employees_with_context, operations_with_context, workshop_config_rows, workshops_with_statistics
 from ..services import add_local_employee, copy_operation_scheme, create_config, delete_operation, set_roster_hidden, update_config, update_employee_workshop
-from .serializers import CraftSerializer, OperationSchemeCopyResultSerializer, OperationSchemeCopySerializer, OperationSerializer, WorkshopEmployeeOptionsResponseSerializer, WorkshopLocalEmployeeSerializer, WorkshopRosterSerializer, WorkshopEmployeeOptionsSerializer, WorkshopEmployeeSerializer, WorkshopSerializer
+from .serializers import CraftSerializer, OperationSchemeCopyResultSerializer, OperationSchemeCopySerializer, OperationSchemePricesSerializer, OperationSchemeQuerySerializer, OperationSchemeSaveSerializer, OperationSerializer, WorkshopEmployeeOptionsResponseSerializer, WorkshopLocalEmployeeSerializer, WorkshopRosterSerializer, WorkshopEmployeeOptionsSerializer, WorkshopEmployeeSerializer, WorkshopSerializer
 
 
 def _parse_uuid(value, field_name):
@@ -344,6 +347,9 @@ class OperationViewSet(BaseConfigViewSet):
         "summary": "workshop_config.view_operation",
         "create": "workshop_config.add_operation",
         "copy_scheme": "workshop_config.add_operation",
+        "scheme": "workshop_config.view_operation",
+        "save_scheme": "workshop_config.change_operation",
+        "scheme_prices": "workshop_config.change_operation",
         "update": "workshop_config.change_operation",
         "partial_update": "workshop_config.change_operation",
         "destroy": "workshop_config.change_operation",
@@ -383,7 +389,7 @@ class OperationViewSet(BaseConfigViewSet):
                 | Q(name__icontains=keyword)
                 | Q(craft__name__icontains=keyword)
             )
-        return operations_with_context(queryset).order_by("operation_number", "id")
+        return operations_with_context(queryset).order_by("line_order", "operation_number", "id")
 
     @extend_schema(
         request=OperationSchemeCopySerializer,
@@ -400,6 +406,37 @@ class OperationViewSet(BaseConfigViewSet):
         except IntegrityError as exc:
             raise ValidationError({"detail": "复制方案时遇到重复工序，请刷新后重试。"}) from exc
         return Response({"data": {"copied_count": count}}, status=status.HTTP_201_CREATED)
+
+    @extend_schema(parameters=[OperationSchemeQuerySerializer], responses=OpenApiTypes.OBJECT)
+    @action(detail=False, methods=["get"])
+    def scheme(self, request):
+        serializer = OperationSchemeQuerySerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        craft = serializer.validated_data["craft"]
+        require_workshop(request, "workshop_config.view_operation", craft.workshop_id)
+        return Response({"data": scheme_payload(craft.pk, serializer.validated_data["name"])})
+
+    @extend_schema(request=OperationSchemeSaveSerializer, responses=OpenApiTypes.OBJECT)
+    @scheme.mapping.post
+    def save_scheme(self, request):
+        serializer = OperationSchemeSaveSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response({"data": self._save(save_scheme, serializer)})
+
+    @extend_schema(request=OperationSchemePricesSerializer, responses=OpenApiTypes.OBJECT)
+    @action(detail=False, methods=["post"], url_path="scheme-prices")
+    def scheme_prices(self, request):
+        serializer = OperationSchemePricesSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response({"data": {"saved_count": self._save(save_scheme_prices, serializer)}})
+
+    def _save(self, service, serializer):
+        try:
+            return service(**serializer.validated_data, actor_employee=self.actor_employee(), request=self.request)
+        except DjangoValidationError as exc:
+            raise ValidationError(_django_validation_details(exc)) from exc
+        except IntegrityError as exc:
+            raise ValidationError({"detail": "保存时遇到重复工序，请刷新后重试。"}) from exc
 
     @action(detail=False, methods=["get"])
     def summary(self, request):

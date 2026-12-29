@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { defineAsyncComponent, ref } from 'vue';
 import { Plus, Refresh } from '@element-plus/icons-vue';
 import ListPage from '@/components/list/list-page.vue';
 import GuideEntry from '../guide/guide-entry.vue';
@@ -45,14 +46,25 @@ const {
   editReport,
   refresh
 } = useReportRecords();
+
+/** 点了引导才加载 */
+const PendingGuide = defineAsyncComponent(() => import('./pending-guide.vue'));
+const pending = ref<InstanceType<typeof PendingWorkReportDialog>>();
+const pendingGuiding = ref(false);
+const extraGuides = [{ key: 'pending', title: '教我核实打卡报工' }];
+
+function startPendingGuide() {
+  pending.value?.openPending();
+  pendingGuiding.value = true;
+}
 </script>
 
 <template>
   <ListPage title="报工记录" data-testid="work-report-days">
     <template #actions>
       <ElButton :icon="Refresh" :loading="reportLoading" :disabled="contextLoading" @click="refresh">刷新</ElButton>
-      <GuideEntry v-if="mayReport" :topics="['report']" />
-      <PendingWorkReportDialog @confirmed="refresh" />
+      <GuideEntry v-if="mayReport" :topics="['report']" :extras="extraGuides" @extra="startPendingGuide" />
+      <PendingWorkReportDialog ref="pending" @confirmed="refresh" />
       <ElButton v-if="canCreate" type="primary" :icon="Plus" data-testid="create-work-report" @click="createReport">
         新增报工
       </ElButton>
@@ -109,6 +121,7 @@ const {
         @edit="editReport"
       />
     </div>
+    <PendingGuide v-if="pendingGuiding && pending" :dialog="pending" @close="pendingGuiding = false" />
   </ListPage>
 </template>
 

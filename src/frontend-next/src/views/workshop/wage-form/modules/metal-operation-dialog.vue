@@ -21,6 +21,7 @@ const added = (pipeId: string, operationId: string) =>
 <template>
   <AppWindowDialog
     v-model="metalOperationPickerVisible"
+    class="metal-operation-dialog"
     title="选择金工工序"
     :width="960"
     :minimizable="false"
@@ -46,7 +47,11 @@ const added = (pipeId: string, operationId: string) =>
       </section>
     </div>
     <p v-else class="text-secondary">
-      {{ bomItemsForCraft.length ? '当前工艺暂无可选工序。' : '请先选择有管材 BOM 的排产产品。' }}
+      {{
+        bomItemsForCraft.length
+          ? '还没有管材工序，关掉这个窗口，点“编辑工序”先建几道。'
+          : '请先选择有管材 BOM 的排产产品。'
+      }}
     </p>
     <template #footer>
       <div class="flex justify-end gap-8px">

@@ -1,38 +1,51 @@
 <script setup lang="ts">
-import WorkshopConfigDialog from '@/components/workshop/WorkshopConfigDialog.vue';
-import WorkshopConfigManager from '@/components/workshop/WorkshopConfigManager.vue';
+import { useTemplateRef, watch } from 'vue';
+import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
+import OperationSchemes from '../../operation-schemes/index.vue';
+import SchemeEditor from '../../operation-schemes/scheme-editor.vue';
 import { injectWageForm } from '../use-wage-form';
 
-/** 选用工价方案并维护工序，用生产配置的同一套界面 */
+/** 选用工价方案的窗口，和直接编辑当前方案的窗口；存完都留在新建工价这一页 */
 const {
   operationManagerVisible,
+  editRequest,
+  editingScheme,
   isChange,
   isMetalWorkshop,
   form,
   selectedCraftId,
-  operationProductNameOptions,
+  selectedCraft,
   selectOperationScheme,
-  refreshOperationsAfterSave
+  refreshOperations
 } = injectWageForm();
+
+const editor = useTemplateRef<InstanceType<typeof SchemeEditor>>('editor');
+watch(editRequest, () =>
+  editor.value?.open({
+    craftId: selectedCraftId.value,
+    craftName: selectedCraft.value?.name ?? '',
+    ...(isMetalWorkshop.value ? { tube: true } : { name: form.operationProductName })
+  })
+);
 </script>
 
 <template>
-  <WorkshopConfigDialog
+  <AppWindowDialog
     v-model="operationManagerVisible"
     class="wage-operation-dialog"
-    :title="isChange ? '管理工序' : '工序信息管理'"
-    :section-label="isChange ? undefined : '工价方案'"
-    :fullscreen="!isChange"
+    :title="isMetalWorkshop ? '管材工序' : '选工价方案'"
+    :width="1080"
+    :height="680"
+    destroy-on-close
   >
-    <WorkshopConfigManager
-      kind="operations"
-      :initial-workshop="form.workshopId"
-      :initial-craft="selectedCraftId"
-      :initial-scheme-name="isChange ? undefined : form.operationProductName"
-      :selectable-scheme-names="!isChange && !isMetalWorkshop ? operationProductNameOptions : undefined"
-      @select-scheme="selectOperationScheme"
-      @saved="refreshOperationsAfterSave()"
-      @schemes-changed="refreshOperationsAfterSave(false)"
+    <OperationSchemes
+      :craft-id="selectedCraftId"
+      :selected="form.operationProductName"
+      :selectable="!isChange && !isMetalWorkshop"
+      @select="selectOperationScheme"
+      @changed="refreshOperations"
+      @editing="editingScheme = $event"
     />
-  </WorkshopConfigDialog>
+  </AppWindowDialog>
+  <SchemeEditor ref="editor" @saved="refreshOperations" @editing="editingScheme = $event" />
 </template>

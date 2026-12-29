@@ -21,7 +21,7 @@ class NotificationCardCatalogTests(SimpleTestCase):
                 standard | set(PLAN_EVENTS) | {"PACKAGING_BOMS_CONFIRMED"})
 
     def test_all_default_templates_preserve_their_existing_variables(self):
-        self.assertEqual(len(EVENTS), 35 + len(PLAN_EVENTS) + 1)
+        self.assertEqual(len(EVENTS), 36 + len(PLAN_EVENTS) + 1)
         self.assertEqual(set(MULTILINE_DEFAULT_BODIES), set(EVENTS))
         for event in all_events():
             with self.subTest(event=event["event_code"]):

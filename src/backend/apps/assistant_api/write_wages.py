@@ -68,7 +68,7 @@ def bind_wage(request, action, pk, params, request_id):
             service = submit_scheme if action=='wage-submit' else approve_scheme
             changed = service(scheme_id=pk, actor=request.employee, request=scoped, preview=preview, **data)
             result = {'id': str(pk), 'number': scheme.scheme_number, 'status': changed.status}
-            if action == 'wage-approve':
+            if action == 'wage-approve' and changed.status == 'APPROVED':  # 还要总经理批的，这时没有生效日期
                 result.update(effective_from=str(changed.effective_from), effective_to=str(changed.effective_to) if changed.effective_to else None)
             return result
         before = {'number': scheme.scheme_number, 'status': scheme.status, 'revision': scheme.revision,

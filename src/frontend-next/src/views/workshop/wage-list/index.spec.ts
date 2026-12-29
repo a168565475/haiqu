@@ -171,24 +171,21 @@ describe('工价方案列表', () => {
   it('处理和变更按权限与单据状态出现', async () => {
     respond([
       scheme,
-      { ...scheme, id: 'pending', status: 'PENDING_APPROVAL', can_create_change: false },
+      { ...scheme, id: 'pending', status: 'PENDING_APPROVAL', can_create_change: false, can_decide: true },
       { ...scheme, id: 'mine', status: 'PENDING_APPROVAL', can_create_change: false, can_withdraw: true },
-      { ...scheme, id: 'draft', status: 'DRAFT', can_create_change: false }
+      { ...scheme, id: 'draft', status: 'DRAFT', can_create_change: false },
+      { ...scheme, id: 'final', status: 'PENDING_FINAL', status_display: '待总经理审批', can_create_change: false }
     ]);
-    const buttons = () => [0, 1, 2, 3].map(index => rowButtons(index));
+    const buttons = () => [0, 1, 2, 3, 4].map(index => rowButtons(index));
     await open();
-    expect(buttons()).toEqual([
-      ['查看', '变更'],
-      ['查看', '处理'],
-      ['查看', '处理'],
-      ['查看', '处理']
-    ]);
+    expect(buttons()).toEqual([['查看', '变更'], ['查看', '处理'], ['查看', '处理'], ['查看', '处理'], ['查看']]);
+    expect(wrapper.text()).toContain('待总经理审批');
     expect(wrapper.text()).toContain('新增工价方案');
     wrapper.unmount();
 
     auth.user.is_superuser = false;
     await open();
-    expect(buttons()).toEqual([['查看'], ['查看'], ['查看', '处理'], ['查看']]);
+    expect(buttons()).toEqual([['查看'], ['查看', '处理'], ['查看', '处理'], ['查看'], ['查看']]);
     expect(wrapper.text()).not.toContain('新增工价方案');
     wrapper.unmount();
 
@@ -202,7 +199,7 @@ describe('工价方案列表', () => {
     auth.permissions.add('workshop_reporting.submit_wagescheme');
     await open();
     expect(wrapper.text()).toContain('新增工价方案');
-    expect(buttons()).toEqual([['查看', '变更'], ['查看'], ['查看', '处理'], ['查看', '处理']]);
+    expect(buttons()).toEqual([['查看', '变更'], ['查看', '处理'], ['查看', '处理'], ['查看', '处理'], ['查看']]);
   });
 
   it('车间选项读取失败时列表仍可用，并可重试', async () => {

@@ -13,6 +13,12 @@ export function useOperationPicker(scope: SchemeScope, lines: SchemeLines) {
   const auth = useAuthStore();
 
   const operationManagerVisible = ref(false);
+  /** 加一就打开当前方案的编辑窗口 */
+  const editRequest = ref(0);
+  /** 编辑窗口开着时，新建工价的引导先停下 */
+  const editingScheme = ref(false);
+  const allowed = (code: string) => Boolean(auth.user?.is_superuser) || auth.hasPermission(`workshop_config.${code}`);
+  const canEditOperations = computed(() => allowed('add_operation') && allowed('change_operation'));
   const metalOperationPickerVisible = ref(false);
   const selectedMetalOperationKeys = ref(new Set<string>());
   const metalOperationOptions = computed(() =>
@@ -61,11 +67,18 @@ export function useOperationPicker(scope: SchemeScope, lines: SchemeLines) {
     operationManagerVisible.value = true;
   }
 
+  /** 选了方案就直接改它；没选先去选，管材工序不分方案 */
+  function editOperations() {
+    const chosen = isMetalWorkshop.value || form.operationProductName;
+    if (!selectedCraftId.value || !chosen || !canEditOperations.value) openOperationManager();
+    else editRequest.value += 1;
+  }
+
   /** 新建时范围一选定就直接打开选择窗口 */
   function openNewWagePicker() {
     if (isChange.value || !scope.scheduleProduct.value || !scope.selectedCraft.value) return;
     if (isMetalWorkshop.value) openMetalOperationPicker();
-    else if (auth.user?.is_superuser || auth.hasPermission('workshop_config.view_operation')) openOperationManager();
+    else if (allowed('view_operation')) openOperationManager();
   }
 
   function selectOperationScheme(name: string) {
@@ -73,10 +86,12 @@ export function useOperationPicker(scope: SchemeScope, lines: SchemeLines) {
     operationManagerVisible.value = false;
   }
 
-  async function refreshOperationsAfterSave(closeManager = true) {
+  /** 方案存完停在原页，只把工序和工价更新过来 */
+  async function refreshOperations(name: string) {
     try {
       context.value = await scope.readContext(form.scheduleProductId || undefined);
-      if (closeManager) operationManagerVisible.value = false;
+      const current = !isChange.value && !isMetalWorkshop.value && name === form.operationProductName;
+      if (current) lines.syncOperations(scope.operationOptions(selectedCraftId.value));
     } catch (error) {
       ElMessage.error(wageActionError(error));
     }
@@ -95,7 +110,11 @@ export function useOperationPicker(scope: SchemeScope, lines: SchemeLines) {
     openOperationManager,
     openNewWagePicker,
     selectOperationScheme,
-    refreshOperationsAfterSave
+    refreshOperations,
+    editOperations,
+    editRequest,
+    editingScheme,
+    canEditOperations
   };
 }
 

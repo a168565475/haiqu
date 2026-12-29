@@ -193,6 +193,11 @@ class Operation(TimeStampedModel):
         related_name="workshop_operations",
     )
     name = models.CharField(max_length=150)
+    # 单价和做一件要做几次；没定过的为空，选用方案时由车间填。
+    unit_price = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True)
+    times_per_product = models.PositiveIntegerField(null=True, blank=True)
+    # 在方案里排第几；整张保存过的才有。
+    line_order = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=20, choices=RecordStatus.choices, default=RecordStatus.ACTIVE)
     created_by_employee = models.ForeignKey(
         "organizations.Employee",
@@ -211,10 +216,14 @@ class Operation(TimeStampedModel):
 
     class Meta:
         db_table = "workshop_config_operation"
-        ordering = ["operation_number", "id"]
+        ordering = ["line_order", "operation_number", "id"]
         constraints = [
             models.UniqueConstraint(fields=["product_name", "craft", "name"], name="workshop_operation_business_unique"),
             models.CheckConstraint(condition=Q(status__in=RecordStatus.values), name="workshop_operation_status_valid"),
+            models.CheckConstraint(condition=Q(unit_price__isnull=True) | Q(unit_price__gte=0),
+                                   name="workshop_operation_price_valid"),
+            models.CheckConstraint(condition=Q(times_per_product__isnull=True) | Q(times_per_product__gte=1),
+                                   name="workshop_operation_times_valid"),
         ]
         indexes = [
             models.Index(fields=["craft", "status"], name="workshop_operation_craft_idx"),

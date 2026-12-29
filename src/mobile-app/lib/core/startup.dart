@@ -45,26 +45,28 @@ class StartupController extends Notifier<StartupState> {
   }
 
   Future<void> _run() async {
-    final config = await _config();
+    AppConfig? config;
+    var offline = false;
+    try {
+      config = await ref.read(appConfigProvider.future);
+    } on NetworkError {
+      offline = true;
+    } catch (_) {
+      // 配置取不到不拦人
+    }
     if (config != null && await _blockIfOld(config)) return;
+
     final session = ref.read(sessionProvider.notifier);
     try {
+      // 刚等过一次没连上，不再等第二次。
+      if (offline) throw NetworkError();
       await session.restore();
       unawaited(session.keepAlive());
-    } on ApiError {
-      // 没连上：存着会话的进主界面，在那里再试；没登录过的去登录页。
+    } catch (_) {
+      // 没问到：存着会话的进主界面，在那里再试；没登录过的去登录页。
       if (!await session.hasSavedSession()) session.expire();
     }
     if (ref.mounted) state = Started();
-  }
-
-  /// 配置取不到不拦人。
-  Future<AppConfig?> _config() async {
-    try {
-      return await ref.read(appConfigProvider.future);
-    } catch (_) {
-      return null;
-    }
   }
 
   Future<bool> _blockIfOld(AppConfig config) async {

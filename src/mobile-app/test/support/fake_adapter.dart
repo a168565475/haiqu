@@ -37,6 +37,9 @@ class FakeAdapter implements HttpClientAdapter {
   final _replies = <String, List<Object>>{};
   final sent = <SentRequest>[];
 
+  /// 没有预设回应的请求。接口层会把任何异常当成没连上，所以单独记下来核对。
+  final unexpected = <String>[];
+
   /// [reply] 是 [FakeReply]，或者它的 Future（可以一直不回），或者要抛出的异常。
   void on(String request, Object reply) =>
       _replies.putIfAbsent(request, () => []).add(reply);
@@ -63,9 +66,12 @@ class FakeAdapter implements HttpClientAdapter {
     sent.add(request);
 
     final queue = _replies['$request'];
-    if (queue == null) throw StateError('没有给 $request 预设回应');
+    if (queue == null) {
+      unexpected.add('$request');
+      throw StateError('没有给 $request 预设回应');
+    }
     var reply = queue.length > 1 ? queue.removeAt(0) : queue.single;
-    if (reply is Future<FakeReply>) reply = await reply;
+    if (reply is Future<Object>) reply = await reply;
     if (reply is! FakeReply) throw reply;
 
     final isHtml = reply.html != null;
@@ -101,7 +107,7 @@ const signedInReply = FakeReply(
   200,
   json: {
     'authenticated': true,
-    'user': {'display_name': '测试员工', 'is_superuser': false},
+    'user': {'id': 7, 'display_name': '测试员工', 'is_superuser': false},
   },
   cookies: [
     'csrftoken=bbb; Path=/; SameSite=Lax',

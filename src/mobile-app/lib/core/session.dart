@@ -25,8 +25,13 @@ class SignedIn extends SessionState {
 }
 
 class SessionUser {
-  SessionUser({required this.displayName, required this.isSuperuser});
+  SessionUser({
+    required this.id,
+    required this.displayName,
+    required this.isSuperuser,
+  });
 
+  final int id;
   final String displayName;
   final bool isSuperuser;
 }
@@ -62,6 +67,7 @@ class SessionController extends Notifier<SessionState> {
   }
 
   Future<void> login(String username, String password) async {
+    _api.dropPending();
     await _api.get('/api/auth/me/'); // 先拿 CSRF 令牌
     _apply(
       await _api.post(
@@ -85,20 +91,34 @@ class SessionController extends Notifier<SessionState> {
 
   /// 没网时服务器那边作废不了，但这台手机照样退出，也不让人一直等。
   Future<void> logout() async {
+    _api.dropPending();
     await _tellServer().timeout(_logoutPatience, onTimeout: () {});
+    _api.dropPending();
     await _api.clearCookies();
     state = SignedOut();
   }
 
+  /// 作废设备不成也要接着退出；等太久被作废了就到此为止。
   Future<void> _tellServer() async {
-    await _ignoringErrors(
-      () async => _api.delete('/api/v1/app/devices/${await deviceId()}/'),
-    );
-    await _ignoringErrors(() => _api.post('/api/auth/logout/'));
+    try {
+      await _api.delete('/api/v1/app/devices/${await deviceId()}/');
+    } on StaleError {
+      return;
+    } on ApiError {
+      // 接着退出
+    }
+    try {
+      await _api.post('/api/auth/logout/');
+    } on ApiError {
+      return;
+    }
   }
 
   /// 任何请求收到 401 时由 [ApiClient] 调。
-  void expire() => state = SignedOut();
+  void expire() {
+    _api.dropPending();
+    state = SignedOut();
+  }
 
   Future<bool> hasSavedSession() => _api.hasSession();
 
@@ -107,18 +127,11 @@ class SessionController extends Notifier<SessionState> {
     state = answer['authenticated'] == true && user is Map<String, dynamic>
         ? SignedIn(
             SessionUser(
+              id: user['id'] as int,
               displayName: user['display_name'] as String? ?? '',
               isSuperuser: user['is_superuser'] == true,
             ),
           )
         : SignedOut();
-  }
-
-  Future<void> _ignoringErrors(Future<void> Function() action) async {
-    try {
-      await action();
-    } on ApiError {
-      return;
-    }
   }
 }

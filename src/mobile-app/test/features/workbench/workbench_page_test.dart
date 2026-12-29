@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:erp/app/shell.dart';
+import 'package:erp/core/device.dart';
 import 'package:erp/design/components/components.dart';
 import 'package:erp/features/workbench/usage_store.dart';
 import 'package:erp/features/workbench/workbench_page.dart';
@@ -187,6 +188,29 @@ void main() {
     expect(tiles(tester).first, '车缝');
   });
 
+  testWidgets('常用 belongs to the person, not to the phone', (tester) async {
+    final server = await open(tester, everything);
+    await use(tester, '车缝');
+    expect(groupTitles(tester).first, '常用');
+
+    server
+      ..on(
+        'DELETE /api/v1/app/devices/${await deviceId()}/',
+        const FakeReply(204),
+      )
+      ..on(logout, signedOutReply)
+      ..on(login, signedInAs(8, '另一个人', session: 'second'));
+    await tester.tap(find.text('我的'));
+    await tester.settle();
+    await tester.tap(find.text('退出登录'));
+    await tester.settle();
+    server.replace(me, signedOutReply);
+    await tester.signIn();
+    await tester.tap(find.text('工作台'));
+    await tester.settle();
+    expect(groupTitles(tester), isNot(contains('常用')));
+  });
+
   testWidgets('no entries shows the empty line', (tester) async {
     await open(tester, []);
     expect(find.text('还没有能用的功能'), findsOneWidget);
@@ -247,12 +271,10 @@ void main() {
   testWidgets('without a connection it reads 没连上 and can be retried', (
     tester,
   ) async {
-    final server = FakeAdapter()
-      ..on(config, const SocketException('断网'))
-      ..on(me, signedInReply)
-      ..on(devices, deviceReply)
-      ..on(todo, emptyTodoReply);
+    final server = signedInServer();
     await tester.openApp(server);
+    server.replace(config, const SocketException('断网'));
+    await tester.reopenApp(server);
     await tester.tap(find.text('工作台'));
     await tester.settle();
     expect(find.text('没连上'), findsOneWidget);

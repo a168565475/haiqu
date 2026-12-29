@@ -38,3 +38,6 @@ class ServerError extends ApiError {
 
 /// `/api/auth/` 的 403：CSRF 没通过，返回的是网页不是 JSON。
 class CsrfRejectedError extends ApiError {}
+
+/// 换过人或退出过登录，之前发的请求作废，回来什么都不算数。
+class StaleError extends ApiError {}

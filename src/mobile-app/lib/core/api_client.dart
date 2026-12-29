@@ -34,6 +34,9 @@ class ApiClient {
   final CookieJar _cookies;
   final Dio _dio;
 
+  /// 这一次登录期间发的请求都挂在它上面。
+  CancelToken _current = CancelToken();
+
   /// 任何请求收到 401 时调一次。
   void Function()? onUnauthorized;
 
@@ -48,6 +51,13 @@ class ApiClient {
       _send('POST', path, body: body);
 
   Future<void> delete(String path) => _send('DELETE', path);
+
+  /// 登录、退出、会话失效时调：还没回来的请求全部作废，
+  /// 它们带的 cookie、数据和 401 都不能落到下一次登录头上。
+  void dropPending() {
+    _current.cancel();
+    _current = CancelToken();
+  }
 
   /// 手机上存没存着登录会话（不保证服务器还认）。
   Future<bool> hasSession() async => await _cookie(_sessionCookie) != null;
@@ -78,19 +88,23 @@ class ApiClient {
     Object? body,
     Map<String, dynamic>? query,
   }) async {
+    final login = _current;
     final Response<dynamic> response;
     try {
       response = await _dio.request<dynamic>(
         path,
         data: body,
         queryParameters: query,
+        cancelToken: login,
         options: Options(method: method),
       );
     } on DioException catch (failure) {
+      if (login.isCancelled) throw StaleError();
       final error = _translate(path, failure.response);
       if (error is UnauthorizedError) onUnauthorized?.call();
       throw error;
     }
+    if (login.isCancelled) throw StaleError();
     final data = response.data;
     if (data is Map<String, dynamic>) return data;
     if (response.statusCode == 204) return {};

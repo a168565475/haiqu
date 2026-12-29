@@ -132,6 +132,98 @@ void main() {
     expect(find.byType(UpdatePage), findsOneWidget);
   });
 
+  for (final name in ['工作台', '我的']) {
+    testWidgets('retry on $name after the session ended goes to login', (
+      tester,
+    ) async {
+      final server = signedInServer();
+      await tester.openApp(server);
+      for (final request in [config, me, todo, devices]) {
+        server.replace(request, const SocketException('断网'));
+      }
+      await tester.reopenApp(server);
+      await tester.tap(tab(name));
+      await tester.settle();
+
+      server
+        ..replace(config, configReply())
+        ..replace(me, signedOutReply)
+        ..replace(todo, FakeReply(401, json: errorBody('没登录')));
+      await tester.tap(find.text('再试一次'));
+      await tester.settle();
+      expect(find.byType(LoginPage), findsOneWidget);
+    });
+  }
+
+  testWidgets('a person without a role yet sees empty pages, not 没连上', (
+    tester,
+  ) async {
+    await tester.openApp(
+      FakeAdapter()
+        ..on(config, waitingForRoleReply)
+        ..on(me, signedInReply)
+        ..on(devices, waitingForRoleReply)
+        ..on(todo, waitingForRoleReply),
+    );
+    expect(find.text('没有要办的事'), findsOneWidget);
+    await tester.tap(tab('工作台'));
+    await tester.settle();
+    expect(find.text('还没有能用的功能'), findsOneWidget);
+    await tester.tap(tab('我的'));
+    await tester.settle();
+    expect(find.text('测试员工'), findsOneWidget);
+    expect(find.text('没连上'), findsNothing);
+  });
+
+  testWidgets('a 403 asks the server again who this is', (tester) async {
+    final server = signedInServer();
+    await tester.openApp(server);
+    server
+      ..replace(todo, FakeReply(403, json: errorBody('没有权限')))
+      ..replace(me, signedOutReply);
+    await background(tester);
+    await foreground(tester);
+    expect(find.byType(LoginPage), findsOneWidget);
+  });
+
+  testWidgets('a dead connection at start takes one timeout, not two', (
+    tester,
+  ) async {
+    final server = signedOutServer()
+      ..replace(
+        config,
+        Future<Object>.delayed(
+          const Duration(seconds: 15),
+          () => const SocketException('超时'),
+        ),
+      );
+    await tester.openApp(server);
+    await tester.pump(const Duration(seconds: 15));
+    await tester.settle();
+    expect(find.byType(LoginPage), findsOneWidget);
+    expect(server.count(me), 0);
+  });
+
+  testWidgets('an answer that makes no sense does not freeze the start', (
+    tester,
+  ) async {
+    await tester.openApp(
+      FakeAdapter()
+        ..on(config, configReply())
+        ..on(
+          me,
+          const FakeReply(
+            200,
+            json: {
+              'authenticated': true,
+              'user': {'display_name': 5},
+            },
+          ),
+        ),
+    );
+    expect(find.byType(LoginPage), findsOneWidget);
+  });
+
   testWidgets('offline with a saved session: 没连上, and retry brings it back', (
     tester,
   ) async {

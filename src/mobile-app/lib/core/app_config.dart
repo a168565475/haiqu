@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'api_error.dart';
 import 'session.dart';
 
 class WorkbenchEntry {
@@ -79,6 +80,10 @@ class AppConfig {
   final String displayName;
   final List<String> roleTitles;
 
+  /// 没有任何权限的人：什么入口都没有。
+  factory AppConfig.nothing() =>
+      AppConfig(minVersion: '0', latestVersion: '0', downloadUrl: '');
+
   AppConfig withoutPerson() => AppConfig(
     minVersion: minVersion,
     latestVersion: latestVersion,
@@ -138,12 +143,29 @@ class AppConfigController extends AsyncNotifier<AppConfig> {
     return _load();
   }
 
-  /// 重取。取不到时，原来取到过这个人的就照样留着，没取到过的算没连上。
-  Future<void> reload() async {
+  Future<void>? _reloading;
+
+  /// 重取。正在取就等那一次，不重复发。
+  Future<void> reload() =>
+      _reloading ??= _reload().whenComplete(() => _reloading = null);
+
+  /// 取不到时，原来取到过这个人的就照样留着，没取到过的算没连上。
+  Future<void> _reload() async {
     bool hasPerson() => state.value?.hasPerson ?? false;
     if (!hasPerson()) state = const AsyncLoading();
-    final next = await AsyncValue.guard(_load);
-    if (!ref.mounted || next.hasError && hasPerson()) return;
+    final next = await AsyncValue.guard(() async {
+      final session = ref.read(sessionProvider.notifier);
+      await session.ensureKnown();
+      try {
+        return await _load();
+      } on ForbiddenError {
+        // 没分岗位的人后端一律不让进：先核实还是不是这个人，再当作什么都没有。
+        await session.restore();
+        return state.value?.withoutPerson() ?? AppConfig.nothing();
+      }
+    });
+    if (!ref.mounted || next.error is StaleError) return;
+    if (next.hasError && hasPerson()) return;
     state = next;
   }
 

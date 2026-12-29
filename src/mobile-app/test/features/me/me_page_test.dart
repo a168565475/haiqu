@@ -111,7 +111,9 @@ void main() {
     await tester.settle();
     expect(find.text('没连上'), findsOneWidget);
 
-    server.replace(config, configReply(person: person()));
+    server
+      ..replace(config, configReply(person: person()))
+      ..replace(me, signedInReply);
     await tester.tap(find.text('再试一次'));
     await tester.settle();
     expect(find.text('测试员工'), findsOneWidget);

@@ -45,6 +45,26 @@ Map<String, Object?> person({
   'profile': {'display_name': name, 'role_titles': roles},
 };
 
+/// 登录成功，或者 `me` 认得的会话。
+FakeReply signedInAs(int id, String name, {required String session}) =>
+    FakeReply(
+      200,
+      json: {
+        'authenticated': true,
+        'user': {'id': id, 'display_name': name, 'is_superuser': false},
+      },
+      cookies: [
+        'csrftoken=csrf-$session; Path=/; SameSite=Lax',
+        'sessionid=$session; HttpOnly; Path=/; SameSite=Lax',
+      ],
+    );
+
+/// 企业微信建的、还没分岗位的账号，`/api/v1/` 一律这样回。
+final waitingForRoleReply = FakeReply(
+  403,
+  json: errorBody('等待管理员分配访问权限', code: 'WECOM_ROLE_REQUIRED'),
+);
+
 const emptyTodoReply = FakeReply(
   200,
   json: {
@@ -81,6 +101,7 @@ extension AppTester on WidgetTester {
     usePhone();
     _phoneCookies = CookieJar();
     FlutterSecureStorage.setMockInitialValues({});
+    addTearDown(() => expect(server.unexpected, isEmpty));
     PackageInfo.setMockInitialValues(
       appName: '嗨趣',
       packageName: 'com.haiqu.erp',

@@ -20,9 +20,9 @@ from .spoken import knows_material, knows_task
 from .tool_queries import Found
 
 REVIEW = Intent("wage-decide", "审核工价", re.compile("审|批|同意|通过|放行|退回|退掉|退给|打回|驳回|不同意|给.{0,6}过了?$"),
-                re.compile("(不要|不用|先不|先别|别|暂不)(急着)?(审|批|退|通过)|几级|流程|撤回|(交|报|送|递|提交?).{0,3}审"))
+                re.compile("(不要|不用|先不|先别|别|暂不)(急着)?(审|批|退|通过)|几级|几天|多久|流程|撤回|交上去|(交|报|送|递|提交?).{0,3}审"))
 SUBMIT = Intent("wage-hand-in", "把工价交审批", re.compile("交上去|交审|交了|交给|交一?下|提交|提上去|送审|送上去|报审|报上去|递上去|上报|(给|让|请)厂长(审|批)|交吧?$"),
-                re.compile("(不要|不用|先不|先别|别|暂不|还没)(急着)?(交|提|送|报)|交了(没|吗|几)|撤回|几级|流程"))
+                re.compile("(不要|不用|先不|先别|别|暂不|还没)(急着)?(交|提|送|报)|交了(没|吗|几)|撤回|几级|几天|多久|流程"))
 WITHDRAW = Intent("wage-withdraw", "撤回工价", re.compile("撤回|撤下|撤掉|撤了|撤一下|收回|拿回来|要回来|抽回|拉回来"),
                   re.compile("(不要|不用|先不|先别|别|暂不)(急着)?(撤|收回|拿回)"))
 CHANGES = {"SUBMIT": SUBMIT, "WITHDRAW": WITHDRAW}

@@ -1,7 +1,7 @@
 """工人平时怎么说：明说要办的认得出来，在问、在商量、说反话的不算。"""
 from django.test import SimpleTestCase
 
-from apps.assistant import action_tools, forms, schedule_tools, wage_tools, work_tools
+from apps.assistant import action_tools, forms, punch_tools, schedule_tools, wage_tools, work_tools
 from apps.assistant.memory import Said
 from apps.assistant.models import DraftForm
 from apps.assistant.spoken import asked, pointed
@@ -16,6 +16,9 @@ INTENTS = {
     "退回": work_tools.CHANGES["RETURN"],
     "排产": schedule_tools.CREATE,
     "审工价": wage_tools.REVIEW,
+    "交工价": wage_tools.SUBMIT,
+    "撤工价": wage_tools.WITHDRAW,
+    "核打卡": punch_tools.SUBMIT,
 }
 # 每样：明说要办的，在问的
 PHRASES = {
@@ -45,7 +48,16 @@ PHRASES = {
         ["排了没有", "什么时候排的", "先不排", "怎么排产", "排产排到哪天了", "谁排的"]),
     "审工价": (
         ["审核HT90001工价", "把 HT90001 的工价批了", "HT90001 的工价同意", "那份工价打回去，焊接高了", "工价审一下", "HT90001 工价我看过了，批吧", "我要审工价", "HT90001 工价给他过了"],
-        ["HT90001 的工价批了没有", "工价批下来没", "工价审到哪了", "先别批", "谁审的工价", "工价为什么退回", "工价审批要走几级"]),
+        ["HT90001 的工价批了没有", "工价批下来没", "工价审到哪了", "先别批", "谁审的工价", "工价为什么退回", "工价审批要走几级", "工价送审"]),
+    "交工价": (
+        ["HT90007的工价交上去", "工价做好了，给厂长审", "把HT90007工价提交审批", "HT90007 工价报上去", "工价送审", "HT90007工价可以交了"],
+        ["HT90007的工价交了没有", "工价先别交", "工价交上去要几天批", "HT90007工价还没交上去吗", "工价撤回来"]),
+    "撤工价": (
+        ["HT90001工价撤回来", "把刚交的工价拿回来改改", "HT90001 的工价先收回", "工价撤了吧，写错了"],
+        ["工价撤回了没有", "能不能撤回", "先别撤"]),
+    "核打卡": (
+        ["核一下今天的打卡报工", "打卡报工帮我核了", "昨天的打卡报工交了吧", "把工人今天报的数交上去", "今天报的数没问题，提交", "HT90008 打卡报工整单提交", "我来核打卡报的数", "今天打卡的产量我看过了，算进工资吧"],
+        ["今天打卡报工核了没有", "打卡报工先别交", "今天谁没打卡", "考勤核一下", "还没核，等工人改完", "工人乙的数不对，先不交", "打卡报工怎么核"]),
 }
 FORMS = {
     DraftForm.PURCHASE: ["我要采购", "给 HT90002 买料", "HT90002 的料订一下", "HT90002 的螺丝补一下货", "去进点螺丝", "叫料"],

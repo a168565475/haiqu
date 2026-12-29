@@ -39,13 +39,12 @@ class Intent:
     unless: re.Pattern | None = None
     final: bool = False  # 改不回来：要他自己说出来，答“好”、凭模型指的那几个字都不算
     dated: bool = False  # 日期是要办的内容：“明天再去点一遍”不是以后再办
-    by_word: bool = False  # 只认词表，不听模型指的那几个字
     blames: bool = False  # 说的就是哪里不好（标不合适、退回）：“跟我们不搭”里的“不”不是在说别的
 
     @property
     def how(self) -> dict[str, bool]:
         """判断他是不是叫它现在办时要知道的。"""
-        return {"dated": self.dated, "final": self.final or self.by_word, "blames": self.blames}
+        return {"dated": self.dated, "final": self.final, "blames": self.blames}
 
 
 # 工人怎么说都有：这里只防模型自作主张，认宽一点；真要办还得他自己点确认

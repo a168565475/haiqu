@@ -273,8 +273,9 @@ class Command(BaseCommand):
                     people = build_wages(people)
                 if options["more"] or options["access"] or options["unseen"] in ("leads", "tricks", "tricks_again", "daily", "asks"):
                     people = build_sales(people)
+                guiding = options["nav"] or options["unseen"] == "places"  # 考带路时，看过就办的几样照默认关着；开着的样子在办事那套里考
                 closed = [name for name in AssistantSettings.load().disabled_tools if name != LEARNED_WAYS]
-                AssistantSettings.objects.update(enabled_actions=list(ACTIONS), role_notes_enabled=True, disabled_tools=[*closed, *(name for name in options["off"] if name == LEARNED_WAYS)])
+                AssistantSettings.objects.update(enabled_actions=[name for name, action in ACTIONS.items() if not (action.choices and guiding)], role_notes_enabled=True, disabled_tools=[*closed, *(name for name in options["off"] if name == LEARNED_WAYS)])
             else:
                 people, source, DEMO_SETTINGS = self._people(options["people"]), f"真实副本，同意依据：{options['consent']}", {}
             missing = {case.actor for case in cases} - set(people)

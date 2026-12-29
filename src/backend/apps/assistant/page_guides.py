@@ -72,7 +72,7 @@ GUIDES = {
     "删填错的半成品入库": Guide("semi-remove", ("半成品入库记录",), ("inventory.view_internalsemifinishedreceipt", "inventory.delete_internalsemifinishedreceipt"), picks=False),
     "删填错的成品入库": Guide("finished-remove", ("车间成品入库记录",), ("inventory.delete_finishedgoodsreceipt",), picks=False),
     # 外发
-    "新建喷塑外发单": Guide("powder-order", ("委外加工",), ("outsourcing.add_outsourcingorder", "outsourcing.view_outsourcingorder"), also="管材部位送去外面喷塑、喷粉，开单", finished=_sprayed),
+    "新建喷塑外发单": Guide("powder-order", ("委外加工",), ("outsourcing.add_outsourcingorder", "outsourcing.view_outsourcingorder"), also="管材部位要送去外面喷塑、喷粉，单子还没开的；单子开好了、货要交出去的是“发给加工厂”", finished=_sprayed),
     "新建车缝外发单": Guide("sewing-order", ("委外加工",), ("outsourcing.add_outsourcingorder", "outsourcing.view_outsourcingorder"), also="裁片送去外面车缝，开单"),
     "新建丝印外发单": Guide("printing-order", ("委外加工",), ("outsourcing.manage_cutpieceprinting",), also="裁片送去外面印花、印标，开单"),
 }

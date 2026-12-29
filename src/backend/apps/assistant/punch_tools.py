@@ -19,8 +19,8 @@ from .spoken import as_day, knows_task, normalize
 from .tool_queries import Found
 
 ACTION = "punch-submit"
-SUBMIT = Intent(ACTION, "核实打卡报工", re.compile("核一?下|核实|核对|核了|核掉|核完|核报工|交了|交上去|交一?下|提交|确认|整单交|过一?下|算进(去|工资)|报上去"),
-                re.compile("(不要|不用|先不|先别|别|暂不|还没)(急着)?(核|交|提|确认|报)|考勤|交了(没|吗|几)|核了(没|吗|几)"), by_word=True)
+SUBMIT = Intent(ACTION, "核实打卡报工", re.compile("核一|核.{0,8}(报|数|产量)|核实|核对|核了|核掉|核完|核报工|审一|审核|交了|交上去|交一?下|提交|确认|整单交|过一?[下遍]|点头|签字|清掉|算进(去|工资)|算工[钱资]|报上去"),
+                re.compile("(不要|不用|先不|先别|别|暂不|还没)(急着)?(核|交|提|确认|报)|考勤|交了(没|吗|几)|核了(没|吗|几)"))
 WEEK = "一二三四五六日"
 LOOK_BACK = 30  # 这一天没有的，看看最近多少天里哪天还有
 

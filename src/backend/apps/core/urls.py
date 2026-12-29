@@ -29,6 +29,7 @@ urlpatterns = [
     path("v1/outreach/", include("apps.outreach.api.urls")),
     path("v1/assistant/", include("apps.assistant.api.urls")),
     path("v1/workshop-reporting/", include("apps.workshop_reporting.api.urls")),
+    path("v1/app/", include("apps.mobile_app.api.urls")),
 ]
 
 if settings.DEBUG:

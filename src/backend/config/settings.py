@@ -92,6 +92,7 @@ INSTALLED_APPS = [
     "apps.outreach",
     "apps.assistant",
     "apps.business_purchasing",
+    "apps.mobile_app",
 ]
 
 # 只连接专属运行服务，不向 ERP 环境导入 Codex 认证文件或代理配置。
@@ -106,6 +107,14 @@ FACTORY_MCP_ORIGIN = os.getenv("FACTORY_MCP_ORIGIN", "http://127.0.0.1:8080" if 
 FACTORY_WORK_ENABLED = env_bool("FACTORY_WORK_ENABLED", DEBUG and FACTORY_MCP_ORIGIN == "http://127.0.0.1:8080")
 # 业务部的采购，和工厂采购无关；关着时接口 404、菜单不出现。
 BUSINESS_PURCHASING_ENABLED = env_bool("BUSINESS_PURCHASING_ENABLED", False)
+# 手机 App 的接口（/api/v1/app/），关着时一律 404。
+MOBILE_APP_ENABLED = env_bool("MOBILE_APP_ENABLED", False)
+# 手机上的版本低于最低版本时整屏挡住，只给下载入口。
+MOBILE_APP_MIN_VERSION = os.getenv("MOBILE_APP_MIN_VERSION", "1.0.0").strip()
+MOBILE_APP_LATEST_VERSION = os.getenv("MOBILE_APP_LATEST_VERSION", "1.0.0").strip()
+MOBILE_APP_DOWNLOAD_URL = os.getenv("MOBILE_APP_DOWNLOAD_URL", "").strip()
+# 登记过设备的会话从最近一次打开 App 算起的有效期；电脑端的会话不变。
+MOBILE_APP_SESSION_AGE = 90 * 24 * 3600
 FACTORY_WORK_READER_ENABLED = env_bool("FACTORY_WORK_READER_ENABLED", False)
 FACTORY_WORK_WECOM_ENABLED = env_bool("FACTORY_WORK_WECOM_ENABLED", False)
 FACTORY_INSPECTION_ENABLED = env_bool("FACTORY_INSPECTION_ENABLED", DEBUG and FACTORY_MCP_ORIGIN == "http://127.0.0.1:8080")

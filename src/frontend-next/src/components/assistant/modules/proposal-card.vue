@@ -156,8 +156,8 @@ const press = (action: AssistantProposalPress) =>
     </dl>
     <fieldset v-if="picks" class="picks" :aria-label="picks.label">
       <span class="text-secondary">{{ picks.label }}</span>
-      <ElCheckboxGroup v-model="picked" class="flex flex-wrap gap-x-16px gap-y-4px" :disabled="Boolean(working)">
-        <ElCheckbox v-for="row in picks.rows" :key="row.value" class="mr-0! h-auto!" :value="row.value">
+      <ElCheckboxGroup v-model="picked" class="flex flex-wrap gap-x-16px gap-y-8px" :disabled="Boolean(working)">
+        <ElCheckbox v-for="row in picks.rows" :key="row.value" class="mr-0! h-22px!" :value="row.value">
           {{ row.label }}
         </ElCheckbox>
       </ElCheckboxGroup>
@@ -212,7 +212,8 @@ const press = (action: AssistantProposalPress) =>
   margin: 0;
   padding: 0;
   border: 0;
-  grid-template-columns: max-content 1fr;
+  // 和上面几行的四个字对齐
+  grid-template-columns: minmax(4em, max-content) 1fr;
 }
 
 .changes {

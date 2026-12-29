@@ -12,11 +12,12 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from apps.assistant import action_tools, lead_tools, schedule_tools, wage_tools, work_tools
-from apps.assistant.asking_now import CLAUSE, why_not
+from apps.assistant.asking_now import CLAUSE, requests, why_not
 from apps.assistant.memory import Said
 from apps.assistant.models import Pick, Proposal
 from apps.assistant.names import _load
 from apps.assistant.spoken import asked, pointed
+from apps.assistant.work_tools import ASSIGN
 from apps.organizations.models import Employee
 from apps.product_catalog.models import ProductCatalogCategory, ProductCatalogName
 
@@ -116,6 +117,19 @@ class NameTests(PickCase):
         with patch("apps.assistant.tools.known_names", return_value=frozenset()):
             self.asked("HT90001 太空那款先停一下，等客户确认颜色", "change_task", change="PAUSE", task_numbers=["HT90001"], reason="等客户确认颜色", his_words="HT90001")
             self.assertIn("没有明说要暂停生产任务", self.step.result["error"])
+
+
+class ErrandTests(SimpleTestCase):
+    def test_finding_something_out_is_an_errand(self):
+        """后半句像在问，其实是派他去弄清楚的事。"""
+        ordered = ("让王示例今天中午前问准了，示例永固五金的六角螺丝到底哪天到", "给吴示例记个活，今天下班前数清楚90008前脚管有多少支", "给郑示例添个活，问清楚90008的脚管送去喷塑得做几天",
+                   "给冯示例加件事，明天把工序理清楚", "让冯示例算算这张单要多少布", "叫郑示例打听一下喷塑厂几号开工")
+        for text in ordered:
+            with self.subTest(text):
+                self.assertTrue(requests(text, ASSIGN.wants, ASSIGN.unless, dated=True))
+        for text in ("让王示例问准了没有", "王示例问准了吗", "让王示例联系过厂家了吗", "给王示例加个活合适吗", "给我加个活", "吴示例说给他加了个活", "别给吴示例记活了", "给客户加点东西"):
+            with self.subTest(text):
+                self.assertFalse(requests(text, ASSIGN.wants, ASSIGN.unless, dated=True))
 
 
 class OtherThingOnHoldTests(PickCase):

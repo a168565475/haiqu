@@ -24,6 +24,7 @@ from .tools import available_tools, blocked_topics, closed_topics, execute_tool,
 
 SLOW = {"search_web": 80.0}  # 一次上网查要一分钟左右，一问最多查成两次：用了它的这一问多给这么多秒，别的不变
 PAGE = "open_page"
+FORM = "prepare_form"
 FINAL_RESERVE = 25.0  # 留给最后作答的时间：剩下不足这么多秒就不再查
 # 贴给模型看一次，不留在对话里
 ALREADY_TOLD = "\n\n（程序核对：你上一步说的那段话已经给他看了，会接在这一步前面，不要再说一遍。只补还没说过的；没有要补的，就用一句话说页面开好了。）"
@@ -184,7 +185,7 @@ class AgentRunner:
                 actor, blocked=topics, undoable=deeds, still=still_able(actor, tools, topics, deeds), closed=closed_topics(self.closed), page=page, recall=remembered,
                 tools=tools, next_steps=self.next_steps, pick_cards=self.pick_cards))
             specs, note = tuple(tool.spec for tool in tools.values()), self.redactor.mask(reminder(remembered))
-            again, sent_back, told, claimed, walked = "", False, [], False, False
+            again, sent_back, told, claimed, walked, filled = "", False, [], False, False, False
             while True:
                 self._check_stop()
                 elapsed = time.monotonic() - started
@@ -207,11 +208,16 @@ class AgentRunner:
                 if no_page and not (stop or walked):
                     again, walked = page_claims.ASK_AGAIN, True
                     continue
+                no_form = not no_page and not response.message.tool_calls and FORM in tools and page_claims.claimed_form(response.message.text) and page_claims.no_form(
+                    result.steps, [call.name for item in history if isinstance(item, AssistantMessage) for call in item.tool_calls])
+                if no_form and not (stop or filled):
+                    again, filled = page_claims.FORM_AGAIN, True
+                    continue
                 new.append(response.message)
                 if stop or not response.message.tool_calls:
                     result.stop_reason = "limit" if stop else "answered"
                     result.text = self.redactor.unmask("\n\n".join(filter(None, [*told, response.message.text.strip()])))
-                    result.text += conventions.left_out(result.text, result.steps) + (f"\n\n{card_claims.NOTE}" if no_card else "") + (f"\n\n{page_claims.NOTE.format(no_page)}" if no_page else "")
+                    result.text += conventions.left_out(result.text, result.steps) + (f"\n\n{card_claims.NOTE}" if no_card else "") + (f"\n\n{page_claims.NOTE.format(no_page)}" if no_page else "") + (f"\n\n{page_claims.FORM_NOTE}" if no_form else "")
                     if not own_numbers.wanted(question):
                         looked_up = (*(item.output for item in history if isinstance(item, ToolMessage)), *(step.result for step in result.steps))
                         result.text = own_numbers.hide(result.text, own_numbers.titles_in(looked_up))

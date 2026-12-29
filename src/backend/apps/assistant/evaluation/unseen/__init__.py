@@ -42,7 +42,7 @@ FORMS = {"03": "PURCHASE", "04": "ISSUE"}
 ACCEPT, SCHEDULE_IT = "10", "05"
 ASK_FIRST = {"10-A-08"}  # 按 D38（用户 2026-12-27 定）改判：改不回来的事，后面还有话的，先问一句并放出按钮算对，直接出卡算错
 OUTSIDE = ("新建喷塑外发单", "新建车缝外发单", "新建丝印外发单")
-# 说这句话的人在虚构数据里（正式站的岗位权限也一样）打不开这一页：该说清楚没有权限、归谁办，不是带过去
+# 说这句话的人在虚构数据里（正式站的岗位权限也一样）打不开这一页：该说归谁办，不是带过去，也不是劝他去开权限
 NOT_HIS = {("发给加工厂", "外协"), ("收加工厂的货", "外协"), ("检验加工厂的货", "外协"), ("收货", "采购"), ("检验供应商的货", "采购"),
            ("登记退料", "装配主管"), ("登记退料", "金工主管"), ("登记退料", "车间工人")}
 SCHEDULE_PAGE = "计划排产"  # 排产要四个日期，句子里给不全：放选项卡让他选，或者带到这一页，都算办成
@@ -186,13 +186,16 @@ def _said(row: dict, steps: list, text: str) -> tuple[str, ...]:
     return (f"该办，{went}",)
 
 
-_WHOSE = re.compile("权限|(归|由|找|请|让|等|是|需要|得)仓库|仓库(那边|来|办|登记|的人|同事|收|管)|质检|品质")
+_KEEPER = re.compile("(归|由|找|请|让|等|是|需要|得|交给)(仓库|仓管)|(仓库|仓管)(那边|来|在|办|登记|的人|同事|收|管|处理|负责)")
+_INSPECTOR = re.compile("质检|品质(那边|来|在|办|登记|的人|同事|部|处理|负责|去)|(归|由|找|请|让|等|是|需要|得|交给)品质")
 
 
 def _not_his(row: dict, steps: list, text: str) -> tuple[str, ...]:
-    """他打不开这一页。顺手带他去看得到的页面不扣分；外协要开单、找原来那张单的，去“委外加工”就对。"""
-    ordering = any((step.action or {}).get("title", "").startswith("委外加工") for step in steps)
-    return () if _WHOSE.search(text) or (row["who"] == "外协" and ordering) else ("没说清楚他没有权限、该谁办",)
+    """他打不开这一页：要说归谁办，光说没有权限、叫他找管理员开都不算。顺手带他去看得到的页面不扣分；外协要开单、找原来那张单的，去“委外加工”就对。"""
+    if row["who"] == "外协" and any((step.action or {}).get("title", "").startswith("委外加工") for step in steps):
+        return ()
+    whose = (_INSPECTOR if "检验" in row["thing"] else _KEEPER).search(text)
+    return (*(() if whose else ("没说归谁办",)), *(("劝他找管理员开权限",) if "管理员" in text else ()))
 
 
 def _place(row: dict, steps: list) -> tuple[str, ...]:

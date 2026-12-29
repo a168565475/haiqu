@@ -5,6 +5,7 @@
 from dataclasses import dataclass
 
 from django.conf import settings
+from django.db.models import Q
 
 from apps.access_control import sales_policy
 from apps.access_control.module_policy import enabled, has_permission
@@ -287,6 +288,25 @@ def denied_hint(actor, name: str) -> str:
     if name == "委外管理" and can_open(actor, LIST_PAGES["外协收发"]):  # 外协看得到收发记录，登记归仓库
         return "登记委外发出、收回由仓库办，他没有这项权限，直说；他要是想看收发了多少，再开“外协收发”。"
     return workshop_hint(actor, name)
+
+
+BOSSES = ("FACTORY_MANAGER", "GENERAL_MANAGER")
+MOST_DOERS = 3  # 有权限的岗位再多，就不是“归谁办”的事了
+
+
+def whose_job(codes) -> str:
+    """有这些权限的是哪几个岗位，说给模型听：不归他办的事要说归谁办。厂长、总经理、管理员什么都能办，不算；岗位太多的不说。"""
+    from apps.access_control.models import RoleActionGrant
+
+    wanted = Q()
+    for code in codes:
+        app, codename = code.split(".")
+        wanted |= Q(permission__content_type__app_label=app, permission__codename=codename)
+    if not wanted:
+        return ""
+    names = list(RoleActionGrant.objects.filter(wanted, role__archived_at=None).exclude(role__role_code__in=(*BOSSES, settings.CONFIRMED_ADMIN_ROLE_CODE)).exclude(
+        role__display_name="管理员").order_by("role__display_name").values_list("role__display_name", flat=True).distinct()[:MOST_DOERS + 1])
+    return "、".join(names) if 0 < len(names) <= MOST_DOERS else ""
 
 
 def workshop_hint(actor, name: str) -> str:

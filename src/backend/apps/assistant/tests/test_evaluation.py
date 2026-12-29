@@ -26,7 +26,7 @@ from apps.assistant.followups import RULES
 from apps.assistant.evaluation.scoring import _same_page, judge, mentions
 from apps.assistant.management.commands import run_assistant_eval as command
 from apps.assistant.management.commands.run_assistant_eval import clock_shift, moved_clock
-from apps.assistant.menu_pages import LIST_PAGES, can_open
+from apps.assistant.menu_pages import LIST_PAGES, can_open, whose_job
 from apps.assistant.page_guides import GUIDES, guide_for
 from apps.assistant.operations import OPERATIONS
 from apps.assistant.history import build_history
@@ -35,7 +35,7 @@ from apps.assistant.pages import RECORD_PAGES, resolve_page
 from apps.assistant.proposals import made_card
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import RunResult, Step
-from apps.assistant.tools import TOOLS
+from apps.assistant.tools import TOOLS, execute_tool
 from apps.organizations.models import Employee
 from apps.production_tasks.models import ProductionTask
 from apps.workflow.models import FactoryWork
@@ -539,6 +539,23 @@ class CommandTests(TestCase):
                 with self.subTest(page), self.assertRaises(PermissionDenied) as caught:
                     resolve_page(actor_for(clerk.pk), page)
                 self.assertEqual(str(caught.exception), f"本人没有打开“{page}”的权限。")
+
+    def test_a_closed_page_says_whose_job_it_is(self):
+        """不归他办的事说归谁办：按岗位的权限查，什么都能办的（厂长、总经理、管理员）不算，岗位太多的不说。"""
+        with override_settings(**DEMO_SETTINGS):
+            people = build_demo(directors=True)
+
+            def told(who, page, **more):
+                return execute_tool(people[who], "open_page", json.dumps({"page": page, **more}, ensure_ascii=False)).result["error"]
+
+            for who, page, more, doer in (("buyer", "采购入库", {"guide": "收货"}, "仓管"), ("metal", "登记退料", {"guide": "登记退料"}, "仓管"), ("metal", "登记退料", {}, "仓管"),
+                                          ("buyer", "品质检验", {"guide": "检验供应商的货"}, "品质")):
+                with self.subTest(who=who, page=page, **more):
+                    self.assertIn(f"平时是{doer}在办", told(who, page, **more))
+                    self.assertIn("不要劝他找管理员开权限", told(who, page, **more))
+            self.assertNotIn("平时是", told("outsourcer", "委外管理", guide="收加工厂的货"))  # 已经写明由仓库办
+            self.assertIn("由仓库办", told("outsourcer", "委外管理", guide="收加工厂的货"))
+            self.assertEqual(whose_job(("nothing.view_nothing",)), "")
 
     def test_next_day_makes_old_results_unusable(self):
         look = use("find_stock", keyword="黑色 圆管")

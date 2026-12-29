@@ -31,7 +31,8 @@ from apps.production_tasks.dashboard import source_context
 from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 
 from .models import AssistantFile, FileState, Turn, TurnStatus
-from .page_guides import guide_for
+from .menu_pages import LIST_PAGES, whose_job
+from .page_guides import GUIDES, guide_for
 from .pages import WAGES, list_entry, outsourcing_path, purchase_path, resolve_page, task_path, visible_tasks
 from .prompts import as_material
 from .records import Record
@@ -686,6 +687,18 @@ def _approval(actor, page: str, number: str) -> dict:
 
 
 def open_page(actor, args) -> Found:
+    try:
+        return _open_page(actor, args)
+    except PermissionDenied as refused:
+        guide, page = GUIDES.get(args.get("guide", "")), LIST_PAGES.get(args["page"])
+        who = whose_job(guide.permissions or guide.any_of if guide else page.permissions if page else ())
+        if not who or "由仓库办" in str(refused.detail):
+            raise
+        what = f"“{args['guide']}”" if guide else f"“{args['page']}”这一页的事"
+        raise PermissionDenied(f"{refused.detail}{what}平时是{who}在办。不是他岗位上的事，就说这件事归{who}办、请那边去办，不要劝他找管理员开权限。") from refused
+
+
+def _open_page(actor, args) -> Found:
     page, search, now = args["page"], args.get("search", ""), bool(args.get("now"))
     done = "已经替他打开" if now else "已经在回答下面放了打开按钮"
     if not args.get("guide"):

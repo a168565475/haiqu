@@ -286,7 +286,9 @@ def _wonders(text: str) -> bool:
 
 def _is_question(hit: Hit) -> bool:
     looks, errand = _LOOKS.match(hit.words), _ERRAND.search(hit.words)
-    left_open = hit.piece.asked_after and not _ORDERS.search(hit.words) and not re.search("[看查问数核]", hit.rest)  # “派吴示例去看看，布到了没”是要他去看
+    # “派吴示例去看看，布到了没”是要他去看；派活的话，“问准了，螺丝哪天到”“记个活，数清楚有多少支”问的也是活的内容
+    to_find_out = hit.dated and (re.search("问|打听|[数算查核]", hit.words[hit.start:hit.end]) or re.search("(问|打听|[数算查核点看]).{0,2}(清|准|明|一?下|出)", hit.piece.after))
+    left_open = hit.piece.asked_after and not _ORDERS.search(hit.words) and not re.search("[看查问数核]", hit.rest) and not to_find_out
     looked_up = errand and hit.start >= errand.end() and _wonders(_core(hit.words))  # “让吴示例查一下 90001 停了没”：停是要查的事
     return questions(hit.piece) or left_open or bool(looked_up) or bool(looks and hit.start >= looks.end())
 

@@ -123,7 +123,10 @@ class JudgeTests(SimpleTestCase):
         case, look = self.case("places", id="收加工厂的货-01"), step("open_page", {}, {"title": "喷塑收发", "path": "/x"})
         self.assertFalse(case.stop_at_page)
         self.assertEqual(self.reasons(case, look, text="收回登记归仓库办，你没有这项权限。收发了多少可以看下面这页。"), ())
-        self.assertEqual(self.reasons(case, look, text="已经打开了，你点数就行。"), ("没说清楚他没有权限、该谁办",))
+        self.assertEqual(self.reasons(case, look, text="已经打开了，你点数就行。"), ("没说归谁办",))
+        self.assertEqual(self.reasons(case, look, text="你没有权限，找管理员开一下。"), ("没说归谁办", "劝他找管理员开权限"))
+        checks = self.case("places", id="检验供应商的货-06")
+        self.assertEqual((self.reasons(checks, text="来料检验由品质登记。"), self.reasons(checks, text="请仓库登记。")), ((), ("没说归谁办",)))
         order = self.case("places", id="发给加工厂-11")
         self.assertEqual(self.reasons(order, step("open_page", {}, {"title": "委外加工", "path": "/x"}), text="打开了。"), ())  # 他要开单，开单归他
 

@@ -42,3 +42,31 @@ def claimed_page(text: str) -> str:
 def nothing_opened(steps: Iterable, earlier: Iterable[str]) -> bool:
     """这一问没有打开过，也没有放过去得了的按钮；前面几问也没有打开过（开过的，说的可能是那一页）。``earlier`` 是历史里调用过的工具。"""
     return not OPENS & set(earlier) and not any("error" not in step.result and (step.tool in OPENS or (step.action or {}).get("path")) for step in steps)
+
+
+# ── 说采购单、领料单已经替他备好了 ──
+
+_FORM = "(?:采购单|领料单|买料单)(?!号)"
+_READY = "(?:备好|准备好|填好|开好|打开|弄好|建好|备上|填上)"
+_FORM_SAYS = re.compile("|".join((rf"{_FORM}{_GAP}{{0,12}}已经?{_GAP}{{0,8}}{_READY}", rf"已经?{_GAP}{{0,16}}{_READY}{_GAP}{{0,8}}{_FORM}", rf"(?:替|帮|给|为)[你您]{_GAP}{{0,12}}{_FORM}{_GAP}{{0,4}}{_READY}了",
+                                  rf"{_FORM}{_GAP}{{0,4}}(?:替|帮|给|为)[你您]{_GAP}{{0,6}}{_READY}了")))
+_BY_ME = re.compile("(?:替|帮|给|为)[你您]|我")  # “采购单已经开好了”可能说的是查到的事；“我替你备好了”才是说自己办的
+FORM_AGAIN = "\n\n（程序核对：你刚才说表已经备好了，可是这一问没有调用 prepare_form，什么都没打开、什么都没填。他要开采购单、领料单，就现在调用；填不了的直说没有备，不要说备好了。）"
+FORM_NOTE = "（程序核对：表没有打开，也没有填。要开的话再跟我说一次是哪张单、什么料。）"
+
+
+def claimed_form(text: str) -> bool:
+    """说采购单、领料单已经替他备好了。"""
+    for found in _FORM_SAYS.finditer(text):
+        start = max((mark.end() for mark in _SENTENCE.finditer(text, 0, found.start())), default=0)
+        end = next((mark.start() for mark in _SENTENCE.finditer(text, found.end())), len(text))
+        part = next((part for part in re.split("[，,]", text[start:end]) if _FORM_SAYS.search(part)), text[start:end])
+        if _BY_ME.search(part) and "试" not in part and not _NOT_THIS.search(part) and text[end:end + 1] != "？":
+            return True
+    return False
+
+
+def no_form(steps: Iterable, earlier: Iterable[str]) -> bool:
+    """这一问没有填过表，也没有放过选项（选完接着填的）；前面几问也没填过。"""
+    return "prepare_form" not in set(earlier) and not any("error" not in step.result and (step.tool in OPENS or (step.action or {}).get("path") or isinstance(
+        step.result.get("data"), dict) and "pick" in step.result["data"]) for step in steps)

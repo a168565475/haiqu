@@ -115,6 +115,20 @@ class RunnerTests(DemoCase):
             with self.subTest(text):
                 self.assertEqual(page_claims.claimed_page(text), page)
 
+    def test_a_form_that_was_never_opened_is_not_ready(self):
+        """“采购单我已经替你备好了”，其实没有调用填表：退回去重来，再这么说由程序补一句。"""
+        asked, said = "1440个六角螺丝开张采购单，挂在HT90002下面", "采购单我已经替你备好了，供应商和单价你自己填。"
+        result = self.ask(asked, say(said), use("prepare_form", form="PURCHASE", task_number="HT90002", items=[{"material": "六角螺丝"}]), say(said), who="buyer")
+        self.assertIn("没有调用 prepare_form", self.client_.calls[1].messages[-1].text)
+        self.assertEqual((result.text, result.rounds), (said, 3))
+        self.assertEqual(self.ask(asked, say(said), say(said), who="buyer").text, f"{said}\n\n{page_claims.FORM_NOTE}")
+        for text in ("HT90002 的采购单已经开好了，等供应商送货。", "这件事我办不了，我已经试过打开采购单页面。", "你要的话，我替你把采购单备好。", "采购单还没有替你备好，缺单号。"):
+            with self.subTest(text):
+                self.assertFalse(page_claims.claimed_form(text))
+        for text in (said, "我已经替你把领料单填好了。", "螺丝的领料单页已经给你打开了，能填的已经先填上。"):
+            with self.subTest(text):
+                self.assertTrue(page_claims.claimed_form(text))
+
     def test_what_is_said_about_cards_that_is_true(self):
         for text in ("确认卡没有生成：这句话里没有明说要派工作。", "这张卡没有生成，客户没找到。", "你说一声原因，我把确认卡备好给你点。", "如果要恢复，告诉我是哪张，我帮你备好确认卡。", "卡片准备好后，你在卡上填单价。",
                      "那张确认卡只是放在那里，你没有点。", "上一条只是准备好确认卡，还没有派出去。", "要不要我把确认卡放在下面？", "这张单卡在喷塑，已经放了三天。",

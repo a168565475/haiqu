@@ -19,7 +19,7 @@ from apps.workflow.factory_selectors import list_work, personal_list
 
 from . import proposals, whose
 from .actor import ToolTimeout, looking_as
-from .page_guides import guide_for
+from .page_guides import GUIDES, guide_for
 from .pages import as_page, task_path, task_purchase_path, visible_tasks, work_path
 from .prompts import as_material
 from .records import together
@@ -27,7 +27,6 @@ from .tool_queries import PAUSED, Found, paused_among
 
 logger = logging.getLogger(__name__)
 SOME = 8  # 每类最多列几条
-OUTSIDE = "委外加工"  # 接引导的两类都在这一页
 MANY = 20  # 后面能一起办的，多列一些，好说“这几项都……”
 
 
@@ -270,7 +269,7 @@ def _count(actor, kind: Kind, today, rows=True, badges=None) -> tuple[int, list[
 
 
 def _guide(actor, kind: Kind) -> dict:
-    found = guide_for(actor, OUTSIDE, kind.guide) if kind.guide else None
+    found = guide_for(actor, GUIDES[kind.guide].pages[0], kind.guide) if kind.guide else None
     return {"guide": {"name": kind.guide, "key": found.key, "keyword": ""}} if found else {}
 
 

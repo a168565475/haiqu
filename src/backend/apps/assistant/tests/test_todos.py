@@ -13,7 +13,9 @@ from apps.assistant.actions import ACTIONS
 from apps.assistant.actor import ToolTimeout, actor_for
 from apps.assistant.evaluation.demo_data import _Demo
 from apps.assistant.memory import Said
+from apps.assistant.menu_pages import LIST_PAGES
 from apps.assistant.models import AssistantSettings, default_disabled_tools
+from apps.assistant.page_guides import GUIDES
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner
 from apps.assistant.tools import execute_tool
@@ -334,6 +336,9 @@ class WhatHeSeesTests(TodoCase):
             "warehouse-outsourcing": "/warehouse/outsourcing?waiting=1", "material-issues": "/workshop/material-issues?status=PENDING_REVIEW",
             "semi-receipt-records": "/inventory/semi-finished/receipts?pending=1", "workshop-outsourcing": "/workshop/outsourcing",
             "outreach-sequences": "/outreach/sequences", "待审批的工价方案": "/workshop/wage-schemes?status=TO_APPROVE", "等着核实的打卡报工": "/workshop/work-reports"})
+        for kind in todos.KINDS:  # 打开的就是接得住引导的那一页
+            if kind.guide:
+                self.assertEqual(LIST_PAGES[GUIDES[kind.guide].pages[0]].path, kind.path, kind.label)
 
 
 class PausedTaskTests(TodoCase):

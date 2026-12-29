@@ -70,6 +70,7 @@ export const auditNames: Record<string, string> = {
   ACCOUNT_STATUS: '账号启停',
   ACCOUNT_USERNAME: '设置登录名',
   ACCOUNT_PASSWORD_RESET: '重置密码',
+  ACCOUNT_PASSWORD_CHANGE: '本人改密码',
   TEAM_CREATE: '新建团队',
   TEAM_UPDATE: '修改团队',
   TEAM_MEMBERS_ADD: '添加团队成员'
@@ -93,6 +94,7 @@ export const auditFieldLabels: Record<string, string> = {
   username: '登录账号',
   is_active: '启用状态',
   password_reset: '密码已重置',
+  password_changed: '密码已修改',
   manager_id: '客户经理',
   member_ids: '团队成员',
   role_ids: '分配角色',

@@ -13,8 +13,8 @@ from .. import services, workbench
 from ..access import role_titles
 from ..todo import todo_for
 from .serializers import (
-    AppConfigResponseSerializer, DeviceRegistrationSerializer, RegisteredDeviceResponseSerializer,
-    TodoResponseSerializer,
+    AppConfigResponseSerializer, DeviceRegistrationSerializer, PasswordChangeSerializer,
+    RegisteredDeviceResponseSerializer, TodoResponseSerializer,
 )
 
 
@@ -79,3 +79,14 @@ class TodoView(MobileAppView):
     @extend_schema(responses=TodoResponseSerializer)
     def get(self, request):
         return Response({"data": todo_for(request)})
+
+
+class PasswordView(MobileAppView):
+    """本人改密码。"""
+
+    @extend_schema(request=PasswordChangeSerializer, responses={204: None})
+    def post(self, request):
+        serializer = PasswordChangeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        services.change_password(request, **serializer.validated_data)
+        return Response(status=204)

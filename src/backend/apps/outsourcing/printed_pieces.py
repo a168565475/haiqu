@@ -18,6 +18,7 @@ from apps.reference_data.models import ProductionUnit
 from .fabric_plan_groups import fabric_plan_part_key
 from .models import TubeOutsourcingInput, TubeOutsourcingLine
 from .services import _json_hash
+from .tube_selectors import DISPATCH_PERMISSION, saved_orders_for_permission
 from .tube_services import _json
 
 
@@ -105,11 +106,10 @@ def printed_pieces_for_sewing(product_line_id):
     return result
 
 
-def processor_sources(product_line_id, request):
+def processor_sources(product_line_id, request, permission=DISPATCH_PERMISSION):
     from .models import TubeOutsourcingOrder
     from .plan_selectors import plan_quantities
-    from .tube_selectors import DISPATCH_PERMISSION, saved_orders_for_permission
-    allowed = saved_orders_for_permission(request, DISPATCH_PERMISSION)
+    allowed = saved_orders_for_permission(request, permission)
     plans = TubeOutsourcingOrder.objects.filter(pk__in=allowed.values('pk'),
         product_line_id=product_line_id, is_plan=True, source_snapshot__screen_print_pieces=True,
     ).exclude(status='CANCELLED').select_related('sewing_group').prefetch_related('lines__factory')

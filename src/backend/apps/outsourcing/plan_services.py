@@ -28,7 +28,7 @@ from .services import _json_hash
 from .processing_materials import processing_line_fields, require_saved_processing_materials
 from apps.inventory.processing_material_snapshots import KILOGRAM_TUBE_PROCESSING_MESSAGE
 from .tube_kinds import CUTTING_FIELDS, CUTTING_SOURCES, lock_source_product, output_unit, source_category
-from .tube_selectors import (CREATE_PERMISSION, DISPATCH_PERMISSION, RETURN_PERMISSION,
+from .tube_selectors import (CREATE_PERMISSION, DISPATCH_PERMISSION, PICKUP_PERMISSION, RETURN_PERMISSION,
     printing_source, require_saved_order_access, require_tube_feature, source_factories, source_product, source_zone)
 from .tube_services import _json
 from .tube_prices import parse_unit_area
@@ -327,12 +327,12 @@ def _lock_plan(order_id, request, permission):
     order = TubeOutsourcingOrder.objects.select_for_update(of=('self',)).select_related('schedule_product__schedule', 'craft').get(pk=order_id)
     require_saved_order_access(request, order, permission)
     require_matching_etag(request, order)
-    if permission in {DISPATCH_PERMISSION, RETURN_PERMISSION} and (order.sewing_group_id or order.sewing_members.exists()):
+    if permission in {DISPATCH_PERMISSION, PICKUP_PERMISSION, RETURN_PERMISSION} and (order.sewing_group_id or order.sewing_members.exists()):
         raise Conflict('多产品外发单请按合单办理收发和更正。')
     if order.status == 'CANCELLED':
         raise Conflict('已取消的委外总单不能再办理。')
     assignment = order.source_snapshot.get('sewing_part_assignments')
-    if assignment is not None and not assignment['has_external'] and permission in {DISPATCH_PERMISSION, RETURN_PERMISSION}:
+    if assignment is not None and not assignment['has_external'] and permission in {DISPATCH_PERMISSION, PICKUP_PERMISSION, RETURN_PERMISSION}:
         raise Conflict('本单车缝部位均由本厂制作，无需外发或回货。')
     return order
 
@@ -415,7 +415,7 @@ def update_plan_quantity(*, order_id, data, request, preview=False):
 
 
 @stock_write_transaction
-def dispatch_plan(*, order_id, data, request, preview=False):
+def dispatch_plan(*, order_id, data, request, preview=False, permission=DISPATCH_PERMISSION):
     if not request.headers.get('If-Match'):
         raise PreconditionRequired()
     lock_request('plan-dispatch', data['client_request_id'])
@@ -424,28 +424,28 @@ def dispatch_plan(*, order_id, data, request, preview=False):
     if existing:
         if existing.plan_id != order_id or existing.source_snapshot.get('plan_dispatch_payload_hash') != payload_hash:
             raise Conflict('相同提交标识已用于不同的委外发货。')
-        require_saved_order_access(request, existing.plan, DISPATCH_PERMISSION)
+        require_saved_order_access(request, existing.plan, permission)
         return existing.plan, False
-    order = _lock_plan(order_id, request, DISPATCH_PERMISSION)
+    order = _lock_plan(order_id, request, permission)
     for index, batch in enumerate(data.get('batches', [data])):
         # 首批保留整次请求编号，重试时从首批确认整笔事务。
         details = _dispatch_plan_batch(order, {
             **batch, 'client_request_id': uuid4() if index else data['client_request_id'],
             'actual_dispatch_date': data['actual_dispatch_date'], 'remark': data.get('remark', ''),
-        }, request, payload_hash, preview=preview)
+        }, request, payload_hash, preview=preview, permission=permission)
         if preview:
             return details
     return order, True
 
 
-def _dispatch_plan_batch(order, data, request, payload_hash, *, preview=False):
+def _dispatch_plan_batch(order, data, request, payload_hash, *, preview=False, permission=DISPATCH_PERMISSION):
     if source_category(order.source_kind) != source_category(data['source_kind']):
         raise ValidationError({'source_kind': '实际发货来源与总单加工类别不一致。'})
     if order.source_snapshot.get('part_flow'):
         if preview:
             raise ValidationError('此预览仅支持管材总单。')
         from .part_flow_services import dispatch_parts
-        dispatch_parts(order=order, data=data, request=request, payload_hash=payload_hash)
+        dispatch_parts(order=order, data=data, request=request, payload_hash=payload_hash, permission=permission)
         return
     if data.get('inputs') or not data.get('lines'):
         raise ValidationError({'lines': '该历史总单须提交原部件发货明细。'})

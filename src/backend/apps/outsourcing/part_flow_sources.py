@@ -17,6 +17,7 @@ from apps.reference_data.models import ProductionUnit
 
 from .fabric_plan_groups import fabric_plan_part_key, sewing_specification
 from .services import _json_hash
+from .tube_selectors import DISPATCH_PERMISSION
 from .tube_services import _json
 
 
@@ -87,7 +88,8 @@ def add_sewing_print_sources(plan, context, request, allowed_kinds):
                     row['processor_source'] = sources[row['component_identity']]
 
 
-def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=False, request=None):
+def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=False, request=None,
+                        permission=DISPATCH_PERMISSION):
     sewing = craft.outsourcing_code == 'SEWING'
     if craft.outsourcing_code == 'SCREEN_PRINTING' and source_kind in {'CUTTING', 'PUBLIC_PIECE'}:
         from .printed_pieces import screen_print_context
@@ -149,7 +151,7 @@ def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
     candidates = inputs if sewing else rows
     from .printed_pieces import printed_pieces_for_sewing, processor_sources
     printed = printed_pieces_for_sewing(schedule_product.product_line_id) if sewing and not for_plan else {}
-    at_processor = processor_sources(schedule_product.product_line_id, request) if source_kind == 'PROCESSOR' else {}
+    at_processor = processor_sources(schedule_product.product_line_id, request, permission) if source_kind == 'PROCESSOR' else {}
     by_id = {str(row.pk): row for row in parents}
     stock_rows = []
     for row in candidates:

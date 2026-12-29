@@ -2,6 +2,8 @@
 from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied
 
+from apps.access_control.module_operations import PICKUP_PRINTED_PIECES
+from apps.access_control.module_policy import has_permission
 from apps.access_control.resource_scopes import enforcing, has_legacy_permission
 from apps.access_control.sales_policy import access_for
 
@@ -23,6 +25,8 @@ def workshop_sources(ids):
 
 
 def allowed_source_kinds(request, permission):
+    if permission == PICKUP_PRINTED_PIECES:  # 登记拉货只有这一种来源
+        return {'PROCESSOR'} if has_permission(request, permission) else set()
     processor = {'PROCESSOR'} if permission == 'outsourcing.confirm_dispatch_outsourcingorder' else set()
     if not enforcing(request, permission):
         return STOCK_SOURCES | set(DIRECT_WORKSHOPS) | processor

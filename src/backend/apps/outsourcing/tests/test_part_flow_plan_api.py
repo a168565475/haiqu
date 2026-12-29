@@ -57,6 +57,59 @@ class PartFlowPlanFixture(ScopedActorMixin, D1Fixture):
                 defaults={'craft_type_snapshot': 'EXTERNAL', 'craft_name_snapshot': craft.name})
             OutsourcingFactoryCraft.objects.get_or_create(factory=self.factory, craft=craft, defaults={'craft_name_snapshot': craft.name})
 
+    def part_context(self, source='CUTTING', craft=None, order=None):
+        query = {'schedule_product_id': str(self.schedule_product.pk), 'source_kind': source,
+            'craft_id': str((craft or self.external_sewing).pk),
+            'plan_id' if order else 'is_plan': order['id'] if order else 'true'}
+        if source.startswith('PUBLIC_'):
+            query['zone_id'] = str(self.semi_zone.pk)
+        response = self.client.get(BASE + 'source-context/', query)
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data['data']
+
+    def create_part_plan(self, source='CUTTING', craft=None, price='1.20', expected=201, *, additional_lines=()):
+        context = self.part_context(source, craft)
+        payload = {'is_plan': True, 'client_request_id': str(uuid.uuid4()), 'source_revision': context['source_revision'],
+            'schedule_product_id': str(self.schedule_product.pk), 'source_kind': source,
+            'craft_id': str((craft or self.external_sewing).pk), 'zone_id': context['zone_id'],
+            'planned_dispatch_date': str(timezone.localdate()), 'expected_return_date': str(timezone.localdate()),
+            'lines': [{'component_identity': str(self.part.component_identity), 'quantity': '100',
+                'factory_id': str(self.factory.pk), 'unit_price': price}, *additional_lines]}
+        response = self.client.post(BASE, payload, format='json')
+        self.assertEqual(response.status_code, expected, response.data)
+        return response.data.get('data')
+
+    def create_print_plan(self, factory, *, product_ref=None):
+        piece = self.parts[0]
+        component = str(piece.component_identity)
+        today = str(timezone.localdate())
+        printing_api = '/api/v1/cut-piece-printing-orders/'
+        product_ref = product_ref or {'schedule_product_id': str(self.schedule_product.pk)}
+        options = self.client.get(printing_api + 'source-context/', {**product_ref, 'craft_id': str(self.print_craft.pk)})
+        self.assertEqual(options.status_code, 200, options.content[:240])
+        context = options.data['data']
+        row = next(item for item in context['rows'] if item['component_identity'] == component)
+        self.assertEqual(Decimal(row['order_required']), 200)  # 每个成品需要两片该裁片。
+        printing = self.client.post(printing_api, {'is_plan': True, 'client_request_id': str(uuid.uuid4()),
+            **product_ref, 'source_kind': 'CUTTING',
+            'craft_id': str(self.print_craft.pk), 'source_revision': context['source_revision'],
+            'planned_dispatch_date': today, 'expected_return_date': today,
+            'lines': [{'component_identity': component, 'factory_id': str(factory.pk),
+                       'quantity': 200, 'unit_price': '0.50'}]}, format='json')
+        self.assertEqual(printing.status_code, 201, printing.data)
+        unprinted = build_semi_finished_identity(bom_line=piece, completed_craft=self.cut_craft, unit=self.piece_unit)
+        credit_public_stock(identity=unprinted, zone=self.semi_zone, quantity=100, actor_employee=self.employee,
+            source_type='TEST_CUT_STOCK', source_id=uuid.uuid4(), source_line_id=uuid.uuid4())
+        return printing.data['data']
+
+    def send_to_printer(self, printing, factory, quantity):
+        response = self.client.post(BASE + printing['id'] + '/plan-dispatch/', {
+            'client_request_id': str(uuid.uuid4()), 'source_kind': 'PUBLIC_PIECE', 'zone_id': str(self.semi_zone.pk),
+            'actual_dispatch_date': str(timezone.localdate()), 'lines': [{'component_identity': str(self.parts[0].component_identity),
+                'factory_id': str(factory.pk), 'quantity': quantity}]}, format='json', HTTP_IF_MATCH=printing['etag'])
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data['data']
+
 
 @override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True,
     PUBLIC_STOCK_ISSUES_ENABLED=True, MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False,
@@ -65,16 +118,6 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
     def movements(self, direction='dispatch', process=''):
         response = self.client.get(MOVEMENTS, {'task_number': self.task.task_number.lower(),
                                                'direction': direction, 'process': process})
-        self.assertEqual(response.status_code, 200, response.data)
-        return response.data['data']
-
-    def part_context(self, source='CUTTING', craft=None, order=None):
-        query = {'schedule_product_id': str(self.schedule_product.pk), 'source_kind': source,
-            'craft_id': str((craft or self.external_sewing).pk),
-            'plan_id' if order else 'is_plan': order['id'] if order else 'true'}
-        if source.startswith('PUBLIC_'):
-            query['zone_id'] = str(self.semi_zone.pk)
-        response = self.client.get(BASE + 'source-context/', query)
         self.assertEqual(response.status_code, 200, response.data)
         return response.data['data']
 
@@ -150,18 +193,6 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
                 self.assertEqual(context['sewing_inputs'], sewing)
                 self.assertEqual(context['rows'][0]['bom_line_id'], str(self.part.pk))
                 self.assertEqual(context['rows'][0]['order_required'], '100')
-
-    def create_part_plan(self, source='CUTTING', craft=None, price='1.20', expected=201, *, additional_lines=()):
-        context = self.part_context(source, craft)
-        payload = {'is_plan': True, 'client_request_id': str(uuid.uuid4()), 'source_revision': context['source_revision'],
-            'schedule_product_id': str(self.schedule_product.pk), 'source_kind': source,
-            'craft_id': str((craft or self.external_sewing).pk), 'zone_id': context['zone_id'],
-            'planned_dispatch_date': str(timezone.localdate()), 'expected_return_date': str(timezone.localdate()),
-            'lines': [{'component_identity': str(self.part.component_identity), 'quantity': '100',
-                'factory_id': str(self.factory.pk), 'unit_price': price}, *additional_lines]}
-        response = self.client.post(BASE, payload, format='json')
-        self.assertEqual(response.status_code, expected, response.data)
-        return response.data.get('data')
 
     def test_sewing_accessories_are_entered_only_on_actual_dispatch(self):
         from apps.inventory.stock_services import credit_material_stock
@@ -815,29 +846,6 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         self.assertEqual(row['plan_summary']['dispatch_progress'], 50)
         self.assertNotIn('sewing_dispatch_basis', row['plan_summary'])
 
-    def create_print_plan(self, factory, *, product_ref=None):
-        piece = self.parts[0]
-        component = str(piece.component_identity)
-        today = str(timezone.localdate())
-        printing_api = '/api/v1/cut-piece-printing-orders/'
-        product_ref = product_ref or {'schedule_product_id': str(self.schedule_product.pk)}
-        options = self.client.get(printing_api + 'source-context/', {**product_ref, 'craft_id': str(self.print_craft.pk)})
-        self.assertEqual(options.status_code, 200, options.content[:240])
-        context = options.data['data']
-        row = next(item for item in context['rows'] if item['component_identity'] == component)
-        self.assertEqual(Decimal(row['order_required']), 200)  # 每个成品需要两片该裁片。
-        printing = self.client.post(printing_api, {'is_plan': True, 'client_request_id': str(uuid.uuid4()),
-            **product_ref, 'source_kind': 'CUTTING',
-            'craft_id': str(self.print_craft.pk), 'source_revision': context['source_revision'],
-            'planned_dispatch_date': today, 'expected_return_date': today,
-            'lines': [{'component_identity': component, 'factory_id': str(factory.pk),
-                       'quantity': 200, 'unit_price': '0.50'}]}, format='json')
-        self.assertEqual(printing.status_code, 201, printing.data)
-        unprinted = build_semi_finished_identity(bom_line=piece, completed_craft=self.cut_craft, unit=self.piece_unit)
-        credit_public_stock(identity=unprinted, zone=self.semi_zone, quantity=100, actor_employee=self.employee,
-            source_type='TEST_CUT_STOCK', source_id=uuid.uuid4(), source_line_id=uuid.uuid4())
-        return printing.data['data']
-
     def test_print_pieces_in_one_plan_can_be_due_on_different_days(self):
         from datetime import timedelta
         url = '/api/v1/cut-piece-printing-orders/'
@@ -890,14 +898,6 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         self.assertEqual(order['plan_summary']['received_quantity'], '5')
         self.assertTrue(PublicStockMovement.objects.filter(source_type='TUBE_OUTSOURCING_RETURN',
             production_task=self.task, product_line=self.product_line, quantity=5).exists())
-
-    def send_to_printer(self, printing, factory, quantity):
-        response = self.client.post(BASE + printing['id'] + '/plan-dispatch/', {
-            'client_request_id': str(uuid.uuid4()), 'source_kind': 'PUBLIC_PIECE', 'zone_id': str(self.semi_zone.pk),
-            'actual_dispatch_date': str(timezone.localdate()), 'lines': [{'component_identity': str(self.parts[0].component_identity),
-                'factory_id': str(factory.pk), 'quantity': quantity}]}, format='json', HTTP_IF_MATCH=printing['etag'])
-        self.assertEqual(response.status_code, 200, response.data)
-        return response.data['data']
 
     def test_processor_rejects_unprinted_piece_wrong_origin_and_excess_without_touching_stock(self):
         sewing = self.create_part_plan()

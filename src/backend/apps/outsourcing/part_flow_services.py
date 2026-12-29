@@ -34,7 +34,7 @@ def printing_dispatch_context(order, source_kind, zone, request):
                                 craft=order.craft, for_plan=False)
 
 
-def dispatch_parts(*, order, data, request, payload_hash):
+def dispatch_parts(*, order, data, request, payload_hash, permission=DISPATCH_PERMISSION):
     sewing = bool(order.source_snapshot.get('sewing_inputs'))
     printing = bool(order.source_snapshot.get('screen_print_pieces'))
     entered = data.get('inputs' if sewing else 'lines', [])
@@ -45,7 +45,7 @@ def dispatch_parts(*, order, data, request, payload_hash):
     if printing:
         product, craft = order.schedule_product, order.craft
     else:
-        product, craft = source_product(request, order.schedule_product_id, DISPATCH_PERMISSION,
+        product, craft = source_product(request, order.schedule_product_id, permission,
             source_kind=data['source_kind'], craft_id=order.craft_id)
     zone = source_zone(data['source_kind'], data.get('zone_id'))
     targets = {str(line.component_identity): line for line in order.lines.select_for_update(of=('self',)).order_by('pk')}
@@ -79,7 +79,8 @@ def dispatch_parts(*, order, data, request, payload_hash):
     if stock_lines:
         _lock_public_issue_stock(issue, stock_lines)
     context = (printing_dispatch_context(order, data['source_kind'], zone, request) if printing else
-               part_source_context(schedule_product=product, source_kind=data['source_kind'], zone=zone, craft=craft, request=request))
+               part_source_context(schedule_product=product, source_kind=data['source_kind'], zone=zone, craft=craft,
+                                   request=request, permission=permission))
     if bool(context.get('screen_print_pieces')) != printing:
         raise ValidationError({'source_kind': '发出来源与当前总单保存的加工对象不一致。'})
     rows = {row['component_identity']: row for row in context['inputs' if sewing else 'rows']}
@@ -92,7 +93,7 @@ def dispatch_parts(*, order, data, request, payload_hash):
         ).select_related('order').select_for_update(of=('self',)).order_by('pk')}
     sent = input_dispatched(order) if sewing else {str(line.component_identity): int(values['dispatched_quantity'])
         for line in targets.values() for values in [plan_quantities([order])[str(order.pk)]['lines'][str(line.pk)]]}
-    factory_ids = source_factories(request, craft, DISPATCH_PERMISSION).values('pk')
+    factory_ids = source_factories(request, craft, permission).values('pk')
     factories = {value.pk: value for value in OutsourcingFactory.objects.filter(pk__in=factory_ids).select_for_update(of=('self',))}
     pending, pool_quantities, pool_available = [], defaultdict(int), {}
     for value in entered:

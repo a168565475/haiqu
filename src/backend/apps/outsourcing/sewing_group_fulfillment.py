@@ -85,12 +85,12 @@ def _touch_group(plans, request):
 
 
 @stock_write_transaction
-def group_fulfillment(*, order_id, data, request, kind):
+def group_fulfillment(*, order_id, data, request, kind, permission=None):
     from apps.core.numbering import next_business_number
 
     if not request.headers.get('If-Match'):
         raise PreconditionRequired()
-    permission = DISPATCH_PERMISSION if kind == 'DISPATCH' else RETURN_PERMISSION
+    permission = (permission or DISPATCH_PERMISSION) if kind == 'DISPATCH' else RETURN_PERMISSION
     lock_request('sewing-group-action', data['client_request_id'])
     host, plans, scope = _locked_group(order_id, permission, request)
     root_id = host.sewing_group_id or host.pk
@@ -120,7 +120,7 @@ def group_fulfillment(*, order_id, data, request, kind):
             for batch in product['batches']:
                 child_id = uuid4()
                 _dispatch_plan_batch(plan, {**batch, 'client_request_id': child_id, 'actual_dispatch_date': date,
-                                           'remark': record.remark}, request, digest)
+                                           'remark': record.remark}, request, digest, permission=permission)
                 child = TubeOutsourcingOrder.objects.get(plan=plan, client_request_id=child_id)
                 record.product_records.append({'plan_id': str(plan.pk), 'record_id': str(child.pk)})
         else:

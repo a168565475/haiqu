@@ -147,6 +147,8 @@ void main() {
       await tester.settle();
       await tester.choose('卡其');
       expect(tester.sum, 400);
+      // 填数时弹着的键盘，选完不再弹回来。
+      expect(tester.testTextInput.isVisible, isFalse);
       await tester.tap(find.text('送到'));
       await tester.settle();
       await tester.goBack();

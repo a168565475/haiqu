@@ -112,7 +112,7 @@ class _OutsourcingSearchPageState extends ConsumerState<OutsourcingSearchPage> {
 
   Future<void> _open(OrderRow row) async {
     // 回来时不再弹键盘挡住结果。
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     await context.openTarget(row.target);
     final found = _found;
     if (mounted && found != null) await _show(found.again);

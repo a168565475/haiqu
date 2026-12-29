@@ -76,7 +76,7 @@ class _PickupPageState extends ConsumerState<PickupPage> {
   }
 
   /// 收起键盘，弹出来的关掉以后也不再弹回来。
-  void _hideKeyboard() => FocusScope.of(context).unfocus();
+  void _hideKeyboard() => FocusManager.instance.primaryFocus?.unfocus();
 
   Future<void> _pickTarget() async {
     _hideKeyboard();

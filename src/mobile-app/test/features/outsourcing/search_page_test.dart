@@ -152,6 +152,8 @@ void main() {
     await tester.settle();
     expect(find.text('单子 CUT_PIECE_PRINTING p-0158'), findsOneWidget);
     await tester.goBack();
+    // 键盘不再弹出来挡住结果。
+    expect(tester.testTextInput.isVisible, isFalse);
     expect(server.count(orders), 2);
     expect(find.byType(OrderTicket), findsNWidgets(2));
   });

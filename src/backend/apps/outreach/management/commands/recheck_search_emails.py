@@ -1,7 +1,7 @@
 """AI 搜客户时给的邮箱，补核一遍（M11-T10）。
 
 2026-12-28 傍晚换成 DeepSeek 搜客户以后，到补上核对之前，AI 给的邮箱直接建了联系人，有的是按“info@域名”猜的。
-这里再去官网找一遍：原样有的不动；没核到的标成“有风险”，写明原因。不删联系人，不动已经写好的信。默认只看不改，加 --apply 才改。
+这里再去官网找一遍：原样有的不动；没核到的标成“有风险”，写明原因；别处验证过的、已经判了有风险或无效的不动。不删联系人，不动已经写好的信。默认只看不改，加 --apply 才改。
 """
 from collections import Counter
 
@@ -32,6 +32,9 @@ class Command(BaseCommand):
             if contact is None:
                 counts["没有这个联系人"] += 1
                 continue
+            if contact.email_verified_by or contact.email_status in (EmailStatus.RISKY, EmailStatus.INVALID):
+                counts["已有别的结论，不动"] += 1  # 找联系人时验证过能收信的，不能因为官网没写就改成有风险
+                continue
             on_site = list((candidate.company.verify_result or {}).get("site_emails", []))
             if candidate.public_email not in on_site:
                 pages, _error = verification.read_site(candidate.company, fetcher, look_for_email=True)
@@ -42,7 +45,7 @@ class Command(BaseCommand):
             counts["官网是别的邮箱" if on_site else "官网上没核到"] += 1
             if options["apply"]:
                 other = f"；官网上写的是 {on_site[0]}" if on_site else ""
-                LeadContact.objects.filter(pk=contact.pk).update(email_status=EmailStatus.RISKY, email_check_detail=f"{NOTE}{other}"[:200],
+                LeadContact.objects.filter(pk=contact.pk, email_verified_by="").update(email_status=EmailStatus.RISKY, email_check_detail=f"{NOTE}{other}"[:200],
                                                                 email_verified_by=CHECKED_BY, email_checked_at=timezone.now(), updated_at=timezone.now())
         done = "已标成有风险" if options["apply"] else "只看没改"
         self.stdout.write("，".join(f"{name} {count}" for name, count in counts.items()) + f"（{done}）")

@@ -177,6 +177,17 @@ class SearchFlowTests(Base, TestCase):
         self.assertEqual(found["info@anders.de"], ("RISKY", "AI 搜到的邮箱，官网上没核到，发之前核实；官网上写的是 verkauf@anders.de"))
         self.assertEqual(found["info@leer.de"], ("RISKY", "AI 搜到的邮箱，官网上没核到，发之前核实"))
 
+    def test_going_over_leaves_other_verdicts_alone(self):
+        """找联系人时验证过能收信的、已经判了收不到的，官网上没有也不改。"""
+        rows = (("a.de", "VALID", "xfindly_mcp"), ("b.de", "INVALID", ""), ("c.de", "RISKY", ""))
+        run, _ = self.run_search([company(domain, domain, email=f"info@{domain}") for domain, *_ in rows], [f"https://{domain}/" for domain, *_ in rows])
+        for domain, status, by in rows:
+            LeadContact.objects.create(company=LeadCompany.objects.get(website_domain=domain), email=f"info@{domain}", email_status=status, email_verified_by=by, email_check_detail="原来的结论")
+        with patch("apps.outreach.management.commands.recheck_search_emails.get_page_fetcher", return_value=FakePageFetcher({})), patch("apps.outreach.verification.time.sleep"):
+            call_command("recheck_search_emails", "--apply", since=(run.created_at - timedelta(minutes=1)).isoformat(), stdout=StringIO())
+        self.assertEqual({(item.email_status, item.email_check_detail) for item in LeadContact.objects.filter(company__website_domain__in=["a.de", "b.de", "c.de"])},
+                         {(status, "原来的结论") for _, status, _ in rows})
+
     def test_lookalike_search(self):
         self.existing.product_categories = ["camping chairs"]
         self.existing.grade_reason = "德国露营用品进口商，有线上店。"

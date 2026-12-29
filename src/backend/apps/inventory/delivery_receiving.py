@@ -7,8 +7,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 
 from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired
 from apps.core.api.exceptions import Conflict
-from apps.material_catalog.models import MaterialCatalog
-from apps.material_catalog.places import catalog_places, raw_zones
+from apps.material_catalog.places import places_in_documents, raw_zones
 from apps.procurement.models import PurchaseOrderLine, PurchaseOrderStatus
 from apps.reference_data.pinyin_search import build_pinyin_search
 
@@ -50,9 +49,7 @@ def _places(lines):
 
     没有品名档案的老 BOM 行记不住，这一类只放过一个地方时才带那个地方。
     """
-    catalogs = MaterialCatalog.objects.filter(pk__in={row["material_catalog_id"] for row in lines if row["material_catalog_id"]},
-                                              archived_at__isnull=True)
-    named = catalog_places(catalogs)
+    named = places_in_documents(row["material_catalog_id"] for row in lines)
     used = defaultdict(dict)
     if any(not row["material_catalog_id"] for row in lines):
         placed = with_receiving_section(MaterialInboundLine.objects.filter(zone__in=raw_zones()))
@@ -63,7 +60,7 @@ def _places(lines):
     for row in lines:
         if row["material_catalog_id"]:
             selected = row["material_selection_snapshot"] or {}
-            zone = named.get(row["material_catalog_id"]) if selected.get("processing_state") != "PROCESSED" else None
+            zone = named.get(str(row["material_catalog_id"])) if selected.get("processing_state") != "PROCESSED" else None
         else:
             zones = list(used[row["material_section"]].values())
             zone = zones[0] if len(zones) == 1 else None

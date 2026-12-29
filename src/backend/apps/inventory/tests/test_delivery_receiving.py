@@ -222,6 +222,29 @@ class DeliveryReceivingTests(MultiProductPurchaseFixture, ScopedActorMixin, APIT
         self.receive_screws(other)
         self.assertEqual(self.suggested(), str(other.pk))
 
+    def retire(self, catalog, replacement=None):
+        MaterialCatalog.objects.filter(pk=catalog.pk).update(
+            archived_at=timezone.now(), archive_reason="改名", replacement_catalog=replacement)
+
+    def test_an_old_name_on_the_order_follows_the_name_now_used(self):
+        old = self.screw_catalog()
+        new = MaterialCatalog.objects.create(category_key=old.category_key, template_key=old.template_key, name="改名后的螺丝")
+        self.retire(old, new)
+        self.assertIsNone(self.suggested())
+        other = self.second_floor()
+        self.receive_screws(other)
+        new.refresh_from_db()
+        old.refresh_from_db()
+        self.assertEqual((new.base_zone, old.base_zone), (other, None))
+        self.assertEqual(self.suggested(), str(other.pk))
+
+    def test_a_retired_name_without_a_new_one_keeps_its_own_place(self):
+        old = self.screw_catalog()
+        self.retire(old)
+        other = self.second_floor()
+        self.receive_screws(other)
+        self.assertEqual(self.suggested(), str(other.pk))
+
     def test_suppliers_who_supplied_the_material_before_come_with_the_line(self):
         page = self.page()
         self.assertEqual(page.data["data"]["lines"][0]["known_supplier_ids"], [])

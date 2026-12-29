@@ -6,6 +6,7 @@ from apps.core.audit import write_audit_log
 from apps.inventory.models import WarehouseZone
 
 from .models import MaterialCatalog
+from .snapshots import renamed_catalogs
 
 
 def raw_zones():
@@ -35,6 +36,16 @@ def catalog_places(catalogs):
         if zone:
             places[catalog.pk] = zone
     return places
+
+
+def places_in_documents(catalog_ids):
+    """单子上挂的品名放在哪，键是单子上的编号。旧品名改用了新品名的，看新品名；没有新品名的看它自己。"""
+    ids = {str(pk) for pk in catalog_ids if pk}
+    renamed = renamed_catalogs(ids)
+    current = {pk: renamed.get(pk, pk) for pk in ids}
+    places = {str(pk): zone for pk, zone in catalog_places(
+        MaterialCatalog.objects.filter(pk__in=set(current.values()))).items()}
+    return {pk: places[now] for pk, now in current.items() if now in places}
 
 
 def resolve_place(catalog, data):
@@ -83,21 +94,24 @@ def _save_place(catalog, zone, action, request, *, keep_warehouse=False):
 def learn_places(lines, request):
     """收货时选的位置记到品名上。只补没设过的；设过的临时放别处，不改品名。
 
+    单子上挂的是旧品名，就记到它现在用的品名上。
     仓库没设的只记库区，不替人限定默认仓库：材料收发会按默认仓库拦截。
     """
     chosen = {}
     for line in lines:
         selected = line.material_selection_snapshot
         if line.material_catalog_id and line.zone_id and isinstance(selected, dict) and selected.get("processing_state") == "RAW":
-            chosen.setdefault(line.material_catalog_id, line.zone)
+            chosen.setdefault(str(line.material_catalog_id), line.zone)
     if not chosen:
         return
+    renamed = renamed_catalogs(chosen)
+    chosen = {renamed.get(pk, pk): zone for pk, zone in chosen.items()}
     # 收发是先锁品名再锁库区，这里已经锁着库区；别人正在改的品名这次不记，下次收货再记。
     catalogs = list(MaterialCatalog.objects.select_for_update(skip_locked=True).filter(
-        pk__in=chosen, archived_at__isnull=True, base_zone__isnull=True).order_by("pk"))
+        pk__in=chosen, base_zone__isnull=True).order_by("pk"))
     known = catalog_places(catalogs)
     for catalog in catalogs:
-        zone = chosen[catalog.pk]
+        zone = chosen[str(catalog.pk)]
         if catalog.pk in known or zone.warehouse.warehouse_type != "MATERIAL":
             continue
         if catalog.base_warehouse_id in (None, zone.warehouse_id):

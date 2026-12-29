@@ -1,7 +1,9 @@
 from datetime import date, datetime, timedelta
+from io import StringIO
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from django.core.management import call_command
 from django.utils import timezone
 
 from apps.business_purchasing import reminders
@@ -111,6 +113,16 @@ class ReminderTests(BusinessPurchasingCase):
         self.assertEqual((row["event_name"], row["title"], row["target"]["route_name"]), ("采购提醒", "采购提醒：快到交期 1 张", "biz-workbench"))
         recipient = NotificationRecipient.objects.get(employee=self.sales.employee)
         self.assertFalse(reminders.accessible(recipient, self.follower.employee.user))
+
+    def test_the_notification_worker_sends_them(self):
+        """借通知后台发；提醒出错时它照常往下跑。"""
+        from apps.wecom.management.commands import process_notification_deliveries as worker
+
+        for result, logged in ((2, 0), (RuntimeError("坏了"), 1)):
+            with patch.object(reminders, "run_if_due", side_effect=[result]) as run, patch.object(worker.logger, "exception") as log, \
+                    patch.object(worker, "close_old_connections"), patch.object(worker.time, "sleep", side_effect=[None, KeyboardInterrupt]):
+                call_command("process_notification_deliveries", watch=True, execute=True, stdout=StringIO())
+            self.assertEqual((run.call_count, log.call_count), (1, logged))
 
     def test_off_means_nothing_is_sent(self):
         self.active(timezone.localdate() + timedelta(days=3))

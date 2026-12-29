@@ -370,7 +370,7 @@
 > - 不另做“待提醒”页：采购工作台已经列着同样的内容，消息点进去就到工作台。
 > - 提醒设置在采购设置的“提醒”里，默认关；能看到今天会发给谁、谁没权限收不到，也能马上发一次。
 > - 旧合同先导，不等登记表（用户定）：一律算已完成，标“旧合同”，只用来复制返单和看上次价，不提醒、不算欠款。条款用现在的模板，不带旧合同上写反的赔偿条款；图片不导。Excel 先在本机整理成 `document/旧合同_已整理.json`，再用 `import_biz_contracts` 导。127 份里 125 份能导，2 份合同自己写的总额对不上，要人核。
-> - 正式站要多开一个常驻程序 `run_business_purchasing_worker --watch`，上线时加进 `deploy/server/compose.yml`；本机没开，用设置页的“现在就发”试。
+> - 每天自动发由现有的通知后台顺带做（`process_notification_deliveries --watch` 每分钟看一次），不另开容器；本机没开这个后台，用设置页的“现在就发”试。手动看、补发用 `send_biz_reminders`。
 
 ### 8.1 提醒什么
 
@@ -390,7 +390,7 @@
 - 同一天重跑不会重复发。漏跑一天的，第二天补当前状态，不补旧消息。
 - 接钉钉以前：发 ERP 站内消息，不发企业微信（`create_recipient_deliveries` 有 `wecom_skip` 可用），点开到“待提醒”页。每人一条合并消息是现有通知没有的用法，要在 `notification_access.py`、`notification_selectors.py` 和新前端的 `notificationTarget.ts` 里各加一个分支，照采购跟踪汇总的写法。
 - 发送渠道和审批一样做成可换的。
-- 用一条管理命令 `run_business_purchasing_worker --watch`，照 `run_outreach_worker` 的常驻写法，正式站加一个容器。第三期上线时要改部署文件，提前告诉用户。
+- 不另开容器：现有的通知后台 `process_notification_deliveries --watch` 每分钟看一次，过了 9 点、今天还没发过就发。手动补发用 `send_biz_reminders --execute`。
 
 ### 8.3 “待提醒”页
 

@@ -1,4 +1,5 @@
 import json
+import logging
 import time
 from collections import Counter
 from datetime import timedelta
@@ -14,6 +15,10 @@ from apps.wecom.models import NotificationDelivery, WeComConfig
 from apps.wecom.notification_audit_events import BOM_UPDATED
 from apps.wecom.notification_services import process_delivery, recover_abandoned_deliveries
 from apps.wecom.selectors import configuration_complete
+
+
+logger = logging.getLogger(__name__)
+REMINDER_INTERVAL = 60
 
 
 class Command(BaseCommand):
@@ -60,9 +65,13 @@ class Command(BaseCommand):
     def _watch(self, options):
         self.stdout.write(f"通知发送进程已启动，每 {options['interval']} 秒检查 PENDING；无收件人的历史事件不会补发。")
         waiting_configuration = False
+        reminded_at = None
         try:
             while True:
                 close_old_connections()
+                if reminded_at is None or time.monotonic() - reminded_at >= REMINDER_INTERVAL:
+                    reminded_at = time.monotonic()
+                    self._daily_reminders()
                 config = WeComConfig.objects.first()
                 if config is None or not config.enabled or not configuration_complete(config):
                     if not waiting_configuration:
@@ -78,6 +87,15 @@ class Command(BaseCommand):
             self.stdout.write("通知发送进程已停止。")
         finally:
             close_old_connections()
+
+    def _daily_reminders(self):
+        """业务采购每天早上的站内提醒借这个进程发，不另开容器。出错只记日志，不影响企业微信投递。"""
+        from apps.business_purchasing.reminders import run_if_due
+        try:
+            if (sent := run_if_due()) is not None:
+                self.stdout.write(f"业务采购提醒发了 {sent} 个人。")
+        except Exception:
+            logger.exception("业务采购提醒这一轮没跑成，下一轮再试")
 
     def _process_batch(self, options, *, delivery_ids, watch=False):
         limit = options["limit"]

@@ -7,6 +7,7 @@ import PackagingPrintFiles from '@/views/procurement/PackagingPrintFiles.vue';
 import RightBrace from '@/views/procurement/modules/right-brace.vue';
 import MergedText from '@/views/procurement/task-order/modules/merged-text.vue';
 import { useInboundFormContext } from '../form-context';
+import { SPECIFICATION } from '../merged-lines';
 import type { CellSpan, RowSpans } from '../merged-lines';
 import {
   isHardware,
@@ -26,6 +27,7 @@ import {
   remainingQuantityText
 } from '../receiving-text';
 import { isUnordered, remainingOf, supplierTotalsOf } from '../use-receiving-pick';
+import type { SharedField } from '../use-shared-cells';
 import SupplierSelect from './supplier-select.vue';
 
 /** 收货明细的一行；列的条件和顺序与 receiving-columns.ts 一致 */
@@ -56,15 +58,15 @@ const {
   setIncluded,
   enterQuantity,
   setRowSupplier,
-  supplierRows,
-  separateSuppliers,
+  sharedRows,
+  separateRows,
   overOrdered,
   validSupplier,
   rowWarehouses,
   warehouseZones,
   rowWarehouseChanged,
   rowPlaces,
-  changeRowPlace,
+  changePlace,
   validRowWarehouse,
   validRowZone,
   readyRow
@@ -73,9 +75,15 @@ const {
 const line = computed(() => row.value.line);
 /** 按任务收货选了订过货的供应商时，采购、已收、未到都只看这一家的数 */
 const ordered = computed(() => (isDirect ? supplierTotalsOf(line.value, row.value.supplierId) : undefined));
-/** 供应商合成一格时，改一次几行都改，只列几行都能选的 */
-const together = computed(() =>
-  props.spans.supplier.size > 1 ? supplierRows(props.siblings, props.siblings.indexOf(row.value)) : [row.value]
+/** 供应商、位置合成一格时，改一次几行都改，只列几行都能选的 */
+const rowsIn = (field: SharedField, { size }: CellSpan) =>
+  size > 1 ? sharedRows(field, props.siblings, props.siblings.indexOf(row.value)) : [row.value];
+const together = computed(() => rowsIn('supplierId', props.spans.supplier));
+const placedTogether = computed(() => rowsIn('zoneId', props.spans.place));
+const places = computed(() =>
+  rowPlaces(line.value).filter(item =>
+    placedTogether.value.every(one => rowPlaces(one.line).some(({ zoneId }) => zoneId === item.zoneId))
+  )
 );
 const supplierGroups = computed(() => {
   if (!isDirect) return [];
@@ -166,7 +174,10 @@ function focusQuantity(event: FocusEvent) {
     <template v-if="isDirect">
       <template v-for="label in attributeLabels" :key="label">
         <td v-if="spans.attributes[label]!.size" v-bind="cell(spans.attributes[label]!)">
-          <MergedText v-bind="textCell(label)" />
+          <BomAttributesTooltip v-if="label === SPECIFICATION" :fields="materialAttributeFields(line)">
+            <MergedText v-bind="textCell(label)" />
+          </BomAttributesTooltip>
+          <MergedText v-else v-bind="textCell(label)" />
         </td>
       </template>
     </template>
@@ -190,7 +201,7 @@ function focusQuantity(event: FocusEvent) {
         type="button"
         class="separate"
         :aria-label="`这 ${together.length} 行分开选供应商`"
-        @click="separateSuppliers(together)"
+        @click="separateRows('supplierId', together)"
       >
         分开选
       </button>
@@ -199,9 +210,12 @@ function focusQuantity(event: FocusEvent) {
       {{ directQuantityText(line, line.demand_quantity) }}
     </td>
     <td class="num purchase-quantity-cell" :title="purchaseText">{{ purchaseText }}</td>
-    <td class="num">
+    <td class="num" :title="line.receipt_quantity_mode === 'ROOTS' ? '合格及待检' : undefined">
       {{ receivedText }}
-      <small v-if="line.receipt_quantity_mode === 'ROOTS' && !allRowsByRoots" class="block text-12px text-secondary">
+      <small
+        v-if="!isDirect && line.receipt_quantity_mode === 'ROOTS' && !allRowsByRoots"
+        class="block text-12px text-secondary"
+      >
         合格及待检
       </small>
     </td>
@@ -225,19 +239,29 @@ function focusQuantity(event: FocusEvent) {
         <template #suffix>{{ quantityUnit }}</template>
       </ElInput>
     </td>
-    <td v-if="isDirect">
+    <td v-if="isDirect && spans.place.size" v-bind="cell(spans.place)">
+      <RightBrace v-if="spans.place.brace" />
       <ElSelect
         :model-value="validRowZone(row) ? row.zoneId : ''"
         :aria-label="`第 ${number} 项存放位置`"
         placeholder="选择位置"
         filterable
         :disabled="locked"
-        :class="{ 'invalid-field': invalid.place }"
+        :class="{ 'invalid-field': invalid.place, 'ml-8px w-[calc(100%-8px)]!': spans.place.brace }"
         :aria-invalid="invalid.place"
-        @update:model-value="changeRowPlace(row, $event)"
+        @update:model-value="changePlace(placedTogether, $event)"
       >
-        <ElOption v-for="item in rowPlaces(line)" :key="item.zoneId" :label="item.label" :value="item.zoneId" />
+        <ElOption v-for="item in places" :key="item.zoneId" :label="item.label" :value="item.zoneId" />
       </ElSelect>
+      <button
+        v-if="placedTogether.length > 1 && !locked"
+        type="button"
+        class="separate"
+        :aria-label="`这 ${placedTogether.length} 行分开选位置`"
+        @click="separateRows('zoneId', placedTogether)"
+      >
+        分开选
+      </button>
     </td>
     <td v-if="!isDirect">
       <ElSelect

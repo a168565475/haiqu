@@ -64,6 +64,11 @@ export function useReceivingZones(context: ZoneContext) {
         }))
       );
   }
+  const placeLabel = (zoneId?: string | null) => {
+    const zone = options.value.zones.find(item => item.id === zoneId);
+    const warehouse = options.value.warehouses.find(item => item.id === zone?.warehouse);
+    return [warehouse?.warehouse_name, zone?.zone_name].filter(Boolean).join(' / ');
+  };
   function setRowPlace(row: ReceivingRow, zoneId: string) {
     const zone = options.value.zones.find(item => item.id === zoneId);
     if (!zone || !rowPlaces(row.line).some(place => place.zoneId === zoneId)) return;
@@ -187,6 +192,7 @@ export function useReceivingZones(context: ZoneContext) {
     rowWarehouses,
     rowWarehouseChanged,
     rowPlaces,
+    placeLabel,
     setRowPlace,
     validRowWarehouse,
     validRowZone

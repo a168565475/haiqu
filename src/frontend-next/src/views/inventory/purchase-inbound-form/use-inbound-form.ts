@@ -19,7 +19,7 @@ import type { PickBy } from './use-receiving-pick';
 import { useReceivingSource } from './use-receiving-source';
 import type { LoadedLines } from './use-receiving-source';
 import { useReceivingSubmit } from './use-receiving-submit';
-import { useSharedSupplier } from './use-shared-supplier';
+import { useSharedCells } from './use-shared-cells';
 import { useReceivingZones } from './use-receiving-zones';
 
 const MAX_LINES = 100;
@@ -52,7 +52,7 @@ export function useInboundForm() {
   const receivingVersion = ref('');
   const rows = ref<ReceivingRow[]>([]);
   const pick = useReceivingPick(directDetails, options);
-  const shared = useSharedSupplier();
+  const shared = useSharedCells();
   const form = reactive({ inboundDate: localToday(), remark: '' });
 
   const owned = useIdentityOwnedStorage({
@@ -219,61 +219,66 @@ export function useInboundForm() {
   }
 
   /** 品名改放别处：这张单上同一个品名的几行一起换 */
-  async function movePlace(row: ReceivingRow, zoneId: string, label: string) {
+  async function movePlaces(targets: ReceivingRow[], zoneId: string) {
+    const moved = await moveDeliveryPlace({
+      production_task_id: sourceId.value,
+      line_keys: targets.map(row => row.line.id),
+      zone_id: zoneId
+    });
+    assertCurrent();
+    const keys = new Set(moved.line_keys);
+    directDetails.value = {
+      ...directDetails.value!,
+      lines: directDetails.value!.lines.map(line =>
+        keys.has(line.id)
+          ? { ...line, suggested_zone_id: moved.zone_id, suggested_warehouse_id: moved.warehouse_id }
+          : line
+      )
+    };
+  }
+
+  /** 改存放位置，合成一格的几行一起改。平时有固定位置的分楼层的料，问清楚是以后都放那里，还是只有这次 */
+  async function changePlace(targets: ReceivingRow[], zoneId: string) {
+    const place = zones.rowPlaces(targets[0]!.line).find(item => item.zoneId === zoneId);
+    if (!place) return;
+    const usual = targets.filter(
+      ({ line }) =>
+        line.material_catalog_id && pick.hasFloors(line) && pick.floorOf(line) && line.suggested_zone_id !== zoneId
+    );
+    let always: boolean | undefined = false;
+    if (usual.length) {
+      const names = usual.length > 1 ? `这 ${usual.length} 样` : `「${materialTitle(usual[0]!.line)}」`;
+      const from = [...new Set(usual.map(({ line }) => zones.placeLabel(line.suggested_zone_id)))].join('、');
+      always = await ElMessageBox.confirm(
+        `${names}平时放${from}，现在改到${place.label}。以后都放那里的话，别的任务单也一起改。`,
+        '改放别处',
+        {
+          confirmButtonText: `以后都放${options.value.zones.find(zone => zone.id === zoneId)?.zone_name}`,
+          cancelButtonText: '只这次',
+          distinguishCancelAndClose: true
+        }
+      ).then(
+        () => true,
+        (action: unknown) => (action === 'cancel' ? false : undefined)
+      );
+    }
+    if (always === undefined || locked.value) return;
+    if (!always) {
+      targets.forEach(row => zones.setRowPlace(row, zoneId));
+      return;
+    }
     loading.value = true;
     try {
-      const moved = await moveDeliveryPlace({
-        production_task_id: sourceId.value,
-        line_key: row.line.id,
-        zone_id: zoneId
-      });
-      assertCurrent();
-      const keys = new Set(moved.line_keys);
-      zones.setRowPlace(row, zoneId);
-      directDetails.value = {
-        ...directDetails.value!,
-        lines: directDetails.value!.lines.map(line =>
-          keys.has(line.id)
-            ? { ...line, suggested_zone_id: moved.zone_id, suggested_warehouse_id: moved.warehouse_id }
-            : line
-        )
-      };
+      await movePlaces(usual, zoneId);
+      targets.forEach(row => zones.setRowPlace(row, zoneId));
       buildRows(pick.pickedLines.value, asRecord(currentInput()?.rows));
-      ElMessage.success(`以后都放${label}。`);
+      ElMessage.success(`以后都放${place.label}。`);
     } catch (error) {
       if (isCancel(error) || !owned.isCurrent() || disposed) return;
       ElMessage.error(receivingErrorMessage(error, '没有改成，请刷新后重试。'));
     } finally {
       if (owned.isCurrent()) loading.value = false;
     }
-  }
-
-  /** 分楼层的料改放别处：问清楚是以后都放那里，还是只有这次 */
-  async function changeRowPlace(row: ReceivingRow, zoneId: string) {
-    const { line } = row;
-    const target = options.value.zones.find(zone => zone.id === zoneId);
-    const places = zones.rowPlaces(line);
-    const label = places.find(item => item.zoneId === zoneId)?.label ?? '';
-    const usual = places.find(item => item.zoneId === line.suggested_zone_id)?.label;
-    if (!usual || zoneId === line.suggested_zone_id || !line.material_catalog_id || !pick.hasFloors(line)) {
-      zones.setRowPlace(row, zoneId);
-      return;
-    }
-    const always = await ElMessageBox.confirm(
-      `「${materialTitle(line)}」平时放${usual}，现在改到${label}。以后都放那里的话，别的任务单也一起改。`,
-      '改放别处',
-      {
-        confirmButtonText: `以后都放${target?.zone_name}`,
-        cancelButtonText: '只这次',
-        distinguishCancelAndClose: true
-      }
-    ).then(
-      () => true,
-      (action: unknown) => (action === 'cancel' ? false : undefined)
-    );
-    if (always === undefined || locked.value) return;
-    if (always) await movePlace(row, zoneId, label);
-    else zones.setRowPlace(row, zoneId);
   }
 
   /** 换了供应商：数量还是带出来的那个数，就换成这一家还没到的；自己填过的不动 */
@@ -290,7 +295,7 @@ export function useInboundForm() {
     if (locked.value || !supplierId) return;
     const targets = pick.unorderedRows(rows.value).filter(row => pick.canSupply(row.line, supplierId));
     targets.forEach(row => setRowSupplier(row, supplierId));
-    shared.rejoinSuppliers(targets);
+    shared.rejoinRows('supplierId', targets);
   }
 
   function readDraft(): Record<string, unknown> {
@@ -453,7 +458,7 @@ export function useInboundForm() {
     selectedRows,
     pick,
     applyPick,
-    changeRowPlace,
+    changePlace,
     setRowSupplier,
     setUnorderedSupplier,
     overOrdered,

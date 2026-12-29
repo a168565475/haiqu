@@ -373,7 +373,7 @@ class DeliveryQuerySerializer(serializers.Serializer):
 
 
 class DeliveryPlaceSerializer(DeliveryQuerySerializer):
-    line_key = serializers.RegexField(r"^[0-9a-f]{64}$")
+    line_keys = serializers.ListField(child=serializers.RegexField(r"^[0-9a-f]{64}$"), allow_empty=False, max_length=100)
     zone_id = serializers.UUIDField()
 
 

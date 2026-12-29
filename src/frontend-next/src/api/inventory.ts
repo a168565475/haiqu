@@ -76,8 +76,8 @@ export async function fetchDeliveryLines(taskId: string) {
     params: { production_task_id: taskId },
   }))
 }
-/** 收货时把一样料改成以后都放别的楼层 */
-export async function moveDeliveryPlace(payload: { production_task_id: string; line_key: string; zone_id: string }) {
+/** 收货时把几样料改成以后都放别的楼层 */
+export async function moveDeliveryPlace(payload: { production_task_id: string; line_keys: string[]; zone_id: string }) {
   const { data } = await apiClient.post<DataResponse<DeliveryPlaceResult>>(`${root}material-inventory/delivery-place/`, payload)
   return data.data
 }

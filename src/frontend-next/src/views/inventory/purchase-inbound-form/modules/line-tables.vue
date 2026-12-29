@@ -2,7 +2,7 @@
 import { computed, shallowRef } from 'vue';
 import { focusTableInputBelow } from '@/utils/tableInputFocus';
 import { useInboundFormContext } from '../form-context';
-import { orderedColumns, rowSpans, singleSpans } from '../merged-lines';
+import { materialCells, materialColumns, rowSpans, singleSpans } from '../merged-lines';
 import { receivingColumns } from '../receiving-columns';
 import { weightConversion } from '../receiving-line';
 import type { ReceivingRow } from '../receiving-line';
@@ -25,7 +25,7 @@ const {
   pick,
   selection,
   setSelected,
-  supplierSizes
+  sharedSizes
 } = useInboundFormContext();
 const { panelOpen, picked } = pick;
 
@@ -33,14 +33,22 @@ const { panelOpen, picked } = pick;
 const tables = computed(() =>
   materialTables.value.map(table => {
     if (!isDirect) return { ...table, spans: table.rows.map(() => singleSpans) };
-    const columns = orderedColumns(table.columns);
+    const own = table.rows.map(item => item.row);
+    const cells = own.map(row => materialCells(row.line));
+    const columns = materialColumns(cells);
     const spans = rowSpans({
       category: table.key,
       columns,
-      rows: table.rows.map(({ row, attributes }) => ({ line: row.line, attributes })),
-      suppliers: supplierSizes(table.rows.map(item => item.row))
+      lines: own.map(row => row.line),
+      suppliers: sharedSizes('supplierId', own),
+      places: sharedSizes('zoneId', own)
     });
-    return { ...table, columns, spans };
+    return {
+      ...table,
+      columns,
+      spans,
+      rows: table.rows.map((item, index) => ({ ...item, attributes: cells[index]! }))
+    };
   })
 );
 const groups = computed(() =>
@@ -73,7 +81,7 @@ function moveDown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="line-frame" :class="{ 'is-picking': isDirect && panelOpen }">
+  <div class="line-frame">
     <SourcePicker v-if="isDirect && panelOpen" />
     <div
       v-loading="loading"
@@ -165,15 +173,19 @@ function moveDown(event: KeyboardEvent) {
 // 选材料的面板只盖住表格，不挡住上面的单号和日期
 .line-frame {
   position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
   isolation: isolate;
-
-  &.is-picking {
-    min-height: 320px;
-  }
 }
 
 .line-tables {
   @include receipt-tables.scroll-area;
+
+  min-height: 0;
+  max-height: none;
+  flex: 1;
 }
 
 .receiving-table {

@@ -2,7 +2,7 @@ import { flushPromises } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/inventory';
 import type { DirectReceivingLine } from '@/types/inventory';
-import { gatherAlike, orderedColumns } from './merged-lines';
+import { gatherAlike } from './merged-lines';
 import type { ReceivingLine } from './receiving-line';
 import { formState, headerTexts, mountInboundForm } from './spec-support';
 
@@ -123,8 +123,14 @@ describe('收货表一样的内容合成一格', () => {
     vi.restoreAllMocks();
   });
 
-  it('属性列按材质、规格、颜色排，规格里原来的先后不变', () => {
-    expect(orderedColumns(['颜色', '厚度', '材质', '规格'])).toEqual(['材质', '厚度', '规格', '颜色']);
+  it('截面形状在品名后面，规格和采购单写得一样，管材规格带厚度', async () => {
+    const { wrapper } = await open([
+      part('一', 'TUBE', { color: '黑', shape: '圆管', material: '铁', thickness: '0.7', section_size: '16' })
+    ]);
+    expect(headerTexts(wrapper).slice(2, 8)).toEqual(['物料信息', '截面形状', '材质', '规格', '颜色', '供应商']);
+    const texts = wrapper.findAll('tbody td').map(cell => cell.text());
+    expect(texts.slice(2, 7)).toEqual(['一', '圆管', '铁', '16*0.7', '黑']);
+    wrapper.unmount();
   });
 
   it('一样的料排到一起，跟着最先出现的那一样，写法先后不同也算一样', () => {
@@ -151,8 +157,9 @@ describe('收货表一样的内容合成一格', () => {
     expect(spans('材质')).toEqual([2, 0, 1, 1]);
     expect(spans('规格')).toEqual([1, 1, 1, 1]);
     expect(spans('颜色')).toEqual([4, 0, 0, 0]);
-    expect(spans('存放位置')).toEqual([1, 1, 1, 1]);
-    expect(wrapper.findAll('.right-brace')).toHaveLength(2);
+    expect(spans('存放位置')).toEqual([4, 0, 0, 0]);
+    expect(spans('本次到货数量')).toEqual([1, 1, 1, 1]);
+    expect(wrapper.findAll('.right-brace')).toHaveLength(3);
     wrapper.unmount();
   });
 
@@ -179,7 +186,7 @@ describe('收货表一样的内容合成一格', () => {
     ]);
     expect(spans('物料信息')).toEqual([4, 0, 0, 0]);
     expect(spans('材质')).toEqual([3, 0, 0, 1]);
-    expect(spans('门幅')).toEqual([2, 0, 1, 1]);
+    expect(spans('规格')).toEqual([2, 0, 1, 1]);
     expect(spans('颜色')).toEqual([1, 1, 1, 1]);
     wrapper.unmount();
   });
@@ -211,7 +218,40 @@ describe('收货表一样的内容合成一格', () => {
       part('三', 'PLASTIC', { material: 'PP' }, { supplier: 's2' })
     ]);
     expect(spans('供应商')).toEqual([1, 1, 1]);
-    expect(wrapper.find('.separate').exists()).toBe(false);
+    expect(wrapper.find('[aria-label$="分开选供应商"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('规格里没写出来的属性不一样，也不合成一格', async () => {
+    const cloth = (id: string, thickness: string) =>
+      part(id, 'FABRIC', { material: 'EVA', width: '1.5', specification: '1.5', thickness }, { name: '布料' });
+    const { wrapper, spans } = await open([cloth('一', '3'), cloth('二', '5'), cloth('三', '3')]);
+    expect(spans('材质')).toEqual([3, 0, 0]);
+    expect(spans('规格')).toEqual([2, 0, 1]);
+    wrapper.unmount();
+  });
+
+  it('存放位置都一样就合成一格，改一次都改；没选位置的自己占一格，分开选以后各改各的', async () => {
+    vi.mocked(api.fetchMaterialReceivingOptions).mockResolvedValue({
+      warehouses: [{ id: 'wh', warehouse_number: 'WH', warehouse_name: '材料仓' }],
+      zones: ['三楼', '四楼'].map(name => ({ id: name, warehouse: 'wh', zone_name: name }))
+    });
+    const placed = { suggested_zone_id: '三楼' };
+    const { wrapper, vm, spans } = await open([
+      part('一', 'PLASTIC', { material: 'PP' }, placed),
+      part('二', 'PLASTIC', { material: 'PE' }, placed),
+      part('三', 'PLASTIC', { material: 'PVC' })
+    ]);
+    expect(spans('存放位置')).toEqual([2, 0, 1]);
+    await vm.changePlace(vm.rows.slice(0, 2), '四楼');
+    await flushPromises();
+    expect(vm.rows.map(row => row.zoneId)).toEqual(['四楼', '四楼', '']);
+    await wrapper.get('[aria-label="这 2 行分开选位置"]').trigger('click');
+    expect(spans('存放位置')).toEqual([1, 1, 1]);
+    await vm.changePlace([vm.rows[1]!], '三楼');
+    await flushPromises();
+    expect(vm.rows.map(row => row.zoneId)).toEqual(['四楼', '三楼', '']);
+    expect(spans('存放位置')).toEqual([1, 1, 1]);
     wrapper.unmount();
   });
 });

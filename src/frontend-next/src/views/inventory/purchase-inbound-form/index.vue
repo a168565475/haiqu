@@ -131,7 +131,7 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
         <div v-for="(warning, index) in directDetails.warnings" :key="index">{{ warning }}</div>
       </details>
 
-      <PagePanel class="shrink-0" :title="isDirect ? '入库明细' : '采购明细'" :note="lineNote" flush>
+      <PagePanel class="lines-panel" :title="isDirect ? '入库明细' : '采购明细'" :note="lineNote" flush>
         <template #actions>
           <ElButton
             v-if="isDirect"
@@ -198,6 +198,21 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
 </template>
 
 <style scoped lang="scss">
+// 明细往下占满到提交栏，料多时在表格里滚动；窗口太矮时整页滚动
+.lines-panel {
+  display: flex;
+  min-height: 440px;
+  flex: 1 1 0;
+  flex-direction: column;
+
+  > :deep(div) {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+}
+
 .bom-warnings {
   flex: none;
   padding: 10px 16px;

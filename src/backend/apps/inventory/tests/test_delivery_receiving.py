@@ -247,7 +247,7 @@ class DeliveryReceivingTests(MultiProductPurchaseFixture, ScopedActorMixin, APIT
         self.receive_screws(other)
         self.assertEqual(self.suggested(), str(other.pk))
 
-    def add_plastic(self, name="圆角方皮", **placed):
+    def add_plastic(self, name="圆角方皮", line_number=2, **placed):
         """两款各一行塑料件，收货时合成一行。"""
         self.supplier.supplier_categories = [*self.supplier.supplier_categories, "PLASTIC_PART"]
         self.supplier.save(update_fields=["supplier_categories"])
@@ -258,7 +258,7 @@ class DeliveryReceivingTests(MultiProductPurchaseFixture, ScopedActorMixin, APIT
         selected = build_material_snapshot(catalog=catalog, scope="BASE", processing_state="RAW",
             attributes={"specification": "20"}, unit_id=unit.pk, required_fields=["specification"])
         for bom in (self.red_bom, self.blue_bom):
-            section = bom.sections.create(line_number=2, section_type=BomSectionType.ACCESSORY, title="塑料件类")
+            section = bom.sections.create(line_number=line_number, section_type=BomSectionType.ACCESSORY, title="塑料件类")
             section.lines.create(line_number=1, material_catalog=catalog, part_name=name,
                                  material_selection_snapshot=selected, unit=unit.unit_name, budget_quantity="100")
         return catalog
@@ -269,9 +269,11 @@ class DeliveryReceivingTests(MultiProductPurchaseFixture, ScopedActorMixin, APIT
         fourth = WarehouseZone.objects.create(warehouse=self.zone.warehouse, zone_name="四楼")
         return third, fourth
 
-    def move(self, line, zone, expected=200):
+    def move(self, lines, zone, expected=200):
+        lines = lines if isinstance(lines, list) else [lines]
         response = self.client.post(ROOT + "delivery-place/", {
-            "production_task_id": str(self.task.pk), "line_key": line["id"], "zone_id": str(zone.pk)}, format="json")
+            "production_task_id": str(self.task.pk), "line_keys": [line["id"] for line in lines],
+            "zone_id": str(zone.pk)}, format="json")
         self.assertEqual(response.status_code, expected, response.data)
         return response
 
@@ -315,6 +317,19 @@ class DeliveryReceivingTests(MultiProductPurchaseFixture, ScopedActorMixin, APIT
         self.move(plastic, third)
         new.refresh_from_db()
         self.assertEqual(new.base_zone, third)
+
+    def test_several_are_moved_together_or_not_at_all(self):
+        third, fourth = self.two_floors()
+        placed = {"base_warehouse": fourth.warehouse, "base_zone": fourth}
+        self.add_plastic(**placed)
+        self.add_plastic("管塞", line_number=3, **placed)
+        page = self.page()
+        plastics = self.rows(page, "PLASTIC")
+        self.move([plastics[0], self.rows(page, "HARDWARE")[0]], third, 400)
+        self.assertFalse(AuditLog.objects.filter(action="PLACE_MOVED").exists())
+        result = self.move(plastics, third).data["data"]
+        self.assertCountEqual(result["line_keys"], [row["id"] for row in plastics])
+        self.assertEqual({row["suggested_zone_id"] for row in self.rows(self.page(), "PLASTIC")}, {str(third.pk)})
 
     def test_undivided_kinds_and_closed_floors_cannot_be_moved(self):
         third, fourth = self.two_floors()

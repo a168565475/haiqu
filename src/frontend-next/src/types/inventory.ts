@@ -276,7 +276,7 @@ export interface DeliveryDetails extends Omit<DirectReceivingDetails, 'material_
   /** 分楼层收的几类料：每一层放在哪个库区；管材、五金、布面不分，不在里面 */
   floors?: { material_section: string; floor: string; zone_id: string }[]
 }
-/** 一样料改成以后都放别处后：这张单上一起改了的行 */
+/** 几样料改成以后都放别处后：这张单上一起改了的行 */
 export interface DeliveryPlaceResult {
   line_keys: string[]
   zone_id: string

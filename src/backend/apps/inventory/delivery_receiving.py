@@ -3,6 +3,7 @@ from collections import defaultdict
 from decimal import Decimal
 from uuid import uuid5
 
+from django.db import transaction
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired
@@ -125,30 +126,32 @@ def delivery_details(request, production_task_id):
             "inbounds": _history(task, list(pages), list(purchase_lines.values()))}, _etag(tags)
 
 
-def move_delivery_place(request, *, production_task_id, line_key, zone_id):
-    """收货的人发现这样料放错层，改成以后都放这里。返回这张单上一起改了的行。"""
+@transaction.atomic
+def move_delivery_place(request, *, production_task_id, line_keys, zone_id):
+    """收货的人发现料放错层，改成以后都放这里；几样一起改，有一样不行就都不改。返回这张单上一起改了的行。"""
     task = _task(request, production_task_id)
     rows = {}
     for section in _sections(request):
         if section in FLOOR_SECTIONS:
             rows.update(_sources(task, section)[0])
-    source = rows.get(line_key)
-    if source is None:
-        raise ValidationError({"line_key": "这样料不分楼层，或当前账号无权收，请刷新后重试。"})
 
     def raw_catalog(row):
         selected = row.get("material_selection_snapshot") or {}
         catalog_id = row.get("material_catalog_id")
         return str(catalog_id) if catalog_id and selected.get("processing_state") == "RAW" else ""
 
-    if not raw_catalog(source):
-        raise ValidationError({"line_key": "这样料没有挂品名，只能选这次放哪。"})
-    catalog = move_place(catalog_id=raw_catalog(source), zone_id=zone_id, request=request)
+    if any(key not in rows for key in line_keys):
+        raise ValidationError({"line_keys": "有料不分楼层，或当前账号无权收，请刷新后重试。"})
+    if any(not raw_catalog(rows[key]) for key in line_keys):
+        raise ValidationError({"line_keys": "有料没有挂品名，只能选这次放哪。"})
     ids = {raw_catalog(row) for row in rows.values()} - {""}
     renamed = renamed_catalogs(ids)
-    moved = {pk for pk in ids if renamed.get(pk, pk) == str(catalog.pk)}
-    return {"line_keys": [key for key, row in rows.items() if raw_catalog(row) in moved],
-            "zone_id": str(catalog.base_zone_id), "warehouse_id": str(catalog.base_zone.warehouse_id)}
+    current = {key: renamed.get(raw_catalog(row), raw_catalog(row)) for key, row in rows.items()}
+    moved = {current[key] for key in line_keys}
+    for catalog_id in sorted(moved):  # 固定先后，两个人同时改不会互相等
+        zone = move_place(catalog_id=catalog_id, zone_id=zone_id, request=request).base_zone
+    return {"line_keys": [key for key in rows if current[key] in moved],
+            "zone_id": str(zone.pk), "warehouse_id": str(zone.warehouse_id)}
 
 
 def _summary(plans, receipts):

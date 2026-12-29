@@ -106,15 +106,14 @@ def set_places(*, catalog_ids, zone_id, request):
 
 @transaction.atomic
 def move_place(*, catalog_id, zone_id, request):
-    """收货时发现放错层，改成以后都放这里；返回真正改了的品名。
+    """收货时发现放错层，这个品名改成以后都放这里。
 
     换了仓库的，默认仓库留空：原来那个仓里还有的货，照样能发出去。
     """
     zone = raw_zones().select_related("warehouse").filter(pk=zone_id).first()
     if zone is None:
         raise ValidationError({"zone_id": "请选择启用的材料仓库区。"})
-    current = renamed_catalogs([catalog_id]).get(str(catalog_id), str(catalog_id))
-    catalog = MaterialCatalog.objects.select_for_update().filter(pk=current).first()
+    catalog = MaterialCatalog.objects.select_for_update().filter(pk=catalog_id).first()
     if catalog is None:
         raise NotFound("这个品名已经不在了，请刷新后重新选择。")
     if catalog.base_zone_id != zone.pk:

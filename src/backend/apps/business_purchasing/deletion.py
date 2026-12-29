@@ -10,8 +10,9 @@ from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 
+from . import robot
 from .lookup import find_or_404
-from .models import BizAdjustment, BizOrder, BizSample, BizSupplier, BuyerCompany, PaymentStatus, SampleRefund
+from .models import BizAdjustment, BizOrder, BizSample, BizSupplier, BuyerCompany, PaymentStatus, RobotEvent, SampleRefund
 from .orders import lock_order
 from .permissions import CHANGE_ORDER, PAY, can, visible_samples
 from .pricing import order_totals
@@ -70,6 +71,9 @@ def delete_sample(request, pk):
         "fee": str(sample.fee or ""), "refund": sample.refund, "offset_order": offset.order.order_no if offset else "", "payments": _payments(payments)})
     if offset:
         offset.delete()
+    for payment in payments:
+        if payment.status == PaymentStatus.APPROVED:  # 群里已经看到申请了，告诉他们不用付了
+            robot.announce(payment, RobotEvent.WITHDRAWN, request.employee)
     sample.payments.all().delete()
     sample.delete()
 

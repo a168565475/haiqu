@@ -1,6 +1,7 @@
 """接口返回的样子。"""
 from apps.core.api.concurrency import etag_for_instance
 
+from .. import robot
 from ..contracts import contract_outdated
 from ..deletion import may_delete
 from ..files import file_payload
@@ -10,7 +11,7 @@ from ..order_checks import contract_problems
 from ..order_text import delivery_sentence
 from ..orders import CHANGES, EDITABLE
 from ..payment_terms import payment_label
-from ..payments import loaded as loaded_payments, may_decide, may_withdraw
+from ..payments import loaded as loaded_payments, may_decide, may_resend, may_withdraw
 from ..permissions import CHANGE_ORDER, FOLLOW_ORDER, ORDER_ROLES, PAY, SUPPLIER_ACCOUNT, can, is_approver, visible_orders, visible_samples
 from ..pricing import order_totals
 from ..settings_services import current_template
@@ -200,6 +201,7 @@ def payment_payload(request, payment):
     if can(request, PAY):
         actions += {PaymentStatus.APPROVED: ["pay"], PaymentStatus.PAID: ["undo"]}.get(payment.status, [])
     actions += ["withdraw"] if may_withdraw(request, payment) else []
+    actions += ["resend"] if may_resend(request, payment) else []
     return {
         "id": str(payment.pk), "etag": etag_for_instance(payment), "kind": payment.kind, "kind_label": payment.get_kind_display(),
         "status": payment.status, "status_label": payment.get_status_display(), "amount": str(payment.amount), "note": payment.note,
@@ -212,7 +214,7 @@ def payment_payload(request, payment):
                   "number": payee.get("number", "") if full else mask(payee.get("number", ""))},
         "applied_by": payment.applied_by.display_name, "applied_at": payment.created_at,
         "decided_by": payment.decided_by.display_name if payment.decided_by else "", "decided_at": payment.decided_at, "reason": payment.reason,
-        "paid_on": payment.paid_on, "paid_by": payment.paid_by.display_name if payment.paid_by else "",
+        "robot_error": robot.failure(payment), "paid_on": payment.paid_on, "paid_by": payment.paid_by.display_name if payment.paid_by else "",
         "receipts": [file_payload(file) for file in payment.receipts.all()], "allowed_actions": actions,
     }
 
@@ -239,6 +241,7 @@ def sample_payload(request, sample):
         **{name: getattr(sample, name) for name in ("remark", "model_no", "coating", "packing", "specification", "print_note")},
         "images": [file_payload(file) for file in sample.images.all()],
         "payment_status": current.status if current else "", "payment_label": current.get_status_display() if current else "",
+        "robot_error": robot.failure(current) if current else "",
         "allowed_actions": actions,
     }
 

@@ -25,7 +25,7 @@ NEEDS_PAID = {SampleRefund.WAITING, SampleRefund.REFUNDED, SampleRefund.OFFSET}
 def loaded(queryset):
     paid = BizPayment.objects.filter(sample=OuterRef("pk"), status=PaymentStatus.PAID).order_by().values("sample").annotate(day=Max("paid_on"))
     return queryset.annotate(fee_paid_on=Subquery(paid.values("day"))).select_related(
-        "supplier", "purchaser", "salesperson", "created_by", "offset__order").prefetch_related("images", "payments__applied_by", "payments__receipts")
+        "supplier", "purchaser", "salesperson", "created_by", "offset__order").prefetch_related("images", "payments__applied_by", "payments__receipts", "payments__robot_messages")
 
 
 def sample_list(request, filters):

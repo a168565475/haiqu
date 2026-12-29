@@ -1,4 +1,4 @@
-"""付款：申请、审批、财务登记。钱由人在银行付，这里只记。
+"""付款：申请、审批、财务登记。钱由人在银行付，这里只记。样品费不审批，申请了就等付款。
 
 先锁订单或样品单，再锁付款，两个人同时申请尾款也不会超过欠的数。
 """
@@ -11,11 +11,12 @@ from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 
+from . import robot
 from .files import claim_file
 from .idempotency import claim
 from .ledger import order_ledger
 from .lookup import find_or_404
-from .models import BizOrder, BizPayment, BizSample, BizSupplier, OrderStatus, PaymentKind, PaymentStatus, SampleRefund
+from .models import BizOrder, BizPayment, BizSample, BizSupplier, OrderStatus, PaymentKind, PaymentStatus, RobotEvent, SampleRefund
 from .permissions import CHANGE_ORDER, PAY, VIEW_ORDER, can, is_approver, require, visible_orders, visible_samples
 from .suppliers import set_first_account
 
@@ -24,7 +25,7 @@ OPEN = (PaymentStatus.PENDING, PaymentStatus.APPROVED)
 
 def loaded(queryset):
     return queryset.select_related("order__supplier", "order__buyer", "sample__supplier", "applied_by", "decided_by", "paid_by").prefetch_related(
-        "receipts", "order__products")
+        "receipts", "order__products", "robot_messages")
 
 
 def visible_payments(request, code=VIEW_ORDER):
@@ -98,8 +99,9 @@ def apply_for_sample(request, pk, data):
         raise ValidationError({"fee": "还没填样品费，或者是免费的，不用申请。"})
     if sample.payments.exclude(status__in=[PaymentStatus.REJECTED, PaymentStatus.WITHDRAWN]).exists():
         raise Conflict("这张样品单的样品费已经申请过了。")
-    _create(request, mutation, source={"sample": sample}, supplier_id=sample.supplier_id, account=data["account"], kind=PaymentKind.SAMPLE,
-            amount=sample.fee, note=data["note"].strip())
+    payment = _create(request, mutation, source={"sample": sample}, supplier_id=sample.supplier_id, account=data["account"], kind=PaymentKind.SAMPLE,
+                      amount=sample.fee, note=data["note"].strip(), status=PaymentStatus.APPROVED)
+    robot.announce(payment, RobotEvent.APPLY, request.employee)
 
 
 def _locked(request, pk, *, check_etag=True):
@@ -166,6 +168,7 @@ def withdraw(request, pk):
     payment.status = PaymentStatus.WITHDRAWN
     payment.save()
     _audit(request, payment, "WITHDRAW")
+    robot.announce(payment, RobotEvent.WITHDRAWN, request.employee)
 
 
 @transaction.atomic
@@ -183,6 +186,16 @@ def pay(request, pk, *, paid_on, file_ids):
         BizSample.objects.filter(pk=payment.sample_id, is_ordered=True, refund=SampleRefund.NONE).update(
             refund=SampleRefund.WAITING, refund_due_on=timezone.localdate(), updated_at=timezone.now())
     _audit(request, payment, "PAY", paid_on=str(paid_on))
+    robot.announce(payment, RobotEvent.PAID, request.employee)
+
+
+def may_resend(request, payment):
+    return bool(robot.failure(payment)) and (can(request, PAY) or may_withdraw(request, payment))
+
+
+def resend(request, pk):
+    payment = find_or_404(loaded(visible_payments(request)), "笔付款", pk=pk)
+    robot.resend(request, payment, allowed=can(request, PAY) or may_withdraw(request, payment))
 
 
 @transaction.atomic

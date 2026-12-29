@@ -14,7 +14,7 @@ from apps.core.api.pagination import StandardPageNumberPagination
 from apps.core.api.permissions import HasActiveEmployee
 from apps.organizations.models import Employee
 
-from .. import deletion, files, orders, payments, phrases, records, reminders, samples, selectors, settings_services, suppliers
+from .. import deletion, files, orders, payments, phrases, records, reminders, robot, samples, selectors, settings_services, suppliers
 from ..contract_pdf import build_contract_pdf
 from ..contract_xlsx import build_contract_xlsx
 from ..contracts import contract_filename, contract_snapshot, generate_contract, save_original, snapshot_images
@@ -34,7 +34,7 @@ from . import output
 from .serializers import (
     RECORD_SERIALIZERS, AliasesWriteSerializer, ApplyPaymentSerializer, ApplySampleFeeSerializer, ApproversSerializer, BuyerWriteSerializer,
     LastPriceQuerySerializer, OrderQuerySerializer, OrderWriteSerializer, OriginalSerializer, PaymentQuerySerializer, PaySerializer, PhraseSerializer,
-    ReasonSerializer, ReminderRuleSerializer, SampleQuerySerializer, SampleWriteSerializer, SupplierQuerySerializer, SupplierWriteSerializer, TemplateWriteSerializer,
+    ReasonSerializer, ReminderRuleSerializer, RobotSerializer, SampleQuerySerializer, SampleWriteSerializer, SupplierQuerySerializer, SupplierWriteSerializer, TemplateWriteSerializer,
     UploadSerializer,
 )
 
@@ -100,7 +100,7 @@ class SupplierViewSet(BaseViewSet):
 class SettingsViewSet(BaseViewSet):
     queryset = BuyerCompany.objects.none()
     serializer_class = BuyerWriteSerializer
-    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "approvers", "reminders", "send_reminders", "add_phrase", "phrase"), MANAGE_SETTINGS),
+    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "approvers", "reminders", "send_reminders", "robot", "try_robot", "add_phrase", "phrase"), MANAGE_SETTINGS),
                       "options": ANY}
 
     @action(detail=False, methods=["get"], url_path="settings")
@@ -169,6 +169,20 @@ class SettingsViewSet(BaseViewSet):
     @action(detail=False, methods=["post"], url_path="reminders/send")
     def send_reminders(self, request):
         return self.reply({"sent": reminders.send_today()})
+
+    @extend_schema(request=RobotSerializer)
+    @action(detail=False, methods=["get", "put"])
+    def robot(self, request):
+        """样品费发到哪个钉钉群。"""
+        if request.method == "PUT":
+            robot.save(request, **self.checked(RobotSerializer, request.data))
+        return self.reply(robot.payload())
+
+    @extend_schema(request=None)
+    @action(detail=False, methods=["post"], url_path="robot/test")
+    def try_robot(self, request):
+        robot.try_out()
+        return self.reply({"sent": True})
 
     @extend_schema(request=PhraseSerializer)
     @action(detail=False, methods=["post"], url_path="phrases")
@@ -385,6 +399,12 @@ class PaymentViewSet(BaseViewSet):
     @action(detail=True, methods=["post"])
     def withdraw(self, request, pk=None):
         payments.withdraw(request, pk)
+        return self.show(request, pk)
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"])
+    def resend(self, request, pk=None):
+        payments.resend(request, pk)
         return self.show(request, pk)
 
     @extend_schema(request=PaySerializer)

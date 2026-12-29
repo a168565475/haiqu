@@ -12,7 +12,7 @@ const people = computed(() => searchByPinyin(props.everyone, keyword.value, row 
 
 <template>
   <ElForm class="max-w-600px p-16px" label-position="top" @submit.prevent>
-    <ElFormItem label="谁来批定金、尾款和样品费（一个人批了就算，自己申请的要别人批）">
+    <ElFormItem label="谁来批定金和尾款（一个人批了就算，自己申请的要别人批）">
       <ElSelect
         v-model="approvers"
         multiple

@@ -61,6 +61,18 @@ export const sidebarMenuItems: MenuItem[] = [
     ],
   },
   {
+    key: 'business-purchasing-management',
+    label: '采购',
+    children: [
+      { key: 'biz-workbench', label: '采购工作台', to: { name: 'biz-workbench' }, permission: 'business_purchasing.view_bizorder' },
+      { key: 'biz-orders', label: '购销订单', to: { name: 'biz-orders' }, permission: 'business_purchasing.view_bizorder' },
+      { key: 'biz-samples', label: '样品单', to: { name: 'biz-samples' }, permission: 'business_purchasing.view_bizorder' },
+      { key: 'biz-payments', label: '付款', to: { name: 'biz-payments' }, anyPermissions: ['business_purchasing.view_bizorder', 'business_purchasing.pay_bizpayment'] },
+      { key: 'biz-suppliers', label: '供应商', to: { name: 'biz-suppliers' }, permission: 'business_purchasing.view_bizsupplier' },
+      { key: 'biz-settings', label: '采购设置', to: { name: 'biz-settings' }, permission: 'business_purchasing.manage_bizsettings' },
+    ],
+  },
+  {
     key: 'customer-management',
     label: '客户',
     children: [
@@ -108,18 +120,6 @@ export const sidebarMenuItems: MenuItem[] = [
       { key: 'purchase-tracking', label: '采购跟踪', to: { name: 'purchase-tracking' }, anyPermissions: ['procurement.view_purchaseorder', 'procurement.manage_packagingpurchase'] },
       { key: 'purchase-alerts', label: '采购提醒', to: { name: 'purchase-alerts' }, anyPermissions: ['procurement.view_purchaseorder', 'procurement.manage_packagingpurchase'] },
       { key: 'purchase-return-records', label: '退货记录', to: { name: 'purchase-return-records' }, anyPermissions: ['access_control.confirm_purchasereturn', 'procurement.submit_purchaseorder', 'procurement.view_purchaseorder', 'procurement.manage_packagingpurchase'] },
-    ],
-  },
-  {
-    key: 'business-purchasing-management',
-    label: '采购',
-    children: [
-      { key: 'biz-workbench', label: '采购工作台', to: { name: 'biz-workbench' }, permission: 'business_purchasing.view_bizorder' },
-      { key: 'biz-orders', label: '购销订单', to: { name: 'biz-orders' }, permission: 'business_purchasing.view_bizorder' },
-      { key: 'biz-samples', label: '样品单', to: { name: 'biz-samples' }, permission: 'business_purchasing.view_bizorder' },
-      { key: 'biz-payments', label: '付款', to: { name: 'biz-payments' }, anyPermissions: ['business_purchasing.view_bizorder', 'business_purchasing.pay_bizpayment'] },
-      { key: 'biz-suppliers', label: '供应商', to: { name: 'biz-suppliers' }, permission: 'business_purchasing.view_bizsupplier' },
-      { key: 'biz-settings', label: '采购设置', to: { name: 'biz-settings' }, permission: 'business_purchasing.manage_bizsettings' },
     ],
   },
   {

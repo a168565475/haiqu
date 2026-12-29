@@ -39,7 +39,7 @@ const payments = computed(() => {
   return rows
     ? [
         { status: 'PENDING', label: '等审批', ...rows.pending },
-        { status: 'APPROVED', label: '批了，等付款', ...rows.approved }
+        { status: 'APPROVED', label: '等付款', ...rows.approved }
       ]
     : [];
 });

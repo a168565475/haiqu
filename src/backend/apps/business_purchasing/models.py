@@ -527,3 +527,48 @@ class BizAdjustment(TimeStampedModel):
                                    | Q(kind="REFUND", sample__isnull=True, amount__gt=0)
                                    | Q(kind="ADJUST", sample__isnull=True), name="biz_adjustment_kind_valid"),
         ]
+
+
+class BizRobot(TimeStampedModel):
+    """钉钉群机器人，只有一条。地址和密钥加密存，不回显；本机同步正式站数据时会被清空。"""
+
+    enabled = models.BooleanField(default=False)
+    webhook_ciphertext = models.TextField(blank=True)
+    secret_ciphertext = models.TextField(blank=True)
+
+    class Meta:
+        db_table = "biz_robot"
+        default_permissions = ()
+
+
+class RobotEvent(models.TextChoices):
+    APPLY = "APPLY", "申请"
+    PAID = "PAID", "付了"
+    WITHDRAWN = "WITHDRAWN", "撤回"
+
+
+class RobotMessageStatus(models.TextChoices):
+    PENDING = "PENDING", "等发送"
+    SENDING = "SENDING", "正在发"
+    SENT = "SENT", "发出去了"
+    FAILED = "FAILED", "没发出去"
+
+
+class BizRobotMessage(TimeStampedModel):
+    """要发到群里的一条。内容在申请那一刻定下来；样品单删了，撤回的消息照样要发。"""
+
+    payment = models.ForeignKey(BizPayment, null=True, blank=True, on_delete=models.SET_NULL, related_name="robot_messages")
+    event = models.CharField(max_length=20, choices=RobotEvent.choices)
+    title = models.CharField(max_length=200)
+    body = models.TextField()
+    link = models.CharField(max_length=500, blank=True)
+    status = models.CharField(max_length=20, choices=RobotMessageStatus.choices, default=RobotMessageStatus.PENDING)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    error = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        db_table = "biz_robot_message"
+        ordering = ["created_at", "id"]
+        default_permissions = ()
+        indexes = [models.Index(fields=["status", "created_at"], name="biz_robot_message_queue")]

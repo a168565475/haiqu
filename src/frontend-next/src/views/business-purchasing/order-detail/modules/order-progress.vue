@@ -47,6 +47,7 @@ function apply(kind: Exclude<PaymentKind, 'SAMPLE'>) {
     amount: wanted.toFixed(2),
     limit: available,
     hasAccount: props.order.has_account,
+    done: '已提交，等审批。',
     submit: async (body, key) => emit('changed', await applyOrderPayment(props.order.id, { ...body, kind }, key))
   });
 }

@@ -302,6 +302,12 @@ class SampleQuerySerializer(serializers.Serializer):
     fee = serializers.ChoiceField(choices=["UNPAID", "PAID"], required=False)
 
 
+class RobotSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    webhook = serializers.CharField(required=False, allow_blank=True, max_length=500, write_only=True)
+    secret = serializers.CharField(required=False, allow_blank=True, max_length=300, write_only=True)
+
+
 class ReminderRuleSerializer(serializers.Serializer):
     enabled = serializers.BooleanField()
     delivery_days = serializers.ListField(child=serializers.IntegerField(min_value=0, max_value=90), min_length=1, max_length=10)

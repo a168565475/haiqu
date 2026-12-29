@@ -91,6 +91,13 @@ export interface ReminderRule {
   missed: string[];
 }
 
+/** 样品费发到哪个钉钉群；地址和密钥不回显 */
+export interface RobotSetting {
+  enabled: boolean;
+  configured: boolean;
+  last: { title: string; sent: boolean; error: string; at: string } | null;
+}
+
 export type PhraseKind = 'PRODUCT' | 'SPEC' | 'NOTE' | 'PACKING';
 
 /** 录单时能直接挑的常用内容 */
@@ -174,7 +181,7 @@ export interface OrderRow extends Record<OrderRole, string> {
 export type InvoiceState = 'UNTAXED' | 'MISSING' | 'PART' | 'RECEIVED';
 export type PaymentKind = 'DEPOSIT' | 'BALANCE' | 'SAMPLE';
 export type PaymentStatus = 'PENDING' | 'APPROVED' | 'PAID' | 'REJECTED' | 'WITHDRAWN';
-export type PaymentAction = 'approve' | 'reject' | 'withdraw' | 'pay' | 'undo';
+export type PaymentAction = 'approve' | 'reject' | 'withdraw' | 'pay' | 'undo' | 'resend';
 
 export interface Payment {
   id: string;
@@ -202,6 +209,8 @@ export interface Payment {
   paid_on: string | null;
   paid_by: string;
   receipts: BizFile[];
+  /** 没发到钉钉群的原因 */
+  robot_error: string;
   allowed_actions: PaymentAction[];
 }
 
@@ -396,5 +405,6 @@ export interface Sample extends Record<SampleSheetField, string> {
   images: BizFile[];
   payment_status: PaymentStatus | '';
   payment_label: string;
+  robot_error: string;
   allowed_actions: SampleAction[];
 }

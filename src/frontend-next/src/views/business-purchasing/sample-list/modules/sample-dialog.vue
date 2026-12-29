@@ -182,6 +182,7 @@ const apply = () =>
       title: `申请样品费 ${saved.sample_no}`,
       amount: Number(saved.fee).toFixed(2),
       hasAccount: saved.has_account,
+      done: '已申请，等付款。',
       submit: async ({ note, account }, submitKey) => {
         show(await applySampleFee(saved.id, { note, account }, submitKey));
         emit('saved');
@@ -275,6 +276,7 @@ defineExpose({ open });
         />
         <template v-else-if="Number(form.fee)">还没申请</template>
         <template v-else>不用付</template>
+        <span v-if="sample.robot_error" class="robot-error">没发到钉钉群：{{ sample.robot_error }}</span>
         <ElButton
           v-if="can('edit') && !sample.payment_status && Number(form.fee)"
           size="small"
@@ -366,6 +368,10 @@ defineExpose({ open });
 </template>
 
 <style scoped lang="scss">
+.robot-error {
+  color: var(--erp-color-danger);
+}
+
 .sample-grid {
   display: grid;
   gap: 0 16px;

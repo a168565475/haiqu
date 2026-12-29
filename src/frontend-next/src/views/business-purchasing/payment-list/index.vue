@@ -144,6 +144,7 @@ onMounted(list.load);
         <template #default="{ row }">
           <p v-if="row.note">{{ row.note }}</p>
           <p v-if="row.warnings.length" class="text-12px text-warning">{{ row.warnings.join('；') }}</p>
+          <p v-if="row.robot_error" class="text-12px text-danger">没发到钉钉群：{{ row.robot_error }}</p>
           <p v-if="row.reason" class="text-12px text-danger">{{ row.decided_by }}退回：{{ row.reason }}</p>
         </template>
       </ElTableColumn>
@@ -162,7 +163,7 @@ onMounted(list.load);
           <StatusTag :label="row.status_label" :tone="paymentTone[(row as Payment).status]" />
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="status !== 'CLOSED'" label="操作" width="200" fixed="right">
+      <ElTableColumn v-if="status !== 'CLOSED'" label="操作" width="240" fixed="right">
         <template #default="{ row }">
           <div class="actions">
             <template v-for="action in (row as Payment).allowed_actions" :key="action">
@@ -181,7 +182,7 @@ onMounted(list.load);
               </ElButton>
               <ElButton v-else-if="action === 'undo'" size="small" @click="undo(row)">登记错了</ElButton>
               <ElButton v-else size="small" :loading="busy === row.id + action" @click="act(row, action)">
-                撤回
+                {{ action === 'resend' ? '重发到群' : '撤回' }}
               </ElButton>
             </template>
           </div>

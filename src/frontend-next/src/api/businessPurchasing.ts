@@ -18,6 +18,7 @@ import type {
   Phrase,
   RecordKind,
   ReminderRule,
+  RobotSetting,
   Sample,
   TemplateContent,
   TemplateVersion,
@@ -145,6 +146,10 @@ export const createBizSample = async (body: Body, key: string) =>
 export const updateBizSample = async (sample: Sample, body: Body) =>
   (await apiClient.put<Data<Sample>>(`${root}samples/${sample.id}/`, body, match(sample.etag))).data.data;
 export const deleteBizSample = (sample: Sample) => apiClient.delete(`${root}samples/${sample.id}/`, match(sample.etag));
+export const fetchRobot = () => read<RobotSetting>('robot/');
+export const saveRobot = async (body: { enabled: boolean; webhook: string; secret: string }) =>
+  (await apiClient.put<Data<RobotSetting>>(`${root}robot/`, body)).data.data;
+export const tryRobot = () => apiClient.post(`${root}robot/test/`);
 export const applySampleFee = async (id: string, body: Body, key: string) =>
   (await apiClient.post<Data<Sample>>(`${root}samples/${id}/payments/`, body, once(key))).data.data;
 export const fetchOffsetOrders = (id: string) =>

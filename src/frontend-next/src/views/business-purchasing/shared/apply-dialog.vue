@@ -13,6 +13,8 @@ export interface ApplyRequest {
   /** 最多能申请多少；样品费是固定的，不给就不能改 */
   limit?: string;
   hasAccount: boolean;
+  /** 提交以后说什么 */
+  done: string;
   submit: (body: Record<string, unknown>, key: string) => Promise<void>;
 }
 const request = ref<ApplyRequest>();
@@ -48,7 +50,7 @@ async function submit() {
       key
     );
     visible.value = false;
-    ElMessage.success('已提交，等审批。');
+    ElMessage.success(current.done);
   } catch (cause) {
     if (isConflict(cause)) key = newSubmitKey();
     error.value = bizError(cause, '提交失败，请重试。');

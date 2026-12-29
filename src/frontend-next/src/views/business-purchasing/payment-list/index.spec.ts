@@ -39,6 +39,7 @@ const payment = (changes: Partial<Payment>): Payment => ({
   paid_on: null,
   paid_by: '',
   receipts: [],
+  robot_error: '',
   allowed_actions: ['approve', 'reject'],
   ...changes
 });
@@ -83,6 +84,14 @@ describe('付款', () => {
     await press('退回');
     expect(vi.mocked(api.actOnPayment).mock.calls[1].slice(1)).toEqual(['reject', { reason: '金额不对' }]);
     expect(api.fetchBizPayments).toHaveBeenCalledTimes(3);
+  });
+
+  it('没发到群里的，看得到原因，能重发', async () => {
+    await open(payment({ status: 'APPROVED', robot_error: '连不上钉钉', allowed_actions: ['withdraw', 'resend'] }));
+    expect(wrapper.text()).toContain('没发到钉钉群：连不上钉钉');
+    vi.mocked(api.actOnPayment).mockResolvedValue(payment({ status_label: '等付款' }));
+    await press('重发到群');
+    expect(vi.mocked(api.actOnPayment).mock.calls[0].slice(1)).toEqual(['resend', {}]);
   });
 
   it('登记付款带上日期', async () => {

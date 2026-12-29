@@ -95,10 +95,15 @@ describe('样品单', () => {
     await press('申请样品费');
     expect(field('申请金额').value).toBe('280.00');
     expect(field('申请金额').disabled).toBe(true);
-    vi.mocked(api.applySampleFee).mockResolvedValue(sample({ payment_status: 'PENDING', payment_label: '等审批' }));
+    vi.mocked(api.applySampleFee).mockResolvedValue(
+      sample({ payment_status: 'APPROVED', payment_label: '等付款', robot_error: '连不上钉钉' })
+    );
     await press('提交申请');
     expect(api.applySampleFee).toHaveBeenCalledWith('y1', { note: '', account: null }, 'key');
-    expect(document.querySelector('[data-testid="fee-state"]')!.textContent).toContain('等审批');
+    const state = document.querySelector('[data-testid="fee-state"]')!.textContent;
+    expect(state).toContain('等付款');
+    expect(state).toContain('没发到钉钉群：连不上钉钉');
+    expect(state).not.toContain('不用付');
     expect(field('样品费').disabled).toBe(true);
   });
 

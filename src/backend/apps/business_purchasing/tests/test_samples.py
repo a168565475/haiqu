@@ -29,7 +29,6 @@ class SampleTests(MoneyCase):
         done = self.post(self.follower, f"samples/{sample['id']}/payments/")
         self.assertEqual(done.status_code, 200, done.data)
         payment = str(BizSample.objects.get(pk=sample["id"]).payments.first().pk)
-        self.act(self.boss, payment, "approve")
         self.assertEqual(self.act(self.finance, payment, "pay", paid_on=TODAY).status_code, 200)
         return payment
 

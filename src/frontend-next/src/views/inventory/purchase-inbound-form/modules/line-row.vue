@@ -4,7 +4,7 @@ import { materialAttributeFields, materialSpecificationValue } from '@/utils/mat
 import BomAttributesTooltip from '@/components/common/BomAttributesTooltip.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import PackagingPrintFiles from '@/views/procurement/PackagingPrintFiles.vue';
-import RightBrace from '@/views/procurement/modules/right-brace.vue';
+import RightBrace from '@/components/common/RightBrace.vue';
 import MergedText from '@/views/procurement/task-order/modules/merged-text.vue';
 import { useInboundFormContext } from '../form-context';
 import { SPECIFICATION } from '../merged-lines';

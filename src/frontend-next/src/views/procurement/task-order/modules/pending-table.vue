@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, markRaw, ref } from 'vue';
+import { mergeRows, needsBrace } from '@/utils/mergedCells';
+import type { CellSizes } from '@/utils/mergedCells';
+import RightBrace from '@/components/common/RightBrace.vue';
 import PurchaseQuantitySources from '../../PurchaseQuantitySources.vue';
 import MaterialTooltip from '../../modules/material-tooltip.vue';
-import RightBrace from '../../modules/right-brace.vue';
 import AmountCell from '../../order-form/modules/cells/amount-cell.vue';
 import PriceCell from '../../order-form/modules/cells/price-cell.vue';
 import QuantityCell from '../../order-form/modules/cells/quantity-cell.vue';
 import SpecificationCell from '../../order-form/modules/cells/specification-cell.vue';
 import { fansOut, materialText, sharesText } from '../line-order';
 import type { MaterialField } from '../line-order';
-import { mergeRows, needsBrace } from '../merged-cells';
-import type { CellSizes } from '../merged-cells';
 import { isSectionRow, lastPurchaseFields, orderedNote, remainingText, sectionRows } from '../task-lines';
 import type { MaterialRow, PendingRow, SectionRow, TaskLineDraft } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';

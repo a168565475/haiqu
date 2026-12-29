@@ -7,6 +7,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRe
 import { isAxiosError, isCancel } from 'axios'
 import { ElMessage, type SelectInstance } from 'element-plus'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import MergedCell from '@/components/common/MergedCell.vue'
+import { textSpans } from '@/utils/mergedCells'
 import ReceiptSetInput from '@/components/inventory/ReceiptSetInput.vue'
 import SewingColorQuantities from '@/components/workshop/SewingColorQuantities.vue'
 import TubeOutsourcingPlanDetail from './TubeOutsourcingPlanDetail.vue'
@@ -91,6 +93,14 @@ const powderMoves = computed(() => groupPowderLines(entryMembers.value.flatMap(m
     locations: first.locations.filter(o => items.every(e => e.locations.some(v => v.id === o.id))) }
 }))
 type PowderMove = (typeof powderMoves.value)[number]
+const receiptFactory = ({ first: { line } }: PowderMove) => `${line.factory_name} / ${line.expected_return_date}`
+/** 喷塑颜色、加工厂、回货日期上下一样就合成一格；数量和来源一行一格 */
+const powderSpans = computed(() => textSpans(powderMoves.value, [
+  null, ['color', g => g.first.line.spray_color || ''],
+  ...(mode.value === 'dispatch'
+    ? [['factory', (g: PowderMove) => g.first.line.factory_name || ''] as const, ['date', (g: PowderMove) => g.first.line.expected_return_date || ''] as const]
+    : [['factory', receiptFactory] as const]),
+]))
 function setMoveTotal(group: PowderMove, value: string) {
   operationError.value = ''
   const total = Number(value), step = group.first.step
@@ -584,13 +594,13 @@ onBeforeUnmount(() => { alive = false; readSequence++ })
               <th class="powder-quantity">{{ mode === 'dispatch' ? '本次发出（支）' : '本次入库（支）' }}</th>
               <th class="powder-source">{{ mode === 'dispatch' ? '发料来源' : '入库库区' }}</th>
             </tr></thead>
-            <tbody><tr v-for="g in powderMoves" :key="g.first.line.id">
+            <tbody><tr v-for="(g, index) in powderMoves" :key="g.first.line.id">
               <td>{{ g.first.row.name }}</td><td>{{ g.first.line.powder_specification || g.first.line.specification }} / {{ g.first.line.thickness }} / {{ g.first.line.cutting_length_mm }} mm</td>
-              <td>{{ g.first.line.spray_color }}</td>
+              <MergedCell :span="powderSpans[index]?.color">{{ g.first.line.spray_color }}</MergedCell>
               <template v-if="mode === 'dispatch'">
-                <td :title="g.first.line.factory_name">{{ g.first.line.factory_name }}</td><td>{{ g.first.line.expected_return_date }}</td>
+                <MergedCell :span="powderSpans[index]?.factory" :title="g.first.line.factory_name">{{ g.first.line.factory_name }}</MergedCell><MergedCell :span="powderSpans[index]?.date">{{ g.first.line.expected_return_date }}</MergedCell>
               </template>
-              <td v-else>{{ g.first.line.factory_name }} / {{ g.first.line.expected_return_date }}</td>
+              <MergedCell v-else :span="powderSpans[index]?.factory">{{ receiptFactory(g) }}</MergedCell>
               <td>{{ g.planned }}</td><td>{{ g.done }}</td><td>{{ mode === 'dispatch' ? g.available : g.remaining }}</td>
               <td :title="g.reason || undefined">
                 <input class="powder-total" type="text" :value="g.total ? String(g.total) : ''" inputmode="numeric"

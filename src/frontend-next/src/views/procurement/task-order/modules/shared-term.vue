@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { needsBrace } from '@/utils/mergedCells';
+import RightBrace from '@/components/common/RightBrace.vue';
 import DeliveryCell from '../../order-form/modules/cells/delivery-cell.vue';
 import SupplierCell from '../../order-form/modules/cells/supplier-cell.vue';
-import RightBrace from '../../modules/right-brace.vue';
-import { needsBrace } from '../merged-cells';
 import type { TaskLineDraft } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';
 

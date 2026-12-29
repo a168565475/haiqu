@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import { textSpans } from '@/utils/mergedCells';
+import MergedCell from '@/components/common/MergedCell.vue';
 import OutsourcingFactoryOptionLabel from '@/components/outsourcing/OutsourcingFactoryOptionLabel.vue';
 import ProcessingMaterialDetails from '@/components/inventory/ProcessingMaterialDetails.vue';
 import { useTubeOrderFormContext } from '../form-context';
@@ -21,6 +24,17 @@ const {
   focusNextPrice
 } = useTubeOrderFormContext();
 
+/** 材质、形状和颜色上下一样就合成一格 */
+const mergedKeys = ['material', 'shape', 'raw_color', 'spray_color'];
+const spans = computed(() =>
+  textSpans(
+    powderGroups.value,
+    powderColumns.value.map(({ key }) =>
+      mergedKeys.includes(key) ? ([key, (line: PowderPlanRow) => powderCellText(line, key)] as const) : null
+    )
+  )
+);
+
 const disabled = (line: PowderPlanRow) => rowDisabled(line.first.row, line.first.group);
 const rowKey = (line: PowderPlanRow) => line.first.group.id + line.first.row.component_identity;
 </script>
@@ -28,8 +42,13 @@ const rowKey = (line: PowderPlanRow) => line.first.group.id + line.first.row.com
 <template>
   <PlanGrid class="powder-grid" :columns="powderColumns" label="喷塑合计">
     <tbody>
-      <tr v-for="line in powderGroups" :key="rowKey(line)">
-        <td v-for="column in powderColumns" :key="column.key" :class="{ num: column.num }">
+      <tr v-for="(line, index) in powderGroups" :key="rowKey(line)">
+        <MergedCell
+          v-for="column in powderColumns"
+          :key="column.key"
+          :span="spans[index]?.[column.key]"
+          :class="{ num: column.num }"
+        >
           <ProcessingMaterialDetails
             v-if="column.key === 'part_name'"
             :materials="line.first.row"
@@ -112,7 +131,7 @@ const rowKey = (line: PowderPlanRow) => line.first.group.id + line.first.row.com
             {{ powderCellText(line, column.key) }}
           </b>
           <template v-else>{{ powderCellText(line, column.key) }}</template>
-        </td>
+        </MergedCell>
       </tr>
     </tbody>
   </PlanGrid>

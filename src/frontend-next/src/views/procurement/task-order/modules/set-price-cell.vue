@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { compactDecimal } from '@/utils/compactDecimal';
 import { formatQuantity } from '@/utils/format';
-import RightBrace from '../../modules/right-brace.vue';
+import RightBrace from '@/components/common/RightBrace.vue';
 import type { SetSpan } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';
 

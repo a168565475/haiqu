@@ -202,6 +202,7 @@ export const pageParts = Object.fromEntries(
     'PlanTable',
     'PlanGrid',
     'PlanCell',
+    'MergedCell',
     'PlanEditor',
     'ProductCell',
     'PowderTable',

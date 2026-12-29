@@ -5,7 +5,7 @@ import { arrivalProgressQuantity, arrivalQuantity } from '@/utils/purchaseTracki
 import TaskColorSummary from '@/components/common/TaskColorSummary.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { PurchaseTrackingArrival } from '@/types/purchaseTracking';
-import RightBrace from '../../modules/right-brace.vue';
+import RightBrace from '@/components/common/RightBrace.vue';
 import { formatMoney, formatUnitPrice } from '../../purchaseOrderDetailDisplay';
 import { arrivalTag, hasReturn, isDanger } from '../tracking-display';
 import type { MaterialRow } from '../tracking-display';

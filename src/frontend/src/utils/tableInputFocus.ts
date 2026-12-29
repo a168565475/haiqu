@@ -5,14 +5,31 @@ function available(input: HTMLInputElement) {
     && input.checkVisibility?.() !== false
 }
 
+/** 每个格子显示在第几列：上面有合并的格子时，和它在本行排第几个不一样 */
+function cellColumns(table: HTMLTableElement) {
+  const columns = new Map<Element, number>()
+  const covered: number[] = []
+  for (const row of Array.from(table.rows)) {
+    let column = 0
+    for (const cell of Array.from(row.cells)) {
+      while (covered[column]) column++
+      columns.set(cell, column)
+      for (let end = column + cell.colSpan; column < end; column++) covered[column] = cell.rowSpan
+    }
+    covered.forEach((left, index) => { if (left) covered[index] = left - 1 })
+  }
+  return columns
+}
+
 export function inputBelow(current: Element | null) {
   const cell = current?.closest<HTMLTableCellElement>('td, th')
   const rowIndex = cell?.closest('tr')?.rowIndex
   const table = cell?.closest('table')
   if (!cell || !table || rowIndex === undefined) return
+  const columns = cellColumns(table)
   for (let index = rowIndex + 1; index < table.rows.length; index++) {
     const row = table.rows[index]!
-    const next = row.cells[cell.cellIndex]?.querySelector<HTMLInputElement>(tableInput)
+    const next = Array.from(row.cells).find(item => columns.get(item) === columns.get(cell))?.querySelector<HTMLInputElement>(tableInput)
     if (next && available(next)) return next
   }
 }

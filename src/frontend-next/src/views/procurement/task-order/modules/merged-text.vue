@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import RightBrace from '../../modules/right-brace.vue';
+import RightBrace from '@/components/common/RightBrace.vue';
 
 /** 几行共用一样内容时的文字格。合并的格子够高，放不下可以换行 */
 defineProps<{ text: string; merged: boolean; brace: boolean; fan: boolean }>();

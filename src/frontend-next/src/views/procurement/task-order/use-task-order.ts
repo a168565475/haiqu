@@ -15,6 +15,7 @@ import {
 import { onPageReturn } from '@/composables/usePageActive';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { formatQuantity } from '@/utils/format';
+import { cellBounds } from '@/utils/mergedCells';
 import { useAuthStore } from '@/stores/auth';
 import { usePageTabsStore } from '@/stores/pageTabs';
 import type {
@@ -48,7 +49,6 @@ import {
 } from './task-lines';
 import type { TaskLineDraft } from './task-lines';
 import { arrangeLines } from './line-order';
-import { cellBounds } from './merged-cells';
 import { useSharedTerms } from './use-shared-terms';
 
 /** 表格从左到右的填写顺序 */

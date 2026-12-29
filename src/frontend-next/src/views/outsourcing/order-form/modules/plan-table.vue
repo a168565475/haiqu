@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { textSpans } from '@/utils/mergedCells';
 import CutPiecePicker from '@/components/common/CutPiecePicker.vue';
 import { useTubeOrderFormContext } from '../form-context';
+import { mergedText } from '../plan-text';
 import type { LineGroup } from '../plan-types';
 import PlanCell from './plan-cell.vue';
 import PlanGrid from './plan-grid.vue';
@@ -11,6 +13,7 @@ const {
   entry,
   columns,
   combined,
+  mixedBomFormats,
   rows,
   visibleGroups,
   singlePrintPiece,
@@ -30,6 +33,19 @@ const {
   applyPrintPieces
 } = useTubeOrderFormContext();
 
+/** 一款里上下一样的内容合成一格 */
+const spans = computed(
+  () =>
+    new Map(
+      visibleGroups.value.map(group => {
+        const merged = columns.value.map(column => {
+          const text = mergedText(column, group, { cutting: entry.cutting, mixed: mixedBomFormats.value });
+          return text && ([column.key, text] as const);
+        });
+        return [group.id, textSpans(group.lines, merged)];
+      })
+    )
+);
 const nothingToShow = computed(() =>
   entry.printEntry && rows.value.length && printPieceChoices.value.length ? '请选择需要丝印的裁片' : emptyMessage.value
 );
@@ -76,8 +92,16 @@ function groupEmptyText(group: LineGroup) {
             </ElButton>
           </td>
         </tr>
-        <tr v-for="line in group.lines" :key="line.row.component_identity">
-          <PlanCell v-for="column in columns" :key="column.key" :line="line" :group="group" :column="column" />
+        <tr v-for="(line, index) in group.lines" :key="line.row.component_identity">
+          <PlanCell
+            v-for="column in columns"
+            :key="column.key"
+            :line="line"
+            :group="group"
+            :column="column"
+            :span="spans.get(group.id)?.[index]?.[column.key]"
+            :class="{ 'is-rest': column !== columns[0] }"
+          />
         </tr>
         <template v-if="!group.loadError && !group.rows.length">
           <tr v-if="combined">

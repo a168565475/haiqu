@@ -70,7 +70,8 @@ const minWidth = computed(() => `${columnsWidth(props.columns)}px`);
     background: var(--erp-table-body-fill);
   }
 
-  :deep(td:first-child:not([colspan])) {
+  // 产品那一列合成一格后，下面几行的第一个格子其实是第二列，不能固定
+  :deep(td:first-child:not([colspan], .is-rest)) {
     position: sticky;
     z-index: 1;
     left: 0;

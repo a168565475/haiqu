@@ -2,6 +2,8 @@
 import { computed } from 'vue';
 import { formatOutsourcingMoney, outsourcingLineAmount, outsourcingLineArea } from '@/utils/outsourcingPrices';
 import { sumPowderCounts } from '@/utils/powderGroups';
+import type { CellSpan } from '@/utils/mergedCells';
+import MergedCell from '@/components/common/MergedCell.vue';
 import ComponentSourceMaterials from '@/components/outsourcing/ComponentSourceMaterials.vue';
 import FabricPlanColors from '@/components/outsourcing/FabricPlanColors.vue';
 import ProcessingMaterialDetails from '@/components/inventory/ProcessingMaterialDetails.vue';
@@ -11,7 +13,7 @@ import type { LineGroup, PlanColumn, PlanLine } from '../plan-types';
 import PlanEditor from './plan-editor.vue';
 import ProductCell from './product-cell.vue';
 
-const props = defineProps<{ line: PlanLine; group: LineGroup; column: PlanColumn }>();
+const props = defineProps<{ line: PlanLine; group: LineGroup; column: PlanColumn; span?: CellSpan }>();
 const { mixedBomFormats, sewingPlan, rowUnit, rowDisabled, internalPart, selectSewingPart } = useTubeOrderFormContext();
 
 const editableKeys = ['select_piece', 'quantity', 'factory', 'return_date', 'price_unit', 'unit_price'];
@@ -58,7 +60,8 @@ function toggleSewing(event: Event) {
 </script>
 
 <template>
-  <td
+  <MergedCell
+    :span="span"
     :class="{ num: column.num }"
     :title="column.key === 'max_quantity' && row.blockers.length ? row.blockers.join('；') : undefined"
   >
@@ -105,7 +108,7 @@ function toggleSewing(event: Event) {
       </ProcessingMaterialDetails>
     </div>
     <template v-else>{{ cellText(row, column.key) }}</template>
-  </td>
+  </MergedCell>
 </template>
 
 <style scoped lang="scss">

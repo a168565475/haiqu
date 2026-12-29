@@ -1,7 +1,7 @@
 import { computed, reactive } from 'vue';
 import type { Ref } from 'vue';
+import { cellBounds, mergeRows } from '@/utils/mergedCells';
 import type { GridTerm } from '../order-form/types';
-import { cellBounds, mergeRows } from './merged-cells';
 import { isSameSet, sectionTitles } from './task-lines';
 import type { TaskLineDraft } from './task-lines';
 

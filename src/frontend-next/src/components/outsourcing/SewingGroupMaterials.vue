@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MergedCell from '@/components/common/MergedCell.vue'
+import { textSpans } from '@/utils/mergedCells'
 import { computed, nextTick, ref, watch } from 'vue'
 import ReceiptQuantityInput from '@/components/inventory/ReceiptQuantityInput.vue'
 import type { SewingGroupRecord, SewingMaterialDispatch, SewingMaterialOption } from '@/types/sewingPlanOperations'
@@ -25,6 +27,10 @@ interface MaterialEntry { id: number; source: SewingMaterialOption; factory: str
 let sequence = 0
 const rows = ref<MaterialEntry[]>([])
 const table = ref<HTMLTableElement | null>(null)
+/** 规格、材质、颜色上下一样就合成一格 */
+const spans = computed(() => textSpans(rows.value, [
+  null, ['specification', row => row.source.specification || ''], ['material', row => row.source.material || ''], ['color', row => row.source.color || ''],
+]))
 function newRow(source: SewingMaterialOption): MaterialEntry {
   return { id: ++sequence, source, factory: props.factories.length === 1 ? props.factories[0]!.id : '',
     zone: source.zones.length === 1 ? source.zones[0]!.zone_id : '', quantity: '' }
@@ -79,7 +85,7 @@ defineExpose({ collect })
     <div class="tube-detail-table-wrap"><table ref="table" class="tube-detail-table plan-entry-table plan-material-table shared-material-table">
       <thead><tr><th>辅料</th><th>规格</th><th>材质</th><th>颜色</th><th class="num">已外发</th><th class="num">可用库存</th><th class="num">本次实发</th><th>加工厂</th><th class="zone-column">来源库区</th><th class="split-column"></th></tr></thead>
       <tbody><tr v-for="(row, index) in rows" :key="row.id">
-        <td>{{ row.source.name }}</td><td>{{ row.source.specification || '—' }}</td><td>{{ row.source.material || '—' }}</td><td>{{ row.source.color || '—' }}</td>
+        <td>{{ row.source.name }}</td><MergedCell :span="spans[index]?.specification">{{ row.source.specification || '—' }}</MergedCell><MergedCell :span="spans[index]?.material">{{ row.source.material || '—' }}</MergedCell><MergedCell :span="spans[index]?.color">{{ row.source.color || '—' }}</MergedCell>
         <td class="num">{{ row.source.external_supply ? '—' : (issuedQuantities.get(row.source.material_key) || '0') + ' ' + row.source.unit }}</td>
         <td v-if="row.source.external_supply || row.source.blockers.length" colspan="5">{{ row.source.external_supply ? '外供' : row.source.blockers.join('；') }}</td>
         <template v-else>

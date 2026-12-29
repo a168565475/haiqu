@@ -2,7 +2,15 @@ import { isAxiosError } from 'axios';
 import { tubeMaterialColumn } from '@/utils/tubeOutsourcing';
 import type { ComponentSourceField } from '@/utils/componentSourceColumns';
 import type { TubeProduct } from '@/types/tubeOutsourcing';
-import type { MaterialEntry, PlanEntry, PlanProduct, ProductSourceError } from './plan-types';
+import type {
+  LineGroup,
+  MaterialEntry,
+  PlanColumn,
+  PlanEntry,
+  PlanLine,
+  PlanProduct,
+  ProductSourceError
+} from './plan-types';
 
 export const numberText = (value: unknown) =>
   value === null || value === undefined || value === ''
@@ -30,6 +38,38 @@ export function legacySourceText(row: PlanEntry, field: ComponentSourceField) {
     fabric_spec: row.fabric_specification
   };
   return values[field] || '—';
+}
+
+/** 这几列只看不填，上下一样就合成一格；管材的规格、厚度每样各写各的 */
+const mergedKeys = ['product_label', 'product_color', 'parent_name', 'material', 'shape', 'raw_color', 'spray_color'];
+const fabricKeys = ['specification', 'fabric_material', 'fabric_color', 'completed_craft_name'];
+
+interface MergeContext {
+  cutting: boolean;
+  /** 新旧两种 BOM 混在一张表里 */
+  mixed: boolean;
+}
+
+/** 合并时比较用的文字；不能合并的列返回 null */
+export function mergedText(column: PlanColumn, group: LineGroup, { cutting, mixed }: MergeContext) {
+  const { key, sourceField } = column;
+  const partFlow = Boolean(group.context?.part_flow);
+  if (sourceField) {
+    return ({ row, fabric }: PlanLine) => {
+      if (mixed && !partFlow) return legacySourceText(row, sourceField);
+      const sources = fabric?.sources ?? row.component_source_materials ?? [];
+      return sources.map(source => source[sourceField] || '未记录').join('\n');
+    };
+  }
+  if (!mergedKeys.includes(key) && !(cutting && fabricKeys.includes(key))) return null;
+  // 同布料的几款并成一行时，产品和颜色列写的是各款数量
+  if (key === 'product_label' || key === 'product_color') {
+    return ({ fabric }: PlanLine) => (fabric || !group.product ? '' : group.id);
+  }
+  return ({ row, fabric }: PlanLine) => {
+    if (column.legacyOnly && partFlow) return '';
+    return key === 'specification' && fabric ? fabric.specification : cellText(row, key);
+  };
 }
 
 export function errorText(cause: unknown, fallback: string): string {

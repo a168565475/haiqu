@@ -1,3 +1,4 @@
+import { shownCells } from './shownCells.testSupport'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElSelect } from 'element-plus'
 import { expect, it } from 'vitest'
@@ -20,7 +21,7 @@ it('共用辅料按整单物料累计各次发出，回货和同名其他规格�
   expect(headers).toContain('已外发')
   expect(headers).not.toContain('单位')
   expect(wrapper.get('tbody tr').findAll('td')[headers.indexOf('可用库存')]!.text()).toBe('10 米')
-  const amounts = () => wrapper.findAll('tbody tr').map(row => row.findAll('td')[headers.indexOf('已外发')]!.text())
+  const amounts = () => shownCells(wrapper.get('table')).map(cells => cells[headers.indexOf('已外发')]!)
   expect(amounts()).toEqual(['8.3024 米', '0 米'])
   await wrapper.setProps({ records: [second] })
   expect(amounts()).toEqual(['1.2001 米', '0 米'])

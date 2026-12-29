@@ -855,8 +855,9 @@ describe('原管材表单复用裁片模式', () => {
       expect(rows).toHaveLength(3);
       for (const [index, item] of rows.entries()) {
         expect(item.get('.sewing-part-check').attributes('aria-label')).toBe(`选择${parts[index]}车缝`);
-        expect(item.text()).toContain('小 / 大');
-        expect(item.text()).toContain('300D / 210D');
+        // 三行的规格、面料规格都一样，合成一格写在第一行
+        expect(item.text().includes('小 / 大')).toBe(index === 0);
+        expect(item.text().includes('300D / 210D')).toBe(index === 0);
         item.getComponent(ElSelect).vm.$emit('update:modelValue', index === 2 ? 'second-factory' : 'factory');
         await item.get('input[aria-label$="加工单价"]').setValue('0.5');
       }

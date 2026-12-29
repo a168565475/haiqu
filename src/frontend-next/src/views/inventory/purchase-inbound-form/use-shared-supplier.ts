@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { cellBounds, mergeRows } from '@/views/procurement/task-order/merged-cells';
+import { cellBounds, mergeRows } from '@/utils/mergedCells';
 import type { ReceivingRow } from './receiving-line';
 
 /** 供应商默认一行一格。一张表里都是同一家才合成一格，改一次都改；点“分开选”又各选各的 */

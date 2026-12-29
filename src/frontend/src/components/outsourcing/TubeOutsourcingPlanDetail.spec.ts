@@ -1,3 +1,4 @@
+import { shownCells } from './shownCells.testSupport'
 import { DOMWrapper, flushPromises, mount, shallowMount } from '@vue/test-utils'
 import ElementPlus, { ElMessage, ElOption, ElSelect } from 'element-plus'
 import { AxiosError, CanceledError } from 'axios'
@@ -86,6 +87,7 @@ interface ViewModel {
 const wrappers: ReturnType<typeof shallowMount>[] = []
 async function mountPage(value = structuredClone(order), warehouse = true, props: { actionOnly?: boolean; entryAction?: string; blocked?: boolean } = {}, renderTables = false, renderStubDefaultSlot = false) {
   const wrapper = shallowMount(TubeOutsourcingPlanDetail, { props: { order: value, warehouse, ...props }, global: { plugins: [ElementPlus], renderStubDefaultSlot, stubs: {
+    MergedCell: false, RightBrace: false,
     ProcessingMaterialDetails: { props: ['materials'], template: '<span><slot/></span>' },
     ComponentSourceMaterials: false,
     TubeOutsourcingDetailTable: !renderTables,
@@ -300,7 +302,7 @@ describe('委外总单分次收发', () => {
     expect(wrapper.text()).not.toContain('数量留空或填 0 的行不发出。')
     expect(table.text()).not.toContain('99,999,999,999,999')
     const remaining = table.findAll('th').findIndex(cell => cell.text() === '本单剩余可发（支）')
-    expect(rows[3]!.findAll('td')[remaining]!.text()).toBe('0')
+    expect(shownCells(table)[3]![remaining]).toBe('0')
     vm.entries[3]!.quantity = '1'
     await vm.submit()
     expect(vm.message).toContain('斜管：本次最多可发 0 支')
@@ -324,7 +326,7 @@ describe('委外总单分次收发', () => {
     await choose(2, 'PUBLIC_SEMI:zone-2')
     expect(sources.map(field => field.props('modelValue'))).toEqual(['METAL', 'PUBLIC_SEMI:zone-1', 'PUBLIC_SEMI:zone-2', '', ''])
     const available = table.findAll('th').findIndex(cell => cell.text() === '库区可用（支）')
-    expect(rows.map(row => row.findAll('td')[available]!.text())).toEqual(['—', '21', '34', '—', '—'])
+    expect(shownCells(table).map(cells => cells[available]!)).toEqual(['—', '21', '34', '—', '—'])
     vi.mocked(api.dispatchTubePlan).mockRejectedValueOnce(new AxiosError('超时'))
     await vm.submit()
     expect(api.dispatchTubePlan).toHaveBeenCalledExactlyOnceWith(value.id, expect.objectContaining({ batches: [
@@ -735,14 +737,12 @@ describe('委外总单分次收发', () => {
     expect(wrapper.text()).not.toContain('每部位片数')
     expect(wrapper.get('.plan-entry-table').get('td').text()).toBe('面片')
     expect(wrapper.text()).not.toContain('每套片数')
-    expect(wrapper.get('.plan-entry-table').findAll('tbody tr').map(row => {
-      const cells = row.findAll('td')
-      return ['规格', '来源布料', '材质', '颜色', '面料规格'].map(label => cells[headers.indexOf(label)]!.text())
-    })).toEqual([['50*40', '面布', '涤纶', '蓝', '600D'], ['50*40', '棉料', '无胶棉', '白', '200g']])
-    expect(wrapper.get('.plan-entry-table').findAll('tbody tr').map(row => {
-      const cells = row.findAll('td')
-      return ['可外发多少', '已外发'].map(label => cells[headers.indexOf(label)]!.text())
-    })).toEqual([['200 片', '0 片'], ['200 件', '0 件']])
+    expect(shownCells(wrapper.get('.plan-entry-table')).map(cells =>
+      ['规格', '来源布料', '材质', '颜色', '面料规格'].map(label => cells[headers.indexOf(label)]!)
+    )).toEqual([['50*40', '面布', '涤纶', '蓝', '600D'], ['50*40', '棉料', '无胶棉', '白', '200g']])
+    expect(shownCells(wrapper.get('.plan-entry-table')).map(cells =>
+      ['可外发多少', '已外发'].map(label => cells[headers.indexOf(label)]!)
+    )).toEqual([['200 片', '0 片'], ['200 件', '0 件']])
     vm.entries[1]!.quantity = '3'
     await vm.submit()
     expect(api.dispatchTubePlan).toHaveBeenCalledWith('plan-1', expect.objectContaining({ lines: [], inputs: [{ component_identity: 'piece-1', quantity: '3' }] }), 'v1')

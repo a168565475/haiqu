@@ -6,6 +6,8 @@ import { useIdentityOwnedStorage } from '@/composables/useIdentityOwnedStorage'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import MergedCell from '@/components/common/MergedCell.vue'
+import { textSpans } from '@/utils/mergedCells'
 import TubeOutsourcingDetailTable from './TubeOutsourcingDetailTable.vue'
 import TubeOutsourcingPlanRecords from './TubeOutsourcingPlanRecords.vue'
 import ProcessingMaterialDetails from '@/components/inventory/ProcessingMaterialDetails.vue'
@@ -417,6 +419,33 @@ function entryFactory(id: string) { return (inputMode.value ? props.order.inputs
 function printParent(row: EntryRow) {
   return props.order.lines.find(line => line.id === row.id)?.parent_name || '—'
 }
+/** 上下几行写的一样就合成一格；数量、来源和库区还是一行一格 */
+const spansOf = <Row extends { id: string }>(rows: Row[], columns: Parameters<typeof textSpans<Row>>[1]) => {
+  const spans = textSpans(rows, columns)
+  return new Map(rows.map((row, index) => [row.id, spans[index]!]))
+}
+const specificationText = (row: EntryRow) => entryAttribute(row, 'specification')
+const factoryText = (row: EntryRow) => entryFactory(row.id)
+const printSpans = computed(() => spansOf(entryRows.value, [
+  ['product', () => props.printEntryLabel || ''], ['parent', printParent], null, ['specification', specificationText], ['factory', factoryText],
+]))
+const partSpans = computed(() => spansOf(entryRows.value, [
+  printPieces.value ? ['parent', printParent] : null, null, ['specification', specificationText],
+  ...componentSourceColumns.map(column => [column.key,
+    (row: EntryRow) => (entryMaterial(row).component_source_materials || []).map(source => source[column.sourceField] || '未记录').join('\n')] as const),
+  null, ['factory', factoryText],
+]))
+const entrySpans = computed(() => spansOf(entries.value, [
+  null, ['material', row => entryAttribute(row, 'material')], cutting.value ? ['specification', specificationText] : null,
+  ...(cutting.value ? [['color', (row: EntryRow) => entryAttribute(row, 'fabric_color')] as const]
+    : [['shape', (row: EntryRow) => tubeMaterialColumn(entryMaterial(row), 'shape')] as const, null,
+      ['color', (row: EntryRow) => tubeMaterialColumn(entryMaterial(row), 'spray_color')] as const]),
+  null, ['factory', factoryText],
+]))
+const materialSpans = computed(() => spansOf(materialEntries.value, [
+  null, ['specification', row => materialSpecificationValue(materialSource(row.id) || {})],
+  ['material', row => materialSource(row.id)?.material || ''], ['color', row => materialSource(row.id)?.color || ''],
+]))
 function printedPiece(component: string) {
   return inputMode.value ? printedSources.value.get(component) : undefined
 }
@@ -1338,8 +1367,8 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
   <tbody v-if="printEntryLabel" v-show="!entryHidden" ref="entryTable" class="group-print-rows" :inert="entryHidden || undefined" :aria-label="printEntryLabel">
     <tr v-if="loading || storageError || identityBlocked || message || !mode"><td>{{ printEntryLabel }}</td><td :colspan="requestedMode === 'DISPATCH' ? 10 : 8" role="status">{{ message || (loading ? '正在读取裁片…' : storageError ? storageReason : actionUnavailable) }}</td></tr>
     <tr v-for="row in entryRows" :key="row.id">
-      <td>{{ printEntryLabel }}</td><td>{{ printParent(row) }}</td><td><ProcessingMaterialDetails :materials="entryMaterial(row)">{{ row.name }}</ProcessingMaterialDetails></td>
-      <td>{{ entryAttribute(row, 'specification') }}</td><td>{{ entryFactory(row.id) }}</td>
+      <MergedCell :span="printSpans.get(row.id)?.product">{{ printEntryLabel }}</MergedCell><MergedCell :span="printSpans.get(row.id)?.parent">{{ printParent(row) }}</MergedCell><td><ProcessingMaterialDetails :materials="entryMaterial(row)">{{ row.name }}</ProcessingMaterialDetails></td>
+      <MergedCell :span="printSpans.get(row.id)?.specification">{{ entryAttribute(row, 'specification') }}</MergedCell><MergedCell :span="printSpans.get(row.id)?.factory">{{ entryFactory(row.id) }}</MergedCell>
       <td v-if="mode === 'DISPATCH'" class="num">{{ number(planned(row.id)) }} {{ entryUnit(row.id) }}</td>
       <td class="num">{{ number(mode === 'DISPATCH' ? sent(row.id) : received(row.id)) }} {{ entryUnit(row.id) }}</td>
       <td v-if="mode === 'DISPATCH'" class="num">{{ number(dispatchRemaining(row.id)) }} {{ entryUnit(row.id) }}</td>
@@ -1401,12 +1430,12 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
           <th v-if="showPieceDispatchDemand" class="num">需要外发</th><th v-if="mode === 'DISPATCH'" class="num">可外发多少</th>
           <th v-if="showReceiptDemand" class="num">订单需求量</th><th v-if="mode === 'DISPATCH'" class="num">已外发</th><th v-else class="num">累计入库</th>
           <th v-if="showPieceDispatchDemand" class="num">剩余待发</th><th v-if="printPieces && mode === 'RECEIPT'" class="num">丝印厂待交</th><th class="num">本次数量</th><th>{{ processorDispatch ? '目的车缝厂' : '加工厂' }}</th><th v-if="perLineSources" class="source-column">来源 / 库区</th><th v-else-if="rowReceiptZone">入库库区</th></tr></thead>
-        <tbody><tr v-for="row in entryRows" :key="row.id"><td v-if="printPieces">{{ printParent(row) }}</td><td :title="inputMode ? row.name : undefined"><ProcessingMaterialDetails :materials="entryMaterial(row)">{{ row.name }}</ProcessingMaterialDetails>
+        <tbody><tr v-for="row in entryRows" :key="row.id"><MergedCell v-if="printPieces" :span="partSpans.get(row.id)?.parent">{{ printParent(row) }}</MergedCell><td :title="inputMode ? row.name : undefined"><ProcessingMaterialDetails :materials="entryMaterial(row)">{{ row.name }}</ProcessingMaterialDetails>
           <div v-if="!processorDispatch && printedPiece(row.component)" class="printed-stock">
             <span>回仓已丝印可用 {{ number(printedPiece(row.component)?.printed_available_quantity) }} {{ entryUnit(row.id) }}</span>
             <template v-if="source === 'CUTTING'"><ElButton v-for="stock in printedPiece(row.component)?.stock_zones" :key="stock.zone_id" link type="primary" :disabled="locked" @click="useCutPieceStock(row, stock.zone_id)">从{{ zoneName(stock.zone_id) }}发（{{ dispatchAmount(stock.available_quantity, entryUnit(row.id)) }}）</ElButton></template>
           </div>
-        </td><td>{{ entryAttribute(row, 'specification') }}</td><td v-for="column in componentSourceColumns" :key="column.key"><ComponentSourceMaterials :sources="entryMaterial(row).component_source_materials" :field="column.sourceField" /></td><td v-if="!inputMode">{{ entryUnit(row.id) }}</td>
+        </td><MergedCell :span="partSpans.get(row.id)?.specification">{{ entryAttribute(row, 'specification') }}</MergedCell><MergedCell v-for="column in componentSourceColumns" :key="column.key" :span="partSpans.get(row.id)?.[column.key]"><ComponentSourceMaterials :sources="entryMaterial(row).component_source_materials" :field="column.sourceField" /></MergedCell><td v-if="!inputMode">{{ entryUnit(row.id) }}</td>
           <template v-if="processorDispatch"><td>{{ processorSources.get(row.component)?.order_number }}</td><td class="num">{{ dispatchAmount(processorSources.get(row.component)?.available_quantity, entryUnit(row.id)) }}</td></template>
           <td v-if="showPieceDispatchDemand" class="num">{{ dispatchAmount(planned(row.id), entryUnit(row.id)) }}</td>
           <td v-if="showReceiptDemand" class="num">{{ number(receiptDemand(row.id)) }}</td>
@@ -1425,7 +1454,7 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
               :aria-label="`${row.fieldLabel}本次数量`" :error="sewingQuantityHint(row)" @input="clearQuantityIssue" />
             <ElInput v-else v-model="row.quantity" :disabled="locked" inputmode="numeric" placeholder="0或空白" :aria-label="`${row.name}本次数量`" />
           </td>
-          <td>{{ entryFactory(row.id) }}</td>
+          <MergedCell :span="partSpans.get(row.id)?.factory">{{ entryFactory(row.id) }}</MergedCell>
           <td v-if="perLineSources" class="plan-row-source">
             <ElSelect :model-value="row.sourceKey" :disabled="locked" :aria-label="`${row.fieldLabel ?? row.name}发料来源`" placeholder="选择来源或库区"
               :options="rowSources" :props="{ value: 'key' }" filterable clearable @change="changeRowSource(row, $event)" />
@@ -1446,8 +1475,8 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
         </tr></thead>
         <tbody><tr v-for="row in entries" :key="row.id">
           <td><ProcessingMaterialDetails :materials="mode === 'DISPATCH' ? entryMaterial(row) : { output_material_selection_snapshot: order.lines.find(item => item.id === row.id)?.output_material_selection_snapshot }">{{ row.name }}</ProcessingMaterialDetails></td>
-          <td>{{ entryAttribute(row, 'material') }}</td><td>{{ entryAttribute(row, 'specification') }}</td>
-          <template v-if="cutting"><td>{{ entryAttribute(row, 'fabric_color') }}</td><td class="num">{{ number(entryMaterial(row).pieces_per_set) }}</td></template><template v-else><td>{{ tubeMaterialColumn(entryMaterial(row), 'shape') }}</td><td>{{ tubeMaterialColumn(entryMaterial(row), 'thickness') }}</td><td>{{ tubeMaterialColumn(entryMaterial(row), 'spray_color') }}</td><td>{{ entryAttribute(row, 'cutting_length_mm') }}</td></template>
+          <MergedCell :span="entrySpans.get(row.id)?.material">{{ entryAttribute(row, 'material') }}</MergedCell><MergedCell :span="entrySpans.get(row.id)?.specification">{{ entryAttribute(row, 'specification') }}</MergedCell>
+          <template v-if="cutting"><MergedCell :span="entrySpans.get(row.id)?.color">{{ entryAttribute(row, 'fabric_color') }}</MergedCell><td class="num">{{ number(entryMaterial(row).pieces_per_set) }}</td></template><template v-else><MergedCell :span="entrySpans.get(row.id)?.shape">{{ tubeMaterialColumn(entryMaterial(row), 'shape') }}</MergedCell><td>{{ tubeMaterialColumn(entryMaterial(row), 'thickness') }}</td><MergedCell :span="entrySpans.get(row.id)?.color">{{ tubeMaterialColumn(entryMaterial(row), 'spray_color') }}</MergedCell><td>{{ entryAttribute(row, 'cutting_length_mm') }}</td></template>
           <td v-if="mode === 'DISPATCH'" class="num">{{ number(planned(row.id)) }}</td><td class="num">{{ number(sent(row.id)) }}</td><td v-if="showReceiptDemand" class="num">{{ number(receiptDemand(row.id)) }}</td><td class="num">{{ number(received(row.id)) }}</td>
           <td v-if="tubeDispatch" class="num">{{ number(dispatchRemaining(row.id)) }}
             <div v-if="metalLimits.get(row.id)?.hint" class="muted">{{ metalLimits.get(row.id)?.hint }}</div>
@@ -1457,7 +1486,7 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
             <ElInput v-model="row.quantity" :disabled="locked" inputmode="numeric" placeholder="0或空白" :aria-label="`${row.name}本次数量`" :aria-invalid="quantityIssueRow === row.id || undefined" :aria-describedby="quantityIssueRow === row.id ? `dispatch-quantity-issue-${row.id}` : undefined" @input="clearQuantityIssue" />
             <p v-if="message && quantityIssueRow === row.id" :id="`dispatch-quantity-issue-${row.id}`" class="plan-quantity-issue" role="alert">{{ message }}</p>
           </td>
-          <td>{{ entryFactory(row.id) }}</td>
+          <MergedCell :span="entrySpans.get(row.id)?.factory">{{ entryFactory(row.id) }}</MergedCell>
           <td v-if="perLineSources" class="plan-row-source">
             <ElSelect :model-value="row.sourceKey" :disabled="locked" :aria-label="`${row.name}发料来源`" placeholder="选择来源或库区"
               :options="rowSources" :props="{ value: 'key' }" filterable clearable @change="changeRowSource(row, $event)" />
@@ -1512,7 +1541,7 @@ onBeforeUnmount(() => { disposed = true; requestSequence += 1 })
       </section>
       <p v-if="!perLineSources" class="muted">{{ splitPrinted ? '入库发出与加工点发出合计不能超过本行剩余待发量。' : processorDispatch ? '按丝印厂直接交给目的车缝厂的实际数量登记。' : printPieces && mode === 'RECEIPT' ? '本次收回的裁片将标记为「已丝印」。' : printPieces && mode === 'DISPATCH' ? '可外发数量取当前来源可用量和本单剩余待发量中的较小值。' : mode === 'DISPATCH' ? '可外发多少 = 总单目标数量 - 已外发数量；本次外发不能超过可外发数量，库存来源还需满足实际库存。' : '按实际回货数量填写本次收到的部件，其余留空或填0。加工厂按总单计划显示，回货不匹配外发批次。' }}</p>
       <template v-if="!groupEntry && mode === 'DISPATCH' && cutting && materialEntries.length"><h3>本次附带辅料（选填）</h3><div class="tube-detail-table-wrap"><table ref="materialTable" class="tube-detail-table plan-entry-table plan-material-table" :class="{ 'plan-material-table--parts': partFlow }"><thead><tr><th>辅料</th><template v-if="partFlow"><th>规格</th><th>材质</th><th>颜色</th><th v-if="!inputMode">单位</th></template><th class="num">可外发多少</th><th class="num">已外发</th><th class="num">本次数量</th><th>加工厂</th><th>来源库区</th></tr></thead><tbody><tr v-for="row in materialEntries" :key="row.id">
-        <td><ProcessingMaterialDetails :materials="{ input_material_selection_snapshot: materialSource(row.id)?.material_selection_snapshot }">{{ row.name }}</ProcessingMaterialDetails><span v-if="row.externalSupply">（外供）</span></td><template v-if="partFlow"><td>{{ materialSpecificationValue(materialSource(row.id) || {}) }}</td><td>{{ materialSource(row.id)?.material || '—' }}</td><td>{{ materialSource(row.id)?.color || '—' }}</td><td v-if="!inputMode">{{ materialSource(row.id)?.unit || '—' }}</td></template>
+        <td><ProcessingMaterialDetails :materials="{ input_material_selection_snapshot: materialSource(row.id)?.material_selection_snapshot }">{{ row.name }}</ProcessingMaterialDetails><span v-if="row.externalSupply">（外供）</span></td><template v-if="partFlow"><MergedCell :span="materialSpans.get(row.id)?.specification">{{ materialSpecificationValue(materialSource(row.id) || {}) }}</MergedCell><MergedCell :span="materialSpans.get(row.id)?.material">{{ materialSource(row.id)?.material || '—' }}</MergedCell><MergedCell :span="materialSpans.get(row.id)?.color">{{ materialSource(row.id)?.color || '—' }}</MergedCell><td v-if="!inputMode">{{ materialSource(row.id)?.unit || '—' }}</td></template>
         <td v-if="row.externalSupply" colspan="5" class="num">—</td>
         <template v-else>
         <td class="num">{{ dispatchAmount(materialSource(row.id)?.max_quantity ?? '0', materialSource(row.id)?.unit || '') }}</td><td class="num">{{ dispatchAmount(materialSource(row.id)?.outsourcing_issued_quantity ?? '0', materialSource(row.id)?.unit || '') }}</td>

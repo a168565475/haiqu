@@ -1,6 +1,8 @@
 import { compactDecimal } from '@/utils/compactDecimal';
 import { materialAttributeFields } from '@/utils/materialAttributes';
 import { materialCategory } from '@/utils/receiptMaterialTables';
+import { mergeRows, needsBrace } from '@/utils/mergedCells';
+import type { CellSizes } from '@/utils/mergedCells';
 import {
   purchaseMaterialColor,
   purchaseMaterialColumns,
@@ -8,8 +10,6 @@ import {
 } from '@/views/procurement/purchaseMaterialDisplay';
 import { groupBy, isKnown, mergeRuleOf } from '@/views/procurement/task-order/merge-rules';
 import type { MaterialField } from '@/views/procurement/task-order/merge-rules';
-import { mergeRows, needsBrace } from '@/views/procurement/task-order/merged-cells';
-import type { CellSizes } from '@/views/procurement/task-order/merged-cells';
 import type { ReceivingLine } from './receiving-line';
 import { materialTitle } from './receiving-text';
 

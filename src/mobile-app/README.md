@@ -27,6 +27,16 @@ flutter run
 
 App 默认连 `http://127.0.0.1:8080`，`adb reverse` 把它接到电脑上的 8080。不要用 `10.0.2.2`，后端会拒。模拟器重启以后 `adb reverse` 要再跑一次。用完 `adb emu kill`。
 
+## 功能
+
+底部三个标签：待办、工作台、我的。每个功能是 `lib/features/` 下的一个模块，在 `lib/app/feature_registry.dart` 登记自己认得的入口和去向；有哪些入口、待办里有什么，由服务器按权限给。
+
+| 模块 | 做什么 |
+| --- | --- |
+| `outsourcing` 外发 | 看丝印、车缝的外发单（列表、只看超期、搜索、单子详情），在丝印厂登记拉货 |
+
+登记拉货发出去之前先存在手机上，有了准信才删。没收到结果就关掉的那一笔，再打开 App 或再进登记拉货时先问服务器登记上没有（`lib/features/outsourcing/pending_pickup.dart`）。
+
 ## 检查
 
 ```sh

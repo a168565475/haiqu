@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:erp/app/feature_registry.dart';
+import 'package:erp/app/router.dart';
+import 'package:erp/app/routes.dart';
+import 'package:erp/core/session.dart';
 import 'package:erp/design/components/components.dart';
 import 'package:erp/features/auth/login_page.dart';
 import 'package:erp/features/todo/todo_page.dart';
@@ -202,6 +206,75 @@ void main() {
       await tester.signIn();
       expect(told, 1);
     });
+  });
+
+  testWidgets('open pages stay when the session is confirmed underneath', (
+    tester,
+  ) async {
+    final server = signedInServer();
+    await tester.openApp(
+      server,
+      overrides: [
+        withModules([
+          fakeModule(entries: ['a'], kinds: ['known']),
+        ]),
+      ],
+    );
+    final router = tester.container.read(routerProvider);
+    Future<void> confirm() async {
+      unawaited(tester.container.read(sessionProvider.notifier).restore());
+      await tester.settle();
+      expect(tester.takeException(), isNull);
+    }
+
+    unawaited(router.push('${Routes.entry}/a'));
+    await tester.settle();
+    await confirm();
+    expect(find.text('入口 a'), findsOneWidget);
+
+    // 模块自己打开的一页，再从它打开一个去向。
+    tester
+        .element(find.text('入口 a'))
+        .openPage(const FakeFeaturePage('自己的一页'))
+        .ignore();
+    await tester.settle();
+    await confirm();
+    expect(find.text('自己的一页'), findsOneWidget);
+    tester.element(find.text('自己的一页')).openTarget({
+      'kind': 'known',
+      'id': '7',
+    }).ignore();
+    await tester.settle();
+    await confirm();
+    expect(find.text('去向 known 7'), findsOneWidget);
+
+    for (final under in ['自己的一页', '入口 a']) {
+      await tester.binding.handlePopRoute();
+      await tester.settle();
+      expect(find.text(under), findsOneWidget);
+    }
+  });
+
+  testWidgets('signing out closes the pages a module opened', (tester) async {
+    await tester.openApp(
+      signedInServer(),
+      overrides: [
+        withModules([
+          fakeModule(entries: ['a']),
+        ]),
+      ],
+    );
+    unawaited(tester.container.read(routerProvider).push('${Routes.entry}/a'));
+    await tester.settle();
+    tester
+        .element(find.text('入口 a'))
+        .openPage(const FakeFeaturePage('自己的一页'))
+        .ignore();
+    await tester.settle();
+    tester.container.read(sessionProvider.notifier).expire();
+    await tester.settle();
+    expect(find.byType(LoginPage), findsOneWidget);
+    expect(find.text('自己的一页'), findsNothing);
   });
 
   testWidgets('a person without a role yet sees empty pages, not 没连上', (

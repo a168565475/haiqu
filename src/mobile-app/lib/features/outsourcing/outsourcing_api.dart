@@ -43,9 +43,13 @@ class OrderRow {
     final product = json['product'] as Json;
     final summary = json['plan_summary'] as Json;
     final code = craft['outsourcing_code'] as String;
+    // 待办里也是这样认的：超级管理员看裁片丝印单，列表给的是 TUBE；印在车缝好
+    // 的部位上的单工艺也是丝印，却不是裁片丝印单，丝印单的接口里没有它。
+    final cutPieces = _list(summary['quantity_totals'])
+        .any((amount) => amount.containsKey('receivable_quantity'));
     return OrderRow(
       id: json['id'] as String,
-      access: json['detail_access'] as String,
+      access: cutPieces ? printingAccess : json['detail_access'] as String,
       craftCode: code,
       craftName: craft['name'] as String,
       taskNumber: json['production_task_number'] as String,
@@ -90,7 +94,7 @@ class OrderRow {
 
   final String id;
 
-  /// 接口说能从哪边看：`TUBE` 或 `CUT_PIECE_PRINTING`。
+  /// 打开哪种详情：[printingAccess] 是丝印单，`TUBE` 是车缝单。
   final String access;
   final String craftCode;
   final String craftName;
@@ -110,14 +114,13 @@ class OrderRow {
   /// 丝印：已发；车缝：计划。
   final int outOf;
 
-  /// 按工艺认，不按 [access]：超级管理员看丝印单，[access] 是 `TUBE`。
-  bool get printing => craftCode == printingCode;
+  bool get printing => access == printingAccess;
 
   /// 打开这张单的去向，和待办里给的一样。
   Map<String, dynamic> get target => {
     'kind': 'outsourcing_order',
     'id': id,
-    'access': printing ? printingAccess : 'TUBE',
+    'access': access,
   };
 
   bool get cancelled => status == 'CANCELLED';

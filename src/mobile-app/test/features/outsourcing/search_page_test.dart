@@ -91,6 +91,33 @@ void main() {
     expect(find.byType(OrderTicket), findsOneWidget);
   });
 
+  testWidgets('results hidden behind other crafts are still fetched', (
+    tester,
+  ) async {
+    // 第一页 20 张里只有 1 张是车缝，太短滑不动，得自己接着取。
+    Map<String, Object?> spraying(int i) => {
+      ...sewingRow(id: 'x-$i'),
+      'craft': {
+        'id': 'c-spray',
+        'name': '喷塑',
+        'outsourcing_code': 'POWDER_COATING',
+      },
+    };
+    await open(tester, (SentRequest request) {
+      final page = int.parse(request.query['page']!);
+      return pageReply(
+        page == 1
+            ? [sewingRow(), for (var i = 0; i < 19; i++) spraying(i)]
+            : [for (var i = 0; i < 5; i++) sewingRow(id: 's-$i')],
+        total: 25,
+        page: page,
+        pages: 2,
+      );
+    });
+    await type(tester, '椅');
+    expect(find.byType(OrderTicket), findsNWidgets(6));
+  });
+
   testWidgets('a finished order found by search says 已结束 where the date goes', (
     tester,
   ) async {

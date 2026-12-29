@@ -190,6 +190,30 @@ void main() {
     expect(find.text('单子 TUBE s-0158'), findsOneWidget);
   });
 
+  testWidgets('a printing order of sewn parts opens the way the server says', (
+    tester,
+  ) async {
+    // 拿部位去印的单不是裁片丝印单，丝印单那个接口里没有它。
+    final row = printingRow();
+    (row['plan_summary']! as Map<String, Object?>)
+      ..remove('receivable_quantity')
+      ..remove('transferred_quantity')
+      ..['quantity_totals'] = [
+        {'unit': '件', 'dispatched_quantity': '1200'},
+      ];
+    await tester.openOver(
+      serve(
+        pageReply([
+          {...row, 'detail_access': 'TUBE'},
+        ]),
+      ),
+      const OutsourcingListPage(),
+    );
+    await tester.tap(find.byType(OrderTicket));
+    await tester.settle();
+    expect(find.text('单子 TUBE p-0147'), findsOneWidget);
+  });
+
   testWidgets('a printing order opens 丝印单 also for an administrator', (
     tester,
   ) async {
@@ -248,6 +272,37 @@ void main() {
       await tester.settle();
       expect(pages(server, 2), 1);
       expect(pages(server, 3), 0);
+    });
+
+    testWidgets('a page of the old list does not replace the fresh one', (
+      tester,
+    ) async {
+      final late = Completer<Object>();
+      var fresh = false;
+      final server = serve((SentRequest request) {
+        if (request.query['craft_id'] != 'c-print') return pageReply([]);
+        if (request.query['page'] == '2') return late.future;
+        return pageReply(
+          [
+            for (var i = 0; i < 20; i++)
+              printingRow(id: 'p-$i', transferred: fresh ? 900 : 580),
+          ],
+          total: 40,
+          pages: 2,
+        );
+      });
+      await tester.openOver(server, const OutsourcingListPage());
+      final controller = tester.widget<AppPage>(find.byType(AppPage));
+      fresh = true;
+      // 重取刚开始就滑到底：下一页接在旧的后面，却比重取的晚回来。
+      unawaited(controller.onRefresh!());
+      controller.onNearEnd!();
+      await tester.settle();
+      expect(find.text('1200'), findsNWidgets(20));
+      late.complete(pageReply([], total: 40, page: 2, pages: 2));
+      await tester.settle();
+      expect(find.text('1200'), findsNWidgets(20));
+      expect(find.text('880'), findsNothing);
     });
 
     testWidgets('coming back keeps as many orders as were loaded', (

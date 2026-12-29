@@ -3,10 +3,12 @@ import 'dart:io';
 
 import 'package:erp/core/session.dart';
 import 'package:erp/design/components/components.dart';
+import 'package:erp/features/auth/login_page.dart';
 import 'package:erp/features/outsourcing/pending_pickup.dart';
 import 'package:erp/features/outsourcing/pickup_done_page.dart';
 import 'package:erp/features/outsourcing/pickup_page.dart';
 import 'package:erp/features/outsourcing/printing_order_page.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/app.dart';
@@ -18,6 +20,13 @@ import '../../support/pickup.dart';
 
 const offline = SocketException('断网');
 const words = '“扶手套”只剩 180 件可拉。';
+
+extension on FakeAdapter {
+  /// 发出去的第一笔的编号。
+  String get requestId =>
+      (all(dispatch).first.body! as Map<String, dynamic>)['client_request_id']
+          as String;
+}
 
 void main() {
   /// 手机上存着的那一笔。
@@ -83,7 +92,9 @@ void main() {
 
     testWidgets('a refusal after no answer unlocks the form', (tester) async {
       final server = await submitDrawn(tester, offline);
-      server.replace(dispatch, FakeReply(409, json: errorBody(words)));
+      server
+        ..replace(dispatch, FakeReply(409, json: errorBody(words)))
+        ..on(pickupResult(server.requestId), dataReply({'registered': false}));
       await tester.submit();
       expect(find.text('没登记上'), findsOneWidget);
       await tester.tap(find.text('知道了'));
@@ -184,6 +195,49 @@ void main() {
       await tester.settle();
       await tester.submit();
       expect(server.last(dispatch).headers['If-Match'], '"s-0101-v4"');
+    });
+
+    testWidgets('when others took it all another order can still be chosen', (
+      tester,
+    ) async {
+      final server = await submitDrawn(
+        tester,
+        FakeReply(409, json: errorBody(words)),
+      );
+      server.replace(
+        targets,
+        targetsReply([
+          pickupTarget(reason: '没有可拉的', lines: [pickupLine('坐布', 0)]),
+          drawnTargets[1],
+        ]),
+      );
+      await tester.tap(find.text('知道了'));
+      await tester.settle();
+      expect(tester.canSubmit, isFalse);
+      expect(tester.row('送到').arrow, isTrue);
+      await tester.tap(find.text('送到'));
+      await tester.settle();
+      await tester.choose('军绿');
+      expect(tester.titleBlock.$2, '军绿');
+    });
+
+    testWidgets('when the limits cannot be reloaded it says so', (
+      tester,
+    ) async {
+      final server = await submitDrawn(
+        tester,
+        FakeReply(409, json: errorBody(words)),
+      );
+      server.replace(targets, offline);
+      await tester.tap(find.text('知道了'));
+      await tester.settle();
+      // 旧的可拉数不能当真，先重取。
+      expect(find.text('没连上'), findsOneWidget);
+      expect(find.byType(BottomBar), findsNothing);
+      server.replace(targets, targetsReply(drawnTargets));
+      await tester.tap(find.text('再试一次'));
+      await tester.settle();
+      expect(tester.sum, 1000);
     });
 
     testWidgets('when the chosen order is gone it asks where to again', (
@@ -306,27 +360,175 @@ void main() {
       expect(find.byType(PickupPage), findsNothing);
     });
 
-    testWidgets('leaving while it is still on its way waits for the answer', (
+    testWidgets('while it cannot be checked, pressing 再试一次 twice asks once', (
       tester,
     ) async {
+      final server = await tester.openPickup(
+        [pickupTarget()],
+        pending: pendingPickup(),
+        pendingResult: offline,
+      );
+      final answer = Completer<Object>();
+      server.replace(pickupResult('r-1'), answer.future);
+      await tester.tap(find.text('再试一次'));
+      await tester.pump();
+      await tester.tap(find.text('再试一次'));
+      await tester.pump();
+      answer.complete(dataReply({'registered': false}));
+      await tester.settle();
+      expect(find.byType(AppDialog), findsOneWidget);
+      await tester.tap(find.text('不登记了'));
+      await tester.settle();
+      expect(find.byType(AppDialog), findsNothing);
+    });
+  });
+
+  group('还在路上就离开了', () {
+    /// 填 400 件，按了登记，没等结果就返回丝印单。
+    Future<(FakeAdapter, Completer<Object>)> leave(WidgetTester tester) async {
       final server = await tester.openPickup([pickupTarget()]);
       final answer = Completer<Object>();
       server.on(dispatch, answer.future);
       await tester.fill({'坐布': 400});
       await tester.submit();
       await tester.goBack();
+      expect(find.byType(PrintingOrderPage), findsOneWidget);
+      expect(find.byType(AppDialog), findsNothing);
+      return (server, answer);
+    }
+
+    void answerAsk(FakeAdapter server, bool registered) => server.on(
+      pickupResult(server.requestId),
+      dataReply({'registered': registered}),
+    );
+
+    testWidgets('it says so when it was registered, and reloads 丝印单', (
+      tester,
+    ) async {
+      final (server, answer) = await leave(tester);
+      answerAsk(server, true);
+      final before = server.count(printing);
+      answer.complete(dataReply({}));
+      await tester.settle();
+      expect(find.text('上次那一笔已经登记上了'), findsOneWidget);
+      await tester.tap(find.text('知道了'));
+      await tester.settle();
+      expect(server.count(printing), greaterThan(before));
+      expect(await stored(), isNull);
+    });
+
+    testWidgets('it says so when it was refused', (tester) async {
+      final (server, answer) = await leave(tester);
+      answerAsk(server, false);
+      answer.complete(FakeReply(409, json: errorBody(words)));
+      await tester.settle();
+      expect(find.text('上次那一笔没登记上'), findsOneWidget);
+      await tester.tap(find.text('再登记一次'));
+      await tester.settle();
+      expect(find.text(words, findRichText: true), findsNothing);
+      expect(tester.widget<AppDialog>(find.byType(AppDialog)).text, words);
+      await tester.tap(find.text('知道了'));
+      await tester.settle();
+      expect(await stored(), isNull);
+    });
+
+    testWidgets('going in again before the answer asks before the form', (
+      tester,
+    ) async {
+      final (server, answer) = await leave(tester);
       await tester.tap(find.text('登记拉货'));
       await tester.settle();
-      // 还不知道登上没有，不去问，也不让填新的。
       expect(find.byType(QtyRow), findsNothing);
-      expect(find.byType(AppDialog), findsNothing);
-
+      answerAsk(server, true);
       answer.complete(dataReply({}));
+      await tester.settle();
+      expect(find.text('上次那一笔已经登记上了'), findsOneWidget);
+      expect(find.byType(QtyRow), findsNothing);
+      await tester.tap(find.text('知道了'));
       await tester.settle();
       expect(find.byType(AppDialog), findsNothing);
       expect(find.byType(QtyRow), findsNWidgets(4));
-      expect(tester.sum, 0);
+      expect(server.count(dispatch), 1);
+    });
+
+    testWidgets('a dead connection keeps it for the next time', (tester) async {
+      final (server, answer) = await leave(tester);
+      server.on(pickupResult(server.requestId), offline);
+      answer.complete(offline);
+      await tester.settle();
+      expect(find.byType(AppDialog), findsNothing);
+      expect(await stored(), isNotNull);
+    });
+  });
+
+  group('登录过期', () {
+    testWidgets('a 401 keeps it, after signing in again it is asked about', (
+      tester,
+    ) async {
+      await submitDrawn(tester, FakeReply(401, json: errorBody('没登录')));
+      expect(find.byType(LoginPage), findsOneWidget);
+      expect((await stored())?.summary.total, 1000);
+    });
+  });
+
+  group('没收到结果以后又被拒', () {
+    testWidgets('it asks whether the first one landed before believing it', (
+      tester,
+    ) async {
+      final server = await submitDrawn(tester, offline);
+      server
+        ..replace(dispatch, FakeReply(403, json: errorBody('没有权限')))
+        ..on(pickupResult(server.requestId), dataReply({'registered': true}));
+      await tester.submit();
+      expect(find.byType(AppDialog), findsNothing);
+      expect(find.byType(PickupDonePage), findsOneWidget);
       expect(await stored(), isNull);
     });
+
+    testWidgets('when that cannot be answered it is still unknown', (
+      tester,
+    ) async {
+      final server = await submitDrawn(tester, offline);
+      server
+        ..replace(dispatch, FakeReply(403, json: errorBody('没有权限')))
+        ..on(pickupResult(server.requestId), offline);
+      await tester.submit();
+      expect(tester.note, isNotNull);
+      expect(await stored(), isNotNull);
+    });
+  });
+
+  testWidgets('a phone that cannot store still does not register twice', (
+    tester,
+  ) async {
+    final server = await submitDrawn(tester, offline);
+    // 密钥库坏了的手机：写的时候没报错，读出来什么都没有。
+    FlutterSecureStorage.setMockInitialValues({});
+    server.on(pickupResult(server.requestId), offline);
+    await tester.goBack();
+    await tester.tap(find.text('登记拉货'));
+    await tester.settle();
+    expect(find.text('没连上'), findsOneWidget);
+    expect(find.byType(QtyRow), findsNothing);
+  });
+
+  testWidgets('a start without a session still asks about the stored one', (
+    tester,
+  ) async {
+    // 打开时 me 没问到，工作台却取到了：先问清是谁，再问那一笔。
+    final server = await tester.openPickup(
+      [pickupTarget()],
+      pending: pendingPickup(),
+      pendingResult: dataReply({'registered': true}),
+      sessionKnown: false,
+    );
+    expect(find.text('上次那一笔已经登记上了'), findsOneWidget);
+    await tester.tap(find.text('知道了'));
+    await tester.settle();
+    server.on(dispatch, dataReply({}));
+    await tester.fill({'坐布': 1});
+    await tester.submit();
+    expect(find.byType(PickupDonePage), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

@@ -12,7 +12,6 @@ abstract final class Routes {
   static const password = '/password';
   static const entry = '/entry';
   static const target = '/target';
-  static const page = '/page';
 
   static String tab(int index) => '/tab/$index';
 }
@@ -28,8 +27,18 @@ extension OpenPages on BuildContext {
       push(Routes.target, extra: target);
 
   /// 打开模块自己的下一页，不用在登记表里登记。从那一页回来时才算完。
-  Future<void> openPage(Widget page) => push(Routes.page, extra: page);
+  ///
+  /// 不经过 go_router：登录状态一变它会照地址重建，带在 extra 里的页面就丢了。
+  Future<void> openPage(Widget page) => Navigator.of(this).push(_plain(page));
 
-  /// 用 [page] 换掉现在这一页，按返回回不到这一页。
-  void replacePage(Widget page) => pushReplacement(Routes.page, extra: page);
+  /// 用 [page] 换掉现在这一页，按返回回不到这一页。只能换 [openPage] 打开的。
+  void replacePage(Widget page) =>
+      Navigator.of(this).pushReplacement(_plain(page));
 }
+
+/// 换页不带过渡效果。
+Route<void> _plain(Widget page) => PageRouteBuilder(
+  transitionDuration: Duration.zero,
+  reverseTransitionDuration: Duration.zero,
+  pageBuilder: (_, _, _) => page,
+);

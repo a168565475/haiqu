@@ -71,11 +71,11 @@ class OrderListController extends ChangeNotifier {
   Future<void> more(int craft) async {
     final feed = feedOf(craft);
     if (feed == null || !feed.hasMore || _gettingMore) return;
-    final round = _round;
     _gettingMore = true;
     try {
       final longer = await feed.more();
-      if (round != _round) return;
+      // 等的时候整个重取过了，这是接在旧的后面的，不要。
+      if (!identical(feedOf(craft), feed)) return;
       _feeds = [..._feeds]..[craft] = longer;
       notifyListeners();
     } on ApiError {

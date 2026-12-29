@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:erp/design/components/components.dart';
 import 'package:erp/features/outsourcing/outsourcing_api.dart';
@@ -76,6 +77,7 @@ extension PickupTester on WidgetTester {
     String today = '2026-12-29',
     PendingPickup? pending,
     Object? pendingResult,
+    bool sessionKnown = true,
   }) async {
     final server = signedInServer()
       ..on(printing, dataReply(printingDetail()))
@@ -93,6 +95,13 @@ extension PickupTester on WidgetTester {
       const PrintingOrderPage('p-0147'),
       stored: storedPickup(pending),
     );
+    if (!sessionKnown) {
+      // 杀掉重开，这一次 me 问不到，配置却取到了。
+      final known = server.replies(me);
+      server.replace(me, const SocketException('断网'));
+      await reopenOver(server, const PrintingOrderPage('p-0147'));
+      server.replace(me, known);
+    }
     await tap(find.text('登记拉货'));
     await settle();
     return server;

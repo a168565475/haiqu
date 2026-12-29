@@ -37,6 +37,9 @@ class _PickupPageState extends ConsumerState<PickupPage> {
   /// 发出去没收到结果的那一笔，再按还是发它。
   PendingPickup? _unanswered;
 
+  /// 正在问上一笔、取去向，这时再按“再试一次”不算。
+  bool _starting = false;
+
   @override
   void initState() {
     super.initState();
@@ -52,6 +55,16 @@ class _PickupPageState extends ConsumerState<PickupPage> {
 
   /// 先弄清上一笔，不然返回再进来就能登记第二遍；再取去向。
   Future<void> _start() async {
+    if (_starting) return;
+    _starting = true;
+    try {
+      await _begin();
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<void> _begin() async {
     final last = await resolvePendingPickup(
       context,
       ref,
@@ -143,24 +156,32 @@ class _PickupPageState extends ConsumerState<PickupPage> {
     final person = signedInPerson(ref);
     if (person == null) return;
     _hideKeyboard();
+    final again = _unanswered != null;
     final pending = _unanswered ??= PendingPickup(
       person: person,
       printingOrderId: widget.printingOrderId,
       draft: _form.draft(_remark.text),
       summary: _form.summary(),
     );
+    final store = ref.read(pendingPickupStoreProvider);
     _form.sendingStarted();
-    try {
-      await ref.read(pickupSenderProvider).send(pending);
-    } on ApiError catch (error) {
-      if (!mounted) return;
-      final answered = !canRetry(error);
-      if (answered) _unanswered = null;
-      _form.sendingEnded(answered: answered);
-      if (answered) await _refused(error);
+    final answer = await ref
+        .read(pickupSenderProvider)
+        .send(pending, again: again);
+    // 人已经走开了：存着的留着，回到丝印单会告诉他。
+    if (!mounted) return;
+    if (answer is PickupUnknown) {
+      _form.sendingEnded(answered: false);
       return;
     }
+    await store.clear(pending.draft.requestId);
     if (!mounted) return;
+    if (answer is PickupRefused) {
+      _unanswered = null;
+      _form.sendingEnded(answered: true);
+      await _refused(answer.error);
+      return;
+    }
     context.replacePage(
       PickupDonePage(
         summary: pending.summary,
@@ -181,7 +202,8 @@ class _PickupPageState extends ConsumerState<PickupPage> {
   }
 
   Widget _page() {
-    final target = _form.target;
+    // 没取到的时候，原来的可拉数不能当真，填的数先收着。
+    final target = _form.failed ? null : _form.target;
     return AppPage(
       header: NavBar(
         title: OutsourcingStrings.pickup,

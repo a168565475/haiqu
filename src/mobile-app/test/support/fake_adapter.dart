@@ -52,6 +52,9 @@ class FakeAdapter implements HttpClientAdapter {
   /// 把这个地址的回应全换掉。
   void replace(String request, Object reply) => _replies[request] = [reply];
 
+  /// 这个地址现在的回应。
+  Object replies(String request) => _replies[request]!.last;
+
   List<String> get log => [for (final request in sent) '$request'];
 
   SentRequest last(String request) =>

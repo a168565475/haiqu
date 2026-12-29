@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:erp/app/feature_registry.dart';
+import 'package:erp/app/routes.dart';
 import 'package:erp/design/components/components.dart';
 import 'package:erp/features/outsourcing/pending_pickup.dart';
 import 'package:erp/features/outsourcing/pickup_done_page.dart';
+import 'package:erp/features/outsourcing/pickup_page.dart';
 import 'package:erp/features/outsourcing/printing_order_page.dart';
 import 'package:erp/features/todo/todo_page.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -34,7 +37,11 @@ void main() {
       final read = (await PendingPickupStore().read())!;
       expect(read.toJson(), pendingPickup().toJson());
       expect(read.draft.toBody(), pendingPickup().draft.toBody());
-      await store.clear();
+      // 只删说的那一笔：后来又存了一笔的，不能被上一笔的结果删掉。
+      await store.clear('别的编号');
+      expect(await store.read(), isNotNull);
+      await store.clear('r-1');
+      expect(await store.read(), isNull);
       expect(await PendingPickupStore().read(), isNull);
     },
   );
@@ -178,6 +185,30 @@ void main() {
       expect(await store.read(), isNotNull);
     },
   );
+
+  testWidgets('the form waits for the question asked on opening the app', (
+    tester,
+  ) async {
+    final answer = Completer<Object>();
+    final server = await open(tester, answer.future);
+    server.on(targets, targetsReply([pickupTarget()]));
+    tester
+        .element(find.byType(TodoPage))
+        .openPage(const PickupPage(printingOrderId: 'p-0147'))
+        .ignore();
+    await tester.settle();
+    expect(server.count(pickupResult('r-1')), 1);
+    expect(find.byType(QtyRow), findsNothing);
+
+    answer.complete(dataReply({'registered': false}));
+    await tester.settle();
+    expect(find.byType(AppDialog), findsOneWidget);
+    await tester.tap(find.text('不登记了'));
+    await tester.settle();
+    expect(find.byType(AppDialog), findsNothing);
+    expect(find.byType(QtyRow), findsNWidgets(4));
+    expect(server.count(pickupResult('r-1')), 1);
+  });
 
   testWidgets(
     'another person signed in is not asked about it and it stays stored',

@@ -98,11 +98,11 @@ class _OutsourcingSearchPageState extends ConsumerState<OutsourcingSearchPage> {
   Future<void> _more() async {
     final found = _found;
     if (found == null || !found.hasMore || _gettingMore) return;
-    final round = _round;
     _gettingMore = true;
     try {
       final longer = await found.more();
-      if (mounted && round == _round) setState(() => _found = longer);
+      // 等的时候又搜过了，这是接在旧的后面的，不要。
+      if (mounted && identical(_found, found)) setState(() => _found = longer);
     } on ApiError {
       return;
     } finally {

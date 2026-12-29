@@ -102,9 +102,10 @@ class PickupForm extends ChangeNotifier {
   /// 送到哪张车缝单，还没选就是空的。
   PickupTarget? get target => _target;
 
-  /// 不止一张能送时才用得着选。
-  bool get canChangeTarget =>
-      targets.where((target) => target.available).length > 1;
+  /// 除了选着的，还有别的能送时才用得着选。
+  bool get canChangeTarget => targets.any(
+    (target) => target.available && target.planId != _target?.planId,
+  );
 
   @override
   void dispose() {

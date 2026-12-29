@@ -54,7 +54,15 @@ Map<String, Object?> printingRow({
     'received_quantity': '$received',
     'transferred_quantity': '$transferred',
     'receivable_quantity': '${sent - received - transferred}',
-    'quantity_totals': <Object>[],
+    'quantity_totals': [
+      {
+        'unit': '件',
+        'dispatched_quantity': '$sent',
+        'received_quantity': '$received',
+        'transferred_quantity': '$transferred',
+        'receivable_quantity': '${sent - received - transferred}',
+      },
+    ],
   },
 };
 

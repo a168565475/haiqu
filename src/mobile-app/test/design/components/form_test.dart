@@ -126,6 +126,43 @@ void main() {
     expect(controller.text, '138');
   });
 
+  testWidgets('the hint is level with the label and goes away when typing', (
+    tester,
+  ) async {
+    await tester.pumpComponents([
+      AppField(label: '密码', controller: TextEditingController(), hint: '请输入'),
+    ]);
+    // 量的是字真正落在哪，不是格子
+    double baseline(String text) {
+      final box = tester.renderObject<RenderBox>(find.text(text));
+      return box.localToGlobal(Offset.zero).dy +
+          box.getDryBaseline(box.constraints, TextBaseline.alphabetic)!;
+    }
+
+    expect(baseline('请输入'), moreOrLessEquals(baseline('密码'), epsilon: 0.6));
+
+    await tester.enterText(find.byType(EditableText), 'a');
+    await tester.pump();
+    expect(find.text('请输入'), findsNothing);
+  });
+
+  testWidgets('the message under a password row starts where its label does', (
+    tester,
+  ) async {
+    await tester.pumpComponents([
+      SecretRow(
+        label: '新密码',
+        controller: TextEditingController(),
+        hint: '请输入',
+        error: '密码太短',
+      ),
+    ]);
+    expect(
+      tester.getTopLeft(find.text('密码太短')).dx,
+      tester.getTopLeft(find.text('新密码')).dx,
+    );
+  });
+
   testWidgets('a secret field hides what was typed', (tester) async {
     await tester.pumpComponents([
       AppField(

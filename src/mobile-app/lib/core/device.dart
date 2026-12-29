@@ -1,11 +1,12 @@
 import 'dart:io';
 import 'dart:math';
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'secure_store.dart';
+
 const _key = 'device_id';
-const _store = FlutterSecureStorage();
+const _store = SecureStore();
 
 Future<String>? _pending;
 
@@ -14,10 +15,10 @@ Future<String> deviceId() =>
     _pending ??= _loadOrCreate().whenComplete(() => _pending = null);
 
 Future<String> _loadOrCreate() async {
-  final saved = await _store.read(key: _key);
+  final saved = await _store.read(_key);
   if (saved != null) return saved;
   final created = _uuid();
-  await _store.write(key: _key, value: created);
+  await _store.write(_key, created);
   return created;
 }
 

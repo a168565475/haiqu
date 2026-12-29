@@ -12,6 +12,7 @@ const lightStatusBar = SystemUiOverlayStyle(
   statusBarBrightness: Brightness.dark,
   systemNavigationBarColor: Colors.transparent,
   systemNavigationBarIconBrightness: Brightness.dark,
+  systemNavigationBarContrastEnforced: false,
 );
 
 /// `.top` `.bar` `.sub`：一级页面的深蓝顶部。

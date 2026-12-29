@@ -13,6 +13,7 @@ const darkStatusBar = SystemUiOverlayStyle(
   statusBarBrightness: Brightness.light,
   systemNavigationBarColor: Colors.transparent,
   systemNavigationBarIconBrightness: Brightness.dark,
+  systemNavigationBarContrastEnforced: false,
 );
 
 /// `.nav`：二级页面的白色顶部，带返回。

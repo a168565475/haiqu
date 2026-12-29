@@ -79,7 +79,7 @@ class SecretRow extends StatelessWidget {
     return _KvFrame(
       label: label,
       labelColor: tokens.ink,
-      below: error == null ? null : FieldError(error!),
+      below: error == null ? null : FieldError.inRow(error!),
       child: PlainInput(
         controller: controller,
         hint: hint,

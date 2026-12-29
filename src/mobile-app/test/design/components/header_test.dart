@@ -104,15 +104,18 @@ void main() {
   testWidgets('status bar icons are light on dark and dark on white', (
     tester,
   ) async {
-    Brightness? icons() => tester
+    SystemUiOverlayStyle bars() => tester
         .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
           find.byType(AnnotatedRegion<SystemUiOverlayStyle>).last,
         )
-        .value
-        .statusBarIconBrightness;
+        .value;
+    Brightness? icons() => bars().statusBarIconBrightness;
     await tester.pumpComponents([const DarkHeader(title: '待办')]);
     expect(icons(), Brightness.light);
+    expect(bars().systemNavigationBarContrastEnforced, isFalse);
     await tester.pumpComponents([NavBar(title: '改密码', onBack: () {})]);
     expect(icons(), Brightness.dark);
+    // 系统自己加的那层灰底关掉，底部按键直接落在页面上
+    expect(bars().systemNavigationBarContrastEnforced, isFalse);
   });
 }

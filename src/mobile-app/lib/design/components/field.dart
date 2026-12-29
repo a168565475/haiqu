@@ -98,15 +98,19 @@ class _AppFieldState extends State<AppField> {
 
 /// `.ferr`：输错时的红字。
 class FieldError extends StatelessWidget {
-  const FieldError(this.text, {super.key});
+  const FieldError(this.text, {super.key}) : inRow = false;
+
+  /// 在密码行里，和左边的名字对齐。
+  const FieldError.inRow(this.text, {super.key}) : inRow = true;
 
   final String text;
+  final bool inRow;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: tokens.space.error),
+      padding: EdgeInsets.symmetric(horizontal: inRow ? 0 : tokens.space.error),
       child: Label(text, style: tokens.text.error.copyWith(color: tokens.red)),
     );
   }
@@ -145,7 +149,7 @@ class PlainInput extends StatelessWidget {
         : secret
         ? tokens.text.secret
         : tokens.text.kv;
-    return TextField(
+    final input = TextField(
       controller: controller,
       focusNode: focusNode,
       onChanged: onChanged,
@@ -161,10 +165,20 @@ class PlainInput extends StatelessWidget {
       textAlign: alignEnd ? TextAlign.end : TextAlign.start,
       style: style.copyWith(color: tokens.ink),
       strutStyle: fixedLine(context, style),
-      decoration: InputDecoration.collapsed(
-        hintText: hint,
-        hintStyle: tokens.text.kv.copyWith(color: tokens.t3),
-      ),
+      decoration: const InputDecoration.collapsed(hintText: null),
+    );
+    // 提示的字自己画：输入框自带的那种，中文会比左边的名字低一截。
+    return Stack(
+      alignment: alignEnd ? Alignment.centerRight : Alignment.centerLeft,
+      children: [
+        ValueListenableBuilder(
+          valueListenable: controller,
+          builder: (_, value, _) => value.text.isEmpty
+              ? Label(hint, style: tokens.text.kv.copyWith(color: tokens.t3))
+              : const SizedBox.shrink(),
+        ),
+        input,
+      ],
     );
   }
 }

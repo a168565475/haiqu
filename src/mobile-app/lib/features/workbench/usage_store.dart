@@ -1,7 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../../core/secure_store.dart';
 
 final usageProvider = NotifierProvider<UsageStore, Map<String, int>>(
   UsageStore.new,
@@ -10,7 +11,7 @@ final usageProvider = NotifierProvider<UsageStore, Map<String, int>>(
 /// 每个工作台入口点过几次，只存在这台手机上。
 class UsageStore extends Notifier<Map<String, int>> {
   static const _key = 'entry_usage';
-  static const _store = FlutterSecureStorage();
+  static const _store = SecureStore();
 
   late Future<void> _loaded;
 
@@ -21,7 +22,7 @@ class UsageStore extends Notifier<Map<String, int>> {
   }
 
   Future<void> _load() async {
-    final saved = parse(await _store.read(key: _key));
+    final saved = parse(await _store.read(_key));
     if (ref.mounted) state = saved;
   }
 
@@ -29,7 +30,7 @@ class UsageStore extends Notifier<Map<String, int>> {
     await _loaded;
     if (!ref.mounted) return;
     state = {...state, entry: (state[entry] ?? 0) + 1};
-    await _store.write(key: _key, value: jsonEncode(state));
+    await _store.write(_key, jsonEncode(state));
   }
 
   /// 存坏了就从头记，不值得报错。

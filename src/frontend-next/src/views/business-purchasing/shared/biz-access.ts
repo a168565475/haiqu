@@ -6,6 +6,7 @@ export type BizPermission =
   | 'view_bizorder'
   | 'change_bizorder'
   | 'follow_bizorder'
+  | 'pay_bizpayment'
   | 'view_bizsupplier'
   | 'change_bizsupplier'
   | 'view_bizsupplieraccount'

@@ -22,7 +22,16 @@ import { openAfterLoad } from '../shared/open-after-load';
 import { uploading } from '../shared/uploads';
 import type { DeliveryReading } from './delivery-text';
 import { missingBlanks } from './missing';
-import { fillPacking, fromContent, newBatch, newDraft, orderTotals, toPayload, wrongCount } from './order-model';
+import {
+  fillPacking,
+  fromContent,
+  isBlank,
+  newBatch,
+  newDraft,
+  orderTotals,
+  toPayload,
+  wrongCount
+} from './order-model';
 import type { Draft } from './order-model';
 import { readPayment, writePayment } from './payment-model';
 import type { Payment } from './payment-model';
@@ -118,6 +127,10 @@ export function useOrderEdit() {
     saveError.value = '';
     if (uploading.value) {
       saveError.value = '图片还在上传，传完再保存。';
+      return null;
+    }
+    if (isBlank(draft.value)) {
+      saveError.value = '还没填内容。先填合同编号、供货单位或品名，再保存。';
       return null;
     }
     const wrong = wrongCount(draft.value);

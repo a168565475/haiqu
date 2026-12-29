@@ -98,7 +98,7 @@ onMounted(list.load);
         <ElButton v-if="hasFilters" @click="list.reset">清除筛选</ElButton>
       </template>
     </ListTable>
-    <SupplierDialog ref="dialog" @saved="list.load" />
+    <SupplierDialog ref="dialog" @saved="list.load" @removed="list.load" />
   </ListPage>
 </template>
 

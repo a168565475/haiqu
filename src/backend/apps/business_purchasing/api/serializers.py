@@ -1,11 +1,14 @@
+from decimal import Decimal
+
 from django.core.validators import MaxValueValidator, MinValueValidator
 from rest_framework import serializers
 
 from apps.organizations.models import Employee
 
 from ..models import (
-    AttachmentUse, BizSupplier, BuyerCompany, ContractTemplateVersion, DeliveryKind, OrderStatus, PaymentTerm, PhraseKind,
+    AttachmentUse, BizSupplier, BuyerCompany, ContractTemplateVersion, DeliveryKind, OrderStatus, PaymentKind, PaymentTerm, PhraseKind, SampleRefund,
 )
+from ..ledger import INVOICE_FILTERS, PAY_FILTERS
 from ..permissions import ORDER_ROLES
 from ..settings_services import readable_text
 
@@ -167,6 +170,8 @@ class OrderQuerySerializer(serializers.Serializer):
     order_follower = serializers.UUIDField(required=False)
     status = serializers.ChoiceField(choices=OrderStatus.choices, required=False)
     original = serializers.ChoiceField(choices=["RECEIVED", "MISSING"], required=False)
+    payment = serializers.ChoiceField(choices=list(PAY_FILTERS), required=False)
+    invoice = serializers.ChoiceField(choices=list(INVOICE_FILTERS), required=False)
     delivery_from = serializers.DateField(required=False)
     delivery_to = serializers.DateField(required=False)
 
@@ -189,3 +194,109 @@ class LastPriceQuerySerializer(serializers.Serializer):
 class UploadSerializer(serializers.Serializer):
     file = serializers.FileField()
     kind = serializers.ChoiceField(choices=["image", "document"])
+
+
+def money(**options):
+    return serializers.DecimalField(max_digits=18, decimal_places=2, **options)
+
+
+def file_ids():
+    return serializers.ListField(child=serializers.UUIDField(), max_length=10, default=list)
+
+
+class AccountSerializer(serializers.Serializer):
+    holder = text(255)
+    bank = text(255)
+    number = CleanCharField(max_length=100)
+
+
+class ApplySampleFeeSerializer(serializers.Serializer):
+    note = text(500)
+    account = AccountSerializer(allow_null=True, default=None)
+
+
+class ApplyPaymentSerializer(ApplySampleFeeSerializer):
+    kind = serializers.ChoiceField(choices=[PaymentKind.DEPOSIT, PaymentKind.BALANCE])
+    amount = money(min_value=Decimal("0.01"))
+
+
+class PaymentQuerySerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=["PENDING", "APPROVED", "PAID", "CLOSED"], default="PENDING")
+    q = serializers.CharField(required=False, allow_blank=True, max_length=100)
+
+
+class PaySerializer(serializers.Serializer):
+    paid_on = serializers.DateField()
+    file_ids = file_ids()
+
+
+class ShipmentSerializer(serializers.Serializer):
+    shipped_on = serializers.DateField()
+    quantity = serializers.IntegerField(min_value=1, max_value=100_000_000)
+    batch = serializers.UUIDField(allow_null=True, default=None)
+    note = text(500)
+
+
+class InvoiceSerializer(serializers.Serializer):
+    received_on = serializers.DateField()
+    amount = money(min_value=Decimal("0.01"))
+    file_ids = file_ids()
+
+
+class AdjustmentSerializer(serializers.Serializer):
+    happened_on = serializers.DateField()
+    amount = money()
+    reason = CleanCharField(max_length=500)
+
+    def validate_amount(self, value):
+        if not value:
+            raise serializers.ValidationError("金额不能是 0。")
+        return value
+
+
+class RefundSerializer(AdjustmentSerializer):
+    amount = money(min_value=Decimal("0.01"))
+
+
+RECORD_SERIALIZERS = {"shipment": ShipmentSerializer, "invoice": InvoiceSerializer, "adjustment": AdjustmentSerializer, "refund": RefundSerializer}
+
+
+class ApproversSerializer(serializers.Serializer):
+    employee_ids = serializers.ListField(child=serializers.UUIDField(), max_length=50)
+
+
+class SampleWriteSerializer(serializers.Serializer):
+    sample_no = CleanCharField(max_length=50)
+    name = CleanCharField(max_length=200)
+    quantity = serializers.IntegerField(min_value=1, max_value=1_000_000, allow_null=True, default=None)
+    fee = money(min_value=0, allow_null=True, default=None)
+    ordered_on = serializers.DateField(allow_null=True, default=None)
+    due_on = serializers.DateField(allow_null=True, default=None)
+    is_ordered = serializers.BooleanField(allow_null=True, default=None)
+    refund = serializers.ChoiceField(choices=SampleRefund.choices, allow_blank=True, default="")
+    refunded_on = serializers.DateField(allow_null=True, default=None)
+    offset_order = serializers.UUIDField(allow_null=True, default=None)
+    remark = text(5000)
+    model_no = text(100)
+    coating = text(200)
+    packing = text(500)
+    specification = text(5000)
+    print_note = text(500)
+    image_ids = file_ids()
+
+    def get_fields(self):
+        fields = super().get_fields()
+        fields["supplier"] = related(BizSupplier.objects.all())
+        for role in ("purchaser", "salesperson"):
+            fields[role] = related(Employee.objects.all())
+        return fields
+
+
+class SampleQuerySerializer(serializers.Serializer):
+    q = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    supplier = serializers.UUIDField(required=False)
+    purchaser = serializers.UUIDField(required=False)
+    salesperson = serializers.UUIDField(required=False)
+    ordered = serializers.ChoiceField(choices=["YES", "NO", "OPEN"], required=False)
+    refund = serializers.ChoiceField(choices=[value for value in SampleRefund.values if value], required=False)
+    fee = serializers.ChoiceField(choices=["UNPAID", "PAID"], required=False)

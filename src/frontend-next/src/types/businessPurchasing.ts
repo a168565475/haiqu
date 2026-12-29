@@ -98,6 +98,8 @@ export interface BizSettings {
   template: TemplateVersion | null;
   aliases: StaffAlias[];
   phrases: Phrase[];
+  approvers: string[];
+  everyone: { id: string; name: string; pinyin: string }[];
 }
 
 export interface StaffOption {
@@ -143,6 +145,81 @@ export interface OrderRow extends Record<OrderRole, string> {
   delivery_on: string | null;
   original_received_on: string | null;
   internal_note: string;
+  deposit_paid_on: string | null;
+  /** 应付减定金，登记表上的“余款金额” */
+  balance: string;
+  balance_paid_on: string | null;
+  owing: string;
+  invoice: InvoiceState;
+  shipped_on: string | null;
+  shipped: number;
+  /** 出货减数量；还没出货是 null */
+  difference: number | null;
+}
+
+/** 不含税、没收到、收到一部分、收齐 */
+export type InvoiceState = 'UNTAXED' | 'MISSING' | 'PART' | 'RECEIVED';
+export type PaymentKind = 'DEPOSIT' | 'BALANCE' | 'SAMPLE';
+export type PaymentStatus = 'PENDING' | 'APPROVED' | 'PAID' | 'REJECTED' | 'WITHDRAWN';
+export type PaymentAction = 'approve' | 'reject' | 'withdraw' | 'pay' | 'undo';
+
+export interface Payment {
+  id: string;
+  etag: string;
+  kind: PaymentKind;
+  kind_label: string;
+  status: PaymentStatus;
+  status_label: string;
+  amount: string;
+  note: string;
+  /** 申请时该提醒审批人的 */
+  warnings: string[];
+  order_id: string | null;
+  sample_id: string | null;
+  source_no: string;
+  product_name: string;
+  buyer_name: string;
+  supplier_name: string;
+  payee: { holder: string; bank: string; number: string };
+  applied_by: string;
+  applied_at: string;
+  decided_by: string;
+  decided_at: string | null;
+  reason: string;
+  paid_on: string | null;
+  paid_by: string;
+  receipts: BizFile[];
+  allowed_actions: PaymentAction[];
+}
+
+export interface PaymentPage extends BizPage<Payment> {
+  counts: { PENDING: number; APPROVED: number };
+}
+
+export type RecordKind = 'shipment' | 'invoice' | 'adjustment' | 'refund';
+
+export interface OrderProgress {
+  money: Record<
+    'goods' | 'adjusted' | 'payable' | 'paid' | 'refunded' | 'owing' | 'in_flight' | 'available' | 'invoiced',
+    string
+  >;
+  has_account: boolean;
+  payments: Payment[];
+  shipments: { id: string; shipped_on: string; quantity: number; batch: number | null; note: string }[];
+  batch_progress: { id: string; delivery_on: string | null; quantity: number; shipped: number }[];
+  invoices: { id: string; received_on: string; amount: string; files: BizFile[] }[];
+  adjustments: {
+    id: string;
+    kind: 'ADJUST' | 'REFUND' | 'SAMPLE_OFFSET';
+    kind_label: string;
+    amount: string;
+    happened_on: string;
+    reason: string;
+    /** 样品费抵的，要到样品单里改 */
+    fixed: boolean;
+  }[];
+  /** 点“完成”时还没办的 */
+  unfinished: string[];
 }
 
 export interface OrderLine {
@@ -201,9 +278,10 @@ export interface OrderContent extends Record<OrderRole, string | null> {
   attachments: (BizFile & { use: AttachmentUse })[];
 }
 
-export type OrderAction = 'edit' | 'generate' | 'delete' | 'complete' | 'cancel' | 'reopen' | 'original';
+export type OrderAction =
+  'edit' | 'generate' | 'delete' | 'complete' | 'cancel' | 'reopen' | 'original' | 'apply' | 'record' | 'refund';
 
-export interface OrderDetail extends OrderContent {
+export interface OrderDetail extends OrderContent, OrderProgress {
   id: string;
   status: OrderStatus;
   status_label: string;
@@ -267,6 +345,43 @@ export interface BizWorkbench {
   changed: Listed<WorkbenchOrder>;
   originals: Listed<WorkbenchOrder & { days: number | null }>;
   drafts: Listed<WorkbenchOrder & { updated_at: string }>;
+  payments: Record<'pending' | 'approved', { count: number; amount: string }>;
+  uninvoiced: Listed<WorkbenchOrder & { days: number }>;
+  /** 样品费该退的，order_no 是样品单编号 */
+  refunds: Listed<WorkbenchOrder & { amount: string }>;
   months: { month: string; amount: string }[];
   suppliers: { supplier: string; name: string; amount: string; orders: number }[];
+}
+
+export type SampleRefund = '' | 'WAITING' | 'REFUNDED' | 'OFFSET' | 'NOT_NEEDED';
+export type SampleAction = 'edit' | 'delete' | 'apply';
+/** 印在样品生产任务单上的 */
+export type SampleSheetField = 'model_no' | 'coating' | 'packing' | 'specification' | 'print_note';
+
+export interface Sample extends Record<SampleSheetField, string> {
+  id: string;
+  etag: string;
+  sample_no: string;
+  name: string;
+  quantity: number | null;
+  supplier: string | null;
+  supplier_name: string;
+  has_account: boolean;
+  purchaser: string;
+  salesperson: string;
+  people: Record<'purchaser' | 'salesperson', { id: string; name: string } | null>;
+  fee: string | null;
+  fee_paid_on: string | null;
+  ordered_on: string | null;
+  due_on: string | null;
+  is_ordered: boolean | null;
+  refund: SampleRefund;
+  refund_label: string;
+  refunded_on: string | null;
+  offset_order: { id: string; order_no: string } | null;
+  remark: string;
+  images: BizFile[];
+  payment_status: PaymentStatus | '';
+  payment_label: string;
+  allowed_actions: SampleAction[];
 }

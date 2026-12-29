@@ -1,19 +1,22 @@
 """采购工作台：哪些要出货、哪些合同没收回来、买了多少。只算自己看得到的订单。"""
 from datetime import timedelta
 
-from django.db.models import Count, F, Max, Sum
+from django.db.models import Count, F, OuterRef, Subquery, Sum
 from django.db.models.functions import TruncMonth
 from django.utils import timezone
 
 from .contracts import contract_outdated
-from .models import BizOrderLine, DeliveryKind, OrderStatus
+from .ledger import ledger
+from .models import BizContractVersion, BizOrderLine, DeliveryKind, OrderStatus, PaymentStatus, SampleRefund
 from .orders import loaded
-from .permissions import VIEW_ORDER, sees_all, visible_orders
+from .payments import visible_payments
+from .permissions import VIEW_ORDER, sees_all, visible_orders, visible_samples
 from .pricing import order_totals
 
 SIGNED = (OrderStatus.ACTIVE, OrderStatus.COMPLETED)
 MONTHS = 12
 LISTED = 50
+CONTRACT_AT = Subquery(BizContractVersion.objects.filter(order=OuterRef("pk")).order_by("-version_number").values("created_at")[:1])
 
 
 def _brief(order):
@@ -27,17 +30,23 @@ def _brief(order):
 
 
 def _delivery(order, today):
-    """分批的看下一批；都过了就看最后一批。出货登记做好以前，过没过只能看日期。"""
-    row = {**_brief(order), "delivery_on": order.delivery_on, "batch": None, "batch_count": 0}
+    """还没出完货的排出来，数量是还差多少；分批的看最早没出完的那一批。出完了返回 None。"""
+    book = ledger(order)
+    row = {**_brief(order), "quantity": book.quantity - book.shipped, "delivery_on": order.delivery_on, "batch": None, "batch_count": 0}
+    if book.fully_shipped:
+        return None
     if order.delivery_kind != DeliveryKind.BATCHES:
         return row
-    dated = [(batch.delivery_on, index, batch) for index, batch in enumerate(order.batches.all(), 1) if batch.delivery_on]
-    if not dated:
+    shipped = {}
+    for shipment in order.shipments.all():
+        shipped[shipment.batch_id] = shipped.get(shipment.batch_id, 0) + shipment.quantity
+    batches = list(order.batches.all())
+    left = [(batch.delivery_on, index, rest) for index, batch in enumerate(batches, 1) if batch.delivery_on
+            and (rest := sum(item.quantity for item in batch.quantities.all()) - shipped.get(batch.pk, 0)) > 0]
+    if not left:
         return row
-    coming = [item for item in dated if item[0] >= today]
-    on, index, batch = min(coming, key=lambda item: item[:2]) if coming else max(dated, key=lambda item: item[:2])
-    return {**row, "delivery_on": on, "batch": index, "batch_count": len(order.batches.all()),
-            "quantity": sum(item.quantity for item in batch.quantities.all())}
+    on, index, rest = min(left)
+    return {**row, "delivery_on": on, "batch": index, "batch_count": len(batches), "quantity": rest}
 
 
 def _month_starts(today):
@@ -65,14 +74,19 @@ def _spend(rows, today):
 def workbench(request):
     today = timezone.localdate()
     rows = visible_orders(request)
-    active = list(loaded(rows.filter(status=OrderStatus.ACTIVE)).annotate(contract_at=Max("contracts__created_at")))
-    deliveries = sorted((_delivery(order, today) for order in active),
+    active = list(loaded(rows.filter(status=OrderStatus.ACTIVE)).prefetch_related("shipments").annotate(contract_at=CONTRACT_AT))
+    deliveries = sorted(filter(None, (_delivery(order, today) for order in active)),
                         key=lambda row: (row["delivery_on"] is None, row["delivery_on"] or today, row["order_no"]))
     # 生成合同以后又动过的才去比内容，不逐张比
     changed = [order for order in active if order.contract_at and order.updated_at > order.contract_at + timedelta(seconds=1)
                and contract_outdated(order)]
     waiting = loaded(rows.filter(status__in=SIGNED, original_received_on__isnull=True)).annotate(
-        contract_at=Max("contracts__created_at")).order_by("contract_at", "order_no")
+        contract_at=CONTRACT_AT).order_by("contract_at", "order_no")
+    # 出了货、票还没收齐的，等得久的在前
+    uninvoiced = sorted((order for order in active if order.sum_shipped and ledger(order).invoice in ("MISSING", "PART")),
+                        key=lambda order: order.last_shipped_on)
+    payments = visible_payments(request)
+    refunds = visible_samples(request).filter(refund=SampleRefund.WAITING).select_related("supplier").order_by("created_at")
     drafts = loaded(rows.filter(status=OrderStatus.DRAFT)).order_by("-updated_at")
     return {
         "as_of": today, "own_only": not sees_all(request, VIEW_ORDER),
@@ -83,5 +97,11 @@ def workbench(request):
             **_brief(order), "days": (today - timezone.localdate(order.contract_at)).days if order.contract_at else None,
         } for order in waiting[:LISTED]]},
         "drafts": {"count": drafts.count(), "rows": [{**_brief(order), "updated_at": order.updated_at} for order in drafts[:LISTED]]},
+        "payments": {name: {"count": found.count(), "amount": str(found.aggregate(total=Sum("amount"))["total"] or 0)}
+                     for name, found in (("pending", payments.filter(status=PaymentStatus.PENDING)), ("approved", payments.filter(status=PaymentStatus.APPROVED)))},
+        "uninvoiced": {"count": len(uninvoiced), "rows": [{**_brief(order), "days": (today - order.last_shipped_on).days} for order in uninvoiced[:LISTED]]},
+        "refunds": {"count": refunds.count(), "rows": [{
+            "id": str(row.pk), "order_no": row.sample_no, "supplier_name": (row.supplier.short_name or row.supplier.full_name) if row.supplier else "",
+            "product_name": row.name, "quantity": row.quantity, "amount": str(row.fee or 0)} for row in refunds[:LISTED]]},
         **_spend(rows, today),
     }

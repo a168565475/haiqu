@@ -1,11 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, useTemplateRef } from 'vue';
-import { fetchBizOptions, fetchBizSettings, saveAliases, saveTemplate } from '@/api/businessPurchasing';
+import { fetchBizOptions, fetchBizSettings, saveAliases, saveApprovers, saveTemplate } from '@/api/businessPurchasing';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
-import type { BizOptions, BuyerCompany, Phrase, StaffAlias, TemplateContent } from '@/types/businessPurchasing';
+import type {
+  BizOptions,
+  BizSettings,
+  BuyerCompany,
+  Phrase,
+  StaffAlias,
+  TemplateContent
+} from '@/types/businessPurchasing';
 import PageState from '@/components/page/page-state.vue';
 import { bizError } from '../shared/biz-access';
 import AliasesPanel from './modules/aliases-panel.vue';
+import ApproversPanel from './modules/approvers-panel.vue';
 import BuyersPanel from './modules/buyers-panel.vue';
 import ClausesPanel from './modules/clauses-panel.vue';
 import PaymentPanel from './modules/payment-panel.vue';
@@ -16,18 +24,21 @@ import { useSaving } from './use-saving';
 const loading = ref(true);
 const loadError = ref('');
 const { saving, run } = useSaving();
-const tab = ref<'phrases' | 'clauses' | 'payment' | 'buyers' | 'aliases'>('phrases');
+const tab = ref<'phrases' | 'clauses' | 'payment' | 'buyers' | 'aliases' | 'approvers'>('phrases');
 const buyers = ref<BuyerCompany[]>([]);
 const phrases = ref<Phrase[]>([]);
 const aliases = ref<StaffAlias[]>([]);
+const approvers = ref<string[]>([]);
+const everyone = ref<BizSettings['everyone']>([]);
 const options = ref<BizOptions>();
 const version = ref(0);
 const content = ref<TemplateContent>(newTemplate());
 /** 条款和代号分开存，存了一样，另一样没存的照样提醒 */
-const saved = reactive({ content: '', aliases: '' });
+const saved = reactive({ content: '', aliases: '', approvers: '' });
 const unsaved = computed(() => ({
   content: saved.content !== JSON.stringify(content.value),
-  aliases: saved.aliases !== JSON.stringify(aliases.value)
+  aliases: saved.aliases !== JSON.stringify(aliases.value),
+  approvers: saved.approvers !== JSON.stringify(approvers.value)
 }));
 useUnsavedChanges(
   () => unsaved.value,
@@ -44,11 +55,14 @@ async function load() {
     buyers.value = settings.buyers;
     phrases.value = settings.phrases;
     aliases.value = settings.aliases;
+    approvers.value = settings.approvers;
+    everyone.value = settings.everyone;
     options.value = choices;
     version.value = settings.template?.version_number ?? 0;
     content.value = settings.template?.content ?? newTemplate();
     saved.content = JSON.stringify(content.value);
     saved.aliases = JSON.stringify(aliases.value);
+    saved.approvers = JSON.stringify(approvers.value);
   } catch (error) {
     loadError.value = bizError(error, '设置加载失败，请重试。');
   } finally {
@@ -70,6 +84,12 @@ const submitAliases = () =>
     saved.aliases = JSON.stringify(aliases.value);
   }, '代号已保存。');
 
+const submitApprovers = () =>
+  run(async () => {
+    await saveApprovers(approvers.value);
+    saved.approvers = JSON.stringify(approvers.value);
+  }, '审批人已保存。');
+
 onMounted(load);
 </script>
 
@@ -85,6 +105,7 @@ onMounted(load);
             <ElTabPane label="付款方式" name="payment" />
             <ElTabPane label="购货单位" name="buyers" />
             <ElTabPane label="负责人代号" name="aliases" />
+            <ElTabPane label="付款审批人" name="approvers" />
           </ElTabs>
           <ElButton v-if="tab === 'phrases'" type="primary" @click="phrasesPanel?.open()">添加</ElButton>
           <ElButton v-else-if="tab === 'buyers'" type="primary" @click="buyersPanel?.open()">添加</ElButton>
@@ -97,6 +118,15 @@ onMounted(load);
           >
             保存
           </ElButton>
+          <ElButton
+            v-else-if="tab === 'approvers'"
+            type="primary"
+            :disabled="!unsaved.approvers"
+            :loading="saving"
+            @click="submitApprovers"
+          >
+            保存
+          </ElButton>
           <ElButton v-else type="primary" :disabled="!unsaved.content" :loading="saving" @click="saveContent">
             保存
           </ElButton>
@@ -106,6 +136,7 @@ onMounted(load);
           <ClausesPanel v-else-if="tab === 'clauses'" v-model="content" />
           <PaymentPanel v-else-if="tab === 'payment'" v-model="content" :terms="options?.payment_terms ?? []" />
           <BuyersPanel v-else-if="tab === 'buyers'" ref="buyersPanel" v-model="buyers" />
+          <ApproversPanel v-else-if="tab === 'approvers'" v-model="approvers" :everyone="everyone" />
           <AliasesPanel v-else v-model="aliases" :employees="options?.employees ?? []" />
         </div>
       </div>

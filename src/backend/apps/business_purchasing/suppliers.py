@@ -97,3 +97,14 @@ def update_supplier(request, pk, data):
     _apply(request, supplier, dict(data))
     _audit(request, supplier, "UPDATE", before)
     return suppliers().get(pk=supplier.pk)
+
+
+def set_first_account(request, supplier, account):
+    """申请付款时顺手补上收款账户；已经有的不动。"""
+    if any(getattr(supplier, name) for name in ACCOUNT_FIELDS):
+        raise ValidationError({"account": "这家供应商已经有收款账户了，请刷新页面。"})
+    before = _snapshot(supplier)
+    for name in ACCOUNT_FIELDS:
+        setattr(supplier, name, account[name.removeprefix("account_")].strip())
+    supplier.save()
+    _audit(request, supplier, "UPDATE", before)

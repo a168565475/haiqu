@@ -5,12 +5,14 @@ import { Plus } from '@element-plus/icons-vue';
 import { fetchBizWorkbench } from '@/api/businessPurchasing';
 import { onPageReturn } from '@/composables/usePageActive';
 import { formatAmount } from '@/utils/format';
+import type { WorkbenchOrder } from '@/types/businessPurchasing';
 import { useAuthStore } from '@/stores/auth';
 import PagePanel from '@/components/page/page-panel.vue';
 import PageState from '@/components/page/page-state.vue';
 import { useRequest } from '@/views/workbench/components/use-request';
 import { longDate, shortDay } from '@/views/workbench/components/workbench-text';
 import { useBizAccess } from '../shared/biz-access';
+import { yuan } from '../shared/payment-status';
 import { daysLeft, deliveryColumns } from './delivery-columns';
 import OrderColumn from './modules/order-column.vue';
 import SpendPanels from './modules/spend-panels.vue';
@@ -27,6 +29,20 @@ const {
 onPageReturn(refresh);
 
 const columns = computed(() => (summary.value ? deliveryColumns(summary.value.deliveries, summary.value.as_of) : []));
+const draftLink = (row: WorkbenchOrder) => ({
+  name: can('change_bizorder') ? 'biz-order-edit' : 'biz-order-detail',
+  params: { orderId: row.id }
+});
+const sampleLink = (row: WorkbenchOrder) => ({ name: 'biz-samples', query: { sample: row.id } });
+const payments = computed(() => {
+  const rows = summary.value?.payments;
+  return rows
+    ? [
+        { status: 'PENDING', label: '等审批', ...rows.pending },
+        { status: 'APPROVED', label: '批了，等付款', ...rows.approved }
+      ]
+    : [];
+});
 const orders = (query: Record<string, string>) => ({ name: 'biz-orders', query });
 </script>
 
@@ -82,9 +98,41 @@ const orders = (query: Record<string, string>) => ({ name: 'biz-orders', query }
               :count="summary.drafts.count"
               :rows="summary.drafts.rows"
               :to="orders({ status: 'DRAFT' })"
-              :edit="can('change_bizorder')"
+              :link="draftLink"
             >
               <template #side="{ row }">{{ shortDay(row.updated_at) }} 改的</template>
+            </OrderColumn>
+          </div>
+        </PagePanel>
+        <PagePanel title="钱和发票" flush>
+          <div class="columns is-contract">
+            <section class="pay-column" aria-label="付款">
+              <RouterLink
+                v-for="row in payments"
+                :key="row.status"
+                :to="{ name: 'biz-payments', query: { status: row.status } }"
+              >
+                <span>{{ row.label }}</span>
+                <span class="text-secondary">{{ row.count ? yuan(row.amount) : '' }}</span>
+                <b :class="{ 'is-zero': !row.count }">{{ row.count }}</b>
+              </RouterLink>
+            </section>
+            <OrderColumn
+              title="出了货，票没收齐"
+              :count="summary.uninvoiced.count"
+              :rows="summary.uninvoiced.rows"
+              :to="orders({ invoice: 'MISSING' })"
+            >
+              <template #mark="{ row }">{{ row.days ? `出货 ${row.days} 天` : '今天出的' }}</template>
+            </OrderColumn>
+            <OrderColumn
+              title="样品费该退"
+              :count="summary.refunds.count"
+              :rows="summary.refunds.rows"
+              :to="{ name: 'biz-samples', query: { refund: 'WAITING' } }"
+              :link="sampleLink"
+            >
+              <template #mark="{ row }">{{ yuan(row.amount) }}</template>
             </OrderColumn>
           </div>
         </PagePanel>
@@ -114,6 +162,34 @@ const orders = (query: Record<string, string>) => ({ name: 'biz-orders', query }
 
   &.is-contract {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.pay-column {
+  border-left: 1px solid var(--erp-color-border);
+
+  a {
+    display: grid;
+    align-items: baseline;
+    gap: 12px;
+    grid-template-columns: minmax(0, 1fr) auto 32px;
+    padding: 10px 14px 6px 16px;
+    line-height: 24px;
+
+    &:hover {
+      background: var(--erp-color-hover);
+    }
+  }
+
+  b {
+    font-size: 20px;
+    font-weight: 600;
+    text-align: right;
+  }
+
+  .is-zero {
+    color: var(--erp-color-text-muted);
+    font-weight: 400;
   }
 }
 

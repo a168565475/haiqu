@@ -85,10 +85,10 @@ class OrderTests(BusinessPurchasingCase):
         products = [{**product, "image_ids": [], "lines": []} for product in other["products"]]
         self.assertEqual(self.post(self.sales, "orders/", self.order_data(self.sales, products=products)).status_code, 400)
 
-    def test_empty_draft_can_be_saved(self):
-        response = self.post(self.sales, "orders/", {})
+    def test_barely_started_draft_can_be_saved(self):
+        response = self.post(self.sales, "orders/", {"order_no": "T1"})
         self.assertEqual(response.status_code, 201, response.data)
-        for word in ("订单号", "购货单位", "供应商", "业务", "付款方式", "还没有产品", "交期"):
+        for word in ("购货单位", "供应商", "业务", "付款方式", "还没有产品", "交期"):
             self.assertIn(word, self.problems(response))
 
     def test_checks_before_contract(self):
@@ -132,6 +132,12 @@ class OrderTests(BusinessPurchasingCase):
         self.assertEqual(self.save(self.sales, response, internal_note="一").status_code, 200)
         self.assertEqual(self.save(self.sales, response, internal_note="二").status_code, 412)
 
+    def test_blank_order_is_not_saved(self):
+        for blank in ({}, {"order_no": "  ", "salesperson": str(self.sales.employee.pk), "products": [{"name": " "}]}):
+            self.assertEqual(self.post(self.sales, "orders/", blank).status_code, 400)
+        self.assertFalse(BizOrder.objects.exists())
+        self.assertEqual(self.post(self.sales, "orders/", {"products": [{"name": "折叠椅"}]}).status_code, 201)
+
     def test_double_click_creates_one(self):
         key, data = "11111111-1111-4111-8111-111111111111", self.order_data(self.sales)
         ids = {self.post(self.sales, "orders/", data, key=key).data["data"]["id"] for _ in range(2)}
@@ -144,9 +150,8 @@ class OrderTests(BusinessPurchasingCase):
         self.assertEqual(self.post(self.sales, f"{path}cancel/", {"reason": "x"}, etag=response["ETag"]).status_code, 409)
         active = self.post(self.sales, f"{path}contracts/", etag=response["ETag"])
         self.assertEqual(active.data["data"]["status"], "ACTIVE")
-        self.assertEqual(self.post(self.sales, path, etag=active["ETag"], method="delete").status_code, 409)
         self.assertEqual(self.save(self.sales, active, supplier=None).status_code, 400)
-        self.assertEqual(active.data["data"]["allowed_actions"], ["edit", "generate", "cancel"])
+        self.assertEqual(active.data["data"]["allowed_actions"], ["edit", "generate", "apply", "cancel", "delete"])
         self.assertEqual(self.post(self.sales, f"{path}complete/", etag=active["ETag"]).status_code, 403)
         done = self.post(boss, f"{path}complete/", etag=active["ETag"])
         self.assertEqual(self.save(self.sales, done).status_code, 409)
@@ -154,7 +159,7 @@ class OrderTests(BusinessPurchasingCase):
         again = self.post(boss, f"{path}reopen/", {"reason": "点错了"}, etag=done["ETag"])
         self.assertEqual(self.post(self.sales, f"{path}cancel/", etag=again["ETag"]).status_code, 400)
         cancelled = self.post(self.sales, f"{path}cancel/", {"reason": "客户取消"}, etag=again["ETag"])
-        self.assertEqual((cancelled.data["data"]["status"], cancelled.data["data"]["allowed_actions"]), ("CANCELLED", []))
+        self.assertEqual((cancelled.data["data"]["status"], cancelled.data["data"]["allowed_actions"]), ("CANCELLED", ["delete"]))
 
     def test_switching_from_other_to_a_percentage(self):
         for amount in (None, "9"):

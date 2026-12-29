@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Plus, Refresh } from '@element-plus/icons-vue';
-import { fetchBizOptions, fetchBizOrders } from '@/api/businessPurchasing';
+import { ElMessage } from 'element-plus';
+import { Download, Plus, Refresh } from '@element-plus/icons-vue';
+import { exportBizOrders, fetchBizOptions, fetchBizOrders } from '@/api/businessPurchasing';
 import { useListPage } from '@/hooks/use-list-page';
+import { downloadBlob } from '@/utils/download';
 import { formatAmount, formatDate, formatQuantity } from '@/utils/format';
 import type { BizOptions, OrderRow } from '@/types/businessPurchasing';
 import CellLink from '@/components/list/cell-link.vue';
@@ -13,11 +15,14 @@ import ListSearch from '@/components/list/list-search.vue';
 import ListTable from '@/components/list/list-table.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import { bizError, useBizAccess } from '../shared/biz-access';
+import { removeOrder } from '../shared/delete';
 import { STATUS_OPTIONS, orderTone } from '../shared/order-status';
+import { invoiceLabels, invoiceTone } from '../shared/payment-status';
 
 const router = useRouter();
 const can = useBizAccess();
 const options = ref<BizOptions>();
+const chosen = (filters: object) => Object.fromEntries(Object.entries(filters).filter(([, value]) => value));
 const list = useListPage<
   OrderRow,
   {
@@ -27,6 +32,8 @@ const list = useListPage<
     order_follower: string;
     status: string;
     original: string;
+    payment: string;
+    invoice: string;
     delivery_from: string;
     delivery_to: string;
   }
@@ -38,6 +45,8 @@ const list = useListPage<
     order_follower: '',
     status: '',
     original: '',
+    payment: '',
+    invoice: '',
     delivery_from: '',
     delivery_to: ''
   }),
@@ -46,12 +55,27 @@ const list = useListPage<
     fetchBizOrders({
       page: state.page,
       page_size: state.pageSize,
-      ...Object.fromEntries(Object.entries(state.filters).filter(([, value]) => value))
+      ...chosen(state.filters)
     }),
   errorMessage: error => bizError(error, '订单加载失败，请稍后重试。'),
   refreshOnReturn: true
 });
 const { rows, total, loading, error: listError, draft, state, hasFilters } = list;
+const exporting = ref(false);
+async function download() {
+  exporting.value = true;
+  try {
+    const { blob, filename } = await exportBizOrders(chosen(state.filters));
+    downloadBlob(blob, filename ?? '下单付款登记.xlsx');
+  } catch (error) {
+    ElMessage.error(bizError(error, '导出失败，请重试。'));
+  } finally {
+    exporting.value = false;
+  }
+}
+const remove = async (id: string) => {
+  if (await removeOrder(id)) list.load();
+};
 const deliveryRange = computed<[string, string] | null>({
   get: () =>
     draft.delivery_from && draft.delivery_to ? ([draft.delivery_from, draft.delivery_to] as [string, string]) : null,
@@ -75,6 +99,7 @@ onMounted(async () => {
   <ListPage title="购销订单">
     <template #actions>
       <ElButton :icon="Refresh" :loading="loading" @click="list.load">刷新</ElButton>
+      <ElButton :icon="Download" :loading="exporting" @click="download">导出</ElButton>
       <ElButton
         v-if="can('change_bizorder')"
         type="primary"
@@ -107,6 +132,16 @@ onMounted(async () => {
         <ElSelect v-model="draft.original" clearable aria-label="正本合同" placeholder="正本：全部">
           <ElOption label="已收到" value="RECEIVED" />
           <ElOption label="未收到" value="MISSING" />
+        </ElSelect>
+        <ElSelect v-model="draft.payment" clearable aria-label="付款情况" placeholder="付款：全部">
+          <ElOption label="定金没付" value="DEPOSIT_DUE" />
+          <ElOption label="还欠钱" value="OWING" />
+          <ElOption label="付清了" value="SETTLED" />
+        </ElSelect>
+        <ElSelect v-model="draft.invoice" clearable aria-label="发票" placeholder="发票：全部">
+          <ElOption label="没收齐" value="MISSING" />
+          <ElOption label="已收到" value="RECEIVED" />
+          <ElOption label="不含税" value="UNTAXED" />
         </ElSelect>
         <ElDatePicker
           v-model="deliveryRange"
@@ -154,14 +189,47 @@ onMounted(async () => {
       <ElTableColumn label="定金金额" width="110" align="right">
         <template #default="{ row }">{{ formatAmount(row.deposit_amount, '') }}</template>
       </ElTableColumn>
+      <ElTableColumn label="定金付款日期" width="116">
+        <template #default="{ row }">{{ formatDate(row.deposit_paid_on) }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="余款金额" width="120" align="right">
+        <template #default="{ row }">{{ formatAmount(row.balance, '') }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="余款付款日期" width="150">
+        <template #default="{ row }">
+          {{ formatDate(row.balance_paid_on) }}
+          <span v-if="row.balance_paid_on && Number(row.owing) > 0" class="text-12px text-secondary">没付清</span>
+        </template>
+      </ElTableColumn>
       <ElTableColumn label="正本合同" width="96">
         <template #default="{ row }">
           <StatusTag v-if="row.original_received_on" label="已收到" tone="done" />
           <template v-else>—</template>
         </template>
       </ElTableColumn>
+      <ElTableColumn label="发票" width="106">
+        <template #default="{ row }">
+          <StatusTag
+            v-if="invoiceLabels[(row as OrderRow).invoice]"
+            :label="invoiceLabels[(row as OrderRow).invoice]"
+            :tone="invoiceTone[(row as OrderRow).invoice]"
+          />
+          <template v-else>—</template>
+        </template>
+      </ElTableColumn>
       <ElTableColumn label="交期" width="110">
         <template #default="{ row }">{{ formatDate(row.delivery_on) }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="出货日期" width="110">
+        <template #default="{ row }">{{ formatDate(row.shipped_on) }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="出货数量" width="90" align="right">
+        <template #default="{ row }">{{ row.shipped ? formatQuantity(row.shipped) : '—' }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="发货数据" width="90" align="right">
+        <template #default="{ row }">
+          <span :class="{ 'is-off': row.difference && row.status !== 'CANCELLED' }">{{ row.difference ?? '—' }}</span>
+        </template>
       </ElTableColumn>
       <ElTableColumn label="状态" width="90">
         <template #default="{ row }">
@@ -169,7 +237,7 @@ onMounted(async () => {
         </template>
       </ElTableColumn>
       <ElTableColumn label="备注" prop="internal_note" min-width="160" show-overflow-tooltip />
-      <ElTableColumn v-if="can('change_bizorder')" label="操作" width="76" align="center" fixed="right">
+      <ElTableColumn v-if="can('change_bizorder')" label="操作" width="136" align="center" fixed="right">
         <template #default="{ row }">
           <ElButton
             size="small"
@@ -178,6 +246,7 @@ onMounted(async () => {
           >
             复制
           </ElButton>
+          <ElButton class="ml-8px!" size="small" plain type="danger" @click="remove(row.id)">删除</ElButton>
         </template>
       </ElTableColumn>
       <template #empty>
@@ -189,6 +258,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.is-off {
+  color: var(--erp-color-danger);
+}
+
 :deep(.is-cancelled) {
   color: var(--erp-color-text-secondary);
 }

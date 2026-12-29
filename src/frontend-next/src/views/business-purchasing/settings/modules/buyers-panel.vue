@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue';
-import { createBuyer, fetchBizSettings, updateBuyer } from '@/api/businessPurchasing';
+import { createBuyer, deleteBuyer, fetchBizSettings, updateBuyer } from '@/api/businessPurchasing';
 import type { BizFile, BuyerCompany } from '@/types/businessPurchasing';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
+import { confirmDelete } from '../../shared/delete';
 import FilePicker from '../../shared/file-picker.vue';
 import { useSaving } from '../use-saving';
 
@@ -27,6 +28,11 @@ async function submit() {
   visible.value = false;
   buyers.value = (await fetchBizSettings()).buyers;
 }
+async function remove(row: BuyerCompany) {
+  if (!(await confirmDelete(`删除购货单位 ${row.full_name}？`))) return;
+  if (!(await run(() => deleteBuyer(row.id, row.etag ?? ''), '已删除。'))) return;
+  buyers.value = (await fetchBizSettings()).buyers;
+}
 defineExpose({ open });
 </script>
 
@@ -41,8 +47,11 @@ defineExpose({ open });
     <ElTableColumn label="状态" width="90">
       <template #default="{ row }">{{ row.is_disabled ? '停用' : '在用' }}</template>
     </ElTableColumn>
-    <ElTableColumn label="操作" width="90">
-      <template #default="{ row }"><ElButton link type="primary" @click="open(row)">修改</ElButton></template>
+    <ElTableColumn label="操作" width="130">
+      <template #default="{ row }">
+        <ElButton link type="primary" @click="open(row)">修改</ElButton>
+        <ElButton link type="danger" @click="remove(row)">删除</ElButton>
+      </template>
     </ElTableColumn>
   </ElTable>
   <AppWindowDialog v-model="visible" :title="buyer.id ? '修改购货单位' : '添加购货单位'" :width="560">

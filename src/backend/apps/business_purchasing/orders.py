@@ -10,6 +10,7 @@ from apps.core.audit import write_audit_log
 
 from .files import claim_file, order_file_ids
 from .idempotency import claim
+from .ledger import order_ledger, with_ledger
 from .lookup import find_or_404
 from .models import (
     AttachmentUse, BizBatchQuantity, BizOrder, BizOrderAttachment, BizOrderBatch, BizOrderLine, BizOrderProduct,
@@ -29,7 +30,7 @@ REFERENCES = ("buyer", "supplier", *ORDER_ROLES)
 
 
 def loaded(queryset):
-    return queryset.select_related("buyer", "supplier", "created_by", "template_version", *ORDER_ROLES).prefetch_related(
+    return with_ledger(queryset).select_related("buyer", "supplier", "created_by", "template_version", *ORDER_ROLES).prefetch_related(
         "products__images__file", "products__lines__color_image", "batches__quantities", "attachments__file")
 
 
@@ -135,8 +136,24 @@ def _save_attachments(request, order, rows, known):
         BizOrderAttachment.objects.update_or_create(order=order, file=file, defaults={"use": use, "position": position})
 
 
+def _check_payments(order, supplier_before):
+    """申请过付款的单子，供应商不能换；改完总价，在途的申请不能比欠的还多。"""
+    if order.supplier_id != supplier_before and order.payments.exclude(status__in=["REJECTED", "WITHDRAWN"]).exists():
+        raise Conflict("这张订单已经申请过付款，供应商不能换。")
+    book = order_ledger(order.pk)
+    if book.in_flight and book.in_flight > book.owing:
+        raise Conflict(f"还有 {book.in_flight:,.2f} 的付款申请没办完，比改完以后欠的 {book.owing:,.2f} 还多，请先撤回申请。")
+
+
+def _check_not_blank(data):
+    """合同编号、供货单位、品名一样都没有的，存了在列表里就是一条空的，认不出来。"""
+    if not (order_no_text(data["order_no"]) or data["supplier"] or any(row["name"].strip() for row in data["products"])):
+        raise ValidationError({"order_no": "还没填内容。先填合同编号、供货单位或品名，再保存。"})
+
+
 @transaction.atomic
 def save_order(request, data, pk=None):
+    _check_not_blank(data)
     if pk is None:
         mutation, replayed = claim(request, "CREATE_ORDER")
         if replayed:
@@ -148,6 +165,7 @@ def save_order(request, data, pk=None):
         if order.status not in EDITABLE:
             raise Conflict(f"订单{order.get_status_display()}，不能再改。")
     creating = pk is None
+    supplier_before = order.supplier_id
     known = set() if creating else order_file_ids(order)
     written = set() if creating else order_phrases(order)
     order.order_no = order_no_text(data["order_no"])
@@ -167,6 +185,9 @@ def save_order(request, data, pk=None):
     order.save()
     lines_by_key = _save_products(request, order, data["products"], known)
     is_batched = order.delivery_kind == DeliveryKind.BATCHES
+    if shipped := order.batches.filter(shipments__isnull=False).exclude(
+            pk__in=[row.get("id") for row in data["batches"] if row.get("id")] if is_batched else []).first():
+        raise Conflict(f"第{shipped.position + 1}批已经登记过出货，不能去掉。")
     batches = _save_batches(order, data["batches"] if is_batched else [], lines_by_key)
     _save_attachments(request, order, data["attachments"], known)
 
@@ -181,19 +202,11 @@ def save_order(request, data, pk=None):
     if order.delivery_kind in (DeliveryKind.AFTER_READY, DeliveryKind.BATCHES):
         order.delivery_on = delivery_date(order, batches)
     order.save()
+    if not creating:
+        _check_payments(order, supplier_before)
     remember(order_phrases(order) - written)
     _audit(request, order, "CREATE" if creating else "UPDATE", amount=str(order_totals(order)["amount"]))
     return loaded(BizOrder.objects).get(pk=order.pk)
-
-
-@transaction.atomic
-def delete_draft(request, pk):
-    order = lock_order(request, pk)
-    require_matching_etag(request, order)
-    if order.status != OrderStatus.DRAFT:
-        raise Conflict("只有草稿能删，已经生成过合同的请用取消。")
-    _audit(request, order, "DELETE")
-    order.delete()
 
 
 CHANGES = {
@@ -210,6 +223,8 @@ def change_status(request, pk, change, reason=""):
     require_matching_etag(request, order)
     if order.status not in sources:
         raise Conflict(f"订单{order.get_status_display()}，不能{label}。")
+    if change != "reopen" and order_ledger(pk).in_flight:
+        raise Conflict(f"还有付款申请没办完，请先撤回，再{label}。")
     reason = reason.strip()
     if needs_reason and not reason:
         raise ValidationError({"reason": f"请填写{label}的原因。"})

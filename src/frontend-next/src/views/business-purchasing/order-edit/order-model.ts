@@ -167,6 +167,10 @@ export function wrongCount(draft: Draft): number {
   ].filter(Boolean).length;
 }
 
+/** 合同编号、供货单位、品名一样都没填：存了在列表里就是一条空的，不让存 */
+export const isBlank = (draft: Draft) =>
+  !draft.order_no.trim() && !draft.supplier && !draft.products.some(product => product.name.trim());
+
 /** 回车多出来的空白行不算数：不提醒、也不保存；整个产品都空着时留一行 */
 export function usedLines(product: DraftProduct): DraftLine[] {
   const used = product.lines.filter(

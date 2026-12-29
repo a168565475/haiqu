@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { createBizSupplier, fetchBizSupplier, newSubmitKey, updateBizSupplier } from '@/api/businessPurchasing';
+import {
+  createBizSupplier,
+  deleteBizSupplier,
+  fetchBizSupplier,
+  newSubmitKey,
+  updateBizSupplier
+} from '@/api/businessPurchasing';
 import type { BizFile, BizSupplier, RatingKey } from '@/types/businessPurchasing';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import { bizError, isConflict, isStale, useBizAccess } from './biz-access';
+import { confirmDelete } from './delete';
 import FilePicker from './file-picker.vue';
 
 /** 供应商资料：列表页和录订单时共用 */
-const emit = defineEmits<{ saved: [supplier: BizSupplier] }>();
+const emit = defineEmits<{ saved: [supplier: BizSupplier]; removed: [] }>();
 const can = useBizAccess();
 
 const RATINGS: { key: RatingKey; label: string }[] = [
@@ -113,6 +120,22 @@ async function save() {
   }
 }
 
+async function remove() {
+  if (!(await confirmDelete(`删除供应商 ${form.full_name}？`))) return;
+  saving.value = true;
+  error.value = '';
+  try {
+    await deleteBizSupplier(supplierId.value, etag.value);
+    visible.value = false;
+    ElMessage.success('已删除。');
+    emit('removed');
+  } catch (cause) {
+    error.value = isStale(cause) ? '别人刚改过这家供应商，请关掉重新打开再删。' : bizError(cause, '删除失败，请重试。');
+  } finally {
+    saving.value = false;
+  }
+}
+
 defineExpose({ open });
 </script>
 
@@ -170,6 +193,16 @@ defineExpose({ open });
       <ElCheckbox v-if="supplierId" v-model="form.is_disabled">停用（录订单时选不到）</ElCheckbox>
     </ElForm>
     <template #footer>
+      <ElButton
+        v-if="editable && supplierId"
+        class="float-left"
+        type="danger"
+        plain
+        :disabled="saving || loading"
+        @click="remove"
+      >
+        删除
+      </ElButton>
       <ElButton @click="visible = false">{{ editable ? '取消' : '关闭' }}</ElButton>
       <ElButton v-if="editable" type="primary" :loading="saving" :disabled="loading" @click="save">保存</ElButton>
     </template>

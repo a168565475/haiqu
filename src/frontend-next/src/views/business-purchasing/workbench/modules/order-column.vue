@@ -4,7 +4,21 @@ import { formatQuantity } from '@/utils/format';
 import type { WorkbenchOrder } from '@/types/businessPurchasing';
 
 /** 一列订单：上面是哪一类、几张，下面一张一条，点了进那张单子 */
-defineProps<{ title: string; count: number; rows: Row[]; to?: RouteLocationRaw; edit?: boolean; urgent?: boolean }>();
+withDefaults(
+  defineProps<{
+    title: string;
+    count: number;
+    rows: Row[];
+    to?: RouteLocationRaw;
+    urgent?: boolean;
+    /** 点一条去哪；不给就进订单详情 */
+    link?: (row: Row) => RouteLocationRaw;
+  }>(),
+  {
+    to: undefined,
+    link: (row: Row) => ({ name: 'biz-order-detail', params: { orderId: row.id } })
+  }
+);
 defineSlots<Partial<Record<'note' | 'mark' | 'side', (props: { row: Row }) => unknown>>>();
 </script>
 
@@ -17,7 +31,7 @@ defineSlots<Partial<Record<'note' | 'mark' | 'side', (props: { row: Row }) => un
     </h3>
     <ul>
       <li v-for="row in rows" :key="row.id">
-        <RouterLink :to="{ name: edit ? 'biz-order-edit' : 'biz-order-detail', params: { orderId: row.id } }">
+        <RouterLink :to="link(row)">
           <span>
             <strong>{{ row.order_no || '没填订单号' }}</strong>
             <small><slot name="note" :row="row" /></small>

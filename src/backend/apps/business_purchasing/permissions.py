@@ -8,12 +8,14 @@ APP = "business_purchasing"
 VIEW_ORDER, CHANGE_ORDER, FOLLOW_ORDER = "view_bizorder", "change_bizorder", "follow_bizorder"
 VIEW_SUPPLIER, CHANGE_SUPPLIER, SUPPLIER_ACCOUNT = "view_bizsupplier", "change_bizsupplier", "view_bizsupplieraccount"
 MANAGE_SETTINGS = "manage_bizsettings"
+PAY = "pay_bizpayment"
 
 # 权限码 → (资源, 资源名称, 动作, 动作名称)
 BUSINESS_PURCHASING_PERMISSIONS = {
-    f"{APP}.{VIEW_ORDER}": (f"{APP}.bizorder", "业务采购订单", "view", "查看"),
-    f"{APP}.{CHANGE_ORDER}": (f"{APP}.bizorder", "业务采购订单", "change", "新建和修改"),
-    f"{APP}.{FOLLOW_ORDER}": (f"{APP}.bizorder", "业务采购订单", "special", "登记正本、完成订单"),
+    f"{APP}.{VIEW_ORDER}": (f"{APP}.bizorder", "业务采购订单和样品单", "view", "查看"),
+    f"{APP}.{CHANGE_ORDER}": (f"{APP}.bizorder", "业务采购订单和样品单", "change", "新建、修改、申请付款"),
+    f"{APP}.{FOLLOW_ORDER}": (f"{APP}.bizorder", "业务采购订单和样品单", "special", "登记正本、出货、发票、扣款，完成订单"),
+    f"{APP}.{PAY}": (f"{APP}.bizpayment", "业务采购付款", "special", "登记付款和供应商退款"),
     f"{APP}.{VIEW_SUPPLIER}": (f"{APP}.bizsupplier", "业务采购供应商", "view", "查看"),
     f"{APP}.{CHANGE_SUPPLIER}": (f"{APP}.bizsupplier", "业务采购供应商", "change", "新建和修改"),
     f"{APP}.{SUPPLIER_ACCOUNT}": (f"{APP}.bizsupplier", "业务采购供应商", "special", "查看和修改收款账户"),
@@ -59,9 +61,29 @@ def visible_orders(request, code=VIEW_ORDER):
     from .models import BizOrder
     if not can(request, code):
         return BizOrder.objects.none()
+    if code == PAY:  # 财务登记的是全公司的付款，没有“自己的”
+        return BizOrder.objects.all()
     if sees_all(request, code):
         return BizOrder.objects.all()
     own = Q(created_by=request.employee)
     for role in ORDER_ROLES:
         own |= Q(**{role: request.employee})
     return BizOrder.objects.filter(own)
+
+
+def visible_samples(request, code=VIEW_ORDER):
+    from .models import BizSample
+    if not can(request, code):
+        return BizSample.objects.none()
+    if sees_all(request, code):
+        return BizSample.objects.all()
+    me = request.employee
+    return BizSample.objects.filter(Q(created_by=me) | Q(salesperson=me) | Q(purchaser=me))
+
+
+def is_approver(request):
+    """审批不是权限，是设置里的名单；超级管理员也能批。"""
+    from .models import BizApprover
+    if not hasattr(request, "_biz_approver"):
+        request._biz_approver = request.user.is_superuser or BizApprover.objects.filter(employee=request.employee).exists()
+    return request._biz_approver

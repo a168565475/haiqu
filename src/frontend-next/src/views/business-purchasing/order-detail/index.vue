@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   changeBizOrder,
-  deleteBizOrder,
   fetchBizOrder,
   fetchContractFile,
   generateBizContract,
@@ -13,6 +12,8 @@ import {
 import { onPageReturn } from '@/composables/usePageActive';
 import { downloadBlob } from '@/utils/download';
 import { formatAmount, formatDate, formatDateTime, formatQuantity } from '@/utils/format';
+import { createPageTab } from '@/utils/pageTabs';
+import { usePageTabsStore } from '@/stores/pageTabs';
 import type { BizFile, OrderAction, OrderDetail, Versioned } from '@/types/businessPurchasing';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import DetailHeader from '@/components/page/detail-header.vue';
@@ -21,15 +22,19 @@ import PagePanel from '@/components/page/page-panel.vue';
 import PageState from '@/components/page/page-state.vue';
 import { ROLES } from '../order-edit/order-model';
 import { bizError, isStale, useBizAccess } from '../shared/biz-access';
+import { removeOrder } from '../shared/delete';
 import { RED_LABELS } from '../shared/emphasis';
 import FilePicker from '../shared/file-picker.vue';
 import { orderTone } from '../shared/order-status';
 import { openAfterLoad } from '../shared/open-after-load';
 import RichView from '../shared/rich-view.vue';
+import OrderProgress from './modules/order-progress.vue';
 
 const route = useRoute();
 const router = useRouter();
 const access = useBizAccess();
+const tabs = usePageTabsStore();
+const tabId = createPageTab(route)?.id;
 const orderId = String(route.params.orderId);
 const order = ref<OrderDetail>();
 const etag = ref('');
@@ -44,8 +49,7 @@ const menu = computed(() =>
     [
       { key: 'complete', label: '完成订单' },
       { key: 'reopen', label: '重新打开' },
-      { key: 'cancel', label: '取消订单' },
-      { key: 'delete', label: '删除草稿' }
+      { key: 'cancel', label: '取消订单' }
     ] as const
   ).filter(item => can(item.key))
 );
@@ -114,7 +118,24 @@ const download = (version: number, kind: 'pdf' | 'xlsx') =>
     downloadBlob(blob, filename ?? `合同.${kind}`);
   });
 
-async function choose(key: 'complete' | 'reopen' | 'cancel' | 'delete') {
+const finishText = computed(() => {
+  const left = order.value?.unfinished ?? [];
+  const tail = '完成后不能再改，需要改时可以重新打开。';
+  return left.length ? `${left.join('；')}。还要完成吗？${tail}` : tail;
+});
+
+/** 删完回列表，把这个已经没有的页签关掉 */
+async function leave() {
+  await router.replace({ name: 'biz-orders' });
+  if (!tabId) return;
+  tabs.removeTab(tabId);
+  tabs.persist();
+}
+async function remove() {
+  if (await removeOrder(orderId)) await leave();
+}
+
+async function choose(key: 'complete' | 'reopen' | 'cancel') {
   const title = menu.value.find(item => item.key === key)?.label ?? '';
   const needsReason = key === 'cancel' || key === 'reopen';
   const answer = needsReason
@@ -123,22 +144,12 @@ async function choose(key: 'complete' | 'reopen' | 'cancel' | 'delete') {
         confirmButtonText: title,
         cancelButtonText: '返回'
       }).catch(() => null)
-    : await ElMessageBox.confirm(
-        key === 'delete' ? '删掉后找不回来。' : '完成后不能再改，需要改时可以重新打开。',
-        title,
-        {
-          confirmButtonText: title,
-          cancelButtonText: '返回'
-        }
-      ).catch(() => null);
+    : await ElMessageBox.confirm(finishText.value, title, {
+        confirmButtonText: title,
+        cancelButtonText: '返回'
+      }).catch(() => null);
   if (!answer) return;
   await run(key, async () => {
-    if (key === 'delete') {
-      await deleteBizOrder(orderId, etag.value);
-      ElMessage.success('草稿已删除。');
-      await router.replace({ name: 'biz-orders' });
-      return;
-    }
     const reason = String((answer as { value?: string }).value ?? '');
     show(await changeBizOrder(orderId, key, { reason, etag: etag.value }));
   });
@@ -178,6 +189,7 @@ onPageReturn(load);
         ]"
       >
         <template #actions>
+          <ElButton v-if="access('change_bizorder')" type="danger" plain @click="remove">删除</ElButton>
           <ElDropdown v-if="menu.length" trigger="click" @command="choose">
             <ElButton>更多</ElButton>
             <template #dropdown>
@@ -199,6 +211,8 @@ onPageReturn(load);
           </ElButton>
         </template>
       </DetailHeader>
+
+      <OrderProgress v-if="order.status !== 'DRAFT'" :order="order" @changed="show" @original="openOriginal" />
 
       <PagePanel title="合同" flush>
         <template #actions>
@@ -243,28 +257,6 @@ onPageReturn(load);
             </template>
           </ElTableColumn>
         </ElTable>
-      </PagePanel>
-
-      <PagePanel v-if="order.contracts.length || order.original.received_on" title="正本合同">
-        <template #actions>
-          <ElButton v-if="can('original')" @click="openOriginal">
-            {{ order.original.received_on ? '修改' : '登记收到' }}
-          </ElButton>
-        </template>
-        <p>
-          <template v-if="order.original.received_on">
-            {{ formatDate(order.original.received_on) }} 已收到
-            <template v-if="order.original.version_number">（第 {{ order.original.version_number }} 版）</template>
-          </template>
-          <template v-else>未收到</template>
-        </p>
-        <FilePicker
-          v-if="order.original.files.length"
-          :model-value="order.original.files"
-          class="mt-8px"
-          label="扫描件"
-          readonly
-        />
       </PagePanel>
 
       <div class="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-12px">

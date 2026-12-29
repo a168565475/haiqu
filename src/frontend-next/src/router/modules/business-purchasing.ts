@@ -46,6 +46,18 @@ export const businessPurchasingRoutes: RouteRecordRaw[] = [
     meta: meta('biz-orders', orders, { label: '编辑' })
   },
   {
+    path: '/business-purchasing/samples',
+    name: 'biz-samples',
+    component: () => import('@/views/business-purchasing/sample-list/index.vue'),
+    meta: { ...meta('biz-samples', { label: '样品单' }), queryState: true }
+  },
+  {
+    path: '/business-purchasing/payments',
+    name: 'biz-payments',
+    component: () => import('@/views/business-purchasing/payment-list/index.vue'),
+    meta: { ...meta('biz-payments', { label: '付款' }), queryState: true }
+  },
+  {
     path: '/business-purchasing/suppliers',
     name: 'biz-suppliers',
     component: () => import('@/views/business-purchasing/supplier-list/index.vue'),

@@ -11,25 +11,30 @@ from rest_framework.response import Response
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.pagination import StandardPageNumberPagination
 from apps.core.api.permissions import HasActiveEmployee
+from apps.organizations.models import Employee
 
-from .. import files, orders, phrases, selectors, settings_services, suppliers
+from .. import deletion, files, orders, payments, phrases, records, samples, selectors, settings_services, suppliers
 from ..contract_pdf import build_contract_pdf
 from ..contract_xlsx import build_contract_xlsx
 from ..contracts import contract_filename, contract_snapshot, generate_contract, save_original, snapshot_images
+from ..export import ORDER_COLUMNS, SAMPLE_COLUMNS, build_sheet
 from ..lookup import find_or_404
-from ..models import BizPhrase, BizSupplier, BuyerCompany, PaymentTerm, StaffAlias
+from ..models import BizApprover, BizPhrase, BizSample, BizSupplier, BuyerCompany, PaymentStatus, PaymentTerm, StaffAlias
 from ..order_checks import contract_problems
 from ..pinyin import search_pinyin
 from ..permissions import (
-    BUSINESS_PURCHASING_PERMISSIONS, CHANGE_ORDER, CHANGE_SUPPLIER, FOLLOW_ORDER, MANAGE_SETTINGS, VIEW_ORDER, VIEW_SUPPLIER,
-    BusinessPurchasingEnabled, can, visible_orders,
+    BUSINESS_PURCHASING_PERMISSIONS, CHANGE_ORDER, CHANGE_SUPPLIER, FOLLOW_ORDER, MANAGE_SETTINGS, PAY, VIEW_ORDER, VIEW_SUPPLIER,
+    BusinessPurchasingEnabled, can, is_approver, visible_orders, visible_samples,
 )
+from ..sample_sheet import build_sample_pdf, build_sample_xlsx, sample_filename
 from ..staff import business_staff
 from ..workbench import workbench
 from . import output
 from .serializers import (
-    AliasesWriteSerializer, BuyerWriteSerializer, LastPriceQuerySerializer, OrderQuerySerializer, OrderWriteSerializer,
-    OriginalSerializer, PhraseSerializer, ReasonSerializer, SupplierQuerySerializer, SupplierWriteSerializer, TemplateWriteSerializer, UploadSerializer,
+    RECORD_SERIALIZERS, AliasesWriteSerializer, ApplyPaymentSerializer, ApplySampleFeeSerializer, ApproversSerializer, BuyerWriteSerializer,
+    LastPriceQuerySerializer, OrderQuerySerializer, OrderWriteSerializer, OriginalSerializer, PaymentQuerySerializer, PaySerializer, PhraseSerializer,
+    ReasonSerializer, SampleQuerySerializer, SampleWriteSerializer, SupplierQuerySerializer, SupplierWriteSerializer, TemplateWriteSerializer,
+    UploadSerializer,
 )
 
 ANY = tuple(code.split(".", 1)[1] for code in BUSINESS_PURCHASING_PERMISSIONS)
@@ -65,7 +70,8 @@ class BaseViewSet(viewsets.GenericViewSet):
 class SupplierViewSet(BaseViewSet):
     queryset = BizSupplier.objects.none()
     serializer_class = SupplierWriteSerializer
-    permission_map = {"list": VIEW_SUPPLIER, "retrieve": VIEW_SUPPLIER, "create": CHANGE_SUPPLIER, "partial_update": CHANGE_SUPPLIER}
+    permission_map = {"list": VIEW_SUPPLIER, "retrieve": VIEW_SUPPLIER, "create": CHANGE_SUPPLIER, "partial_update": CHANGE_SUPPLIER,
+                      "destroy": CHANGE_SUPPLIER}
 
     def show(self, supplier, status=200):
         return self.reply(output.supplier_payload(self.request, supplier), supplier, status)
@@ -84,12 +90,16 @@ class SupplierViewSet(BaseViewSet):
     def partial_update(self, request, pk=None):
         return self.show(suppliers.update_supplier(request, pk, self.checked(SupplierWriteSerializer, request.data, partial=True)))
 
+    def destroy(self, request, pk=None):
+        deletion.delete_supplier(request, pk)
+        return Response(status=204)
+
 
 @extend_schema(responses=OpenApiTypes.OBJECT)
 class SettingsViewSet(BaseViewSet):
     queryset = BuyerCompany.objects.none()
     serializer_class = BuyerWriteSerializer
-    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "add_phrase", "phrase"), MANAGE_SETTINGS),
+    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "approvers", "add_phrase", "phrase"), MANAGE_SETTINGS),
                       "options": ANY}
 
     @action(detail=False, methods=["get"], url_path="settings")
@@ -101,6 +111,10 @@ class SettingsViewSet(BaseViewSet):
             "template": output.template_payload(settings_services.current_template()),
             "aliases": [{"employee_id": str(row.employee_id), "name": row.employee.display_name, "alias": row.alias} for row in aliases],
             "phrases": [phrases.phrase_payload(row) for row in BizPhrase.objects.all()],
+            "approvers": [str(pk) for pk in BizApprover.objects.values_list("employee_id", flat=True)],
+            # 审批人不一定是业务部的，全公司都能选
+            "everyone": [{"id": str(pk), "name": name, "pinyin": search_pinyin(name)} for pk, name in Employee.objects.filter(
+                archived_at__isnull=True, status="ACTIVE").order_by("display_name").values_list("pk", "display_name")],
         })
 
     @action(detail=False, methods=["post"])
@@ -108,8 +122,11 @@ class SettingsViewSet(BaseViewSet):
         buyer = settings_services.save_buyer(self.checked(BuyerWriteSerializer, request.data), request.employee, request)
         return self.reply(output.buyer_payload(buyer), buyer, 201)
 
-    @action(detail=False, methods=["patch"], url_path=r"buyers/(?P<buyer_id>[0-9a-f-]{36})")
+    @action(detail=False, methods=["patch", "delete"], url_path=r"buyers/(?P<buyer_id>[0-9a-f-]{36})")
     def buyer(self, request, buyer_id=None):
+        if request.method == "DELETE":
+            deletion.delete_buyer(request, buyer_id)
+            return Response(status=204)
         data = self.checked(BuyerWriteSerializer, request.data, partial=True)
         buyer = settings_services.save_buyer(data, request.employee, request, buyer_id)
         return self.reply(output.buyer_payload(buyer), buyer)
@@ -125,6 +142,12 @@ class SettingsViewSet(BaseViewSet):
     @action(detail=False, methods=["put"], url_path="staff-aliases")
     def aliases(self, request):
         settings_services.save_aliases(self.checked(AliasesWriteSerializer, request.data)["aliases"], request.employee, request)
+        return self.reply({"saved": True})
+
+    @extend_schema(request=ApproversSerializer)
+    @action(detail=False, methods=["put"])
+    def approvers(self, request):
+        settings_services.save_approvers(self.checked(ApproversSerializer, request.data)["employee_ids"], request.employee, request)
         return self.reply({"saved": True})
 
     @extend_schema(request=PhraseSerializer)
@@ -164,7 +187,7 @@ class FileViewSet(BaseViewSet):
     queryset = BizSupplier.objects.none()
     serializer_class = UploadSerializer
     parser_classes = [MultiPartParser, FormParser]
-    permission_map = {"create": (CHANGE_ORDER, FOLLOW_ORDER, CHANGE_SUPPLIER), "retrieve": (VIEW_ORDER, VIEW_SUPPLIER)}
+    permission_map = {"create": (CHANGE_ORDER, FOLLOW_ORDER, CHANGE_SUPPLIER, PAY), "retrieve": (VIEW_ORDER, VIEW_SUPPLIER, PAY)}
 
     def create(self, request):
         data = self.checked(UploadSerializer, request.data)
@@ -186,9 +209,10 @@ class OrderViewSet(BaseViewSet):
     queryset = orders.BizOrder.objects.none()
     serializer_class = OrderWriteSerializer
     permission_map = {
-        **dict.fromkeys(("list", "retrieve", "contract_pdf", "contract_xlsx", "last_prices", "workbench"), VIEW_ORDER),
-        **dict.fromkeys(("create", "update", "destroy", "copy", "cancel", "contracts", "preview"), CHANGE_ORDER),
+        **dict.fromkeys(("list", "retrieve", "contract_pdf", "contract_xlsx", "last_prices", "workbench", "export"), VIEW_ORDER),
+        **dict.fromkeys(("create", "update", "destroy", "copy", "cancel", "contracts", "preview", "payments"), CHANGE_ORDER),
         **dict.fromkeys(("complete", "reopen", "original"), FOLLOW_ORDER),
+        **dict.fromkeys(("add_record", "remove_record"), (FOLLOW_ORDER, PAY)),
     }
 
     def find(self, request, pk, code=VIEW_ORDER):
@@ -211,7 +235,7 @@ class OrderViewSet(BaseViewSet):
         return self.show(orders.save_order(request, self.checked(OrderWriteSerializer, request.data), pk))
 
     def destroy(self, request, pk=None):
-        orders.delete_draft(request, pk)
+        deletion.delete_order(request, pk)
         return Response(status=204)
 
     @action(detail=True, methods=["get"], url_path="copy")
@@ -265,6 +289,29 @@ class OrderViewSet(BaseViewSet):
         snapshot = find_or_404(self.find(request, pk).contracts, "版合同", version_number=number).snapshot
         return _download(build_contract_xlsx(snapshot, snapshot_images(snapshot)), contract_filename(snapshot, "xlsx"), XLSX)
 
+    @extend_schema(request=ApplyPaymentSerializer)
+    @action(detail=True, methods=["post"], url_path="payments")
+    def payments(self, request, pk=None):
+        payments.apply_for_order(request, pk, self.checked(ApplyPaymentSerializer, request.data))
+        return self.show(self.find(request, pk))
+
+    @extend_schema(request=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["post"], url_path=r"records/(?P<kind>shipment|invoice|adjustment|refund)")
+    def add_record(self, request, pk=None, kind=None):
+        records.add_record(request, pk, kind, self.checked(RECORD_SERIALIZERS[kind], request.data))
+        return self.show(self.find(request, pk))
+
+    @action(detail=True, methods=["delete"], url_path=r"records/(?P<kind>shipment|invoice|adjustment|refund)/(?P<record_id>[0-9a-f-]{36})")
+    def remove_record(self, request, pk=None, kind=None, record_id=None):
+        records.remove_record(request, pk, kind, record_id)
+        return self.show(self.find(request, pk))
+
+    @extend_schema(parameters=[OrderQuerySerializer], responses=OpenApiTypes.BINARY)
+    @action(detail=False, methods=["get"])
+    def export(self, request):
+        rows = selectors.order_list(request, self.checked(OrderQuerySerializer, request.query_params))
+        return _download(build_sheet("下单付款登记", ORDER_COLUMNS, [output.order_row(row) for row in rows]), "下单付款登记.xlsx", XLSX)
+
     @action(detail=False, methods=["get"])
     def workbench(self, request):
         return self.reply(workbench(request))
@@ -274,6 +321,122 @@ class OrderViewSet(BaseViewSet):
     def last_prices(self, request):
         query = self.checked(LastPriceQuerySerializer, request.query_params)
         return self.reply(selectors.last_prices(request, query.get("supplier"), query["product_name"], query.get("exclude_order")))
+
+
+class PaymentPageAllowed(BasePermission):
+    """能看订单的、财务、名单里的审批人都能打开付款页；每一步能不能做由 payments.py 判断。"""
+
+    message = "当前账号没有执行此操作的权限。"
+
+    def has_permission(self, request, view):
+        return can(request, VIEW_ORDER) or can(request, PAY) or is_approver(request)
+
+
+@extend_schema(responses=OpenApiTypes.OBJECT)
+class PaymentViewSet(BaseViewSet):
+    queryset = orders.BizOrder.objects.none()
+    serializer_class = ReasonSerializer
+    permission_classes = [BusinessPurchasingEnabled, IsAuthenticated, HasActiveEmployee, PaymentPageAllowed]
+
+    def show(self, request, pk):
+        row = find_or_404(payments.loaded(payments.visible_payments(request)), "笔付款", pk=pk)
+        return self.reply(output.payment_payload(request, row), row)
+
+    @extend_schema(parameters=[PaymentQuerySerializer])
+    def list(self, request):
+        query = self.checked(PaymentQuerySerializer, request.query_params)
+        visible = payments.visible_payments(request)
+        response = self.paged(selectors.payment_list(visible, query), lambda row: output.payment_payload(request, row))
+        response.data["counts"] = {status: visible.filter(status=status).count() for status in (PaymentStatus.PENDING, PaymentStatus.APPROVED)}
+        return response
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        payments.decide(request, pk, approved=True)
+        return self.show(request, pk)
+
+    @action(detail=True, methods=["post"])
+    def reject(self, request, pk=None):
+        payments.decide(request, pk, approved=False, reason=self.checked(ReasonSerializer, request.data)["reason"])
+        return self.show(request, pk)
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"])
+    def withdraw(self, request, pk=None):
+        payments.withdraw(request, pk)
+        return self.show(request, pk)
+
+    @extend_schema(request=PaySerializer)
+    @action(detail=True, methods=["post"])
+    def pay(self, request, pk=None):
+        payments.pay(request, pk, **self.checked(PaySerializer, request.data))
+        return self.show(request, pk)
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"])
+    def undo(self, request, pk=None):
+        payments.undo_payment(request, pk)
+        return self.show(request, pk)
+
+
+@extend_schema(responses=OpenApiTypes.OBJECT)
+class SampleViewSet(BaseViewSet):
+    queryset = BizSample.objects.none()
+    serializer_class = SampleWriteSerializer
+    permission_map = {
+        **dict.fromkeys(("list", "retrieve", "export", "sheet"), VIEW_ORDER),
+        **dict.fromkeys(("create", "update", "destroy", "payments", "offset_orders"), CHANGE_ORDER),
+    }
+
+    def find(self, request, pk):
+        return find_or_404(samples.loaded(visible_samples(request)), "张样品单", pk=pk)
+
+    def show(self, sample, status=200):
+        return self.reply(output.sample_payload(self.request, sample), sample, status)
+
+    @extend_schema(parameters=[SampleQuerySerializer])
+    def list(self, request):
+        rows = samples.sample_list(request, self.checked(SampleQuerySerializer, request.query_params))
+        return self.paged(rows, lambda row: output.sample_payload(request, row))
+
+    def retrieve(self, request, pk=None):
+        return self.show(self.find(request, pk))
+
+    def create(self, request):
+        return self.show(samples.save_sample(request, self.checked(SampleWriteSerializer, request.data)), 201)
+
+    def update(self, request, pk=None):
+        return self.show(samples.save_sample(request, self.checked(SampleWriteSerializer, request.data), pk))
+
+    def destroy(self, request, pk=None):
+        deletion.delete_sample(request, pk)
+        return Response(status=204)
+
+    @extend_schema(request=ApplySampleFeeSerializer)
+    @action(detail=True, methods=["post"], url_path="payments")
+    def payments(self, request, pk=None):
+        payments.apply_for_sample(request, pk, self.checked(ApplySampleFeeSerializer, request.data))
+        return self.show(self.find(request, pk))
+
+    @action(detail=True, methods=["get"], url_path="offset-orders")
+    def offset_orders(self, request, pk=None):
+        rows = samples.offset_choices(request, self.find(request, pk)).prefetch_related("products")
+        return self.reply([{"id": str(row.pk), "order_no": row.order_no, "product_name": "、".join(product.name for product in row.products.all())} for row in rows])
+
+    @extend_schema(responses=OpenApiTypes.BINARY)
+    @action(detail=True, methods=["get"], url_path=r"sheet/(?P<extension>pdf|xlsx)")
+    def sheet(self, request, pk=None, extension=None):
+        sample = self.find(request, pk)
+        if extension == "pdf":
+            return _download(build_sample_pdf(sample), sample_filename(sample, "pdf"), "application/pdf", inline=request.query_params.get("inline") == "true")
+        return _download(build_sample_xlsx(sample), sample_filename(sample, "xlsx"), XLSX)
+
+    @extend_schema(parameters=[SampleQuerySerializer], responses=OpenApiTypes.BINARY)
+    @action(detail=False, methods=["get"])
+    def export(self, request):
+        rows = samples.sample_list(request, self.checked(SampleQuerySerializer, request.query_params))
+        return _download(build_sheet("样品登记", SAMPLE_COLUMNS, [output.sample_payload(request, row) for row in rows]), "样品登记.xlsx", XLSX)
 
 
 def _download(content, filename, content_type, *, inline=False):

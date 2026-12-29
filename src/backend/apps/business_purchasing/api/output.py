@@ -1,12 +1,17 @@
 """接口返回的样子。"""
+from apps.core.api.concurrency import etag_for_instance
+
 from ..contracts import contract_outdated
+from ..deletion import may_delete
 from ..files import file_payload
-from ..models import AttachmentUse, BizOrder, OrderStatus
+from ..ledger import ledger
+from ..models import AdjustmentKind, AttachmentUse, BizOrder, OrderStatus, PaymentStatus
 from ..order_checks import contract_problems
 from ..order_text import delivery_sentence
 from ..orders import CHANGES, EDITABLE
 from ..payment_terms import payment_label
-from ..permissions import CHANGE_ORDER, FOLLOW_ORDER, ORDER_ROLES, SUPPLIER_ACCOUNT, can, visible_orders
+from ..payments import loaded as loaded_payments, may_decide, may_withdraw
+from ..permissions import CHANGE_ORDER, FOLLOW_ORDER, ORDER_ROLES, PAY, SUPPLIER_ACCOUNT, can, is_approver, visible_orders, visible_samples
 from ..pricing import order_totals
 from ..settings_services import current_template
 from ..suppliers import PLAIN_FIELDS, mask
@@ -46,7 +51,7 @@ def _price_text(lines):
 def order_row(order):
     lines = [line for product in order.products.all() for line in product.lines.all() if not line.is_sample]
     names = [product.name for product in order.products.all() if product.name]
-    totals = order_totals(order)
+    totals, book = order_totals(order), ledger(order)
     return {
         "id": str(order.pk), "order_no": order.order_no, "status": order.status, "status_label": order.get_status_display(),
         "supplier_name": (order.supplier.short_name or order.supplier.full_name) if order.supplier else "",
@@ -58,7 +63,9 @@ def order_row(order):
         "payment_term": order.payment_term, "payment_label": payment_label(order.payment_term, deposit=order.deposit_amount, total=totals["amount"]),
         "deposit_amount": str(order.deposit_amount) if order.deposit_amount is not None else None,
         "signed_on": order.signed_on, "delivery_on": order.delivery_on, "original_received_on": order.original_received_on,
-        "internal_note": order.internal_note,
+        "internal_note": order.internal_note, "deposit_paid_on": book.deposit_paid_on, "balance": str(book.balance),
+        "balance_paid_on": book.balance_paid_on, "owing": str(book.owing), "invoice": book.invoice,
+        "shipped_on": book.shipped_on, "shipped": book.shipped, "difference": book.difference,
     }
 
 
@@ -124,10 +131,15 @@ def order_detail(request, order):
     actions = []
     if CHANGE_ORDER in codes:
         actions += ["edit", "generate"] if order.status in EDITABLE else []
-        actions += ["delete"] if order.status == OrderStatus.DRAFT else []
+        actions += ["apply"] if order.status == OrderStatus.ACTIVE else []
     actions += [name for name, (sources, *_rest, code) in CHANGES.items() if order.status in sources and code in codes]
+    if CHANGE_ORDER in codes and may_delete(request, order.payments.all()):
+        actions += ["delete"]
     if FOLLOW_ORDER in codes:
         actions += ["original"] if order.status in (OrderStatus.ACTIVE, OrderStatus.COMPLETED) else []
+        actions += ["record"] if order.status == OrderStatus.ACTIVE else []
+    if can(request, PAY) and order.status in (OrderStatus.ACTIVE, OrderStatus.CANCELLED):
+        actions += ["refund"]
     duplicates = visible_orders(request).filter(order_no=order.order_no, supplier=order.supplier_id).exclude(pk=order.pk).exclude(
         status=OrderStatus.CANCELLED) if order.order_no and order.supplier_id else BizOrder.objects.none()
     batches = list(order.batches.all())
@@ -144,6 +156,90 @@ def order_detail(request, order):
                      "files": [file_payload(row.file) for row in order.attachments.all() if row.use == AttachmentUse.SIGNED]},
         "problems": contract_problems(order) if order.status in EDITABLE else [], "duplicate_count": duplicates.count(), "allowed_actions": actions,
         "created_by": order.created_by.display_name if order.created_by else "", "created_at": order.created_at,
+        **_money_and_goods(request, order, batches),
+    }
+
+
+def _money_and_goods(request, order, batches):
+    book = ledger(order)
+    shipments = list(order.shipments.all())
+    numbers = {batch.pk: index for index, batch in enumerate(batches, 1)}
+    return {
+        "money": {name: str(getattr(book, name)) for name in ("goods", "adjusted", "payable", "paid", "refunded", "owing", "in_flight", "available", "invoiced")},
+        "has_account": bool(order.supplier and order.supplier.account_number),
+        "payments": [payment_payload(request, row) for row in loaded_payments(order.payments.all())],
+        "shipments": [{"id": str(row.pk), "shipped_on": row.shipped_on, "quantity": row.quantity, "batch": numbers.get(row.batch_id), "note": row.note}
+                      for row in shipments],
+        "batch_progress": [{"id": str(batch.pk), "delivery_on": batch.delivery_on, "quantity": sum(row.quantity for row in batch.quantities.all()),
+                            "shipped": sum(row.quantity for row in shipments if row.batch_id == batch.pk)} for batch in batches],
+        "invoices": [{"id": str(row.pk), "received_on": row.received_on, "amount": str(row.amount), "files": [file_payload(file) for file in row.files.all()]}
+                     for row in order.invoices.prefetch_related("files")],
+        "adjustments": [{"id": str(row.pk), "kind": row.kind, "kind_label": row.get_kind_display(), "amount": str(row.amount), "happened_on": row.happened_on,
+                         "reason": row.reason, "fixed": row.kind == AdjustmentKind.SAMPLE_OFFSET} for row in order.adjustments.all()],
+        # 点“完成”时告诉他还有什么没办，照样可以完成
+        "unfinished": _unfinished(order, book),
+    }
+
+
+def _unfinished(order, book):
+    if order.status != OrderStatus.ACTIVE:
+        return []
+    return [text for text, missing in (
+        ("还没登记出货", not book.shipped), (f"出货比数量少 {-(book.difference or 0)}", bool(book.shipped) and book.difference < 0),
+        (f"还欠供应商 {book.owing:,.2f}", book.owing > 0), (f"多付了供应商 {-book.owing:,.2f}", book.owing < 0),
+        ("发票还没收齐", book.invoice in ("MISSING", "PART")), ("正本合同还没收到", not order.original_received_on)) if missing]
+
+
+def payment_payload(request, payment):
+    order, sample = payment.order, payment.sample
+    source = order or sample
+    # 审批的人要看得到打给谁；其他没有权限的人只看后四位
+    full = can(request, PAY) or can(request, SUPPLIER_ACCOUNT) or (payment.status == PaymentStatus.PENDING and is_approver(request))
+    payee = payment.payee
+    actions = ["approve", "reject"] if may_decide(request, payment) else []
+    if can(request, PAY):
+        actions += {PaymentStatus.APPROVED: ["pay"], PaymentStatus.PAID: ["undo"]}.get(payment.status, [])
+    actions += ["withdraw"] if may_withdraw(request, payment) else []
+    return {
+        "id": str(payment.pk), "etag": etag_for_instance(payment), "kind": payment.kind, "kind_label": payment.get_kind_display(),
+        "status": payment.status, "status_label": payment.get_status_display(), "amount": str(payment.amount), "note": payment.note,
+        "warnings": payment.warnings, "order_id": str(order.pk) if order else None, "sample_id": str(sample.pk) if sample else None,
+        "source_no": order.order_no if order else sample.sample_no,
+        "product_name": "、".join(product.name for product in order.products.all()) if order else sample.name,
+        "buyer_name": (order.buyer.short_name or order.buyer.full_name) if order and order.buyer else "",
+        "supplier_name": payee.get("name") or (source.supplier.full_name if source.supplier else ""),
+        "payee": {"holder": payee.get("holder", "") if full else "", "bank": payee.get("bank", "") if full else "",
+                  "number": payee.get("number", "") if full else mask(payee.get("number", ""))},
+        "applied_by": payment.applied_by.display_name, "applied_at": payment.created_at,
+        "decided_by": payment.decided_by.display_name if payment.decided_by else "", "decided_at": payment.decided_at, "reason": payment.reason,
+        "paid_on": payment.paid_on, "paid_by": payment.paid_by.display_name if payment.paid_by else "",
+        "receipts": [file_payload(file) for file in payment.receipts.all()], "allowed_actions": actions,
+    }
+
+
+def sample_payload(request, sample):
+    offset = getattr(sample, "offset", None)
+    editable = visible_samples(request, CHANGE_ORDER).filter(pk=sample.pk).exists()
+    payments = list(sample.payments.all())
+    current = next((row for row in payments if row.status not in (PaymentStatus.REJECTED, PaymentStatus.WITHDRAWN)), None)
+    actions = []
+    if editable:
+        actions = ["edit"] + (["delete"] if may_delete(request, payments) else []) + (["apply"] if sample.fee and not current else [])
+    return {
+        "id": str(sample.pk), "etag": etag_for_instance(sample), "sample_no": sample.sample_no, "name": sample.name, "quantity": sample.quantity,
+        "supplier": str(sample.supplier_id) if sample.supplier_id else None,
+        "supplier_name": (sample.supplier.short_name or sample.supplier.full_name) if sample.supplier else "",
+        "has_account": bool(sample.supplier and sample.supplier.account_number),
+        **{role: person.display_name if (person := getattr(sample, role)) else "" for role in ("purchaser", "salesperson")},
+        "people": {role: _person(getattr(sample, role)) for role in ("purchaser", "salesperson")},
+        "fee": str(sample.fee) if sample.fee is not None else None, "fee_paid_on": sample.fee_paid_on,
+        "ordered_on": sample.ordered_on, "due_on": sample.due_on, "is_ordered": sample.is_ordered,
+        "refund": sample.refund, "refund_label": sample.get_refund_display(), "refunded_on": sample.refunded_on,
+        "offset_order": {"id": str(offset.order_id), "order_no": offset.order.order_no} if offset else None,
+        **{name: getattr(sample, name) for name in ("remark", "model_no", "coating", "packing", "specification", "print_note")},
+        "images": [file_payload(file) for file in sample.images.all()],
+        "payment_status": current.status if current else "", "payment_label": current.get_status_display() if current else "",
+        "allowed_actions": actions,
     }
 
 

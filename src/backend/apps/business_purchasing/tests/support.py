@@ -21,6 +21,7 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4
 ALL_ORDER = {"view_bizorder": "ALL", "change_bizorder": "ALL"}
 OWN_ORDER = {"view_bizorder": "OWN", "change_bizorder": "OWN"}
 FOLLOWER = {**ALL_ORDER, "follow_bizorder": "ALL"}
+FINANCE = {"view_bizorder": "ALL", "pay_bizpayment": "MODULE"}
 SUPPLIER = {"view_bizsupplier": "MODULE", "change_bizsupplier": "MODULE"}
 
 
@@ -75,7 +76,7 @@ class BusinessPurchasingCase(TestCase):
     def base(self):
         self.template = save_template(template_content(), None)
         self.buyer = BuyerCompany.objects.create(full_name="甲公司", return_address="测试路1号")
-        self.supplier = BizSupplier.objects.create(full_name="一号工厂有限公司", short_name="一号")
+        self.supplier = BizSupplier.objects.create(full_name="一号工厂有限公司", short_name="一号", account_holder="一号工厂", account_bank="测试银行", account_number="0000111122223333")
 
     def post(self, client, path, data=None, *, etag=None, key=None, method="post"):
         headers = {"HTTP_IDEMPOTENCY_KEY": str(key or uuid4())}
@@ -118,3 +119,13 @@ class BusinessPurchasingCase(TestCase):
         body["attachments"] = [{"file_id": row["id"], "use": row["use"]} for row in data["attachments"]]
         etag = changes.pop("etag", response["ETag"])
         return self.post(client, f"orders/{data['id']}/", {**body, **changes}, etag=etag, method="put")
+
+    def signed(self, client, **changes):
+        """一张已经生成合同、进行中的订单；总金额 5001，定金 1000.20，数量 503。"""
+        order = self.create_order(client, **{"signed_on": "2026-01-01", **changes})
+        done = self.post(client, f"orders/{order.data['data']['id']}/contracts/", etag=order["ETag"])
+        self.assertEqual(done.status_code, 200, done.data)
+        return done.data["data"]["id"]
+
+    def order(self, client, pk):
+        return client.get(f"{ROOT}orders/{pk}/").data["data"]

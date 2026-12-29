@@ -1,7 +1,9 @@
 """订单列表和上次价。"""
 from django.db.models import Case, F, Max, Q, When, Window
 
-from .models import BizOrder, BizOrderLine, OrderStatus
+from .ledger import INVOICE_FILTERS, PAY_FILTERS, with_ledger
+from .models import BizOrder, BizOrderLine, OrderStatus, PaymentStatus
+from .payments import loaded as loaded_payments
 from .permissions import ORDER_ROLES, visible_orders
 
 
@@ -18,12 +20,17 @@ def order_list(request, filters):
         rows = rows.filter(original_received_on__isnull=False)
     elif filters.get("original") == "MISSING":
         rows = rows.filter(original_received_on__isnull=True).exclude(status__in=[OrderStatus.DRAFT, OrderStatus.CANCELLED])
+    if filters.get("payment") or filters.get("invoice"):
+        rows = with_ledger(rows)
+        for name, choices in (("payment", PAY_FILTERS), ("invoice", INVOICE_FILTERS)):
+            if filters.get(name):
+                rows = rows.filter(choices[filters[name]])
     if filters.get("delivery_from"):
         rows = rows.filter(delivery_on__gte=filters["delivery_from"])
     if filters.get("delivery_to"):
         rows = rows.filter(delivery_on__lte=filters["delivery_to"])
     # 同一个订单号的几家供应商挨在一起，最近动过的订单号在前；没填订单号的草稿各算各的
-    return (BizOrder.objects.filter(pk__in=rows.order_by().values("pk"))
+    return (with_ledger(BizOrder.objects.filter(pk__in=rows.order_by().values("pk")))
             .annotate(group_latest=Case(
                 When(order_no="", then=F("created_at")),
                 default=Window(Max("created_at"), partition_by=[F("order_no")])))
@@ -55,3 +62,15 @@ def last_prices(request, supplier_id, product_name, exclude_order=None):
     same = lines.filter(product__order__supplier_id=supplier_id) if supplier_id else lines.none()
     others = lines.exclude(product__order__supplier_id=supplier_id) if supplier_id else lines
     return {"same_supplier": rows(same), "others": rows(others)}
+
+
+def payment_list(visible, query):
+    status = query["status"]
+    rows = visible.filter(status__in=[PaymentStatus.REJECTED, PaymentStatus.WITHDRAWN] if status == "CLOSED" else [status])
+    if q := query.get("q"):
+        rows = rows.filter(Q(order__order_no__icontains=q) | Q(sample__sample_no__icontains=q) | Q(payee__name__icontains=q)
+                           | Q(order__supplier__short_name__icontains=q) | Q(order__supplier__pinyin__contains=q.lower())
+                           | Q(sample__supplier__short_name__icontains=q) | Q(sample__supplier__pinyin__contains=q.lower()))
+    # 等着办的先来的在前，办完的新的在前
+    order = {"PAID": ("-paid_on", "-updated_at"), "CLOSED": ("-updated_at",)}.get(status, ("created_at",))
+    return loaded_payments(rows).order_by(*order, "id")

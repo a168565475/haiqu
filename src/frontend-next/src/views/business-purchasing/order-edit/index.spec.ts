@@ -137,6 +137,7 @@ afterEach(() => {
 describe('录订单', () => {
   it('新单带出唯一的购货单位、本人和今天', async () => {
     await open();
+    await input('order-no').setValue('T1');
     vi.mocked(api.createBizOrder).mockResolvedValue({ data: detail, etag: 'e' } as never);
     await click('保存草稿');
     expect(vi.mocked(api.createBizOrder).mock.calls[0][0]).toMatchObject({
@@ -242,6 +243,7 @@ describe('录订单', () => {
 
   it('超时以后再存用同一个编号，不会多出一张', async () => {
     await open();
+    await input('order-no').setValue('T1');
     vi.mocked(api.newSubmitKey).mockReturnValue('k2');
     vi.mocked(api.createBizOrder).mockRejectedValue({ isAxiosError: true });
     await click('保存草稿');
@@ -353,6 +355,18 @@ describe('录订单', () => {
     expect(wrapper.text()).not.toContain('这条改过');
     await click('条款有新的一版，换成新的');
     expect(wrapper.find('[data-testid="payment-sentence"]').text()).toBe('20%定金，余款发货前付清。');
+  });
+
+  it('什么都没填：点保存、点预览都不存，说清楚先填什么', async () => {
+    await open();
+    await click('保存并预览');
+    await click('保存草稿');
+    expect(api.createBizOrder).not.toHaveBeenCalled();
+    expect(wrapper.find('[role="alert"]').text()).toContain('还没填内容');
+    await input('order-no').setValue('T9');
+    vi.mocked(api.createBizOrder).mockResolvedValue({ data: detail, etag: 'e1' } as never);
+    await click('保存草稿');
+    expect(api.createBizOrder).toHaveBeenCalledTimes(1);
   });
 
   it('没填的空有记号，底部点一下就跳过去；还有空时点生成不提交', async () => {

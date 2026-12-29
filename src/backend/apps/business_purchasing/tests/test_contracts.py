@@ -219,8 +219,8 @@ class ContractTests(BusinessPurchasingCase):
             self.assertEqual(other.get(path + tail).status_code, 404, tail)
         self.assertEqual(self.sales.get(f"{path}contracts/9/pdf/").status_code, 404)
 
-    def test_preview_works_on_an_empty_draft(self):
-        response = self.post(self.sales, "orders/", {})
+    def test_preview_works_on_a_barely_started_draft(self):
+        response = self.post(self.sales, "orders/", {"order_no": "T1"})
         self.assertEqual(self.sales.get(f"{ROOT}orders/{response.data['data']['id']}/preview/").status_code, 200)
 
     def test_original_needs_a_contract(self):

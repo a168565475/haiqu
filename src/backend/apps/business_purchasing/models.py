@@ -341,3 +341,167 @@ class BizMutationKey(UUIDPrimaryKeyModel):
         db_table = "biz_mutation_key"
         default_permissions = ()
         constraints = [models.UniqueConstraint(fields=["actor_employee", "action", "key"], name="biz_mutation_key_unique")]
+
+
+class PaymentKind(models.TextChoices):
+    DEPOSIT = "DEPOSIT", "定金"
+    BALANCE = "BALANCE", "尾款"
+    SAMPLE = "SAMPLE", "样品费"
+
+
+class PaymentStatus(models.TextChoices):
+    PENDING = "PENDING", "等审批"
+    APPROVED = "APPROVED", "等付款"
+    PAID = "PAID", "已付款"
+    REJECTED = "REJECTED", "已退回"
+    WITHDRAWN = "WITHDRAWN", "已撤回"
+
+
+class AdjustmentKind(models.TextChoices):
+    ADJUST = "ADJUST", "扣款加款"
+    REFUND = "REFUND", "供应商退款"
+    SAMPLE_OFFSET = "SAMPLE_OFFSET", "样品费抵货款"
+
+
+class SampleRefund(models.TextChoices):
+    NONE = "", "还没定"
+    WAITING = "WAITING", "待退"
+    REFUNDED = "REFUNDED", "已退"
+    OFFSET = "OFFSET", "抵货款"
+    NOT_NEEDED = "NOT_NEEDED", "不用退"
+
+
+class BizApprover(TimeStampedModel):
+    """接钉钉以前，付款申请由名单里的人批，任一人批就行；超级管理员也能批。"""
+
+    employee = models.OneToOneField(EMPLOYEE, on_delete=models.CASCADE, related_name="+")
+
+    class Meta:
+        db_table = "biz_approver"
+        default_permissions = ()
+
+
+class BizSample(TimeStampedModel):
+    """一条是一家供应商的一个样品。编号会重复：同一个样品单能找好几家打样。"""
+
+    sample_no = models.CharField(max_length=50, db_index=True)
+    supplier = models.ForeignKey(BizSupplier, null=True, blank=True, on_delete=models.PROTECT, related_name="samples")
+    purchaser = _employee()
+    salesperson = _employee()
+    created_by = _employee()
+    name = models.CharField(max_length=200)
+    quantity = models.PositiveIntegerField(null=True, blank=True)
+    fee = models.DecimalField("样品费，0 是免费", max_digits=18, decimal_places=2, null=True, blank=True)
+    ordered_on = models.DateField("下单日期", null=True, blank=True)
+    due_on = models.DateField("样品交期", null=True, blank=True)
+    # 是否下单：空是还没定
+    is_ordered = models.BooleanField(null=True, blank=True)
+    refund = models.CharField(max_length=20, choices=SampleRefund.choices, blank=True, default="")
+    refunded_on = models.DateField(null=True, blank=True)
+    remark = models.TextField("异常情况说明", blank=True)
+    # 下面几项只印在给工厂的样品生产任务单上
+    model_no = models.CharField("产品型号", max_length=100, blank=True)
+    coating = models.CharField("喷塑颜色", max_length=200, blank=True)
+    packing = models.CharField("包装", max_length=500, blank=True)
+    specification = models.TextField("规格说明", blank=True)
+    print_note = models.CharField("印在单子上的备注", max_length=500, blank=True)
+    images = models.ManyToManyField(FILE, related_name="+", db_table="biz_sample_image")
+
+    class Meta:
+        db_table = "biz_sample"
+        ordering = ["-created_at", "-id"]
+        default_permissions = ()
+        constraints = [models.CheckConstraint(condition=Q(fee__isnull=True) | Q(fee__gte=0), name="biz_sample_fee_nonneg")]
+
+
+class BizPayment(TimeStampedModel):
+    """一次付款申请。退回、撤回后再申请是新的一条。"""
+
+    kind = models.CharField(max_length=20, choices=PaymentKind.choices)
+    status = models.CharField(max_length=20, choices=PaymentStatus.choices, default=PaymentStatus.PENDING)
+    order = models.ForeignKey(BizOrder, null=True, blank=True, on_delete=models.PROTECT, related_name="payments")
+    sample = models.ForeignKey(BizSample, null=True, blank=True, on_delete=models.PROTECT, related_name="payments")
+    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    note = models.CharField(max_length=500, blank=True)
+    # 申请时该提醒审批人的话，比如正本还没收到
+    warnings = models.JSONField(default=list, blank=True)
+    # 申请时的收款账户，以后改了供应商资料也不影响这一笔
+    payee = models.JSONField(default=dict)
+    applied_by = _employee(null=False)
+    # 走哪种审批；接了钉钉，在途的照旧走原来的
+    channel = models.CharField(max_length=20, default="ERP")
+    external_id = models.CharField(max_length=100, blank=True)
+    decided_by = _employee()
+    decided_at = models.DateTimeField(null=True, blank=True)
+    reason = models.CharField("退回原因", max_length=500, blank=True)
+    paid_on = models.DateField(null=True, blank=True)
+    paid_by = _employee()
+    receipts = models.ManyToManyField(FILE, related_name="+", db_table="biz_payment_receipt")
+
+    class Meta:
+        db_table = "biz_payment"
+        ordering = ["-created_at", "-id"]
+        default_permissions = ()
+        permissions = [("pay_bizpayment", "登记付款和供应商退款")]
+        indexes = [models.Index(fields=["status", "-created_at"], name="biz_payment_status_recent")]
+        constraints = [
+            models.CheckConstraint(condition=Q(amount__gt=0), name="biz_payment_amount_positive"),
+            models.CheckConstraint(condition=Q(kind="SAMPLE", sample__isnull=False, order__isnull=True)
+                                   | Q(kind__in=["DEPOSIT", "BALANCE"], order__isnull=False, sample__isnull=True),
+                                   name="biz_payment_one_source"),
+            models.CheckConstraint(condition=Q(status="PAID", paid_on__isnull=False) | (~Q(status="PAID") & Q(paid_on__isnull=True)),
+                                   name="biz_payment_paid_on"),
+            models.UniqueConstraint(fields=["sample"], condition=Q(status__in=["PENDING", "APPROVED", "PAID"]), name="biz_payment_one_per_sample"),
+        ]
+
+
+class BizShipment(TimeStampedModel):
+    order = models.ForeignKey(BizOrder, on_delete=models.PROTECT, related_name="shipments")
+    batch = models.ForeignKey(BizOrderBatch, null=True, blank=True, on_delete=models.PROTECT, related_name="shipments")
+    shipped_on = models.DateField()
+    quantity = models.PositiveIntegerField()
+    note = models.CharField(max_length=500, blank=True)
+    created_by = _employee()
+
+    class Meta:
+        db_table = "biz_shipment"
+        ordering = ["shipped_on", "created_at"]
+        default_permissions = ()
+        constraints = [models.CheckConstraint(condition=Q(quantity__gt=0), name="biz_shipment_quantity_positive")]
+
+
+class BizInvoice(TimeStampedModel):
+    order = models.ForeignKey(BizOrder, on_delete=models.PROTECT, related_name="invoices")
+    received_on = models.DateField()
+    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    files = models.ManyToManyField(FILE, related_name="+", db_table="biz_invoice_file")
+    created_by = _employee()
+
+    class Meta:
+        db_table = "biz_invoice"
+        ordering = ["received_on", "created_at"]
+        default_permissions = ()
+        constraints = [models.CheckConstraint(condition=Q(amount__gt=0), name="biz_invoice_amount_positive")]
+
+
+class BizAdjustment(TimeStampedModel):
+    """改变这张订单该付多少的：扣款是负数，加款是正数；供应商退回来的钱记正数。"""
+
+    order = models.ForeignKey(BizOrder, on_delete=models.PROTECT, related_name="adjustments")
+    kind = models.CharField(max_length=20, choices=AdjustmentKind.choices, default=AdjustmentKind.ADJUST)
+    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    happened_on = models.DateField()
+    reason = models.CharField(max_length=500)
+    sample = models.OneToOneField(BizSample, null=True, blank=True, on_delete=models.PROTECT, related_name="offset")
+    created_by = _employee()
+
+    class Meta:
+        db_table = "biz_adjustment"
+        ordering = ["happened_on", "created_at"]
+        default_permissions = ()
+        constraints = [
+            models.CheckConstraint(condition=~Q(amount=0), name="biz_adjustment_amount_nonzero"),
+            models.CheckConstraint(condition=Q(kind="SAMPLE_OFFSET", sample__isnull=False, amount__lt=0)
+                                   | Q(kind="REFUND", sample__isnull=True, amount__gt=0)
+                                   | Q(kind="ADJUST", sample__isnull=True), name="biz_adjustment_kind_valid"),
+        ]

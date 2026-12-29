@@ -11,7 +11,7 @@ from apps.organizations.models import Employee
 
 from .files import claim_file
 from .lookup import find_or_404
-from .models import BuyerCompany, ContractTemplate, ContractTemplateVersion, StaffAlias
+from .models import BizApprover, BuyerCompany, ContractTemplate, ContractTemplateVersion, StaffAlias
 from .payment_terms import TERMS
 from .suppliers import clean_name
 
@@ -156,3 +156,15 @@ def save_aliases(rows, employee, request=None):
             StaffAlias.objects.update_or_create(employee_id=employee_id, defaults={"alias": alias})
     write_audit_log(object_type="BIZ_STAFF_ALIAS", object_id=employee.pk, action="UPDATE", actor_employee=employee,
                     after_data={"count": len(wanted)}, request=request)
+
+
+@transaction.atomic
+def save_approvers(employee_ids, employee, request=None):
+    people = list(Employee.objects.filter(pk__in=employee_ids, archived_at__isnull=True, status="ACTIVE"))
+    if len(people) != len(set(employee_ids)):
+        raise ValidationError("有员工不存在或已停用，请刷新后重试。")
+    BizApprover.objects.exclude(employee__in=people).delete()
+    for person in people:
+        BizApprover.objects.get_or_create(employee=person)
+    write_audit_log(object_type="BIZ_APPROVER", object_id=employee.pk, action="UPDATE", actor_employee=employee, request=request,
+                    after_data={"employees": sorted(person.display_name for person in people)})

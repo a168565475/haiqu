@@ -116,6 +116,8 @@ export const sidebarMenuItems: MenuItem[] = [
     children: [
       { key: 'biz-workbench', label: '采购工作台', to: { name: 'biz-workbench' }, permission: 'business_purchasing.view_bizorder' },
       { key: 'biz-orders', label: '购销订单', to: { name: 'biz-orders' }, permission: 'business_purchasing.view_bizorder' },
+      { key: 'biz-samples', label: '样品单', to: { name: 'biz-samples' }, permission: 'business_purchasing.view_bizorder' },
+      { key: 'biz-payments', label: '付款', to: { name: 'biz-payments' }, anyPermissions: ['business_purchasing.view_bizorder', 'business_purchasing.pay_bizpayment'] },
       { key: 'biz-suppliers', label: '供应商', to: { name: 'biz-suppliers' }, permission: 'business_purchasing.view_bizsupplier' },
       { key: 'biz-settings', label: '采购设置', to: { name: 'biz-settings' }, permission: 'business_purchasing.manage_bizsettings' },
     ],

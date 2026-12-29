@@ -12,7 +12,12 @@ import type {
   OrderContent,
   OrderDetail,
   OrderRow,
+  Payment,
+  PaymentAction,
+  PaymentPage,
   Phrase,
+  RecordKind,
+  Sample,
   TemplateContent,
   TemplateVersion,
   Versioned
@@ -54,11 +59,14 @@ export const createBizSupplier = async (body: object, key: string) =>
 export const updateBizSupplier = async (id: string, body: object, etag: string) =>
   versioned(await apiClient.patch<Data<BizSupplier>>(`${root}suppliers/${id}/`, body, match(etag)));
 
+export const deleteBizSupplier = (id: string, etag: string) => apiClient.delete(`${root}suppliers/${id}/`, match(etag));
+
 export const fetchBizSettings = () => read<BizSettings>('settings/');
 export const createBuyer = async (body: object) =>
   (await apiClient.post<Data<BuyerCompany>>(`${root}buyers/`, body)).data.data;
 export const updateBuyer = async (id: string, body: object, etag: string) =>
   (await apiClient.patch<Data<BuyerCompany>>(`${root}buyers/${id}/`, body, match(etag))).data.data;
+export const deleteBuyer = (id: string, etag: string) => apiClient.delete(`${root}buyers/${id}/`, match(etag));
 export const saveTemplate = async (content: TemplateContent, base_version: number) =>
   (await apiClient.post<Data<TemplateVersion>>(`${root}template/`, { content, base_version })).data.data;
 export const saveAliases = (aliases: { employee_id: string; alias: string }[]) =>
@@ -103,3 +111,38 @@ const slow = { timeout: 60000 };
 export const fetchContractPreview = (id: string) => fetchProtectedResource(`${root}orders/${id}/preview/`, slow);
 export const fetchContractFile = (id: string, version: number, kind: 'pdf' | 'xlsx') =>
   fetchProtectedResource(`${root}orders/${id}/contracts/${version}/${kind}/`, slow);
+/** 按现在的筛选条件导出 */
+const exported = (path: string, params: Record<string, string>) =>
+  fetchProtectedResource(`${root}${path}/export/?${new URLSearchParams(params)}`, slow);
+export const exportBizOrders = (params: Record<string, string>) => exported('orders', params);
+
+type Body = Record<string, unknown>;
+export const applyOrderPayment = async (id: string, body: Body, key: string) =>
+  versioned(await apiClient.post<Data<OrderDetail>>(`${root}orders/${id}/payments/`, body, once(key)));
+export const addOrderRecord = async (id: string, kind: RecordKind, { body, key }: { body: Body; key: string }) =>
+  versioned(await apiClient.post<Data<OrderDetail>>(`${root}orders/${id}/records/${kind}/`, body, once(key)));
+export const removeOrderRecord = async (id: string, kind: RecordKind, recordId: string) =>
+  versioned(await apiClient.delete<Data<OrderDetail>>(`${root}orders/${id}/records/${kind}/${recordId}/`));
+
+export const fetchBizPayments = async (params: object) =>
+  (await apiClient.get<PaymentPage>(`${root}payments/`, { params })).data;
+export const actOnPayment = async (payment: Payment, action: PaymentAction, body: Body = {}) =>
+  (await apiClient.post<Data<Payment>>(`${root}payments/${payment.id}/${action}/`, body, match(payment.etag))).data
+    .data;
+export const saveApprovers = (employee_ids: string[]) => apiClient.put(`${root}approvers/`, { employee_ids });
+
+export const fetchBizSamples = async (params: object) =>
+  (await apiClient.get<BizPage<Sample>>(`${root}samples/`, { params })).data;
+export const fetchBizSample = (id: string) => read<Sample>(`samples/${id}/`);
+export const createBizSample = async (body: Body, key: string) =>
+  (await apiClient.post<Data<Sample>>(`${root}samples/`, body, once(key))).data.data;
+export const updateBizSample = async (sample: Sample, body: Body) =>
+  (await apiClient.put<Data<Sample>>(`${root}samples/${sample.id}/`, body, match(sample.etag))).data.data;
+export const deleteBizSample = (sample: Sample) => apiClient.delete(`${root}samples/${sample.id}/`, match(sample.etag));
+export const applySampleFee = async (id: string, body: Body, key: string) =>
+  (await apiClient.post<Data<Sample>>(`${root}samples/${id}/payments/`, body, once(key))).data.data;
+export const fetchOffsetOrders = (id: string) =>
+  read<{ id: string; order_no: string; product_name: string }[]>(`samples/${id}/offset-orders/`);
+export const fetchSampleSheet = (id: string, kind: 'pdf' | 'xlsx') =>
+  fetchProtectedResource(`${root}samples/${id}/sheet/${kind}/`, slow);
+export const exportBizSamples = (params: Record<string, string>) => exported('samples', params);

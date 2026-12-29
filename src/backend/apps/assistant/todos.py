@@ -17,8 +17,8 @@ from apps.core.menu_todos import SOURCES
 from apps.workflow.factory_access import is_manager
 from apps.workflow.factory_selectors import list_work, personal_list
 
-from . import proposals
-from .actor import ToolTimeout
+from . import proposals, whose
+from .actor import ToolTimeout, looking_as
 from .page_guides import guide_for
 from .pages import as_page, task_path, task_purchase_path, visible_tasks, work_path
 from .prompts import as_material
@@ -216,6 +216,7 @@ class Kind:
     hint: tuple[str, str] = ("", "")  # （哪个操作开了、本人能办才说，接着可以怎么说）
     show: int = SOME
     guide: str = ""  # “去办”打开页面后接哪项操作引导，见 page_guides；他办不了的不接
+    sales: bool = False  # 业务那边的：厂长查下面的人时不列
 
 
 KINDS = (
@@ -235,7 +236,7 @@ KINDS = (
       for category, name, page in (("METAL", "金工", "metalworking"), ("CUTTING", "裁剪", "cutting"), ("SEWING", "车缝", "sewing"), ("ASSEMBLY", "装配", "assembly"))),
     Kind("该开、还没开的车缝外协单", "/workshop/outsourcing", _unordered_sewing, "workshop-outsourcing", "SEWING", guide="新建车缝外发单"),
     Kind("该开、还没开的丝印外协单", "/workshop/outsourcing", _unordered_printing, "workshop-outsourcing", "SCREEN_PRINTING", guide="新建丝印外发单"),
-    Kind("待审核的开发信", "/outreach/sequences", badge="outreach-sequences"),
+    Kind("待审核的开发信", "/outreach/sequences", badge="outreach-sequences", sales=True),
     Kind("待审批的工价方案", "/workshop/wage-schemes?status=TO_APPROVE", query=_wages_to_approve),
 )
 
@@ -261,17 +262,18 @@ def numbers(actor) -> list[dict]:
     return [{key: group[key] for key in ("label", "count", "path", "guide") if key in group} for group in collect(actor, rows=False)[0]]
 
 
-def collect(actor, rows=True) -> tuple[list[dict], list[str], list[str]]:
+def collect(actor, rows=True, sales=True) -> tuple[list[dict], list[str], list[str]]:
     """（有事的几类，查过没有的几类，没算出来的几类）。没有权限的类别三处都不出现。"""
     today, groups, empty, failed = timezone.localdate(), [], [], []
-    for index, kind in enumerate(KINDS):
+    kinds = [kind for kind in KINDS if sales or not kind.sales]
+    for index, kind in enumerate(kinds):
         try:
             with transaction.atomic():
                 found = _count(actor, kind, today, rows)
         except APIException:  # 岗位不符、功能没启用：和角标一样，等于没有这一类
             continue
         except ToolTimeout:
-            failed += [rest.label for rest in KINDS[index:]]
+            failed += [rest.label for rest in kinds[index:]]
             break
         except Exception:
             logger.exception("待办 %s 没有算出来", kind.label)
@@ -323,13 +325,60 @@ def _paused_note(groups: list[dict]) -> list[str]:
     return [f"{'、'.join(numbers)} 现在{PAUSED}：先不用买料，也不用催，要告诉他。条数照页面上的来，把暂停的也算在里面。"] if numbers else []
 
 
+def _told(groups: list[dict], see="请他点“去办”看") -> list[dict]:
+    return [{"what": group["label"], "count": group["count"], "rows": [
+        {"number": row["number"], "title": as_material(row["title"]) if row["title"] else "", "note": row["note"]} for row in group["rows"]],
+        **({} if group["rows"] else {"content": f"这一类的内容不经手，{see}"})} for group in groups]
+
+
+OWN = "提问的人自己"
+HOW_OTHERS = "这些是 whose 里写的那位该办的，不是提问的人的。回答第一句先写明是谁的，再照 summary 把每一类和条数说全，照抄；几个人分开的，分开说。只看，不能替他办。"
+
+
+def _others(actor, people) -> Found:
+    """按每个人自己的权限算，几个人一样的合在一起说。点不了“去办”：那是别人的活，提问的人打开页面看到的也不是那位的。"""
+    roles, seen = whose.roles_of(people), {}
+    for person in people:
+        them = looking_as(actor, person)
+        groups, empty, failed = collect(them, sales=actor.user.is_superuser) if them else ([], [], [])
+        groups = [{**group, "label": group["label"].replace("等我", "等本人").replace("给我", "给本人"), "path": "", "hint": "",
+                   "rows": [{**row, "path": ""} for row in group["rows"]]} for group in groups]
+        for group in groups:
+            group.pop("guide", None)
+        same = seen.setdefault(json.dumps(groups, ensure_ascii=False, sort_keys=True), ([], groups, empty, failed, them is not None))
+        same[0].append(person)
+    parts, cards, links, warnings = [], [], {}, []
+    for same, groups, empty, failed, usable in seen.values():
+        name = whose.called(same, roles)
+        parts.append({"whose": name, "summary": summary(groups) if usable else "这位还用不了 ERP，没有待办", "todos": _told(groups, "页面上只有本人看得到"), "nothing_in": empty})
+        links |= _task_links(actor, groups)
+        cards += [{**group, "label": f"{name}：{group['label']}"} if len(seen) > 1 else group for group in groups]
+        warnings += [*_paused_note(groups), *((f"{name} 的这几类没有算出来：{'、'.join(failed)}",) if failed else ())]
+    title = whose.called(people, roles)
+    return Found({**(parts[0] if len(parts) == 1 else {"people": parts}), "how": HOW_OTHERS}, total=sum(group["count"] for group in cards), warnings=tuple(warnings), links=links,
+                 action={"title": f"{title}的待办", "path": "", "now": False, "todos": _card(cards, links), "whose": title} if cards else None)
+
+
+def _somebody(actor, who: str) -> Found | None:
+    """问的是别人的；是他自己的给 None。"""
+    if not who and (name := whose.mentioned(actor)):
+        return Found({"note": f"他这句问的像是“{name}”有什么要办的，不是他自己的：把 who 填成“{name}”再查。真是问他自己的，who 填“自己”再查。"})
+    if not who or who in whose.SELF or who == actor.employee.display_name:
+        return None
+    asked = whose.find(actor, who)
+    if [person.pk for person in asked.people] == [actor.employee.pk]:
+        return None
+    if not asked.people:
+        return Found({"note": asked.note, **({"choices": list(asked.choices)} if asked.choices else {})})
+    return _others(actor, asked.people)
+
+
 def my_todos(actor, args) -> Found:
+    if (found := _somebody(actor, args.get("who", "").strip())) is not None:
+        return found
     groups, empty, failed = collect(actor)
     links = _task_links(actor, groups)
-    told = [{"what": group["label"], "count": group["count"], "rows": [
-        {"number": row["number"], "title": as_material(row["title"]) if row["title"] else "", "note": row["note"]} for row in group["rows"]],
-        **({} if group["rows"] else {"content": "这一类的内容不经手，请他点“去办”看"})} for group in groups]
-    return Found({"summary": summary(groups), "todos": told, "nothing_in": empty, **({"how": HOW} if groups else {})}, total=sum(group["count"] for group in groups),
+    return Found({"whose": OWN, "summary": summary(groups), "todos": _told(groups), "nothing_in": empty, **({"how": HOW} if groups else {})}, total=sum(group["count"] for group in groups),
                  warnings=(*_paused_note(groups), *((f"这几类没有算出来，请他到页面上看：{'、'.join(failed)}",) if failed else ())),
                  links={**links, **{row["number"]: row["path"] for group in groups for row in group["rows"] if row["path"].startswith("/factory-work/")}},
                  action={"title": "我的待办", "path": "", "now": False, "todos": _card(groups, links)} if groups else None)
@@ -338,7 +387,8 @@ def my_todos(actor, args) -> Found:
 def listed_in(output: str) -> list[str]:
     """从给模型的结果里取出卡上列了哪几条，按先后；后面他说“这些都……”时用来认是哪几条。"""
     try:
-        found = json.loads(output)["data"]["todos"]
+        data = json.loads(output)["data"]
+        found = data["todos"] if data.get("whose", OWN) == OWN else []  # 别人的待办，不能接着说“这些都办了”
     except (ValueError, KeyError, TypeError):
         return []
     return [_text(row.get("number"), row.get("title")) for group in found for row in group.get("rows", ())]

@@ -193,7 +193,7 @@ async function undo(item: AssistantRemembered) {
       </a>
     </p>
     <LetterCard v-for="(letter, index) in letters" :key="index" :letter="letter" />
-    <TodoCard v-for="card in todoCards" :key="card.title" :groups="card.todos!" />
+    <TodoCard v-for="card in todoCards" :key="card.title" :groups="card.todos!" :whose="card.whose" />
 
     <div v-if="buttons.length" class="flex flex-wrap gap-8px">
       <ElButton v-for="action in buttons" :key="action.path" @click="openPage(action.path, action.guide)">

@@ -169,9 +169,10 @@ TOOLS = {tool.name: tool for tool in (
     Tool("bom_lines", "查 BOM 用料", "查 BOM 用料：给单号查这张单用哪些料、每件用多少、总共用多少；只给材料名就查哪些单用到它。",
          _object({"task_numbers": TASK_NUMBERS, "keyword": {**TEXT, "description": "材料、部件、规格或分区名称"}}),
          queries.bom_lines, lambda actor, granted: queries.can_read_boms(actor), "BOM 用料"),
-    Tool("my_todos", "查我的待办", "查他自己现在有哪些事等着办：每一类几件、是哪几张单。问自己有哪些事要办、还有什么没处理、等他验收或排产的有哪些时用它。"
+    Tool("my_todos", "查我的待办", "查现在有哪些事等着办：每一类几件、是哪几张单。问自己有哪些事要办、还有什么没处理、等他验收或排产的有哪些时用它，who 不填。"
+         "问别人、别的岗位有什么要办的（“采购那边还剩什么活”“老张手上压着什么”）也用它，who 必须填，不能拿他自己的来答；能不能查别人的，以返回的为准。"
          "回答下面会自动放一张待办卡，列出这些单和“去办”，所以回答只说一共几类、哪几件最急，不要把整张清单再抄一遍。只查，不能替他办。",
-         _object({}), todos.my_todos, lambda actor, granted: True, "待办"),
+         _object({"who": {"type": "string", "maxLength": 40, "description": "问的是谁的：别人的名字，或岗位名称，照他说的写。只有问他自己的才不填"}}), todos.my_todos, lambda actor, granted: True, "待办"),
     Tool("my_work", "查派给我的活", "查厂长派给他自己的活：做什么、哪天要、怎么算做完、现在到哪一步、他交的结果、退回来写了什么。"
          "问“厂长交代我什么了、我交的看过没有、为什么退回来”用它。只有他自己的；别人的活查不了。只查，接单和交结果他自己在页面上办。",
          _object({"status": {"type": "string", "enum": ["OPEN", "SUBMITTED", "COMPLETED"], "description": "OPEN 没做完的（含退回来的），SUBMITTED 交上去等验收的，COMPLETED 验收通过的；不填就是全部，太久以前做完的不列"}}),

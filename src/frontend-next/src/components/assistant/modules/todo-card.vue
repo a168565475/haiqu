@@ -3,17 +3,19 @@ import type { AssistantTodoGroup } from '@/types/assistant';
 import { usePageOpener } from '../use-page-opener';
 
 /** 待办卡：只列、只带路，不能在这里办 */
-defineProps<{ groups: AssistantTodoGroup[] }>();
+defineProps<{ groups: AssistantTodoGroup[]; whose?: string }>();
 const openPage = usePageOpener();
 </script>
 
 <template>
-  <section class="todo-card" aria-label="我的待办">
+  <section class="todo-card" :aria-label="whose ? `${whose}的待办` : '我的待办'">
+    <p v-if="whose" class="pt-10px text-13px text-secondary">{{ whose }}的待办</p>
     <div v-for="group in groups" :key="group.label" class="todo-group">
       <header class="flex items-center gap-8px">
         <strong class="font-600">{{ group.label }}</strong>
         <span class="text-secondary">{{ group.count }}</span>
         <ElButton
+          v-if="group.path"
           link
           type="primary"
           class="ml-auto"
@@ -36,7 +38,7 @@ const openPage = usePageOpener();
         </li>
       </ul>
       <p v-if="group.rows.length && group.count > group.rows.length" class="text-12px text-secondary">
-        还有 {{ group.count - group.rows.length }} 件，点“去办”看全部
+        还有 {{ group.count - group.rows.length }} 件{{ group.path ? '，点“去办”看全部' : '' }}
       </p>
       <p v-if="group.hint" class="text-13px text-secondary">{{ group.hint }}</p>
     </div>

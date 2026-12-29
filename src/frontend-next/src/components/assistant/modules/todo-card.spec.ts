@@ -66,6 +66,18 @@ describe('待办卡', () => {
     expect(openPage).toHaveBeenLastCalledWith('/workshop/outsourcing', guide);
   });
 
+  it('别人的待办写明是谁的，只看，没有“去办”', () => {
+    const rows = [{ number: 'HT90001', title: '折叠椅', note: '', path: '/production/tasks/1' }];
+    const wrapper = mount(TodoCard, {
+      props: { groups: [group({ path: '', count: 3, rows, hint: '' })], whose: '仓管 吴示例' },
+      global: { plugins: [ElementPlus] }
+    });
+    expect(wrapper.text()).toContain('仓管 吴示例的待办');
+    expect(wrapper.findAll('button').map(button => button.text())).toEqual(['HT90001']);
+    expect(wrapper.text()).toContain('还有 2 件');
+    expect(wrapper.text()).not.toContain('去办');
+  });
+
   it('挂了生产任务单的点单号打开；没挂的点内容打开，内容不重复写', () => {
     const rows = [
       { number: 'HT90001', title: '折叠椅', note: '12-20 该收回，示例喷塑厂', path: '/warehouse/outsourcing/tube/t1' },

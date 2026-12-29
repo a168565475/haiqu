@@ -3,6 +3,7 @@ from importlib import import_module
 from unittest.mock import patch
 
 from django.apps import apps
+from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.response import Response
 
@@ -10,12 +11,14 @@ from apps.ai_gateway.llm.chat import FakeChatClient
 from apps.assistant import messages, todos
 from apps.assistant.actions import ACTIONS
 from apps.assistant.actor import ToolTimeout, actor_for
+from apps.assistant.evaluation.demo_data import _Demo
+from apps.assistant.memory import Said
 from apps.assistant.models import AssistantSettings, default_disabled_tools
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner
 from apps.assistant.tools import execute_tool
 from apps.core.menu_todos import PARTS, menu_todos
-from apps.organizations.models import Employee
+from apps.organizations.models import Employee, RoleProfile
 from apps.production_tasks.models import ProductionTask
 from apps.workflow.models import FactoryWork
 
@@ -158,6 +161,97 @@ class NumbersTests(TodoCase):
             text = json.dumps([found.result, found.action], ensure_ascii=False)
             for word in ("3.17", "6340", "88.66", "price", "amount"):
                 self.assertNotIn(word, text)
+
+
+class SomebodyElseTests(TodoCase):
+    """问的是别人的：按那个人的权限算，写明是谁的；看不了的照实说，不拿自己的顶上。"""
+
+    def ask(self, viewer, who="", said=""):
+        words = Said(lambda text: text, (said,)) if said else None
+        return execute_tool(self.people[viewer], "my_todos", json.dumps({"who": who} if who else {}, ensure_ascii=False), said=words)
+
+    def labels(self, found):
+        return {row["what"]: row["count"] for row in found.result["data"].get("todos", [])}
+
+    def own(self, who):
+        return {label.replace("等我", "等本人").replace("给我", "给本人"): group["count"] for label, group in self.groups(who).items()}
+
+    def test_the_admin_sees_what_that_person_would_see(self):
+        with patch.dict("apps.assistant.todos.SOURCES", {"outreach-sequences": lambda request, today: 5 if request.user.is_superuser else None}):
+            self.assertIn("待审核的开发信", self.labels(self.ask("manager")))
+            for who, role in (("director", "厂长"), ("keeper", "仓管"), ("buyer", "采购"), ("planner", "PMC")):
+                found = self.ask("manager", role)
+                name = Employee.objects.get(pk=self.people[who]).display_name
+                with self.subTest(role):
+                    self.assertTrue(self.own(who))
+                    self.assertEqual(self.labels(found), self.own(who))
+                    self.assertEqual(found.result["data"]["whose"], f"{role} {name}")
+                    self.assertEqual(found.action["title"], f"{role} {name}的待办")
+                    self.assertEqual({(group["path"], group["hint"]) for group in found.action["todos"]}, {("", "")})  # 别人的活，没有“去办”
+                    self.assertEqual(self.labels(self.ask("manager", name)), self.own(who))  # 说名字也行
+
+    def test_the_director_sees_production_but_not_sales(self):
+        self.assertEqual(self.labels(self.ask("director", "仓管")), self.own("keeper"))
+        self.assertEqual(self.labels(self.ask("director", "采购那边")), self.own("buyer"))
+        letters = {"outreach-sequences": lambda request, today: 5}
+        with patch.dict("apps.assistant.todos.SOURCES", letters):
+            self.assertNotIn("待审核的开发信", self.labels(self.ask("director", "仓管")))
+        seller = Employee.objects.create(user=get_user_model().objects.create_user("todo-seller"), employee_code="TODO-SELLER", display_name="许示例")
+        _Demo().role(seller, "业务员", "MODULE", "production_tasks.view_productiontask")
+        for who in ("业务员", "许示例", "陈示例"):  # 业务的人、老板，都不归厂长管
+            data = self.ask("director", who).result["data"]
+            with self.subTest(who):
+                self.assertNotIn("todos", data)
+                self.assertIn("业务那边的查不了", data["note"])
+                self.assertNotIn("业务员", data["choices"])
+        self.assertEqual(self.ask("manager", "业务员").result["data"]["whose"], "业务员 许示例")
+
+    def test_everyone_else_only_has_his_own(self):
+        for viewer in ("keeper", "buyer", "follower", "nobody"):
+            data = self.ask(viewer, "厂长").result["data"]
+            with self.subTest(viewer):
+                self.assertEqual(set(data), {"note"})
+                self.assertIn("只能查自己的待办", data["note"])
+
+    def test_asking_by_his_own_name_or_job_is_his_own(self):
+        for viewer, words in (("director", ("厂长", "自己", "赵示例")), ("keeper", ("自己", "吴示例"))):
+            for who in words:
+                with self.subTest(who):
+                    self.assertEqual(self.ask(viewer, who).result["data"]["whose"], todos.OWN)
+
+    def test_leaving_out_whose_does_not_pass_his_own_off(self):
+        """用户问到的：超级管理员问“厂长有什么要办的”，拿他自己的答了，还说成是厂长的。"""
+        for viewer, said, name in (("manager", "厂长有什么要办的", "厂长"), ("manager", "赵示例那边还有哪些没处理", "赵示例"), ("director", "仓管今天有什么没办的", "仓管"), ("keeper", "采购还有哪些没办", "采购")):
+            data = self.ask(viewer, said=said).result["data"]
+            with self.subTest(said):
+                self.assertNotIn("todos", data)
+                self.assertIn(f"把 who 填成“{name}”", data["note"])
+        for viewer, said in (("manager", "我有什么要办的"), ("director", "厂长有什么要办的"), ("buyer", "采购还有哪些没下单"), ("keeper", "采购到货的还有几件要我办")):
+            with self.subTest(said):
+                self.assertEqual(self.ask(viewer, said=said).result["data"]["whose"], todos.OWN)
+        self.assertEqual(self.ask("keeper", "自己", said="采购还有哪些没办").result["data"]["whose"], todos.OWN)
+
+    def test_a_job_with_several_people(self):
+        demo, role = _Demo(), RoleProfile.objects.get(role_code="WAREHOUSE_KEEPER")
+        codes = {f"{app}.{code}" for app, code in role.auth_group.permissions.values_list("content_type__app_label", "codename")}
+        names = ["吴示例"]
+        for number, name in enumerate(("甲示例", "乙示例", "丙示例", "丁示例")):
+            if number == 3:
+                same = self.ask("manager", "仓管")
+                self.assertEqual(same.result["data"]["whose"], f"仓管 {'、'.join(sorted(names, key=lambda item: names.index(item)))}")  # 看到的一样，合在一起说
+                self.assertEqual(self.labels(same), self.own("keeper"))
+            employee = Employee.objects.create(user=get_user_model().objects.create_user(f"todo-keeper-{number}"), employee_code=f"DEMO-KEEPER-{number}", display_name=name)
+            demo.role(employee, "仓管", "MODULE", *codes, code="WAREHOUSE_KEEPER")
+            names.append(name)
+        data = self.ask("manager", "仓管").result["data"]
+        self.assertEqual((set(data), len(data["choices"])), ({"note", "choices"}, 5))
+        self.assertIn("先问他是哪一位", data["note"])
+
+    def test_somebody_elses_are_not_taken_for_these(self):
+        """看过别人的待办以后说“这些都验收通过”，不能当成是说那几条。"""
+        listed = lambda found: todos.listed_in(json.dumps(found.result, ensure_ascii=False))  # noqa: E731
+        self.assertTrue(listed(self.ask("buyer")))
+        self.assertEqual(listed(self.ask("manager", "采购")), [])
 
 
 class WhatHeSeesTests(TodoCase):

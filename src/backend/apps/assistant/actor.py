@@ -67,6 +67,16 @@ def actor_for(employee_id, tester_id=None) -> ActorContext:
     return ActorContext(user=user, employee=current, tester_id=tester_id)
 
 
+def looking_as(viewer: ActorContext, employee) -> ActorContext | None:
+    """按这位员工的权限看，只能查。用不了 ERP 的给 None。
+
+    在只读事务里用，所以不像 ``actor_for`` 那样顺手更新账号；能不能看这位，由调用的地方先判断。
+    """
+    if active_employee_for(employee.user) is None or waiting_for_role(employee.user):
+        return None
+    return ActorContext(user=employee.user, employee=employee, tester_id=viewer.tester_id, disabled=viewer.disabled)
+
+
 def may_still_use(actor: ActorContext) -> None:
     """后台替他做事之前：还能不能用企业智能体。收回了就停。"""
     if not has_permission(actor, USE):

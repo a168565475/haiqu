@@ -40,6 +40,8 @@ export interface AssistantAction {
   guide?: AssistantGuide;
   /** 有这一项的是待办卡，不是按钮 */
   todos?: AssistantTodoGroup[];
+  /** 待办卡是别人的时，写明是谁的；自己的没有 */
+  whose?: string;
   /** 有这一项的是资料来源：回答用到了资料库的哪几页 */
   sources?: string[];
   /** 有这一项的是写给客户的草稿，本人自己复制去发 */
@@ -66,7 +68,7 @@ export interface AssistantLetter {
 export interface AssistantTodoGroup {
   label: string;
   count: number;
-  /** “去办”打开的页面 */
+  /** “去办”打开的页面；别人的待办是空的，只看 */
   path: string;
   /** number 是生产任务单号，没挂的是空的；本人看不到的单据没有地址 */
   rows: Array<{ number: string; title: string; note: string; path: string }>;

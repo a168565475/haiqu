@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
-from django.core.cache import cache
+from django.core.cache import caches
 from rest_framework.exceptions import APIException
 from rest_framework.request import Request
 
@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 BOARD_ROWS = 5
 SECTION_ROWS = 5
+CACHE = "mobile_app"
 CACHE_SECONDS = 60
 
 
@@ -95,4 +96,4 @@ def _todo(request) -> dict:
 
 
 def todo_for(request) -> dict:
-    return cache.get_or_set(f"mobile-app:todo:{request.user.pk}", lambda: _todo(request), CACHE_SECONDS)
+    return caches[CACHE].get_or_set(f"todo:{request.user.pk}", lambda: _todo(request), CACHE_SECONDS)

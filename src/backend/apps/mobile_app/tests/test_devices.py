@@ -8,6 +8,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
+from apps.access_control.deletion_services import reference_name
 from apps.core.local_sync import export
 from apps.mobile_app.models import AppDevice
 from apps.organizations.models import Employee
@@ -109,6 +110,11 @@ class AppDeviceTests(APITestCase):
         ok = self.client.post(URL, BODY, format="json", secure=True, HTTP_X_CSRFTOKEN=token,
                               HTTP_ORIGIN="https://testserver")
         self.assertEqual(ok.status_code, 200, ok.data)
+
+    def test_employee_deletion_names_the_device_in_chinese(self):
+        # 删除员工时会说“已被……引用”，不能露出英文表名
+        self.post(device_id="d-1")
+        self.assertEqual(reference_name(self.employee), "手机 App 登记")
 
     def test_sessions_are_not_copied_to_the_local_database(self):
         # 本机“同步正式站数据”不带会话；这张表里也有会话号，整张不下载

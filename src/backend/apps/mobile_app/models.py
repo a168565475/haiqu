@@ -24,6 +24,7 @@ class AppDevice(UUIDPrimaryKeyModel):
 
     class Meta:
         db_table = "app_device"
+        verbose_name = "手机 App 登记"
         default_permissions = ()
         constraints = [
             models.UniqueConstraint(fields=["employee", "device_id"], name="app_device_employee_device_unique"),

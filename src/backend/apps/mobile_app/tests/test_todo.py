@@ -2,10 +2,11 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
-from django.core.cache import cache
-from django.test import override_settings
+from django.core.cache import caches
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APITestCase
@@ -27,11 +28,19 @@ def rows(total):
     return lambda request, limit: [todo.Row(title=f"第 {number} 行") for number in range(1, total + 1)]
 
 
-@override_settings(MOBILE_APP_ENABLED=True)
+class AppTodoCacheTests(SimpleTestCase):
+    def test_every_web_process_shares_one_cache(self):
+        # 正式站有几个网页进程，各存各的话，连着刷新数字会来回跳
+        self.assertEqual(settings.CACHES[todo.CACHE]["BACKEND"], "django.core.cache.backends.redis.RedisCache")
+
+
+# 测试不碰本机正在用的 Redis
+@override_settings(MOBILE_APP_ENABLED=True, CACHES={
+    **settings.CACHES, "mobile_app": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "app-todo"}})
 class AppTodoTests(APITestCase):
     def setUp(self):
-        cache.clear()
-        self.addCleanup(cache.clear)
+        caches["mobile_app"].clear()
+        self.addCleanup(caches["mobile_app"].clear)
         self.login("app-todo-test", VIEW)
 
     def login(self, username, *permissions, **extra):
@@ -103,7 +112,7 @@ class AppTodoTests(APITestCase):
         section = self.get([source("late", 7, rows=rows(7))])["sections"][0]
         self.assertEqual(len(section["rows"]), 5)
         self.assertIs(section["more"], True)
-        cache.clear()
+        caches["mobile_app"].clear()
         section = self.get([source("late", 5, rows=rows(5))])["sections"][0]
         self.assertEqual(len(section["rows"]), 5)
         self.assertIs(section["more"], False)

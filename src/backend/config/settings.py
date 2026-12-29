@@ -343,6 +343,12 @@ CACHES = {
         "KEY_PREFIX": "haiqu:wecom:v1",
         "OPTIONS": {"socket_connect_timeout": 2, "socket_timeout": 2},
     },
+    "mobile_app": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_URL,
+        "KEY_PREFIX": "haiqu:mobile-app:v1",
+        "OPTIONS": {"socket_connect_timeout": 0.2, "socket_timeout": 0.2},
+    },
 }
 
 CLAMAV_HOST = os.getenv("CLAMAV_HOST", "clamav")

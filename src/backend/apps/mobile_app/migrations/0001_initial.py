@@ -30,6 +30,7 @@ class Migration(migrations.Migration):
                 ('employee', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='app_devices', to='organizations.employee')),
             ],
             options={
+                'verbose_name': '手机 App 登记',
                 'db_table': 'app_device',
                 'default_permissions': (),
                 'constraints': [models.UniqueConstraint(fields=('employee', 'device_id'), name='app_device_employee_device_unique')],

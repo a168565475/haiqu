@@ -556,6 +556,7 @@ class CommandTests(TestCase):
             self.assertNotIn("平时是", told("outsourcer", "委外管理", guide="收加工厂的货"))  # 已经写明由仓库办
             self.assertIn("由仓库办", told("outsourcer", "委外管理", guide="收加工厂的货"))
             self.assertEqual(whose_job(("nothing.view_nothing",)), "")
+            self.assertNotIn("平时是", told("follower", "工价方案", search="HT90001"))  # 能看的是车间主任，批的是厂长：照能看的岗位说会指错人
 
     def test_next_day_makes_old_results_unusable(self):
         look = use("find_stock", keyword="黑色 圆管")

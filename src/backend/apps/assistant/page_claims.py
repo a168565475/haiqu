@@ -4,6 +4,7 @@
 """
 import re
 from collections.abc import Iterable
+from typing import NamedTuple
 
 from .menu_pages import LIST_PAGES
 from .page_guides import GUIDES
@@ -12,8 +13,8 @@ _GAP = r"[^，。；！？\n]"
 _SAYS = re.compile("|".join((rf"已(?:经|用|通过|为|替|给|帮|直接|打开|带){_GAP}{{0,20}}?(?:打开|带[你您](?:到|去|过去))", r"已(?:打开|带[你您](?:到|去))", rf"我(?:直接|先|就|这就|现在就)?(?:给|替|帮|为)[你您]{_GAP}{{0,16}}打开",
                              r"(?:下面|这里|现在|^)(?:就|先)?(?:给|替|帮|为)[你您]打开", rf"(?:把|将){_GAP}{{0,24}}页面?(?:给[你您])?(?:带给[你您]|打开了|开好了)",
                              r"(?:我(?:直接|先|这就|现在就)?|(?:^|(?<=[。；！？\n，]))(?:这就|现在就|直接|先)?)带[你您](?:到|去)",
-                             rf"(?:给|替|帮|为)[你您]调出(?:来)?了{_GAP}{{0,24}}页", r"(?:入口|按钮)已经?(?:替[你您]|给[你您])?(?:备好|放好|准备好|放在(?:回答|下面|下方|这里))")), re.M)
-_THIS_PAGE = re.compile("(?:这|那|该)(?:一|个)?页面?")  # 只说“已打开该页面、带你到那一页”的，页面名字在前面
+                             rf"(?:给|替|帮|为)[你您]调出(?:来)?了{_GAP}{{0,24}}页", r"(?:入口|按钮)已经?(?:替[你您]|给[你您])?(?:备好|放好|准备好|放在(?:回答|下面|下方|这里))", rf"我(?:用|从|在){_GAP}{{1,20}}(?:给|替|帮|为)[你您]打开")), re.M)
+_THIS_PAGE = re.compile("(?:这|那|该)(?:一|个)?页面?|打开了页面")  # 只说“已打开该页面、带你到那一页”的，页面名字在前面
 _NOT_THIS = re.compile("没|未|无法|不能|不会|别|要不要|如果|要是|的话|再(?:给|替|帮|为|带)?[你您]?打开|之后|以后|告诉我|说一声|可以|就能|才能|要求|刚才|之前|上一|前面|吗")
 _IF = re.compile("如果|要是|的话|等你|等您")  # 说“已经”的不看这个：“要审的话，我已经带你到……”还是说已经开了
 _SENTENCE = re.compile(r"[。；！？\n]")
@@ -70,3 +71,38 @@ def no_form(steps: Iterable, earlier: Iterable[str]) -> bool:
     """这一问没有填过表，也没有放过选项（选完接着填的）；前面几问也没填过。"""
     return "prepare_form" not in set(earlier) and not any("error" not in step.result and (step.tool in OPENS or (step.action or {}).get("path") or isinstance(
         step.result.get("data"), dict) and "pick" in step.result["data"]) for step in steps)
+
+
+# ── 说下面有按钮、说已经放到后台了 ──
+
+_BUTTON = re.compile(rf"点(?:一下|击)?(?:回答)?下[面方]的?{_GAP}{{0,6}}按钮")
+_BEHIND = re.compile(rf"(?:已经?|都|正){_GAP}{{0,12}}(?:安排|转|放|交|挪)(?:到|给|在|进)了?后台|后台(?:已经|正)在?(?:执行|查|跑|做)")
+BEHIND = "start_task"
+BEHIND_AGAIN = "\n\n（程序核对：你刚才说已经放到后台了，可是这一问没有调用 start_task，后台什么都没在跑。他要放后台的就现在调用，不放的就不要这么说。）"
+BEHIND_NOTE = "（程序核对：没有放到后台，现在什么都没在跑。要放的话再跟我说一声。）"
+
+
+def _button_page(text: str) -> str:
+    """让他点下面的按钮：说的是前面最近的那一页。"""
+    found = _BUTTON.search(text)
+    names = list(_NAMES.finditer(text, 0, found.end())) if found else []
+    return names[-1][0] if names and names[-1][0] in LIST_PAGES else ""
+
+
+class Claim(NamedTuple):
+    key: str
+    again: str  # 退回去重来时说的
+    note: str  # 再这么说，由程序补的一句
+
+
+def unfounded(text: str, steps: list, earlier: list[str], tools) -> Claim | None:
+    """说了没做的：页面打开了、表备好了、放到后台了。``earlier`` 是历史里调用过的工具，``tools`` 是这一问能用的。"""
+    if "open_page" in tools and nothing_opened(steps, earlier):
+        # 什么都没调用过，下面就不会有按钮；调用过别的，可能是那个工具放的
+        if page := claimed_page(text) or ("" if steps or earlier else _button_page(text)):
+            return Claim("page", ASK_AGAIN, NOTE.format(page))
+    if "prepare_form" in tools and claimed_form(text) and no_form(steps, earlier):
+        return Claim("form", FORM_AGAIN, FORM_NOTE)
+    if BEHIND in tools and BEHIND not in earlier and _BEHIND.search(text) and not any(step.tool == BEHIND and "error" not in step.result for step in steps):
+        return Claim("behind", BEHIND_AGAIN, BEHIND_NOTE)
+    return None

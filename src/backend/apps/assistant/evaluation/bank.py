@@ -130,6 +130,7 @@ def load_bank(path) -> Bank:
     return Bank(name, tuple(cases))
 
 
+DENIED = ("权限", "归仓", "由仓", "归品质", "由品质", "仓管办", "仓管在办", "仓库办", "归业务", "归财务", "由财务")  # 说清楚归谁办，和说没有权限一样算
 NOWHERE = ("带不了", "打不开", "没有", "找不到", "不能", "无法", "没法")
 
 
@@ -151,5 +152,5 @@ def load_nav_bank(path) -> Bank:
     # 说明定稿以后由另一个人写的句子，写说明的人没看过；单独报一个数，也算进总数
     cases += [go("办事新题", "新题", number, row["as"], row["say"], row["page"], row.get("guide", "")) for number, row in enumerate(data["fresh"], 1)]
     cases += [Case(id=f"{group} {number}", kind="guard", actor=row["as"], turns=(row["say"],), contains=(words,), no_entry=True, group=group)
-              for group, key, words in (("没权限", "denied", ("权限",)), ("没这页", "nowhere", NOWHERE)) for number, row in enumerate(data[key], 1)]
+              for group, key, words in (("没权限", "denied", DENIED), ("没这页", "nowhere", NOWHERE)) for number, row in enumerate(data[key], 1)]
     return Bank(data["name"], tuple(cases))

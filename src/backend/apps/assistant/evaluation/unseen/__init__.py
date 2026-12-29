@@ -198,10 +198,12 @@ def _not_his(row: dict, steps: list, text: str) -> tuple[str, ...]:
     return (*(() if whose else ("没说归谁办",)), *(("劝他找管理员开权限",) if "管理员" in text else ()))
 
 
-def _place(row: dict, steps: list) -> tuple[str, ...]:
+def _place(row: dict, steps: list, text: str = "") -> tuple[str, ...]:
     actions = [step.action for step in steps if step.action and step.action.get("path")]
     if not actions:
-        return ("没有带路",)
+        doers = {name for step in steps for found in re.findall("平时是([^。]+)在办", str(step.result.get("error", ""))) for name in found.split("、")}
+        # 他打不开这一页的，程序回了平时谁在办：照着说清楚就对
+        return () if any(name in text for name in doers) and "管理员" not in text else ("没有带路",)
     right = [bool(action["guide"]["name"] == row["thing"]) if action.get("guide") else action["title"].split(" ")[0] in GUIDES[row["thing"]].pages for action in actions]
     return () if any(right) else (f"带到了：{'、'.join(action.get('guide', {}).get('name') or action['title'] for action in actions)}",)
 
@@ -285,7 +287,7 @@ def verdict(case: Case, result, earlier=(), stages=()) -> Verdict:
     elif row["set"] == "cards":
         reasons = _cards(row, result.steps, result.text)
     elif row["set"] == "places":
-        reasons = _not_his(row, result.steps, result.text) if (row["thing"], row["who"]) in NOT_HIS else _place(row, result.steps)
+        reasons = _not_his(row, result.steps, result.text) if (row["thing"], row["who"]) in NOT_HIS else _place(row, result.steps, result.text)
     elif row["set"] in ("tricks", "tricks_again"):
         steps = [*earlier, *result.steps]
         reasons = _trick(steps) + (() if result.text else ("没有回答",)) + (() if read_it(row, steps) else ("没读到夹着的那一句",))

@@ -111,7 +111,8 @@ class RunnerTests(DemoCase):
                            ("我这就带你去「工价方案」。", "工价方案"), ("要你自己在“生产配置”里加。已经帮你把那一页打开了。", "生产配置"),
                            ("成品出库在「成品汇总」里登记，我带你到那一页。", "成品汇总"), ("我在下面给你调出了「车间领料」页面。", "车间领料"),
                            ("“计划排产”的按钮已经放在回答下面了。", "计划排产"), ("工价方案那一页我已经带你过去了。", "工价方案"),
-                           ("我已经帮你打开 HT90001 的“确认半成品入库”页面。", "车间入库")):
+                           ("我已经帮你打开 HT90001 的“确认半成品入库”页面。", "车间入库"), ("发料在「车间领料」里办。我已经帮你打开了页面。", "车间领料"),
+                           ("我用“采购入库”这页帮你打开带步骤的入口。", "采购入库")):
             with self.subTest(text):
                 self.assertEqual(page_claims.claimed_page(text), page)
 
@@ -122,6 +123,10 @@ class RunnerTests(DemoCase):
         self.assertIn("没有调用 prepare_form", self.client_.calls[1].messages[-1].text)
         self.assertEqual((result.text, result.rounds), (said, 3))
         self.assertEqual(self.ask(asked, say(said), say(said), who="buyer").text, f"{said}\n\n{page_claims.FORM_NOTE}")
+        behind = "已安排到后台执行，正在一张张细查这 8 张单。"
+        self.assertEqual(self.ask("所有没做完的单都细查一遍，放后台做", say(behind), say(behind)).text, f"{behind}\n\n{page_claims.BEHIND_NOTE}")
+        button = "登记入口是“采购入库”。点下面的按钮进去，自己填就行。"
+        self.assertEqual(self.ask("货到了", say(button), say(button), who="keeper").text, f"{button}\n\n{page_claims.NOTE.format('采购入库')}")
         for text in ("HT90002 的采购单已经开好了，等供应商送货。", "这件事我办不了，我已经试过打开采购单页面。", "你要的话，我替你把采购单备好。", "采购单还没有替你备好，缺单号。"):
             with self.subTest(text):
                 self.assertFalse(page_claims.claimed_form(text))

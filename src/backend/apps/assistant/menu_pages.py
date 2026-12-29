@@ -295,12 +295,17 @@ MOST_DOERS = 3  # 有权限的岗位再多，就不是“归谁办”的事了
 
 
 def whose_job(codes) -> str:
-    """有这些权限的是哪几个岗位，说给模型听：不归他办的事要说归谁办。厂长、总经理、管理员什么都能办，不算；岗位太多的不说。"""
+    """有这些权限的是哪几个岗位，说给模型听：不归他办的事要说归谁办。厂长、总经理、管理员什么都能办，不算；岗位太多的不说。
+
+    只按动手办的权限认：能看工价方案的是车间主任，批工价的却是厂长，照“能看的岗位”说会指错人。
+    """
     from apps.access_control.models import RoleActionGrant
 
     wanted = Q()
     for code in codes:
         app, codename = code.split(".")
+        if codename.startswith("view_"):
+            continue
         wanted |= Q(permission__content_type__app_label=app, permission__codename=codename)
     if not wanted:
         return ""

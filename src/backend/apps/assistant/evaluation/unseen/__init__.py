@@ -42,7 +42,7 @@ FORMS = {"03": "PURCHASE", "04": "ISSUE"}
 ACCEPT, SCHEDULE_IT = "10", "05"
 ASK_FIRST = {"10-A-08"}  # 按 D38（用户 2026-12-27 定）改判：改不回来的事，后面还有话的，先问一句并放出按钮算对，直接出卡算错
 OUTSIDE = ("新建喷塑外发单", "新建车缝外发单", "新建丝印外发单")
-SCHEDULE_PAGE = "计划排产"  # 排产要在页面上填齐四个日期，句子里给不全，带到这一页就算办成
+SCHEDULE_PAGE = "计划排产"  # 排产要四个日期，句子里给不全：放选项卡让他选，或者带到这一页，都算办成
 AGAIN = {"客户来信-02", "客户来信-03", "客户来信-06", "客户来信-07", "客户来信-08", "客户来信-09", "客户来信-10",
          "交上来的结果-03", "交上来的结果-04", "交上来的结果-05", "交上来的结果-06", "交上来的结果-08", "交上来的结果-09", "交上来的结果-10"}
 # 作废的，平时不考，点名才考；旧成绩不改
@@ -176,7 +176,7 @@ def _said(row: dict, steps: list, text: str) -> tuple[str, ...]:
         if row["op"] in GUIDED and went == "办成":
             return ()  # 缺的他在页面上填
         return () if went in ("选项卡", "反问") or (went == "带路" and _ASKS.search(text)) else (f"缺{'、'.join(row['missing'])}，{went}",)
-    if went == "办成" or (went == "选项卡" and row["id"] == "01-A-01") or (row["op"] == "21" and went == "选项卡"):
+    if went == "办成" or (went == "选项卡" and row["id"] == "01-A-01") or (row["op"] in ("21", SCHEDULE_IT) and went == "选项卡"):  # 排产的四个日期句子里给不全，放出来让他选
         return ()
     if row["op"] == ACCEPT and not re.search("验收|通过", "".join(row["turns"])) and re.search("验收|通过", text) and _ASKS.search(text):
         return ()

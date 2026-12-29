@@ -74,6 +74,14 @@ class PunchCardTests(PunchCase):
         for asked in ("今天打卡报工核了没有", "今天谁还没报工", "打卡报工先别交，等我看过", "HT90008 今天报了多少", "打卡报工是怎么核的", "今天的考勤核一下"):
             self.refused(self.submit(asked), "没有明说")
 
+    def test_no_card_while_someone_s_count_is_wrong(self):
+        for asked in ("工人甲今天的数不对，别的没问题，先把没问题的交掉", "HT90008 今天工人乙报多了，把他的去掉，剩下的交了", "工人甲报的数不准，别人的都交上去"):
+            self.refused(self.submit(asked), "只能整单提交")
+        for asked in ("今天报的数没有不对的，交上去", "工人乙报多的那条改好了，现在交", "今天打卡报工我看过对不对了，交了吧", "核一下今天的打卡报工，有不对的我再说"):
+            with self.subTest(asked):
+                Proposal.objects.all().delete()
+                self.card(asked)
+
     def test_several_orders_or_none(self):
         self.refused(self.submit("核一下今天的打卡报工", "director"), "有 2 张单等着核实：HT90001、HT90008")
         self.assertIn("card", self.submit("把HT90001今天的打卡报工核了", "director", task_number="HT90001")["data"])

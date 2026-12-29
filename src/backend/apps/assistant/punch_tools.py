@@ -19,8 +19,11 @@ from .spoken import as_day, knows_task, normalize
 from .tool_queries import Found
 
 ACTION = "punch-submit"
-SUBMIT = Intent(ACTION, "核实打卡报工", re.compile("核一|核.{0,8}(报|数|产量)|核实|核对|核了|核掉|核完|核报工|审一|审核|交了|交上去|交一?下|提交|确认|整单交|过一?[下遍]|点头|签字|清掉|补上|补核|算进(去|工资)|算工[钱资]|报上去"),
+SUBMIT = Intent(ACTION, "核实打卡报工", re.compile("核一|核.{0,8}(报|数|产量)|核实|核对|核了|核掉|核完|核报工|审一|审核|交了|交上去|交一?下|(现在|这就|马上|可以)交(?!代)|提交|确认|整单交|过一?[下遍]|点头|签字|清掉|补上|补核|算进(去|工资)|算工[钱资]|报上去"),
                 re.compile("(不要|不用|先不|先别|别|暂不)(急着)?(核|交|提|确认|报)|还没(核|交|提|确认|报)(?!.{0,8}(现在|这就|补|马上))|考勤|交了(没|吗|几)|核了(没|吗|几)"))
+# 他说了有人的数不对：一张单只能整单交，要先让员工把数改了。“对不对、没有不对的、改好了”不算
+WRONG = re.compile("(?<!对)(?<!没有)(?<!没)不对(?!劲)|数.{0,4}不准(?!备)|报错|有误|(?<!没有)(?<!没)(多报|少报|报多|报少|虚报)|对不上|(把|将).{1,8}(去掉|剔掉|拿掉|除掉)|改成对的")
+PUT_RIGHT = re.compile("改(好|过来|过|完|对)了|(已经|都)改|(有没有|有无|是不是|看看?有?没?有?).{0,4}(不对|报错|多报|少报|报多|报少)|(要是|如果|万一|有).{0,3}(不对|报错|多报|少报|报多|报少)的?.{0,3}(再|就|会|我)")
 WEEK = "一二三四五六日"
 LOOK_BACK = 30  # 这一天没有的，看看最近多少天里哪天还有
 
@@ -98,6 +101,8 @@ def _day(actor, args) -> date:
 
 
 def submit_reports(actor, args) -> Found:
+    if may_submit(actor) and WRONG.search(actor.said.words[-1]) and not PUT_RIGHT.search(actor.said.words[-1]):
+        raise ValidationError("他说有人报的数不对。一张单只能整单提交，不能去掉谁的、只交一部分，所以这次不出卡。请他先让员工把数改了，改好再说一声就能交。")
     check(actor, SUBMIT)
     day, number = _day(actor, args), args.get("task_number", "").strip().upper()
     if number and not knows_task(actor.said, number) and not actor.said.picked(ACTION, "task_number", number):

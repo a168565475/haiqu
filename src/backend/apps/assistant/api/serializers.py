@@ -1,4 +1,5 @@
 import json
+from dataclasses import asdict
 
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -6,7 +7,7 @@ from rest_framework import serializers
 from apps.ai_gateway.money import dollars
 
 from .. import asks, features, proposals, role_notes, schedules, ways
-from ..actions import ACTIONS, Wording
+from ..actions import ACTIONS, PUNCH_REPORT, Wording
 from ..forms import draft_state
 from ..models import (
     Alias, AliasStatus, AssistantFile, AssistantSettings, BackgroundTask, Conversation, Draft, FileKind, IssueKind, Memory, Pick, PickState, Proposal, ProposalItem, ProposalStatus, RoleNote, Schedule,
@@ -122,21 +123,41 @@ class ProposalItemSerializer(serializers.ModelSerializer):
     def get_record(self, obj):
         action = ACTIONS.get(obj.proposal.action)
         path = obj.receipt.get("path") or (action.path(obj.target_id, {}) if action and obj.target_id else "")
-        return {"type": action.record if action else "", "id": str(obj.target_id or ""), "path": path}
+        day = {"date": obj.parameters["date"]} if action and action.record == PUNCH_REPORT else {}
+        return {"type": action.record if action else "", "id": str(obj.target_id or ""), "path": path, **day}
 
 
 class ConfirmSerializer(serializers.Serializer):
     """勾了哪几条；只有一条的卡不用带。"""
 
     items = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, max_length=proposals.MOST)
+    picks = serializers.ListField(child=serializers.CharField(max_length=50), required=False, max_length=50, help_text="卡上能勾掉的那几样里留下的")
 
 
 class DecisionSerializer(serializers.Serializer):
-    """审核类的卡：批准，或写明原因退回。``revision`` 是页面上给他看的那一版。"""
+    """看过就办的卡：点了哪个按钮。``seen`` 是页面上给他看的那一版，``finish`` 是报完就完工、他又确认过一次。"""
 
-    decision = serializers.ChoiceField(choices=["APPROVE", "RETURN"])
+    decision = serializers.CharField(max_length=20)
     comment = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
-    revision = serializers.IntegerField(min_value=1)
+    seen = serializers.CharField(max_length=200)
+    finish = serializers.BooleanField(required=False, default=False)
+
+
+class ChoiceSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    label = serializers.CharField()
+    reason = serializers.BooleanField(help_text="要写原因")
+
+
+class CardPickSerializer(serializers.Serializer):
+    value = serializers.CharField()
+    label = serializers.CharField()
+    on = serializers.BooleanField()
+
+
+class CardPicksSerializer(serializers.Serializer):
+    label = serializers.CharField(help_text="例如“工艺”")
+    rows = CardPickSerializer(many=True)
 
 
 class ProposalSerializer(serializers.ModelSerializer):
@@ -148,14 +169,15 @@ class ProposalSerializer(serializers.ModelSerializer):
     final = serializers.SerializerMethodField(help_text="改不回来，要醒目")
     state = serializers.SerializerMethodField(help_text="WAITING、DONE、FAILED、CANCELLED，另加 EXPIRED 过期；PRICING 只有以前的卡有")
     can_undo = serializers.SerializerMethodField()
-    decides = serializers.SerializerMethodField(help_text="审核类：卡上放单据的内容，点“批准”或“退回”")
+    choices = serializers.SerializerMethodField(help_text="看过就办的：卡上放单据的内容，下面是这几个按钮；别的卡是空的")
+    picks = serializers.SerializerMethodField(help_text="确认之前能勾掉的，例如排产的工艺")
     reason = serializers.SerializerMethodField(help_text="他说过的退回原因，先放进框里，他能改")
     outcome = serializers.SerializerMethodField(help_text="办成以后接着到谁了、哪天生效")
     items = ProposalItemSerializer(many=True, read_only=True)
 
     class Meta:
         model = Proposal
-        fields = ["id", "label", "impact", "change_back", "final", "state", "by_request", "can_undo", "decides", "reason", "outcome", "reverses_id", "expires_at", "finished_at", "items"]
+        fields = ["id", "label", "impact", "change_back", "final", "state", "by_request", "can_undo", "choices", "picks", "reason", "outcome", "reverses_id", "expires_at", "finished_at", "items"]
         read_only_fields = fields
 
     def _action(self, obj):
@@ -179,13 +201,20 @@ class ProposalSerializer(serializers.ModelSerializer):
     def get_state(self, obj) -> str:
         return "EXPIRED" if proposals.expired(obj) else obj.status
 
-    def get_decides(self, obj) -> bool:
+    @extend_schema_field(ChoiceSerializer(many=True))
+    def get_choices(self, obj):
         action = self._action(obj)
-        return bool(action and action.decides)
+        return [asdict(choice) for choice in action.choices] if action else []
+
+    @extend_schema_field(CardPicksSerializer(allow_null=True))
+    def get_picks(self, obj):
+        action, item = self._action(obj), next(iter(obj.items.all()), None)
+        rows = item.parameters.get(action.picks[1]) if action and action.picks and item else None
+        return {"label": action.picks[0], "rows": rows} if rows else None  # 以前的卡没有存这一样
 
     def get_reason(self, obj) -> str:
         item = next(iter(obj.items.all()), None)
-        return item.parameters.get("reason", "") if item and self.get_decides(obj) else ""
+        return item.parameters.get("reason", "") if item and any(row["reason"] for row in self.get_choices(obj)) else ""
 
     def get_outcome(self, obj) -> str:
         return proposals.outcome_of(obj)

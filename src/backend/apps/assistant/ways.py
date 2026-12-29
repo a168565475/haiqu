@@ -39,7 +39,7 @@ LOCATES = "find_tasks"  # 多半只是先认出是哪张单，还查了别的就
 # 办了什么。前面的是确认卡的操作，后面几样没有确认卡
 RETURNED, WATCH, SCHEDULE = "work-return", "watch", "schedule"
 DEEDS = {
-    "task-pause": "暂停生产任务", "task-resume": "恢复生产任务", "schedule-create": "建排产", "tube-create": "建喷塑外发单", "wage-decide": "审核工价",
+    "task-pause": "暂停生产任务", "task-resume": "恢复生产任务", "schedule-create": "建排产", "tube-create": "建喷塑外发单", "wage-decide": "审核工价", "wage-hand-in": "工价交审批", "wage-withdraw": "撤回工价", "punch-submit": "核实打卡报工",
     "work-create": "派工作", "work-update": "改安排", "work-remind": "催办", "work-verify": "验收工作", RETURNED: "退回工作",
     "lead-search": "搜索客户", "letters-approve": "通过开发信", "leads-unfit": "标不合适", "leads-restore": "恢复客户", "letters-write": "写开发信",
     "form-PURCHASE": "开采购单", "form-ISSUE": "开领料单", WATCH: "让智能体盯着", SCHEDULE: "定时报",

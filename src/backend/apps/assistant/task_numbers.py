@@ -14,7 +14,7 @@ from .other_order import means_another
 from .pages import WAGES, _visible_outsourcing, purchase_tasks, visible_tasks
 
 FIELDS = ("task_number", "task_numbers")
-FILLED = {"prepare_form", "change_task", "create_schedule", "review_wage", "watch"}  # 模型漏了单号时替它补的；派工作里单号不是必填，不补
+FILLED = {"prepare_form", "change_task", "create_schedule", "review_wage", "hand_in_wage", "submit_reports", "watch"}  # 模型漏了单号时替它补的；派工作里单号不是必填，不补
 RECORDS = {"生产任务单", "采购单", "外发单"}  # open_page 里按生产任务单号找的单据；清单页的搜索词不动
 _WHOLE_ORDER = {"ARRIVAL", "RETURN"}  # 盯这两样时说大单号就行，几张分单一起盯
 

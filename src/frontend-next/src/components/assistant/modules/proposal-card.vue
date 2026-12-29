@@ -65,8 +65,16 @@ const shared = computed(() => {
   if (!batch.value || !first) return [];
   return first.changes.filter(row => rest.every(item => item.changes.some(other => same(row, other))));
 });
+/** 确认之前能勾掉的（排产的工艺）：等着确认时列成能勾的，那一行字就不重复写 */
+const picks = computed(() => (state.value === 'WAITING' ? props.proposal.picks : null));
+const picked = ref<string[]>([]);
+watch(
+  () => JSON.stringify(props.proposal.picks),
+  () => (picked.value = (props.proposal.picks?.rows ?? []).filter(row => row.on).map(row => row.value)),
+  { immediate: true }
+);
 const ownChanges = (item: AssistantProposalItem) =>
-  item.changes.filter(row => !shared.value.some(common => same(common, row)));
+  item.changes.filter(row => row.name !== picks.value?.label && !shared.value.some(common => same(common, row)));
 
 const results: Partial<Record<AssistantProposalItem['status'], { label: string; tone: StatusTone }>> = {
   DONE: { label: '已执行', tone: 'done' },
@@ -83,7 +91,8 @@ function resultOf(item: AssistantProposalItem) {
 const press = (action: AssistantProposalPress) =>
   run(action, async () => {
     const items = action === 'confirm' && batch.value ? [...chosen.value].sort((one, other) => one - other) : undefined;
-    const saved = await assistant.pressProposal(props.turnId, props.proposal.id, { action, items });
+    const kept = action === 'confirm' && picks.value ? picked.value : undefined;
+    const saved = await assistant.pressProposal(props.turnId, props.proposal.id, { action, items, picks: kept });
     if (action === 'confirm') {
       const done = saved.items.filter(item => item.status === 'DONE');
       refreshRecords(done.map(item => ({ ...item.record, title: item.title })));
@@ -145,6 +154,14 @@ const press = (action: AssistantProposalPress) =>
         </dd>
       </template>
     </dl>
+    <fieldset v-if="picks" class="picks" :aria-label="picks.label">
+      <span class="text-secondary">{{ picks.label }}</span>
+      <ElCheckboxGroup v-model="picked" class="flex flex-wrap gap-x-16px gap-y-4px" :disabled="Boolean(working)">
+        <ElCheckbox v-for="row in picks.rows" :key="row.value" class="mr-0! h-auto!" :value="row.value">
+          {{ row.label }}
+        </ElCheckbox>
+      </ElCheckboxGroup>
+    </fieldset>
     <template v-if="isOpen(state)">
       <p class="text-13px">{{ proposal.impact }}</p>
       <p class="text-13px" :class="proposal.final ? 'text-danger font-600' : 'text-secondary'">
@@ -154,7 +171,7 @@ const press = (action: AssistantProposalPress) =>
         <ElButton
           type="primary"
           :loading="working === 'confirm'"
-          :disabled="Boolean(working) || (batch && !chosen.length)"
+          :disabled="Boolean(working) || (batch && !chosen.length) || Boolean(picks && !picked.length)"
           @click="press('confirm')"
         >
           {{ batch ? `确认（${chosen.length} 项）` : '确认' }}
@@ -187,6 +204,15 @@ const press = (action: AssistantProposalPress) =>
   border: 1px solid var(--erp-color-border-strong);
   border-radius: var(--erp-radius-surface);
   background: var(--erp-color-surface);
+}
+
+.picks {
+  display: grid;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  grid-template-columns: max-content 1fr;
 }
 
 .changes {

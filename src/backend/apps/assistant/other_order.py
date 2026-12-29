@@ -55,13 +55,13 @@ def _points_elsewhere(actor, text: str, found: list[str], places: list) -> bool:
 
 def _wants(tool: str, args: dict):
     """认得出是在要求办这件事的那几个词；盯单没有。"""
-    from . import action_tools, forms, schedule_tools, wage_tools
+    from . import action_tools, forms, schedule_tools, punch_tools, wage_tools
 
     if tool == "change_task":
         return action_tools.CHANGES[args["change"]].wants
     if tool == "prepare_form":
         return forms.WANTS[args["form"]]
-    return {"create_schedule": schedule_tools.CREATE.wants, "review_wage": wage_tools.REVIEW.wants}.get(tool)
+    return {"create_schedule": schedule_tools.CREATE.wants, "review_wage": wage_tools.REVIEW.wants, "submit_reports": punch_tools.SUBMIT.wants, "hand_in_wage": re.compile(f"{wage_tools.SUBMIT.wants.pattern}|{wage_tools.WITHDRAW.wants.pattern}")}.get(tool)
 
 
 def _halves(text: str, places: list) -> list[tuple[str, bool]]:

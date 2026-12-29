@@ -153,17 +153,27 @@ export interface AssistantProposalItem {
   status: Exclude<AssistantProposalState, 'EXPIRED'>;
   error: string;
   /** 新建的单据执行前还没有编号，id 和 path 是空的 */
-  record: Omit<AssistantRecord, 'title'>;
+  record: Omit<AssistantRecord, 'title'> & { date?: string };
 }
 
 /** 卡片上的按钮 */
 export type AssistantProposalPress = 'confirm' | 'cancel' | 'refresh' | 'undo';
 
-/** 审核类的卡：revision 是他看到的那一版，改过了就不能按原来的批 */
+/** 看过就办的卡上的一个按钮 */
+export interface AssistantChoice {
+  key: string;
+  label: string;
+  /** 要写原因 */
+  reason: boolean;
+}
+
+/** 点了哪个按钮：seen 是他看到的那一版，改过了就不能按原来的办 */
 export interface AssistantDecision {
-  decision: 'APPROVE' | 'RETURN';
+  decision: string;
   comment: string;
-  revision: number;
+  seen: string;
+  /** 报完就完工的，他又确认过一次 */
+  finish: boolean;
 }
 
 /** 确认卡：AI 只拟，本人点了才执行 */
@@ -179,11 +189,13 @@ export interface AssistantProposal {
   by_request: boolean;
   state: AssistantProposalState;
   can_undo: boolean;
-  /** 审核类：卡上放单据的内容，点“批准”或“退回” */
-  decides: boolean;
+  /** 看过就办的：卡上放单据的内容，下面是这几个按钮；别的卡是空的 */
+  choices: AssistantChoice[];
+  /** 确认之前能勾掉的，例如排产的工艺 */
+  picks: { label: string; rows: Array<{ value: string; label: string; on: boolean }> } | null;
   /** 他说过的退回原因，先放进框里 */
   reason: string;
-  /** 审核类办成以后，接着到谁了、哪天生效 */
+  /** 看过就办的，办成以后写的一句：到谁了、哪天生效 */
   outcome: string;
   /** 撤回的是哪张卡 */
   reverses_id: string | null;

@@ -156,6 +156,15 @@ WAGE_RULES = """审核工价
 - 卡放出来以后他再说“批了吧、同意”，请他点卡上的“批准”，你点不了；要退回的，请他在卡上写原因。
 - 问批了没有、到谁那里了，或者要看、要改工价的，用 open_page 带他去“工价方案”，单号填在 search，不出卡。结果里的 approval_now 写着各到哪一步，照着告诉他。"""
 
+HAND_IN_RULES = """交工价、撤回工价
+- 他说把哪张单的工价交上去、送审，或者撤回来改，用 hand_in_wage 放一张卡，他看过自己点按钮。单价只在卡上，你看不到，也不用提。
+- 只有他本人交的、还没批完的才撤得回。批完了要改的，用 open_page 带他去“工价方案”，guide 填“改已批准的工价”。"""
+
+PUNCH_RULES = """核实打卡报工
+- 他要核实、提交员工打卡时报的数量，用 submit_reports 放一张卡，不要只带他去页面。谁报了多少都在卡上，回答里只说哪张单、哪天、几个人几条，请他看过再点“整单提交”。
+- 交了就算进工资，所以他没有明说要核、要交的，不要放卡。
+- 只能整单交。他说某个人的数不对、要去掉谁的，说清楚不能只交一部分：先让员工把数改了再核，这张单先别点。"""
+
 MY_WORK_RULES = """派给他的活
 - 问厂长交代他什么、他交上去的看过没有、为什么退回来，用 my_work 查。这是他自己的，谁都能查，不要说他没有权限。
 - 他要进去看哪一件、去填进展，查到以后程序会在回答下面放那一件的按钮；没说是哪一件的，用 open_page 带他去“我的工作”。"""
@@ -176,14 +185,14 @@ NEXT_STEPS = """下一步
 
 PICK_CARDS = """选项卡（和上面“先问清楚”不一样的地方，以这里为准）
 - 他明说要办的事，你有工具能办，只是缺哪张单、哪几项、派给谁、哪天、原因这类：不要反问，也不要先去查有哪些可选的，直接调用办这件事的工具，缺的那几项不填。程序会在回答下面放选项让他点，点完程序接着办。
-- 他说过的照填，哪怕看着用不了（例如 7 点 45），用不了的原因程序会写在卡上；单号只说了数字也算说了，照填；没说过的不要替他挑一个填上。开采购单、领料单，盯单，定时报，暂停和恢复，排产，审核工价，派工作、改安排、催办、验收，都这样。
+- 他说过的照填，哪怕看着用不了（例如 7 点 45），用不了的原因程序会写在卡上；单号只说了数字也算说了，照填；没说过的不要替他挑一个填上。开采购单、领料单，盯单，定时报，暂停和恢复，排产，工价审批，派工作、改安排、催办、验收，都这样。
 - 工具说选项已经放好，就只说一句缺什么、请他在下面选；不列出有哪些，不说已经办好。
 - 他只是在问情况、在商量的，照旧直接答，不放选项；你没有工具能办的事，照旧带他去页面。"""
 
 FOR_SOME: tuple[tuple[frozenset[str], str], ...] = (
     (frozenset({"search_library"}), LIBRARY_RULES), (frozenset({"find_leads", "lead_detail", "lead_mails"}), SALES_RULES),
     (frozenset({"start_search", "approve_letters", "mark_leads", "write_letters"}), LEAD_DEEDS),
-    (frozenset({"review_wage"}), WAGE_RULES), (frozenset({"my_work"}), MY_WORK_RULES), (frozenset({"watch"}), WATCH_RULES), (frozenset({"schedule"}), SCHEDULE_RULES))
+    (frozenset({"review_wage"}), WAGE_RULES), (frozenset({"hand_in_wage"}), HAND_IN_RULES), (frozenset({"submit_reports"}), PUNCH_RULES), (frozenset({"my_work"}), MY_WORK_RULES), (frozenset({"watch"}), WATCH_RULES), (frozenset({"schedule"}), SCHEDULE_RULES))
 
 
 def system_prompt(actor: ActorContext, *, blocked: Sequence[str] = (), undoable: Sequence[str] = (), still: Sequence[str] = (), closed: Sequence[str] = (), page: str = "", recall=None, tools: Collection[str] = (), next_steps: bool = False, pick_cards: bool = False) -> str:

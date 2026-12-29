@@ -15,7 +15,7 @@ from .write_actions import BoundAction, fields, validated
 
 
 def bind_punch(request, action, pk, params, request_id):
-    group = action == 'punch-group'
+    group = action in ('punch-group', 'punch-submit')  # 后一个是站内智能体的卡，办的是同一件事
     data = validated(PendingGroupConfirmation if group else PendingConfirmation, params)
     source = punch.visible_pending(request)
     if group:

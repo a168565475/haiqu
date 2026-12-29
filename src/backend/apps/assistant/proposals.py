@@ -173,8 +173,20 @@ def _choose(items: list[ProposalItem], chosen: list[int] | None) -> set[int]:
     return set(chosen)
 
 
-def confirm(actor, pk, chosen: list[int] | None = None) -> Proposal:
-    """本人点了确认。只认卡的编号和勾选的序号，参数用拟卡时存下的那份。重复点看到同一个结果。"""
+def _pick(actor, proposal: Proposal, item: ProposalItem, picks: list[str]) -> None:
+    """他在卡上勾掉了几样（排产的工艺）：换成他留下的，重新预览、重新签名。只能从卡上列着的里面留。"""
+    name, field = ACTIONS[proposal.action].picks or ("", "")
+    rows = item.parameters.get(field, [])
+    if not name or set(picks) - {row["value"] for row in rows}:
+        raise ValidationError("勾的里面有卡上没有的，请刷新后重选。")
+    if not picks:
+        raise ValidationError(f"至少留一样{name}。")
+    item.parameters = {**item.parameters, field: [{**row, "on": row["value"] in picks} for row in rows]}
+    _preview(actor, proposal, item)
+
+
+def confirm(actor, pk, chosen: list[int] | None = None, picks: list[str] | None = None) -> Proposal:
+    """本人点了确认。只认卡的编号、勾选的序号，和卡上留下的那几样，其余参数用拟卡时存下的那份。重复点看到同一个结果。"""
     with quick_locks():
         proposal = _locked(actor, pk)
         if proposal.status == ProposalStatus.DONE:
@@ -183,9 +195,11 @@ def confirm(actor, pk, chosen: list[int] | None = None) -> Proposal:
             raise Conflict("这张卡已经取消或没有执行成，请重新准备。")
         if expired(proposal):
             raise Conflict(LATE)
-        if ACTIONS[proposal.action].decides:
-            raise Conflict("请在卡上点“批准”或“退回”。")
+        if ACTIONS[proposal.action].choices:
+            raise Conflict("请点卡上的按钮。")
         items = list(proposal.items.all())
+        if picks is not None:
+            _pick(actor, proposal, items[0], picks)
         numbers = _choose(items, chosen)
         for item in items:
             if item.number in numbers:
@@ -198,7 +212,7 @@ def confirm(actor, pk, chosen: list[int] | None = None) -> Proposal:
 
 
 def decide(actor, pk, decision: dict) -> Proposal:
-    """本人看过卡上的内容，点了批准或退回。``decision`` 里带着他看到的那一版，和现在的对不上就不办。
+    """本人看过卡上的内容，点了卡上的一个按钮。``decision`` 里带着他看到的那一版，和现在的对不上就不办。
 
     办不成的整个退回，卡还在，原因给他看；不像 ``confirm`` 那样记成没有执行成。
     """
@@ -206,12 +220,12 @@ def decide(actor, pk, decision: dict) -> Proposal:
         proposal = _locked(actor, pk)
         if proposal.status == ProposalStatus.DONE:
             return proposal
-        if proposal.status not in OPEN or not ACTIONS[proposal.action].decides:
+        if proposal.status not in OPEN or decision["decision"] not in {choice.key for choice in ACTIONS[proposal.action].choices}:
             raise Conflict("这张卡已经不能办了，请重新说一次。")
         if expired(proposal):
             raise Conflict(LATE)
         item = proposal.items.get()
-        item.parameters = decision
+        item.parameters = {**item.parameters, **decision}
         _preview(actor, proposal, item)
         _carry_out(actor, proposal, item)
         item.save()

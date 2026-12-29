@@ -27,13 +27,13 @@ from .prompts import as_material
 from .tool_queries import Found
 
 KEEP = timedelta(minutes=30)
-MOST_FIELDS = 4  # 一张卡最多几项
+MOST_FIELDS = 5  # 一张卡最多几项；排产是哪张单加四个日期
 SHOWN = 20  # 一项最多列几个
 LATE = "这张选项卡过了 30 分钟，请重新说一次。"
 USED = "这张选项卡已经作废，请看最新的一问。"
 HINT = "缺的项不填、照样调用，程序会放选项让他点。"
 QUOTE = "his_words"  # 模型指出他是用哪几个字要求办的
-CHECKED = {"prepare_form", "change_task", "create_schedule", "review_wage", "assign_work", "change_work", "start_search", "approve_letters", "mark_leads", "write_letters"}  # 要他明说了才办的
+CHECKED = {"prepare_form", "change_task", "create_schedule", "review_wage", "hand_in_wage", "submit_reports", "assign_work", "change_work", "start_search", "approve_letters", "mark_leads", "write_letters"}  # 要他明说了才办的
 _TO_MODEL = re.compile("[，；。（]?[^，；。（]*(先问|问他|请他|告诉他|不要|先列)[^。]*。?$")  # 工具的话是说给模型听的，末尾这一句不给他看
 
 
@@ -100,8 +100,6 @@ def _shown(actor, wanted: Field, known: dict, hint: str = "", only: Collection[s
 
 def _offer(actor, operation: Operation, args: dict, exc: Missing) -> Found:
     wanted = _wanted(actor, operation, args, (exc.field, *exc.also))
-    if len(wanted) > MOST_FIELDS and operation.page:
-        raise GoToPage(f"{operation.label}还缺{'、'.join(row.label for row in wanted)}，在页面上一次填齐更快。", operation.page)
     missing = {row.name for row in wanted}
     known = {key: value for key, value in args.items() if key not in missing}
     ready = [row for row in wanted if missing.isdisjoint(row.after)][:MOST_FIELDS]

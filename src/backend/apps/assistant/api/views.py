@@ -444,7 +444,7 @@ class ScheduleViewSet(viewsets.GenericViewSet):
 
 
 class ProposalViewSet(viewsets.GenericViewSet):
-    """确认卡上的按钮。只收卡的编号，不收参数；例外只有两样：勾了哪几条的序号，和审核类的批准、退回。执行用本人现在的权限重查一遍。管理员切换成某员工时不能点。"""
+    """确认卡上的按钮。只收卡的编号，不收参数；例外只有三样：勾了哪几条的序号，卡上留下的那几样（排产的工艺），和看过就办的点了哪个按钮。执行用本人现在的权限重查一遍。管理员切换成某员工时不能点。"""
 
     permission_classes = PERMISSIONS
     action_permission_map = dict.fromkeys(("decide", "confirm", "cancel", "refresh", "undo"), USE)
@@ -473,7 +473,7 @@ class ProposalViewSet(viewsets.GenericViewSet):
     @extend_schema(request=DecisionSerializer, responses=ProposalSerializer)
     @action(detail=True, methods=["post"])
     def decide(self, request, pk=None):
-        """本人看过内容，点了批准或退回。"""
+        """看过就办的卡：点了卡上的一个按钮。"""
         form = DecisionSerializer(data=request.data)
         form.is_valid(raise_exception=True)
         return self._run(request, pk, lambda actor, pk: proposals.decide(actor, pk, dict(form.validated_data)))
@@ -484,7 +484,7 @@ class ProposalViewSet(viewsets.GenericViewSet):
         """本人点了确认：执行勾选的几条。重复点返回同一个结果。"""
         form = ConfirmSerializer(data=request.data)
         form.is_valid(raise_exception=True)
-        return self._run(request, pk, lambda actor, pk: proposals.confirm(actor, pk, form.validated_data.get("items")))
+        return self._run(request, pk, lambda actor, pk: proposals.confirm(actor, pk, form.validated_data.get("items"), form.validated_data.get("picks")))
 
     @extend_schema(request=None, responses=ProposalSerializer)
     @action(detail=True, methods=["post"])

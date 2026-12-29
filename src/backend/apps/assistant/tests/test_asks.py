@@ -144,11 +144,12 @@ class OfferTests(PickCase):
         spec = next(tool for tool in self.fake.calls[0].tools if tool.name == "assign_work")
         self.assertEqual((spec.description, spec.parameters), (TOOLS["assign_work"].description, TOOLS["assign_work"].parameters))
 
-    def test_too_many_missing_goes_to_the_page(self):
-        turn, pick = self.asked("HT90006 排产", "create_schedule", task_number="HT90006")
-        self.assertIsNone(pick)
-        self.assertIn("计划排产", self.step.result["error"])
-        self.assertEqual([row["title"] for row in turn.actions], ["计划排产"])
+    def test_scheduling_only_asks_for_the_dates(self):
+        """用户 2026-12-29：厂长输入时间就行，工艺一般都全选。"""
+        _, pick = self.asked("HT90006 排产", "create_schedule", task_number="HT90006")
+        self.assertEqual([row["label"] for row in pick.fields], ["材料入库", "金工回货", "车缝回货", "成品入库"])
+        _, pick = self.asked("帮我排个产", "create_schedule")
+        self.assertEqual([row["label"] for row in pick.fields], ["哪张单", "材料入库", "金工回货", "车缝回货", "成品入库"])
 
     def test_nothing_to_choose_is_said_plainly(self):
         ProductionTask.objects.filter(status="PAUSED").update(status="READY")

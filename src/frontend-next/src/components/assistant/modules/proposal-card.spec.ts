@@ -22,7 +22,8 @@ const card = (values: Partial<AssistantProposal> = {}): AssistantProposal => ({
   by_request: true,
   state: 'WAITING',
   can_undo: false,
-  decides: false,
+  choices: [],
+  picks: null,
   reason: '',
   outcome: '',
   reverses_id: null,
@@ -86,7 +87,7 @@ describe('确认卡', () => {
     expect(wrapper.text()).toContain('暂停期间不能领料。');
     mocked.pressProposal.mockResolvedValue(done);
     await press('确认');
-    expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm', undefined);
+    expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm', {});
     expect(refresh).toHaveBeenCalledWith([
       { type: 'PRODUCTION_TASK', id: 'a1', path: '/production-tasks/a1', title: 'HT90001' }
     ]);
@@ -159,7 +160,7 @@ describe('确认卡', () => {
       result.items[1].status = 'DONE';
       mocked.pressProposal.mockResolvedValue(result);
       await press('确认（1 项）');
-      expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm', [2]);
+      expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm', { items: [2] });
       expect(refresh).toHaveBeenCalledWith([expect.objectContaining({ id: 'a2', title: 'HT90003-1' })]);
       expect(wrapper.text()).toContain('已执行 1 项');
       expect(wrapper.text()).toMatch(/HT90001\s*没选/);
@@ -176,6 +177,29 @@ describe('确认卡', () => {
       await wrapper.findAll('input[type="checkbox"]')[0].setValue(true);
       expect(ticks(wrapper)).toEqual([true, true, true]);
     });
+  });
+
+  it('排产的工艺默认全勾，勾掉的不交；一样都不留不能确认', async () => {
+    const rows = [
+      { value: 'c1', label: '管材加工', on: true },
+      { value: 'c2', label: '刺绣', on: true },
+      { value: 'c3', label: '丝印', on: false }
+    ];
+    const plan = card({ label: '建排产', picks: { label: '工艺', rows } });
+    plan.items[0]!.changes.push({ name: '工艺', before: '', after: '管材加工、刺绣' });
+    const { wrapper, press } = open(plan);
+    const boxes = () => wrapper.findAll<HTMLInputElement>('fieldset input');
+    expect(boxes().map(box => box.element.checked)).toEqual([true, true, false]);
+    expect(wrapper.text()).not.toContain('管材加工、刺绣');
+    await boxes()[1]!.setValue(false);
+    mocked.pressProposal.mockResolvedValue({ ...plan, state: 'DONE' });
+    await boxes()[0]!.setValue(false);
+    const confirm = wrapper.findAll('button').find(button => button.text() === '确认')!;
+    expect(confirm.attributes('disabled')).toBeDefined();
+    await boxes()[0]!.setValue(true);
+    await press('确认');
+    expect(mocked.pressProposal).toHaveBeenCalledExactlyOnceWith('p1', 'confirm', { picks: ['c1'] });
+    expect(wrapper.find('fieldset').exists()).toBe(false);
   });
 
   it('放过了 15 分钟自动变成已过期，不能再点确认', async () => {
@@ -203,7 +227,7 @@ describe('确认卡', () => {
       ]
     });
     await press('确认');
-    expect(mocked.pressProposal).toHaveBeenLastCalledWith('p2', 'confirm', undefined);
+    expect(mocked.pressProposal).toHaveBeenLastCalledWith('p2', 'confirm', {});
     expect(wrapper.findAll('button').map(button => button.text())).not.toContain('撤回');
   });
 

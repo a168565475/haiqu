@@ -26,7 +26,7 @@ class OldSprayCardTests(ApiCase):
         self.assertNotIn("create_tube_order", TOOLS)
         card = self.card("PRICING")
         shown = self.boss.get(BASE + "poll/", {"turn": self.turn.pk}).data["data"]["proposals"][0]
-        self.assertEqual((shown["label"], shown["state"], shown["decides"]), ("建喷塑外发单", "EXPIRED", False))
+        self.assertEqual((shown["label"], shown["state"], shown["choices"]), ("建喷塑外发单", "EXPIRED", []))
         self.assertIn("前脚管 黑色：200 支（订单要 240 支）", [row["after"] for row in shown["items"][0]["changes"]])
         self.assertNotIn("7.77", str(shown["items"]))
         again = self.boss.post(f"{BASE}proposals/{card.pk}/refresh/", format="json")

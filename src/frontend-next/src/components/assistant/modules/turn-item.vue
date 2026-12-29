@@ -15,13 +15,13 @@ import ChipList from './chip-list.vue';
 import FileChip from './file-chip.vue';
 import PickCard from './pick-card.vue';
 import ProposalCard from './proposal-card.vue';
+import ReviewCard from './review-card.vue';
 import LetterCard from './letter-card.vue';
 import MessageQuote from './message-quote.vue';
 import ScheduleCard from './schedule-card.vue';
 import TaskCard from './task-card.vue';
 import WatchCard from './watch-card.vue';
 import TodoCard from './todo-card.vue';
-import WageCard from './wage-card.vue';
 
 const props = defineProps<{ turn: AssistantTurn }>();
 const assistant = useAssistantStore();
@@ -149,7 +149,7 @@ async function undo(item: AssistantRemembered) {
 
     <PickCard v-for="pick in turn.picks" :key="pick.id" :pick="pick" :turn-id="turn.id" />
     <component
-      :is="card.decides ? WageCard : ProposalCard"
+      :is="card.choices.length ? ReviewCard : ProposalCard"
       v-for="card in turn.proposals"
       :key="card.id"
       :proposal="card"

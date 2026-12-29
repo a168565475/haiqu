@@ -1,7 +1,7 @@
 from .write_tasks import bind_task, bind_sample, TASK_PERMISSIONS
 from .write_schedules import bind_schedule, SCHEDULE_PERMISSIONS
 from .write_tubes import bind_tube, TUBE_PERMISSIONS
-from .write_wages import bind_decision, bind_wage, DECIDE, WAGE_PERMISSIONS
+from .write_wages import bind_site_wage, bind_wage, SITE_WAGE_ACTIONS, WAGE_PERMISSIONS
 from .write_workshop import bind_punch, bind_assignment
 
 OPERATIONS = {
@@ -16,4 +16,7 @@ OPERATIONS = {
 }
 
 # 只给 ERP 站内的智能体用，外部连接调不到
-SITE_ONLY = {'wage-decide':(DECIDE, bind_decision)}
+SITE_ONLY = {
+    **{name:(permission, bind_site_wage) for name, (permission, _) in SITE_WAGE_ACTIONS.items()},
+    'punch-submit':('workshop_reporting.add_workreport', bind_punch),
+}

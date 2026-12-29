@@ -312,9 +312,9 @@ class TwoWindowsTests(TransactionTestCase):
 class RegistryTests(CardCase):
     def test_only_the_agreed_actions_exist(self):
         self.assertLessEqual(set(ACTIONS), {"task-pause", "task-resume", "work-create", "work-update", "work-remind", "work-verify",
-                                            "schedule-create", "tube-create", "wage-decide", "lead-search", "letters-approve", "leads-unfit", "leads-restore", "letters-write"})
+                                            "schedule-create", "tube-create", "wage-decide", "wage-hand-in", "wage-withdraw", "punch-submit", "lead-search", "letters-approve", "leads-unfit", "leads-restore", "letters-write"})
         self.assertTrue(all(action.impact and action.change_back and action.record for name, action in ACTIONS.items() if name != "tube-create"))
         self.assertNotIn("tube-create", supported_actions())  # 留着只为看得见以前的卡
         self.assertTrue(all(ACTIONS[action.undo].undo == action.name for action in ACTIONS.values() if action.undo and not ACTIONS[action.undo].follows))
-        self.assertEqual([name for name, action in ACTIONS.items() if action.follows], ["leads-restore"])  # 恢复以后要再标，得重新说原因，不给“撤回”
+        self.assertEqual([name for name, action in ACTIONS.items() if action.follows], ["wage-withdraw", "leads-restore"])  # 恢复以后要再标，得重新说原因，不给“撤回”
         self.assertTrue(import_module("apps.assistant.migrations.0007_proposals"))

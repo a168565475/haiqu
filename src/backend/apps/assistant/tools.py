@@ -23,7 +23,7 @@ from apps.outreach.models import LeadStatus, UnfitReason
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
-from . import action_tools, asks, exports, flow_tools, forms, lead_actions, lead_tools, leads, library_tools, memory, my_work, schedule_tools, schedules, skills, task_numbers, tasks, todos, wage_tools, watches, web_search, work_tools
+from . import action_tools, asks, exports, flow_tools, forms, lead_actions, lead_tools, leads, library_tools, memory, my_work, punch_tools, schedule_tools, schedules, skills, task_numbers, tasks, todos, wage_tools, watches, web_search, work_tools
 from . import tool_queries as queries
 from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
@@ -287,12 +287,13 @@ TOOLS = {tool.name: tool for tool in (
                   "reason": {"type": "string", "maxLength": 500, "description": "照抄他说的原因"}}, "change", "task_numbers"),
          action_tools.change_task, lambda actor, granted: action_tools.can_change_task(actor), "暂停和恢复生产任务",
          actions=tuple(intent.action for intent in action_tools.CHANGES.values()), deed=True, makes_card=True, isolation="own"),
-    Tool("create_schedule", "备好确认卡", "他要给一张生产任务建排产时用：放一张确认卡，他点“确认”才生成排产单。四个日期和工艺都要他说，缺的一次问全。"
+    Tool("create_schedule", "备好确认卡", "他要给一张生产任务建排产时用：放一张确认卡，他点“确认”才生成排产单。四个日期要他说，缺的一次问全；工艺默认全选，不用问，他在卡上能勾掉不要的。"
          "默认排全部产品、全部数量。只排其中几个产品、各产品日期不同，或要改已有的排产，用 open_page 带他去“计划排产”。",
          _object({"task_number": TASK_NUMBER,
                   "material_inbound_date": {**DATE, "description": "材料入库"}, "metal_return_date": {**DATE, "description": "金工回货"},
                   "sewing_return_date": {**DATE, "description": "车缝回货"}, "finished_inbound_date": {**DATE, "description": "成品入库"},
-                  "crafts": {"type": "array", "items": TEXT, "maxItems": 20, "description": "他说的工艺，一项一个，例如 金工、喷塑、装配"},
+                  "crafts": {"type": "array", "items": TEXT, "maxItems": 20, "description": "他说了只走哪几道工艺才填，一项一个，例如 金工、喷塑、装配；没说就不填，全选"},
+                  "without": {"type": "array", "items": TEXT, "maxItems": 20, "description": "他说了不走哪几道才填，例如 刺绣"},
                   "quantity": {"type": "integer", "minimum": 1, "description": "他说了只排多少才填"}}, "task_number"),
          schedule_tools.create_schedule, lambda actor, granted: schedule_tools.can_schedule(actor), "建排产", actions=("schedule-create",),
          deed=True, makes_card=True, isolation="own"),
@@ -300,7 +301,17 @@ TOOLS = {tool.name: tool for tool in (
          "一次一份，几张单就分开调。只是问批了没有、卡在谁那里，不要用它；要看看、要改、要新定工价的，用 open_page。单价你看不到，也不要替他判断该不该批。",
          _object({"task_number": TASK_NUMBER, "scheme": {**TEXT, "description": "他说了是哪一份才填：产品、工艺或车间，照抄他的话"},
                   "reason": {"type": "string", "maxLength": 200, "description": "他说了要退回、又说了为什么，才照抄他说的原因"}}, "task_number"),
-         wage_tools.review_wage, lambda actor, granted: wage_tools.can_review(actor), "审批工价", actions=(wage_tools.ACTION,), deed=True, makes_card=True, isolation="own"),
+         wage_tools.review_wage, lambda actor, granted: wage_tools.can_review(actor), "审批工价", actions=(wage_tools.REVIEW.action,), deed=True, makes_card=True, isolation="own"),
+    Tool("hand_in_wage", "备好卡", "他要把做好的工价交上去审批（SUBMIT），或者把自己交上去、还没批完的拿回来改（WITHDRAW）时用：放一张卡，卡上是这份工价的工序和单价，他看过自己点按钮。一次一份。"
+         "做新的工价、改工价的内容，用 open_page 带他去“工价方案”。单价你看不到。",
+         _object({"change": {"type": "string", "enum": list(wage_tools.CHANGES)}, "task_number": TASK_NUMBER,
+                  "scheme": {**TEXT, "description": "他说了是哪一份才填：产品、工艺或车间，照抄他的话"}}, "change", "task_number"),
+         wage_tools.hand_in_wage, lambda actor, granted: wage_tools.can_hand_in(actor), "工价交审批和撤回", actions=tuple(intent.action for intent in wage_tools.CHANGES.values()),
+         deed=True, makes_card=True, isolation="own"),
+    Tool("submit_reports", "备好卡", "他要核实、提交员工打卡时自己报的数量时用（“工人今天自己报的数，核完交了”“把某张单前天的打卡报工核了”）：放一张卡，列出这张生产任务单这一天每个人报了多少，他看过自己点“整单提交”，就算进工资。"
+         "一张单、一天，一张卡。只能整单交，不能挑几行；数量不对的，先让员工改了再核。没说哪天就是今天。自己登记报工、改报工、删报工用 open_page 带他去“报工记录”；只是问报了多少，用 workforce_today。",
+         _object({"task_number": {**TASK_NUMBER, "description": f"{TASK_NUMBER['description']}；没说就不填"}, "date": {**DATE, "description": "他说了哪天的才填，只能是今天或以前"}}),
+         punch_tools.submit_reports, lambda actor, granted: punch_tools.can_submit(actor), "核实打卡报工", actions=(punch_tools.ACTION,), deed=True, makes_card=True, isolation="own"),
     Tool("factory_work", "查安排的工作", "查他作为厂长安排给员工的工作：编号、内容、负责人、截止时间、接单没有、交上来的结果和遇到的阻碍。别人派给他自己的用 my_work 查。"
          "改安排、催办、验收之前先用它查出编号。不含生产任务的工序和排产。",
          _object({"status": {"type": "string", "enum": ["OPEN", *WORK_STATUS, "ALL"],

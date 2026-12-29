@@ -30,8 +30,8 @@ class WageCase(ApiCase):
 
     def setUp(self):
         super().setUp()
-        AssistantSettings.objects.update(enabled_actions=["wage-decide"], disabled_tools=[])
-        for name in ("director", "general", "metal"):
+        AssistantSettings.objects.update(enabled_actions=["wage-decide", "wage-hand-in", "punch-submit"], disabled_tools=[])
+        for name in ("director", "general", "metal", "assembly"):
             allow(Employee.objects.get(pk=self.people[name]), "use_assistant")
 
     def desk(self, who):
@@ -52,7 +52,7 @@ class WageCase(ApiCase):
 
     def decide(self, card, decision="APPROVE", who="director", *, comment="", revision=None):
         revision = revision or WageScheme.objects.get(pk=card.items.get().target_id).revision
-        return self.desk(who).post(f"{BASE}proposals/{card.pk}/decide/", {"decision": decision, "comment": comment, "revision": revision}, format="json")
+        return self.desk(who).post(f"{BASE}proposals/{card.pk}/decide/", {"decision": decision, "comment": comment, "seen": str(revision)}, format="json")
 
     def refused(self, result, text):
         self.assertIn(text, result.get("error", ""), result)
@@ -150,7 +150,7 @@ class DecidingTests(WageCase):
         self.decide(self.card("HT90008", "general"), who="general")
         old.refresh_from_db()
         new.refresh_from_db()
-        self.assertEqual((old.status, new.status), ("SUPERSEDED", "APPROVED"))
+        self.assertEqual((old.effective_to, new.status), (timezone.localdate() - timedelta(days=1), "APPROVED"))  # 旧的到昨天为止
 
     def test_without_a_second_level_it_takes_effect_at_once(self):
         WageFinalApprover.objects.all().delete()
@@ -209,7 +209,7 @@ class DecidingTests(WageCase):
         self.decide(self.card(who="manager"), who="manager")
         refused = self.decide(card)
         self.assertEqual(refused.status_code, 409)
-        self.assertIn("现在不用你审批", str(refused.data))
+        self.assertIn("现在不能办这一步：待总经理审批", str(refused.data))
         self.assertEqual(self.scheme("HT90001").status, "PENDING_FINAL")
 
     def test_nobody_else_can_press_his_card(self):
@@ -220,6 +220,56 @@ class DecidingTests(WageCase):
         AssistantSettings.objects.update(enabled_actions=[])
         self.assertEqual(self.decide(card).status_code, 403)
         self.assertEqual(self.scheme("HT90001").status, "PENDING_APPROVAL")
+
+
+class HandingInTests(WageCase):
+    """车间主管：把做好的工价交上去，或者撤回来改。"""
+
+    def hand_in(self, asked, who="assembly", change="SUBMIT", **args):
+        outcome = execute_tool(self.people[who], "hand_in_wage", json.dumps({"change": change, **args}, ensure_ascii=False), said=Said(lambda text: text, (asked,)))
+        self.clean(outcome.result)
+        return outcome.result
+
+    def test_handing_in_a_draft(self):
+        self.assertIn("card", self.hand_in("HT90007的工价交上去", task_number="HT90007")["data"])
+        card = Proposal.objects.get()
+        done = self.decide(card, "SUBMIT", "assembly").data["data"]
+        self.assertEqual((done["state"], done["outcome"]), ("DONE", "已交上去，等厂长批。"))
+        self.assertEqual(self.scheme("HT90007", "示例装配").status, "PENDING_APPROVAL")
+
+    def test_a_returned_one_shows_him_why_but_not_the_model(self):
+        result = self.hand_in("HT90006的工价重新交上去", task_number="HT90006")
+        self.assertNotIn("退回原因", str(result))
+        card = Proposal.objects.get()
+        rows = {row["name"]: row["after"] for row in ACTIONS["wage-hand-in"].rows(card.items.get().before, {}, {})}
+        self.assertEqual(rows["退回原因"], "总装定高了，按 1.09 报")
+        self.assertEqual(self.decide(card, "SUBMIT", "assembly").data["data"]["state"], "DONE")
+
+    def test_taking_it_back(self):
+        self.assertIn("card", self.hand_in("HT90001的工价撤回来改一下", "metal", "WITHDRAW", task_number="HT90001")["data"])
+        done = self.decide(Proposal.objects.get(), "WITHDRAW", "metal").data["data"]
+        scheme = self.scheme("HT90001")
+        self.assertEqual((done["outcome"], scheme.status), ("已撤回，点单号去改，改完再交。", "DRAFT"))
+        self.assertEqual(done["items"][0]["record"]["path"], f"/workshop/wage-schemes/{scheme.pk}/change")
+
+    def test_what_cannot_be_handed_in_or_taken_back(self):
+        self.refused(self.hand_in("HT90001的工价交上去", "metal", task_number="HT90001"), "示例金工 等厂长批")
+        self.refused(self.hand_in("HT90002的工价交上去", task_number="HT90002"), "还没有做工价")
+        self.refused(self.hand_in("HT90001的工价撤回来", "assembly", "WITHDRAW", task_number="HT90001"), "没有他交上去、还没批完的工价")  # 金工的，不是他交的
+        self.refused(self.hand_in("HT90007的工价交了没有", task_number="HT90007"), "没有明说")
+        self.refused(self.hand_in("HT90007的工价先别交", task_number="HT90007"), "没有明说")
+        for who in ("keeper", "outsourcer"):
+            self.refused(self.hand_in("HT90007的工价交上去", who, task_number="HT90007"), "没有")
+
+    def test_the_buttons_of_another_card_do_not_work(self):
+        self.hand_in("HT90007的工价交上去", task_number="HT90007")
+        card = Proposal.objects.get()
+        self.assertEqual(self.decide(card, "APPROVE", "assembly").status_code, 409)
+        self.assertEqual(self.scheme("HT90007", "示例装配").status, "DRAFT")
+
+    def test_withdrawing_follows_the_handing_in_switch(self):
+        AssistantSettings.objects.update(enabled_actions=["wage-decide"])
+        self.refused(self.hand_in("HT90001的工价撤回来", "metal", "WITHDRAW", task_number="HT90001"), "没有")
 
 
 class PriceStaysOnTheCardTests(WageCase):

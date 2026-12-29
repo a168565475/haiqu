@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 
+from apps.assistant.api.serializers import ProposalSerializer
 from apps.assistant.memory import Said
 from apps.assistant.models import AssistantSettings, Proposal
 from apps.assistant.tools import execute_tool
@@ -58,7 +59,7 @@ class ScheduleCardTests(ScheduleCase):
         rows = [(row["name"], row.get("before", ""), row["after"]) for row in result["data"]["changes"][0]["changes"]]
         self.assertEqual(rows, [
             ("任务状态", "已接单", "生产中"), ("产品", "", "户外长凳 1200*400*450 灰色：90张"), ("材料入库", "", self.day(1)), ("金工回货", "", self.day(3)),
-            ("车缝回货", "", self.day(5)), ("成品入库", "", self.day(8)), ("交期", "", self.day(12)), ("工艺", "", "示例金工、示例喷塑、示例装配")])
+            ("车缝回货", "", self.day(5)), ("成品入库", "", self.day(8)), ("交期", "", self.day(12)), ("工艺", "", "示例金工、示例装配、示例喷塑")])
         self.assertIn("整单作废", result["data"]["change_back"])
         self.task.refresh_from_db()
         self.assertEqual((ProductionSchedule.objects.count(), AuditLog.objects.count(), self.task.status), (self.schedules, logs, "READY"))
@@ -81,10 +82,44 @@ class ScheduleCardTests(ScheduleCase):
         self.refused(self.create("给 HT90006 排产，金工 3 天后回，成品 8 天后入库，走金工、喷塑和装配", material_inbound_date=None, sewing_return_date=None),
                      "还缺材料入库、车缝回货的日期")
         self.refused(self.create(sewing_return_date=self.day(4)), "没有说过车缝回货是")
-        self.refused(self.create(crafts=[]), "还缺走哪些工艺")
         self.refused(self.create(crafts=["金工", "裁剪"]), "没有说过工艺“裁剪”")
         self.refused(self.create(ASKED + "，还有抛光", crafts=["金工", "抛光"]), "没有找到")
         self.refused(self.create(quantity=50), "没有说过排 50")
+
+    def test_every_craft_unless_he_says_otherwise(self):
+        """工艺一般都全走：不说就全选，不再问；说了不走哪道的照他说的；卡上确认之前还能勾掉。"""
+        asked = "给 HT90006 排产，料明天到，金工 3 天后回，车缝 5 天后回，成品 8 天后入库"
+        self.create(asked, crafts=None)
+        rows = self.picks()
+        self.assertEqual((len(rows), {row["on"] for row in rows.values()}), (3, {True}))
+        self.create(asked + "，不走喷塑", crafts=None, without=["喷塑"])
+        self.assertEqual([name for name, row in self.picks().items() if not row["on"]], ["示例喷塑"])
+        self.create()
+        self.assertEqual({name for name, row in self.picks().items() if row["on"]}, {"示例金工", "示例喷塑", "示例装配"})
+        keep = [self.picks()[name]["value"] for name in ("示例金工", "示例装配")]
+        card = Proposal.objects.latest("created_at")
+        path = f"{BASE}proposals/{card.pk}/confirm/"
+        self.assertEqual(self.desk.post(path, {"picks": []}, format="json").status_code, 400)
+        self.assertEqual(self.desk.post(path, {"picks": ["x"]}, format="json").status_code, 400)
+        done = self.desk.post(path, {"picks": keep}, format="json").data["data"]
+        self.assertEqual(done["state"], "DONE", done)
+        self.assertIn({"name": "工艺", "before": "", "after": "示例金工、示例装配"}, done["items"][0]["changes"])
+        line = ProductionSchedule.objects.get(production_task=self.task).products.get()
+        self.assertEqual({str(pk) for pk in line.crafts.values_list("craft_id", flat=True)}, set(keep))
+
+    def picks(self):
+        card = Proposal.objects.latest("created_at")
+        return {row["label"]: row for row in ProposalSerializer(card).data["picks"]["rows"]}
+
+    def test_a_card_made_before_the_change(self):
+        """上线那一刻还开着的旧卡：参数里没有单独的工艺，照原来的办。"""
+        self.create()
+        item = Proposal.objects.get().items.get()
+        crafts = [row["value"] for row in item.parameters["crafts"] if row["on"]]
+        item.parameters = {"items": [{**row, "craft_ids": crafts} for row in item.parameters["items"]]}
+        item.save()
+        self.assertEqual(self.press("confirm")["state"], "DONE")
+        self.assertIsNone(ProposalSerializer(Proposal.objects.get()).data["picks"])
 
     def test_he_fills_in_the_rest_next_time(self):
         shown = "给 HT90006 建排产还缺材料入库、车缝回货的日期，分别是哪天？"

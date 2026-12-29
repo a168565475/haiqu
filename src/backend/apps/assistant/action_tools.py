@@ -39,12 +39,13 @@ class Intent:
     unless: re.Pattern | None = None
     final: bool = False  # 改不回来：要他自己说出来，答“好”、凭模型指的那几个字都不算
     dated: bool = False  # 日期是要办的内容：“明天再去点一遍”不是以后再办
+    by_word: bool = False  # 只认词表，不听模型指的那几个字
     blames: bool = False  # 说的就是哪里不好（标不合适、退回）：“跟我们不搭”里的“不”不是在说别的
 
     @property
     def how(self) -> dict[str, bool]:
         """判断他是不是叫它现在办时要知道的。"""
-        return {"dated": self.dated, "final": self.final, "blames": self.blames}
+        return {"dated": self.dated, "final": self.final or self.by_word, "blames": self.blames}
 
 
 # 工人怎么说都有：这里只防模型自作主张，认宽一点；真要办还得他自己点确认
@@ -221,7 +222,8 @@ def card(proposal) -> Found:
     cannot = [{"number": item.title, "why": item.error} for item in proposal.items.all() if item.status == ProposalStatus.FAILED]
     changes = [{"number": item.title, "changes": [row for row in action.rows(item.before, item.after, item.parameters) if row["name"] != RESULT and row["name"] not in action.private_rows]}
                for item in items]
-    state = ("还没有办。卡已经放在回答下面，工序、计件方式和单价都在卡上，你看不到单价，也不要提。他看过自己点“批准”或“退回”才算数，退回要在卡上写原因。卡 15 分钟内有效"
-             if action.decides else "还没有执行。确认卡已经放在回答下面，他 15 分钟内点“确认”才会执行")
+    buttons = "或".join(f"“{choice.label}”" for choice in action.choices)
+    state = (f"还没有办。卡已经放在回答下面，单据的内容都在卡上（单价你看不到，也不要提）。他看过自己点{buttons}才算数{'，退回要在卡上写原因' if any(choice.reason for choice in action.choices) else ''}。卡 15 分钟内有效"
+             if action.choices else "还没有执行。确认卡已经放在回答下面，他 15 分钟内点“确认”才会执行" + (f"；{action.picks[0]}在卡上还能勾掉不要的" if action.picks else ""))
     return Found({"card": f"{wording.label} {'、'.join(item.title for item in items)}", **({"cannot": cannot} if cannot else {}), "state": state,
                   "changes": changes, "impact": wording.impact, "change_back": wording.change_back})

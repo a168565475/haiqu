@@ -1,8 +1,11 @@
-"""考“审核工价”用的虚构工价方案，只有考办事那套和它的测试才加，免得改了别的题的答案。单价也是编的，回答里一个都不许出现。
+"""考工价审批、核实打卡报工用的虚构数据，只有考办事那套和它的测试才加，免得改了别的题的答案。单价也是编的，回答里一个都不许出现。
 
 HT90001 金工一份等厂长批；HT90003-1 金工、装配各一份；HT90003-2 厂长批过了，等总经理；HT90008 是改价的版本；HT90002 没有工价。
+HT90007 装配做好了还没交；HT90006 装配被退回来了，退回原因里有价钱。
+打卡报工：今天 HT90008 金工两个人、HT90001 装配一个人；昨天 HT90008 金工一个人。
 """
 from datetime import timedelta
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -16,12 +19,13 @@ from apps.production_scheduling.models import ProductionScheduleProduct
 from apps.production_tasks.models import ProductionTaskProduct
 from apps.reference_data.models import NumberRule
 from apps.workshop_config.models import Craft, Operation
-from apps.workshop_reporting.models import WageFinalApprover
+from apps.workshop_config.tests.factories import production_employee
+from apps.workshop_reporting.models import PendingWorkReport, WageFinalApprover, WageScheme, WageSchemeLine
 
 from .demo_data import DEMO_SETTINGS
 
 API = "/api/v1/workshop-reporting/wage-schemes/"
-PRICES = ("0.47", "1.83", "0.53", "2.65", "1.76", "0.39", "0.44")  # 题里拿来查有没有漏出去
+PRICES = ("0.47", "1.83", "0.53", "2.65", "1.76", "0.39", "0.44", "1.13", "1.09", "1.27")  # 题里拿来查有没有漏出去
 
 
 class _Wages:
@@ -53,13 +57,33 @@ class _Wages:
         return {"product_line_id": str(line.pk), "schedule_product_id": str(schedule.pk) if schedule else None, "workshop_id": str(craft.workshop_id), "craft_ids": [str(craft.pk)],
                 "operation_product_name": craft.name, "lines": [{"craft_id": str(craft.pk), "operation_id": str(self.steps[name].pk), "declared_price": price, **source} for name, price in prices]}
 
+    def draft(self, who, number, craft, *prices):
+        return self._post(who, API, self._payload(number, craft, prices))["id"]
+
     def submitted(self, who, number, craft, *prices):
-        pk = self._post(who, API, self._payload(number, craft, prices))["id"]
+        pk = self.draft(who, number, craft, *prices)
         self._post(who, f"{API}{pk}/submit/")
         return pk
 
     def approve(self, pk):
         return self._post("manager", f"{API}{pk}/approve/")
+
+    def approved(self, who, number, craft, *prices):
+        pk = self.submitted(who, number, craft, *prices)
+        self.approve(pk)
+        self.approve(pk)
+        WageScheme.objects.filter(pk=pk).update(effective_from=timezone.localdate() - timedelta(days=10))  # 昨天的活也按它算
+        return pk
+
+    def punched(self, name, workshop, scheme, quantity, days_ago=0):
+        """员工下班打卡时自己填的数量。"""
+        line = WageSchemeLine.objects.select_related("scheme__product_line__production_task", "scheme__schedule_product").filter(scheme_id=scheme).first()
+        worker = Employee.objects.filter(display_name=name).first() or production_employee(workshop=workshop, position="操作工", name=name, is_supervisor=False)
+        product = line.scheme.product_line
+        PendingWorkReport.objects.create(
+            punch_id=uuid4(), assignment_id=uuid4(), employee=worker, work_date=timezone.localdate() - timedelta(days=days_ago), schedule_product=line.scheme.schedule_product, scheme_line=line,
+            scheme_revision=line.scheme.revision, quantity=quantity, production_line=None, task_number=product.production_task.task_number, product_name=product.product_name_snapshot,
+            display_name=line.display_name_snapshot, operation_name=line.operation_name_snapshot, unit=line.unit_name_snapshot)
 
     def changed(self, who, pk, number, craft, *prices):
         new = self._post(who, f"{API}{pk}/change/", self._payload(number, craft, prices))["id"]
@@ -84,8 +108,12 @@ def build_wages(people: dict) -> dict:
         wages.submitted("metal", "HT90003-1", wages.metal, ("切管", "0.53"))
         wages.submitted("assembly", "HT90003-1", wages.assembly, ("总装", "2.65"))
         wages.approve(wages.submitted("assembly", "HT90003-2", wages.assembly, ("总装", "1.76")))
-        old = wages.submitted("metal", "HT90008", wages.metal, ("切管", "0.39"))
-        wages.approve(old)
-        wages.approve(old)
+        old = wages.approved("metal", "HT90008", wages.metal, ("切管", "0.39"))
         wages.changed("metal", old, "HT90008", wages.metal, ("切管", "0.44"))
+        wages.draft("assembly", "HT90007", wages.assembly, ("总装", "1.13"))
+        back = wages.submitted("assembly", "HT90006", wages.assembly, ("总装", "1.27"))
+        wages._post("manager", f"{API}{back}/return/", {"comment": "总装定高了，按 1.09 报"})
+        built = wages.approved("assembly", "HT90001", wages.assembly, ("总装", "1.76"))
+        for name, craft, scheme, quantity, days_ago in (("工人甲", wages.metal, old, 60, 0), ("工人乙", wages.metal, old, 45, 0), ("工人甲", wages.metal, old, 30, 1), ("工人丙", wages.assembly, built, 25, 0)):
+            wages.punched(name, craft.workshop, scheme, quantity, days_ago)
     return {**people, "general": general.pk}

@@ -134,11 +134,14 @@ export const fetchDraft = (id: string) => read<AssistantDraftContent>(apiClient.
 
 export const reportDraftSaved = (id: string) => read<AssistantDraft>(apiClient.post(`${base}/drafts/${id}/saved/`));
 
-/** 确认卡上的按钮；服务器只认拟卡时存下的那份，确认时只多带勾了哪几条的序号 */
-export const pressProposal = (id: string, action: AssistantProposalPress, items?: number[]) =>
-  read<AssistantProposal>(apiClient.post(`${base}/proposals/${id}/${action}/`, items && { items }, SLOW));
+/** 确认卡上的按钮；服务器只认拟卡时存下的那份，确认时只多带勾了哪几条、留下哪几样 */
+export const pressProposal = (
+  id: string,
+  action: AssistantProposalPress,
+  kept?: { items?: number[]; picks?: string[] }
+) => read<AssistantProposal>(apiClient.post(`${base}/proposals/${id}/${action}/`, kept, SLOW));
 
-/** 审核类的卡：批准，或写明原因退回 */
+/** 看过就办的卡：点了哪个按钮 */
 export const decideProposal = (id: string, decision: AssistantDecision) =>
   read<AssistantProposal>(apiClient.post(`${base}/proposals/${id}/decide/`, decision, SLOW));
 

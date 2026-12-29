@@ -9,9 +9,9 @@ from apps.production_tasks.selectors import accessible_production_tasks
 from apps.workshop_reporting.approval import can_decide, final_approver
 from apps.workshop_reporting.api.serializers import CommentSerializer, WageSchemeApprovalSerializer, WageSchemeWriteSerializer
 from apps.workshop_reporting.api.views import _ensure_workshop_scope
-from apps.workshop_reporting.models import WageSchemeStatus
+from apps.workshop_reporting.models import WAITING_SCHEME_STATUSES, WageSchemeStatus
 from apps.workshop_reporting.selectors import accessible_wage_schemes
-from apps.workshop_reporting.services import approve_scheme, create_scheme, return_scheme, submit_scheme
+from apps.workshop_reporting.services import EDITABLE_SCHEME_STATUSES, approve_scheme, create_scheme, return_scheme, submit_scheme, withdraw_scheme
 from apps.workshop_reporting.task_wages import apply_wage_action, group_versions
 from .write_actions import BoundAction, fields, locked, validated, versioned
 
@@ -82,49 +82,68 @@ def bind_wage(request, action, pk, params, request_id):
     return BoundAction(scoped.headers['If-Match'], before, run, effect)
 
 
-DECIDE = 'workshop_reporting.approve_wagescheme'
+DECIDE, HAND_IN = 'workshop_reporting.approve_wagescheme', 'workshop_reporting.submit_wagescheme'
+# 工价方案页上的四个按钮，站内智能体的卡上点的就是它们；外部连接没有这几项
+SITE_WAGE_ACTIONS = {'wage-decide':(DECIDE, ('APPROVE', 'RETURN')), 'wage-hand-in':(HAND_IN, ('SUBMIT',)), 'wage-withdraw':(HAND_IN, ('WITHDRAW',))}
+SERVICES = {'APPROVE':approve_scheme, 'RETURN':return_scheme, 'SUBMIT':submit_scheme, 'WITHDRAW':withdraw_scheme}
+PREVIEWED = ('APPROVE', 'SUBMIT')  # 现有服务能只读预览的
+
+
+def _submission(scheme):
+    return scheme.events.filter(action='SUBMITTED').select_related('actor_employee').order_by('-scheme_revision', '-created_at', '-pk').first()
+
+
+def _his_turn(request, action, scheme):
+    if action == 'wage-decide':
+        return can_decide(request, scheme)
+    if action == 'wage-hand-in':
+        return scheme.status in EDITABLE_SCHEME_STATUSES
+    submitted = _submission(scheme)
+    return scheme.status in WAITING_SCHEME_STATUSES and submitted is not None and submitted.actor_employee_id == request.employee.pk
 
 
 def _after(scheme, decision):
-    if decision == 'RETURN':
-        return {'status': str(WageSchemeStatus.RETURNED)}
+    status = {'RETURN':WageSchemeStatus.RETURNED, 'SUBMIT':WageSchemeStatus.PENDING_APPROVAL, 'WITHDRAW':WageSchemeStatus.DRAFT}.get(decision)
+    if status:
+        return {'status': str(status)}
     approver = final_approver()
     if approver and scheme.status == WageSchemeStatus.PENDING_APPROVAL:
         return {'status': str(WageSchemeStatus.PENDING_FINAL), 'next_approver': approver.display_name}
     return {'status': str(WageSchemeStatus.APPROVED), 'effective_from': str(timezone.localdate())}
 
 
-def bind_decision(request, action, pk, params, request_id):
-    """批准或退回一份工价，和工价方案页上的两个按钮同一套规则：两级审批、改价的版本、整单几款一起批。
+def bind_site_wage(request, action, pk, params, request_id):
+    """批准、退回、交审批、撤回一份工价，和工价方案页上的按钮同一套规则：两级审批、改价的版本、整单几款一起办。
 
-    只给 ERP 站内的智能体用，外部连接没有这一项。``decision`` 不填是先看是哪一份；``revision`` 是本人看到的那一版。
+    ``decision`` 不填是先看是哪一份；``seen`` 是本人在卡上看到的那一版。
     """
-    fields(params, ['decision', 'comment', 'revision'])
+    permission, decisions = SITE_WAGE_ACTIONS[action]
+    fields(params, ['decision', 'comment', 'seen'])
     decision = params.get('decision')
-    scheme = locked(accessible_wage_schemes(request, permission=DECIDE), pk)
-    if not can_decide(request, scheme):
-        raise Conflict(f'这份工价现在不用你审批：{scheme.get_status_display()}。')
-    if decision and params.get('revision') != scheme.revision:
+    if decision and decision not in decisions:
+        raise ValidationError('这张卡上没有这个按钮。')
+    scheme = locked(accessible_wage_schemes(request, permission=permission), pk)
+    if not _his_turn(request, action, scheme):
+        raise Conflict(f'这份工价现在不能办这一步：{scheme.get_status_display()}。')
+    if decision and params.get('seen') != str(scheme.revision):
         raise Conflict('这份工价刚改过，请看过新的再办。')
     comment = validated(CommentSerializer, {'comment': params.get('comment', '')})['comment'].strip()
     if decision == 'RETURN' and len(''.join(comment.split())) < 2:
         raise ValidationError('退回要写原因，至少 2 个字。')
     scoped = versioned(request, scheme)
-    after = _after(scheme, decision)
+    after = _after(scheme, decision) if decision else {}
 
     def run(*, preview):
-        if not decision:
-            return {}
-        if decision == 'APPROVE':
-            apply_wage_action(approve_scheme, scheme_id=pk, actor=request.employee, request=scoped, comment=comment, **({'preview': True} if preview else {}))
-        elif not preview:
-            apply_wage_action(return_scheme, scheme_id=pk, actor=request.employee, request=scoped, comment=comment)
+        if decision and (not preview or decision in PREVIEWED):
+            apply_wage_action(SERVICES[decision], scheme_id=pk, actor=request.employee, request=scoped,
+                              **({} if decision == 'WITHDRAW' else {'comment': comment}), **({'preview': True} if preview else {}))
         return after
 
-    submitted = scheme.events.filter(action='SUBMITTED').select_related('actor_employee').order_by('-scheme_revision', '-created_at', '-pk').first()
-    versions = group_versions(scheme)
+    submitted, versions = _submission(scheme), group_versions(scheme)
+    returned = scheme.events.filter(action='RETURNED').order_by('-scheme_revision', '-created_at', '-pk').first() if scheme.status == WageSchemeStatus.RETURNED else None
     before = {'task_number': scheme.product_line.production_task.task_number, 'status': scheme.status, 'revision': scheme.revision,
               'products': list(dict.fromkeys(row.product_name_snapshot for row in versions)), 'lines': len(versions),
               'workshop': scheme.workshop.name, 'craft': scheme.scope_craft.name, 'change': bool(scheme.parent_scheme_id),
-              'submitted_by': submitted.actor_employee.display_name if submitted else scheme.created_by_employee.display_name}
-    return BoundAction(scoped.headers['If-Match'], before, run, '批准或退回一份工价方案，和工价方案页上的按钮一样。')
+              'by': submitted.actor_employee.display_name if submitted else scheme.created_by_employee.display_name,
+              'returned': returned.comment if returned else ''}
+    return BoundAction(scoped.headers['If-Match'], before, run, '工价方案页上的同一个按钮。')

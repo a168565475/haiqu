@@ -463,12 +463,12 @@ export const useAssistantStore = defineStore('assistant', () => {
   async function pressProposal(
     turnId: string,
     id: string,
-    { action, items }: { action: AssistantProposalPress; items?: number[] }
+    { action, ...kept }: { action: AssistantProposalPress; items?: number[]; picks?: string[] }
   ) {
-    return keepProposal(turnId, await sendPress(id, action, items));
+    return keepProposal(turnId, await sendPress(id, action, kept));
   }
 
-  /** 审核类的卡：批准或退回 */
+  /** 看过就办的卡：点了卡上的一个按钮 */
   async function decideProposal(turnId: string, id: string, decision: AssistantDecision) {
     return keepProposal(turnId, await sendDecision(id, decision));
   }

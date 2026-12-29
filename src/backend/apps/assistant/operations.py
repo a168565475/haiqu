@@ -23,7 +23,7 @@ from apps.production_tasks.selectors import accessible_production_tasks
 from apps.workflow.factory_access import manager_work
 from apps.workflow.factory_selectors import list_work, search_assignees
 
-from . import lead_actions, lead_tools, schedules, wage_tools, watches
+from . import lead_actions, lead_tools, punch_tools, schedules, wage_tools, watches
 from . import tool_queries as queries
 from .actions import MILESTONES
 from .models import DraftForm, Schedule, ScheduleKind, Watch, WatchKind, WatchStatus
@@ -85,7 +85,6 @@ class Operation:
     fields: tuple[Field, ...]
     covers: str  # 对应哪个操作、哪张表
     fixed: dict[str, str] = field(default_factory=dict)  # 参数里有这几样才是它
-    page: str = ""  # 缺的超过一张卡放得下的，带他去哪一页
     batch: str = ""  # 哪一项是一批：这一批办完，能接着下一批
 
 
@@ -134,13 +133,6 @@ def _to_schedule(actor, known) -> list[Option]:
     with as_page(actor, ProductionScheduleViewSet, "create", "本人没有建排产的权限。"):
         return _task_options(accessible_production_tasks(actor).filter(Exists(verified), status__in=schedulable_task_statuses(), archived_at=None).exclude(
             production_schedules__record_status="ACTIVE"))
-
-
-def _crafts(actor, known) -> list[Option]:
-    from apps.production_scheduling.api.views import ProductionScheduleViewSet
-
-    with as_page(actor, ProductionScheduleViewSet, "options", "本人没有查看排产的权限。") as view:
-        return [Option(row["name"], row["name"], row["workshop_name"] or row["craft_type_display"]) for row in view.options(actor).data["data"]["crafts"]]
 
 
 # ── 从查询里取：查得到什么，就能选什么 ──
@@ -197,18 +189,29 @@ def _workshops(actor, known) -> list[Option]:
             if task and task.pk in tasks]
 
 
-# ── 工价 ──
+# ── 工价、打卡报工 ──
 
 
-def _wage_tasks(actor, known) -> list[Option]:
-    tasks: dict[str, list[dict]] = {}
-    for row in wage_tools.waiting(actor):
-        tasks.setdefault(row["task_number"], []).append(row)
-    return [Option(number, number, f"{len(rows)} 份等你批" if len(rows) > 1 else f"{wage_tools.label(rows[0])} · {wage_tools.note(rows[0])}") for number, rows in tasks.items()]
+def _wage_tasks(action: str):
+    def options(actor, known):
+        tasks: dict[str, list[dict]] = {}
+        for row in wage_tools.KINDS[action].find(actor, ""):
+            tasks.setdefault(row["task_number"], []).append(row)
+        return [Option(number, number, f"{len(rows)} 份" if len(rows) > 1 else f"{wage_tools.label(rows[0])} · {wage_tools.note(rows[0])}") for number, rows in tasks.items()]
+
+    return options
 
 
-def _wage_schemes(actor, known) -> list[Option]:
-    return [Option(row["id"], wage_tools.label(row), wage_tools.note(row)) for row in wage_tools.waiting(actor, known["task_number"].strip().upper())]
+def _wage_schemes(action: str):
+    def options(actor, known):
+        return [Option(row["id"], wage_tools.label(row), wage_tools.note(row)) for row in wage_tools.KINDS[action].find(actor, known["task_number"].strip().upper())]
+
+    return options
+
+
+def _punched(actor, known) -> list[Option]:
+    day = date.fromisoformat(known["date"]) if known.get("date") else timezone.localdate()
+    return [Option(number, number, punch_tools.note(rows)) for (_, number), rows in punch_tools.pending(actor, day).items()]
 
 
 # ── 厂长安排的工作 ──
@@ -330,6 +333,13 @@ def _change(key: str, label: str, change: str, verb: str, options) -> Operation:
     ), key, {"change": change}, batch="task_numbers")
 
 
+def _wage(action: str, label: str, tool: str, **fixed: str) -> Operation:
+    nothing = f"没有{wage_tools.KINDS[action].none}。".replace("他", "你")
+    return Operation(action, label, tool, (
+        Field("task_number", "哪张单", options=_wage_tasks(action), typed=TASK_TYPED, nothing=nothing),
+        Field("scheme", "哪一份", options=_wage_schemes(action), after=("task_number",), when=NAMED, nothing=nothing)), action, fixed)
+
+
 def _work(key: str, label: str, change: str, covers: str, *fields: Field, submitted: bool = False, many: bool = False) -> Operation:
     which = Field("numbers", "哪几项" if many else "哪一项", options=_works(submitted=submitted), many=many, put=_every,
                   nothing="没有等你验收的工作。" if submitted else "没有还没做完的工作。")
@@ -352,11 +362,12 @@ OPERATIONS = {operation.key: operation for operation in (
     _change("task-resume", "恢复生产任务", "RESUME", "恢复", _to_change("task-resume", ProductionTaskStatus.PAUSED, note=_why_paused)),
     Operation("schedule-create", "建排产", "create_schedule", (
         Field("task_number", "哪张单", options=_to_schedule, typed=TASK_TYPED, nothing=NO_TASK.format("排产")),
-        Field("crafts", "走哪几道工艺", options=_crafts, many=True, nothing="没有能选的工艺。"),
-        *(Field(name, label, DATE, _days(3, 7, 14)) for name, label in MILESTONES)), "schedule-create", page="计划排产"),
-    Operation(wage_tools.ACTION, "审核工价", "review_wage", (
-        Field("task_number", "哪张单", options=_wage_tasks, typed=TASK_TYPED, nothing="现在没有等你批的工价。"),
-        Field("scheme", "哪一份", options=_wage_schemes, after=("task_number",), when=NAMED, nothing="这张单没有等你批的工价。")), wage_tools.ACTION),
+        *(Field(name, label, DATE, _days(3, 7, 14)) for name, label in MILESTONES)), "schedule-create"),
+    _wage(wage_tools.REVIEW.action, "审核工价", "review_wage"),
+    _wage(wage_tools.SUBMIT.action, "工价交审批", "hand_in_wage", change="SUBMIT"),
+    _wage(wage_tools.WITHDRAW.action, "撤回工价", "hand_in_wage", change="WITHDRAW"),
+    Operation(punch_tools.ACTION, "核实打卡报工", "submit_reports", (
+        Field("task_number", "哪张单", options=_punched, typed=TASK_TYPED, when=NAMED, nothing="这一天没有等着核实的打卡报工。"),), punch_tools.ACTION),
     Operation("work-create", "派工作", "assign_work", (
         Field("title", "做什么", TEXT, typed="一句话写清楚要他做什么"), Field("assignee", "派给谁", **_WHO), Field("due_date", "哪天要", DATE, _days(0, 1, 2, 3, 7))), "work-create"),
     _work("work-update", "改安排", "UPDATE", "work-update", Field("due_date", "改到哪天", DATE, _days(1, 2, 3, 7), when=NAMED, optional=True, aside="不改时间就不选"),
@@ -366,7 +377,7 @@ OPERATIONS = {operation.key: operation for operation in (
     _work("work-return", "退回工作", "RETURN", "work-verify", Field("due_date", "改到哪天", DATE, _days(1, 2, 3, 7)), Field("words", "原因", **_REASON), submitted=True),
     Operation(lead_actions.SEARCH, "搜索客户", "start_search", (
         Field("countries", "找哪个国家的", options=_search_countries, many=True, typed="别的国家，打名字", nothing="没有能选的国家。"),
-        Field("kind", "找哪一类客户", options=_search_kinds, typed="自己写一句，例如 做露营椅的批发商", nothing="没有能选的客户种类。")), lead_actions.SEARCH, page="全球猎手"),
+        Field("kind", "找哪一类客户", options=_search_kinds, typed="自己写一句，例如 做露营椅的批发商", nothing="没有能选的客户种类。")), lead_actions.SEARCH),
     Operation(lead_actions.APPROVE, "批量通过开发信", "approve_letters", (
         Field("companies", "通过哪几家的", options=_letters, many=True, nothing="没有等你审核的标准开发信。"),), lead_actions.APPROVE, batch="companies"),
     Operation(lead_actions.UNFIT, "标不合适", "mark_leads", (

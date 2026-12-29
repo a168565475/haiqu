@@ -36,6 +36,17 @@ const pages: Record<string, RecordPages> = {
     details: { 'wage-scheme-detail': 'schemeId', 'wage-approval': 'schemeId' },
     lists: ['wage-schemes', 'production-overview', 'workshop-scheduling']
   },
+  PUNCH_REPORT: {
+    details: {},
+    lists: [
+      'work-report-days',
+      'workshop-daily-report',
+      'workshop-metalworking-plan',
+      'workshop-cutting-plan',
+      'workshop-sewing-plan',
+      'workshop-assembly-plan'
+    ]
+  },
   FACTORY_WORK: { details: { 'factory-work-detail': 'id' }, lists: ['factory-work'] },
   LEAD_COMPANY: { details: {}, lists: ['outreach-companies', 'outreach-workbench'] },
   LEAD_LETTERS: {

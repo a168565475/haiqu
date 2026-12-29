@@ -88,7 +88,7 @@ class OrderRow {
 
   final String id;
 
-  /// 看哪种详情：`TUBE` 或 `CUT_PIECE_PRINTING`。
+  /// 接口说能从哪边看：`TUBE` 或 `CUT_PIECE_PRINTING`。
   final String access;
   final String craftCode;
   final String craftName;
@@ -108,7 +108,15 @@ class OrderRow {
   /// 丝印：已发；车缝：计划。
   final int outOf;
 
-  bool get printing => access == _printingAccess;
+  /// 按工艺认，不按 [access]：超级管理员看丝印单，[access] 是 `TUBE`。
+  bool get printing => craftCode == printingCode;
+
+  /// 打开这张单的去向，和待办里给的一样。
+  Map<String, dynamic> get target => {
+    'kind': 'outsourcing_order',
+    'id': id,
+    'access': printing ? _printingAccess : 'TUBE',
+  };
 
   bool get cancelled => status == 'CANCELLED';
 
@@ -565,8 +573,7 @@ Future<PickupTargets> fetchPickupTargets(
   ApiClient api,
   String printingOrderId,
 ) async => PickupTargets.fromJson(
-  (await api.get('$_printing$printingOrderId/pickup-targets/'))['data']
-      as Json,
+  (await api.get('$_printing$printingOrderId/pickup-targets/'))['data'] as Json,
 );
 
 Future<void> submitPickup(ApiClient api, PickupDraft draft) => api.post(

@@ -1,5 +1,17 @@
 /// 外发各屏上的字，照设计稿。
 abstract final class OutsourcingStrings {
+  static const title = '外发';
+  static const onlyOverdue = '只看超期';
+  static const nothing = '没有外发单';
+  static const nothingOverdue = '没有超期的';
+  static const searchHint = '任务单号、产品、颜色';
+  static const notFound = '没有搜到';
+
+  static String overdue(int days) => '超 $days 天';
+  static String due(DateTime date) => '${day(date)} 交';
+  static const ended = '已结束';
+  static const cancelled = '已取消';
+
   static const returned = '已回';
   static const dispatched = '已发';
   static const planned = '计划';

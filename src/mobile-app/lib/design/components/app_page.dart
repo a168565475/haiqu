@@ -10,6 +10,7 @@ class AppPage extends StatefulWidget {
     this.children = const [],
     this.bottom,
     this.onRefresh,
+    this.onNearEnd,
     this.controller,
   });
 
@@ -19,6 +20,9 @@ class AppPage extends StatefulWidget {
 
   /// 下拉时调；不给就不能下拉。
   final RefreshCallback? onRefresh;
+
+  /// 往下滑到只剩不到一屏时调，会连着调好几次。
+  final VoidCallback? onNearEnd;
   final ScrollController? controller;
 
   /// 这一屏往上滚过没有。
@@ -34,9 +38,11 @@ class _AppPageState extends State<AppPage> {
   bool _scrolled = false;
 
   bool _moved(ScrollMetrics metrics, int depth) {
+    if (depth != 0 || metrics.axis != Axis.vertical) return false;
     final scrolled = metrics.pixels > 0;
-    if (depth == 0 && metrics.axis == Axis.vertical && scrolled != _scrolled) {
-      setState(() => _scrolled = scrolled);
+    if (scrolled != _scrolled) setState(() => _scrolled = scrolled);
+    if (metrics.extentAfter < metrics.viewportDimension) {
+      widget.onNearEnd?.call();
     }
     return false;
   }
@@ -54,7 +60,14 @@ class _AppPageState extends State<AppPage> {
             : const AlwaysScrollableScrollPhysics(),
         child: SizedBox(
           width: double.infinity,
-          child: Column(children: widget.children),
+          child: Column(
+            children: [
+              ...widget.children,
+              // 底下没有操作条时，最后一行不能被手机的手势条挡住。
+              if (widget.bottom == null)
+                SizedBox(height: MediaQuery.paddingOf(context).bottom),
+            ],
+          ),
         ),
       ),
     );

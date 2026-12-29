@@ -207,7 +207,7 @@ class AppSpace {
   double get emptyTitle => 18;
   double get buttonX => 26;
   double get craftTab => 26;
-  double get craftTabTop => 7;
+  double get craftTabTop => 8;
   double get craftTabCount => 5;
   double get chipBarTop => 10;
   double get chipBarBottom => 2;

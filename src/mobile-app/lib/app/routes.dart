@@ -12,6 +12,7 @@ abstract final class Routes {
   static const password = '/password';
   static const entry = '/entry';
   static const target = '/target';
+  static const page = '/page';
 
   static String tab(int index) => '/tab/$index';
 }
@@ -22,6 +23,13 @@ extension OpenPages on BuildContext {
 
   void openEntry(String key) => push('${Routes.entry}/$key');
 
-  void openTarget(Map<String, dynamic> target) =>
+  /// 从那一页回来时才算完。
+  Future<void> openTarget(Map<String, dynamic> target) =>
       push(Routes.target, extra: target);
+
+  /// 打开模块自己的下一页，不用在登记表里登记。从那一页回来时才算完。
+  Future<void> openPage(Widget page) => push(Routes.page, extra: page);
+
+  /// 用 [page] 换掉现在这一页，按返回回不到这一页。
+  void replacePage(Widget page) => pushReplacement(Routes.page, extra: page);
 }

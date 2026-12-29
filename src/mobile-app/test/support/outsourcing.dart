@@ -294,3 +294,78 @@ FakeReply targetsReply(
   List<Map<String, Object?>> targets, {
   String today = '2026-12-29',
 }) => dataReply({'today': today, 'targets': targets});
+
+/// 设计稿 `02` 右的六张丝印单。
+final drawnPrintingRows = [
+  printingRow(),
+  printingRow(
+    id: 'p-0158',
+    task: 'SC-2612-0158',
+    product: '露营椅',
+    color: '卡其',
+    factories: ['永兴丝印', '宏达印花'],
+    sent: 3000,
+    received: 450,
+    transferred: 1000,
+    due: '2026-12-28',
+    overdue: 1,
+  ),
+  printingRow(
+    id: 'p-0152',
+    task: 'SC-2612-0152',
+    product: '折叠椅',
+    color: '黑',
+    factories: ['台州市路桥区永兴丝网印刷加工厂（二车间）'],
+    sent: 2400,
+    received: 400,
+    transferred: 2000,
+    due: '2026-12-30',
+    overdue: 0,
+  ),
+  printingRow(
+    id: 'p-0163',
+    task: 'SC-2612-0163',
+    color: '黑',
+    sent: 1800,
+    received: 1800,
+    transferred: 0,
+    due: '2026-12-31',
+    overdue: 0,
+  ),
+  printingRow(
+    id: 'p-0155',
+    task: 'SC-2612-0155',
+    product: '沙滩椅',
+    color: '蓝白条',
+    factories: ['宏达印花'],
+    sent: 600,
+    received: 0,
+    transferred: 0,
+    due: '2027-01-04',
+    overdue: 0,
+  ),
+  printingRow(
+    id: 'p-0161',
+    task: 'SC-2612-0161',
+    product: '折叠桌布套',
+    color: '灰',
+    factories: ['宏达印花'],
+    sent: 800,
+    received: 0,
+    transferred: 0,
+    due: '2027-01-06',
+    overdue: 0,
+  ),
+];
+
+/// 外发列表的服务器：丝印六张（两张超期），车缝四张（一张超期）；搜什么都回 0158 那两张。
+Object drawnOrders(SentRequest request) {
+  final query = request.query;
+  if (query.containsKey('search')) {
+    return pageReply([sewingRow(), drawnPrintingRows[1]]);
+  }
+  final overdue = query['overdue'] == 'true';
+  return query['craft_id'] == 'c-print'
+      ? pageReply(overdue ? drawnPrintingRows.sublist(0, 2) : drawnPrintingRows)
+      : pageReply([sewingRow()], total: overdue ? 1 : 4);
+}

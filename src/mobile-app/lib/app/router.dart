@@ -60,6 +60,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         (context, state) =>
             registry.buildTarget(context, state.extra! as Map<String, dynamic>),
       ),
+      _page(Routes.page, (_, state) => state.extra! as Widget),
     ],
   );
   ref.onDispose(() {

@@ -1,18 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/session.dart';
 import '../../design/components/components.dart';
 import 'order_detail.dart';
 import 'order_view.dart';
-import 'outsourcing_api.dart';
 import 'strings.dart';
-
-final _sewingOrderProvider = FutureProvider.family<SewingOrder, String>(
-  (ref, id) => fetchSewingOrder(ref.watch(apiClientProvider), id),
-  isAutoDispose: true,
-  retry: (_, _) => null,
-);
 
 /// 只看不改，底下没有按钮。
 class SewingOrderPage extends ConsumerWidget {
@@ -22,17 +14,12 @@ class SewingOrderPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final provider = _sewingOrderProvider(id);
-
-    Future<void> reload() async {
-      ref.invalidate(provider);
-      await ref.read(provider.future).then((_) {}, onError: (_) {});
-    }
+    final provider = sewingOrderProvider(id);
 
     return OrderDetail(
       title: OutsourcingStrings.sewingOrder,
       order: ref.watch(provider),
-      reload: reload,
+      reload: () => reloadOrder(ref, provider),
       sections: (order) => [
         order.head.hero(
           doneLabel: OutsourcingStrings.returned,

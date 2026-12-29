@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import '../theme.dart';
 import 'label.dart';
 import 'nav_bar.dart';
-import 'num.dart';
 import 'title_block.dart';
 
 /// `.done`：登记成功页的上半，没有返回。
@@ -47,17 +46,18 @@ class DoneHeader extends StatelessWidget {
             SizedBox(height: tokens.space.doneNumber),
             FittedBox(
               fit: BoxFit.scaleDown,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                spacing: tokens.space.doneUnit,
-                children: [
-                  Num('$total', style: tokens.text.doneNumber),
-                  Label(
-                    unit,
-                    style: tokens.text.kvStrong.copyWith(color: tokens.t2),
-                  ),
-                ],
+              child: Label.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: '$total'),
+                    WidgetSpan(child: SizedBox(width: tokens.space.doneUnit)),
+                    TextSpan(
+                      text: unit,
+                      style: tokens.text.kvStrong.copyWith(color: tokens.t2),
+                    ),
+                  ],
+                ),
+                style: tokens.text.doneNumber.copyWith(color: tokens.ink),
               ),
             ),
             SizedBox(height: tokens.space.doneName),

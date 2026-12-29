@@ -1,10 +1,29 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/session.dart';
 import '../../core/strings.dart';
 import '../../design/components/components.dart';
 import 'outsourcing_api.dart';
 import 'strings.dart';
+
+final printingOrderProvider = FutureProvider.family<PrintingOrder, String>(
+  (ref, id) => fetchPrintingOrder(ref.watch(apiClientProvider), id),
+  isAutoDispose: true,
+  retry: (_, _) => null,
+);
+
+final sewingOrderProvider = FutureProvider.family<SewingOrder, String>(
+  (ref, id) => fetchSewingOrder(ref.watch(apiClientProvider), id),
+  isAutoDispose: true,
+  retry: (_, _) => null,
+);
+
+/// 重取一张单，取完才算完。取不到不抛错，页面自己会显示“没连上”。
+Future<void> reloadOrder<T>(WidgetRef ref, FutureProvider<T> order) async {
+  ref.invalidate(order);
+  await ref.read(order.future).then((_) {}, onError: (_) {});
+}
 
 /// 丝印单、车缝单共用的架子：下拉重取，取不到时“没连上”。
 class OrderDetail<T> extends StatelessWidget {

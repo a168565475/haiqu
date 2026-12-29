@@ -251,7 +251,7 @@ class AppSpace {
   double get doneBottom => 18;
   double get doneNumber => 8;
   double get doneUnit => 6;
-  double get doneName => 28;
+  double get doneName => 30;
   double get dialogEdge => 28;
   double get dialogTop => 22;
   double get dialogX => 20;

@@ -88,6 +88,11 @@ FakeAdapter signedOutServer() => FakeAdapter()
   ..on(config, configReply())
   ..on(me, signedOutReply);
 
+const _screenKey = ValueKey('screen');
+
+/// 整个屏幕，连弹出来的一起截图时用。
+final screen = find.byKey(_screenKey);
+
 /// 这一次测试里手机上存着的 cookie。
 CookieJar _phoneCookies = CookieJar();
 
@@ -135,7 +140,7 @@ extension AppTester on WidgetTester {
           ),
           ...overrides,
         ],
-        child: const ErpApp(),
+        child: const RepaintBoundary(key: _screenKey, child: ErpApp()),
       ),
     );
     await settle();

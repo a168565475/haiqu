@@ -28,6 +28,19 @@ abstract final class OutsourcingStrings {
   static const dispatches = '发料记录';
   static const pickup = '登记拉货';
 
+  static const from = '从';
+  static const to = '送到';
+  static const thisTime = '本次拉走';
+  static const fillAll = '全部填上';
+  static const pickable = '可拉';
+  static const pickupDate = '拉货日期';
+  static const today = '今天';
+  static const remark = '备注';
+  static const remarkHint = '可以不填';
+  static const total = '合计';
+  static const registered = '已登记';
+  static const finish = '完成';
+
   static const separator = '、';
 
   static String pickedUp(int quantity, String unit) => '拉走 $quantity $unit';

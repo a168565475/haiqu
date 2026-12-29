@@ -8,7 +8,7 @@ from decimal import Decimal
 from apps.ai_gateway.llm.base import LLMError, LLMFile
 from apps.ai_gateway.llm.chat import AssistantMessage, ChatCancelled, ChatClient, ChatMessage, ChatRequest, ToolMessage, UserMessage
 
-from . import ask_first, asks, card_claims, conventions, files, own_numbers, todos
+from . import ask_first, asks, card_claims, conventions, files, own_numbers, page_claims, todos
 from .actor import ActorDenied, actor_for
 from .grounding import unfounded_denial, unverified
 from .action_tools import OUTSIDE
@@ -184,7 +184,7 @@ class AgentRunner:
                 actor, blocked=topics, undoable=deeds, still=still_able(actor, tools, topics, deeds), closed=closed_topics(self.closed), page=page, recall=remembered,
                 tools=tools, next_steps=self.next_steps, pick_cards=self.pick_cards))
             specs, note = tuple(tool.spec for tool in tools.values()), self.redactor.mask(reminder(remembered))
-            again, sent_back, told, claimed = "", False, [], False
+            again, sent_back, told, claimed, walked = "", False, [], False, False
             while True:
                 self._check_stop()
                 elapsed = time.monotonic() - started
@@ -202,11 +202,16 @@ class AgentRunner:
                 if no_card and not (stop or claimed):
                     again, claimed = card_claims.ASK_AGAIN, True
                     continue
+                no_page = "" if response.message.tool_calls or PAGE not in tools or not page_claims.nothing_opened(
+                    result.steps, [call.name for item in history if isinstance(item, AssistantMessage) for call in item.tool_calls]) else page_claims.claimed_page(response.message.text)
+                if no_page and not (stop or walked):
+                    again, walked = page_claims.ASK_AGAIN, True
+                    continue
                 new.append(response.message)
                 if stop or not response.message.tool_calls:
                     result.stop_reason = "limit" if stop else "answered"
                     result.text = self.redactor.unmask("\n\n".join(filter(None, [*told, response.message.text.strip()])))
-                    result.text += conventions.left_out(result.text, result.steps) + (f"\n\n{card_claims.NOTE}" if no_card else "")
+                    result.text += conventions.left_out(result.text, result.steps) + (f"\n\n{card_claims.NOTE}" if no_card else "") + (f"\n\n{page_claims.NOTE.format(no_page)}" if no_page else "")
                     if not own_numbers.wanted(question):
                         looked_up = (*(item.output for item in history if isinstance(item, ToolMessage)), *(step.result for step in result.steps))
                         result.text = own_numbers.hide(result.text, own_numbers.titles_in(looked_up))

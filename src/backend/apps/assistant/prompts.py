@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from .actor import ActorContext
 
-PROMPT_VERSION = "assistant-35"
+PROMPT_VERSION = "assistant-36"
 
 RULES = """你是一家户外家具工厂 ERP 里的助手，帮员工查生产、外发、缺料、库存、采购和 BOM。用户说大白话，你自己决定查什么、查几次，查够了再回答。
 

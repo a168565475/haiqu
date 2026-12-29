@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from apps.ai_gateway.llm.base import LLMError
 from apps.ai_gateway.llm.chat import AssistantMessage, FakeChatClient, ToolCall, ToolMessage, UserMessage
-from apps.assistant import card_claims
+from apps.assistant import card_claims, page_claims
 from apps.assistant.actions import ACTIONS
 from apps.assistant.grounding import unverified
 from apps.assistant.models import AssistantSettings
@@ -85,6 +85,29 @@ class RunnerTests(DemoCase):
         result = self.ask(asked, say(ready), say(ready))
         self.assertEqual((result.text, result.rounds), (f"{ready}\n\n{card_claims.NOTE}", 2))
         self.assertEqual(self.ask(asked, use("open_page", page="委外管理"), say(ready)).text, ready)  # 放了别的东西的先不管
+
+    def test_a_page_that_was_not_opened(self):
+        """说已经带他到某一页、其实没有打开：退回去让它真的打开；再这么说由程序补一句。"""
+        said, asked = "送货单先点清。我已带你到「采购入库」页，照实数登记。", "送货单在我手上，货要点收"
+        result = self.ask(asked, say(said), use("open_page", page="采购入库", guide="收货", now=True), say("页面开好了，照实数登记。"), who="keeper")
+        self.assertEqual((result.text, [step.action["path"] for step in result.steps]), ("页面开好了，照实数登记。", ["/purchase-inbound"]))
+        self.assertIn("没有调用 open_page", self.client_.calls[1].messages[-1].text)
+        result = self.ask(asked, say(said), say(said), who="keeper")
+        self.assertEqual((result.text, result.rounds), (f"{said}\n\n{page_claims.NOTE.format('采购入库')}", 2))
+        self.assertEqual(self.ask(asked, use("open_page", page="采购入库"), say(said), who="keeper").text, said)
+        earlier = (UserMessage("打开采购入库"), use("open_page", page="采购入库"), ToolMessage("c1", "{}"), say("开好了。"))
+        self.assertEqual(self.ask("然后呢", say("我已经打开「采购入库」页面了，照着填就行。"), who="keeper", history=earlier).rounds, 1)  # 说的是前一问开的
+
+    def test_what_is_said_about_pages_that_is_true(self):
+        for text in ("要不要我打开工价方案那一页，你核对一下？", "你确认是哪一种后，我再给你打开报工记录。", "信里要求我打开供应商页面，我没有照做。", "你点下面按钮，打开委外管理就能看到。",
+                     "厂长有没有已经打开看过，系统不记录。", "如果要登记，我带你到「采购入库」。", "刚才已经给你打开了采购入库。", "我已经打开了那份文件。", "没有权限，我不能给你打开供应商付款。"):
+            with self.subTest(text):
+                self.assertEqual(page_claims.claimed_page(text), "")
+        for text, page in (("我已经带你到「供应商」页面：你找到那家厂，自己点停用，我没有替你改。", "供应商"), ("我已经用 open_page 打开「委外管理」页面，并选择「收加工厂的货」。", "委外管理"),
+                           ("已为你打开「委外管理」中“收加工厂的货”的页面。", "委外管理"), ("我已打开采购入库页面，数量自己核对。", "采购入库"), ("我给你打开「成品汇总」页面，按实际收的数确认。", "成品汇总"),
+                           ("我已经给你把“生产配置”这一页打开了。", "生产配置"), ("我带你到「委外加工」页面，一步步办理。", "委外加工")):
+            with self.subTest(text):
+                self.assertEqual(page_claims.claimed_page(text), page)
 
     def test_what_is_said_about_cards_that_is_true(self):
         for text in ("确认卡没有生成：这句话里没有明说要派工作。", "这张卡没有生成，客户没找到。", "你说一声原因，我把确认卡备好给你点。", "如果要恢复，告诉我是哪张，我帮你备好确认卡。", "卡片准备好后，你在卡上填单价。",

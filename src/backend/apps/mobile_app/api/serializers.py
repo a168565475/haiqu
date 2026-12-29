@@ -61,6 +61,8 @@ class TodoBoardRowSerializer(serializers.Serializer):
 
 class TodoRowSerializer(serializers.Serializer):
     title = serializers.CharField()
+    soft = serializers.CharField(allow_blank=True, help_text="title 后面浅色的字")
+    tail = serializers.CharField(allow_blank=True, help_text="再后面的话")
     number = serializers.CharField(allow_blank=True)
     sub = serializers.CharField(allow_blank=True)
     side = serializers.CharField(allow_blank=True)

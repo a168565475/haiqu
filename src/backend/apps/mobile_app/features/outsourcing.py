@@ -1,0 +1,87 @@
+"""外发：丝印、车缝。看得到哪些单、怎么算超期，都是外发列表那一套，这里只拼成手机要的样子。"""
+from datetime import date, timedelta
+
+from django.utils import timezone
+
+from apps.outsourcing.unified_selectors import unified_order_candidates, unified_order_rows, workshop_crafts
+
+from ..todo import Row
+
+
+CODES = ("SCREEN_PRINTING", "SEWING")
+ROLES = frozenset({"OUTSOURCING", "MERCHANDISER"})
+
+
+def sees_craft(request, code: str) -> bool:
+    return workshop_crafts(request).filter(outsourcing_code=code).exists()
+
+
+def week_end(today: date) -> date:
+    """这一周的周日。"""
+    return today + timedelta(days=6 - today.weekday())
+
+
+def _orders(request, codes, **dates):
+    """没结束的单，按交期排。codes 里他一个都看不到时是 None。"""
+    seen = [code for code in codes if sees_craft(request, code)]
+    if not seen:
+        return None
+    return unified_order_candidates(request, {"open_only": True, "ordering": "delivery_date", "outsourcing_codes": seen, **dates})
+
+
+def _overdue(request, codes=CODES):
+    return _orders(request, codes, due_to=timezone.localdate() - timedelta(days=1))
+
+
+def _due_this_week(request):
+    today = timezone.localdate()
+    return _orders(request, CODES, due_from=today, due_to=week_end(today))
+
+
+def _count(orders) -> int | None:
+    return None if orders is None else orders.count()
+
+
+def _rows(request, orders, limit: int) -> list[Row]:
+    return [] if orders is None else [order_row(row) for row in unified_order_rows(request, list(orders[:limit]), {})]
+
+
+def overdue_count(request, codes=CODES) -> int | None:
+    return _count(_overdue(request, codes))
+
+
+def due_this_week_count(request) -> int | None:
+    return _count(_due_this_week(request))
+
+
+def overdue_rows(request, limit: int) -> list[Row]:
+    return _rows(request, _overdue(request), limit)
+
+
+def due_this_week_rows(request, limit: int) -> list[Row]:
+    return _rows(request, _due_this_week(request), limit)
+
+
+def _progress(row: dict) -> str:
+    """还差多少。几种单位的合单没有总数，按各单位加起来算。"""
+    amounts = row["plan_summary"]["quantity_totals"]
+
+    def total(field):
+        return sum(int(amount[field]) for amount in amounts)
+    if any("receivable_quantity" in amount for amount in amounts):  # 丝印：发出去的还有多少没回
+        if not total("dispatched_quantity"):
+            return "还没发"
+        missing = total("receivable_quantity")
+    else:
+        missing = max(total("bom_quantity") - total("received_quantity"), 0)
+    return f"还差 {missing}" if missing else "已回齐"
+
+
+def order_row(row: dict) -> Row:
+    """外发列表的一行 → 待办里的一行。"""
+    late = row["overdue_days"]
+    return Row(
+        title=row["product"].get("product_name", ""), soft=row["product"].get("color_name", ""),
+        tail=row["craft"]["name"] + _progress(row), number=row["production_task_number"], sub="、".join(row["factory_names"]),
+        side=f"超 {late} 天" if late else f"{row['delivery_date']:%m-%d} 交", tone="danger" if late else "",
+        target={"kind": "outsourcing_order", "id": row["id"], "access": row["detail_access"]})

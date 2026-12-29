@@ -71,12 +71,40 @@ class AppTodoTests(APITestCase):
         self.assertEqual(data["sections"], [{
             "key": "wages", "title": "工价待批", "count": 2, "state": "ok", "more": True,
             "rows": [{"title": "缝纫", "number": "TEST-1", "sub": "测试产品 黑色", "side": "等你批", "tone": "action",
-                      "target": {"kind": "wage", "id": "1"}}]}])
+                      "target": {"kind": "wage", "id": "1"}, "soft": "", "tail": ""}]}])
+
+    def test_rows_carry_soft_and_tail(self):
+        row, = self.get([source("late", rows=lambda request, limit: [
+            todo.Row(title="月亮椅", soft="墨绿", tail="丝印还差 320")])])["sections"][0]["rows"]
+        self.assertEqual((row["title"], row["soft"], row["tail"]), ("月亮椅", "墨绿", "丝印还差 320"))
 
     def test_source_without_permission_is_not_returned(self):
         data = self.get([source("wages", permission="material_issues.view_materialissue", rows=rows(1))],
                         [workbench.Entry("workshop.wages", "workshop", "工价审批", VIEW, ("wages",))])
         self.assertEqual(data, {"board": [], "sections": [], "badges": {}})
+
+    def test_a_source_with_no_permission_is_shown_by_role_alone(self):
+        mine = source("mine", 2, permission="", roles=frozenset({"OUTSOURCING"}), rows=rows(2))
+        self.login("app-todo-nothing")
+        self.assertEqual(self.get([mine], roles={"PURCHASING"}), {"board": [], "sections": [], "badges": {}})
+        caches["mobile_app"].clear()
+        data = self.get([mine], roles={"OUTSOURCING"})
+        self.assertEqual(([row["value"] for row in data["board"]], [item["key"] for item in data["sections"]]), ([2], ["mine"]))
+
+    def test_a_source_with_board_false_feeds_the_badge_but_not_the_page(self):
+        data = self.get([source("late.printing", 2, board=False, rows=rows(2))],
+                        [workbench.Entry("outsourcing.printing", "outsourcing", "丝印", VIEW, ("late.printing",))])
+        self.assertEqual(data, {"board": [], "sections": [], "badges": {"outsourcing.printing": 2}})
+
+    def test_board_rank_orders_the_board_but_not_the_sections(self):
+        data = self.get([source("A", board_rank=1, rows=rows(1)), source("B", board_rank=3, rows=rows(1)),
+                         source("C", board_rank=2, rows=rows(1))])
+        self.assertEqual([row["title"] for row in data["board"]], ["A", "C", "B"])
+        self.assertEqual([item["title"] for item in data["sections"]], ["A", "B", "C"])
+
+    def test_a_hidden_entry_has_no_badge(self):
+        entries = [workbench.Entry("outsourcing.sewing", "outsourcing", "车缝", VIEW, ("late",), visible=lambda request: False)]
+        self.assertEqual(self.get([source("late", 2)], entries)["badges"], {})
 
     def test_role_limits_the_todo_page_but_not_the_badge(self):
         sources = [source("late", 2, roles=frozenset({"OUTSOURCING"}), rows=rows(2))]

@@ -72,6 +72,19 @@ class MobileAppConfigTests(APITestCase):
             {"key": "outsourcing", "title": "外发", "entries": [{"key": "outsourcing.printing", "title": "丝印"}]},
         ])
 
+    def test_an_entry_hidden_by_visible_is_not_listed(self):
+        self.login("outsourcing.view_outsourcingorder")
+
+        def broken(request):
+            raise ValueError("坏了")
+        asked = [("甲", None), ("乙", lambda request: False), ("丙", lambda request: request.employee == self.employee), ("丁", broken)]
+        entries = [workbench.Entry(title, "outsourcing", title, "outsourcing.view_outsourcingorder", visible=visible)
+                   for title, visible in asked]
+        with patch.object(workbench, "ENTRIES", entries), self.assertLogs("apps.mobile_app.workbench", level="ERROR") as logs:
+            data = self.get()
+        self.assertEqual([entry["title"] for entry in data["workbench"][0]["entries"]], ["甲", "丙"])
+        self.assertEqual(len(logs.records), 1)
+
     def test_registered_entries_show_up_in_registration_order(self):
         self.login(is_superuser=True)
         with patch.object(workbench, "ENTRIES", []):

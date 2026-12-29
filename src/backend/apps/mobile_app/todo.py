@@ -31,18 +31,22 @@ class Row:
     side: str = ""
     tone: str = ""  # 'danger' | 'action' | ''
     target: dict | None = None  # {"kind": "...", ...}
+    soft: str = ""  # title 后面浅色的字：“月亮椅” “墨绿”
+    tail: str = ""  # 再后面的话：“丝印还差 320”
 
 
 @dataclass(frozen=True)
 class TodoSource:
     key: str
     title: str  # 看板和分段上的名字
-    permission: str
+    permission: str  # 空 = 不查权限，只看岗位和 count
     count: Callable[[Request], int | None]
     roles: frozenset[str] = frozenset()  # 空 = 不限岗位；超级管理员不受岗位限制
     rows: Callable[[Request, int], list[Row]] | None = None
     target: dict | None = None  # 点看板这一行去哪
     state: Callable[[Request], str] | None = None  # 'ok' | 'not_scanned'
+    board: bool = True  # False：不上待办页，只给入口的数字用
+    board_rank: int | None = None  # 看板上的先后，不填的按登记先后排在后面；分段永远按登记先后
 
 
 SOURCES: list[TodoSource] = []
@@ -75,21 +79,22 @@ def _section(request, source, count):
 def _todo(request) -> dict:
     counts = {}
     for source in SOURCES:
-        if has_permission(request, source.permission):
+        if not source.permission or has_permission(request, source.permission):
             count = _attempt(source, lambda: source.count(request))
             if count is not None:
                 counts[source.key] = count
 
     roles = access.role_codes(request)
-    shown = [source for source in SOURCES if source.key in counts
+    shown = [source for source in SOURCES if source.board and source.key in counts
              and (not source.roles or request.user.is_superuser or source.roles & roles)]
+    board = sorted(shown, key=lambda source: (source.board_rank is None, source.board_rank or 0))
     sections = [_attempt(source, lambda: _section(request, source, counts[source.key]))
                 for source in shown if source.rows]
     badges = {entry.key: sum(counts.get(key, 0) for key in entry.todo_sources)
               for entry in workbench.allowed_entries(request)}
     return {
         "board": [{"title": source.title, "value": counts[source.key], "target": source.target}
-                  for source in shown[:BOARD_ROWS]],
+                  for source in board[:BOARD_ROWS]],
         "sections": [section for section in sections if section],
         "badges": {key: count for key, count in badges.items() if count},
     }

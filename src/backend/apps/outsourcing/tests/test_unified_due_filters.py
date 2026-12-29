@@ -1,0 +1,179 @@
+"""外发列表给手机用的几样：按交期排、只看没结束的、只看超期、超几天；不带参数时和原来一样。"""
+from datetime import timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from apps.access_control.module_operations import CUT_PIECE_PRINTING
+from apps.outsourcing.models import TubeOutsourcingOrder
+from apps.outsourcing.unified_selectors import unified_order_candidates, workshop_crafts
+from apps.workshop_config.models import Craft
+
+from . import test_part_flow_plan_api as part_flow
+from .test_part_flow_plan_api import BASE
+from .test_pickup_flow import DISPATCH, SETTINGS, VIEW
+from .test_sewing_group import SewingGroupFixture
+
+URL = '/api/v1/unified-outsourcing-orders/'
+
+
+@override_settings(TUBE_OUTSOURCING_ENABLED=True, PUBLIC_STOCK_FLOW_ENABLED=True, PUBLIC_STOCK_ISSUES_ENABLED=True,
+    MODULE_ACCESS_ENABLED=False, SALES_ACCESS_ENABLED=False, ACCESS_RESOURCE_SCOPES_ENABLED=False)
+class UnifiedDueFilterTests(SewingGroupFixture, APITestCase):
+    dispatch_part = part_flow.PartFlowPlanApiTests.dispatch_part
+
+    def setUp(self):
+        super().setUp()
+        self.today = timezone.localdate()
+        self.template = self.create_part_plan()
+        TubeOutsourcingOrder.objects.filter(pk=self.template['id']).update(status='CANCELLED')
+
+    def order(self, days, status='PROCESSING', **changes):
+        """交期是今天加几天的一张车缝单。"""
+        number = TubeOutsourcingOrder.objects.count()
+        source, due = TubeOutsourcingOrder.objects.get(pk=self.template['id']), self.today + timedelta(days=days)
+        line = self.duplicate(self.product_line, line_number=10 + number)
+        order = self.duplicate(source, product_line=line, order_number=f'CF-2612-{number:04}', client_request_id=uuid4(),
+                               planned_dispatch_date=due, expected_return_date=due, status=status, **changes)
+        for row in source.lines.all():
+            self.duplicate(row, order=order)
+        return str(order.pk)
+
+    def rows(self, **filters):
+        response = self.client.get(URL, filters)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['meta']['total'], len(response.data['data']))
+        return {row['id']: row for row in response.data['data']}
+
+    def test_open_only_drops_finished_and_cancelled(self):
+        waiting, working = self.order(1, 'PENDING_DISPATCH'), self.order(2)
+        self.order(1, 'COMPLETED')
+        self.order(1, 'CANCELLED')
+        self.assertEqual(set(self.rows(open_only='true')), {waiting, working})
+
+    def test_overdue_means_due_before_today_and_not_finished(self):
+        late, not_sent = self.order(-1), self.order(-1, 'PENDING_DISPATCH')
+        self.order(0)
+        self.order(1)
+        self.order(-1, 'COMPLETED')
+        self.assertEqual(set(self.rows(overdue='true')), {late, not_sent})
+
+    def test_ordering_by_due_date_puts_the_oldest_first(self):
+        last, first, middle = self.order(6), self.order(-9), self.order(-1)
+        self.assertEqual(list(self.rows(open_only='true', ordering='delivery_date')), [first, middle, last])
+
+    def test_the_printing_list_takes_the_same_parameters(self):
+        snapshot = {**TubeOutsourcingOrder.objects.get(pk=self.template['id']).source_snapshot,
+                    'sewing_inputs': False, 'screen_print_pieces': True}
+        first, last = (self.order(days, craft=self.print_craft, source_snapshot=snapshot) for days in (-9, 6))
+        self.order(-1, 'COMPLETED', craft=self.print_craft, source_snapshot=snapshot)
+
+        def listed(**params):
+            return [row['id'] for row in self.client.get('/api/v1/cut-piece-printing-orders/', params).data['data']]
+        self.assertEqual(listed(open_only='true', ordering='delivery_date'), [first, last])
+        self.assertEqual(listed(overdue='true'), [first])
+
+    def test_the_same_day_is_ordered_by_id_so_pages_do_not_repeat(self):
+        ids = [self.order(1) for _ in range(5)]
+        pages = [self.client.get(URL, {'open_only': 'true', 'ordering': 'delivery_date', 'page': page, 'page_size': 2})
+                 .data['data'] for page in (1, 2, 3)]
+        self.assertEqual([row['id'] for page in pages for row in page], sorted(ids))
+
+    def test_without_the_new_parameters_nothing_changes(self):
+        ids = [self.order(3), self.order(-3, 'COMPLETED'), self.order(-5)]
+        self.assertEqual(list(self.rows()), [*reversed(ids), self.template['id']])  # 还是最近改过的在前，结束的也在
+        self.assertEqual(self.client.get(URL, {'ordering': 'updated_at'}).status_code, 400)
+
+    def test_rows_say_how_many_days_overdue(self):
+        late, today, done = self.order(-3), self.order(0), self.order(-3, 'COMPLETED')
+        rows = self.rows()
+        self.assertEqual([rows[pk]['overdue_days'] for pk in (late, today, done)], [3, 0, 0])
+        for pk, days in ((late, 3), (today, 0), (done, 0)):
+            self.assertEqual(self.client.get(f'{BASE}{pk}/').data['data']['overdue_days'], days)
+
+    def test_rows_carry_the_craft_code(self):
+        self.assertEqual(self.rows()[self.template['id']]['craft'], {
+            'id': str(self.external_sewing.pk), 'name': self.external_sewing.name, 'outsourcing_code': 'SEWING'})
+
+    def test_a_merged_order_goes_by_the_row_shown_and_is_open_while_any_colour_is(self):
+        late = self.order(-2, 'COMPLETED')
+        self.order(4, sewing_group_id=late)
+        later = self.order(4)
+        self.order(-2, sewing_group_id=later)
+        done = self.order(-2, 'COMPLETED')
+        self.order(-2, 'COMPLETED', sewing_group_id=done)
+        self.assertEqual(set(self.rows(open_only='true')), {late, later})
+        rows = self.rows(overdue='true')
+        self.assertEqual({pk: (str(row['delivery_date']), row['overdue_days']) for pk, row in rows.items()},
+                         {late: (str(self.today - timedelta(days=2)), 2)})
+        self.assertEqual([self.rows()[pk]['overdue_days'] for pk in (later, done)], [0, 0])
+
+    def test_internal_keys_narrow_by_date_and_craft(self):
+        early, middle, late = self.order(-1), self.order(0), self.order(5)
+        TubeOutsourcingOrder.objects.filter(pk=early).update(craft=self.print_craft)
+        request = SimpleNamespace(user=self.user, employee=self.employee, query_params={}, META={}, headers={}, method='GET')
+
+        def found(**filters):
+            return {str(row['id']) for row in unified_order_candidates(request, {'open_only': True, **filters})}
+        self.assertEqual(found(due_from=self.today), {middle, late})
+        self.assertEqual(found(due_to=self.today), {early, middle})
+        self.assertEqual(found(due_from=self.today, due_to=self.today), {middle})
+        self.assertEqual(found(outsourcing_codes=['SCREEN_PRINTING']), {early})
+        self.assertEqual(found(outsourcing_codes=['SCREEN_PRINTING', 'SEWING']), {early, middle, late})
+        # 只在代码里传：从网址上传进来不起作用
+        self.assertEqual(set(self.rows(open_only='true', due_to=str(self.today))), {early, middle, late})
+
+    def test_dispatch_records_do_not_query_once_per_batch(self):
+        plan = self.template
+        TubeOutsourcingOrder.objects.filter(pk=plan['id']).update(status='PENDING_DISPATCH')
+
+        def queries():
+            self.client.get(f"{BASE}{plan['id']}/")
+            with CaptureQueriesContext(connection) as captured:
+                response = self.client.get(f"{BASE}{plan['id']}/")
+            return len(response.data['data']['dispatch_records']), len(captured)
+        plan, _ = self.dispatch_part(plan, 2)
+        one = queries()
+        for _ in range(2):
+            plan, _ = self.dispatch_part(plan, 2)
+        three = queries()
+        self.assertEqual((one[0], three[0]), (1, 3))
+        self.assertEqual(three[1], one[1])
+
+
+@override_settings(**SETTINGS)
+class WorkshopCraftsTests(SewingGroupFixture, APITestCase):
+    def options(self, **params):
+        return [row['id'] for row in self.client.get(URL + 'options/', params).data['data']['crafts']]
+
+    def names(self, **only):
+        return [str(pk) for pk in Craft.objects.filter(craft_type='EXTERNAL', status='ACTIVE', outsourcing_code__isnull=False, **only)
+                .order_by('name', 'id').values_list('pk', flat=True)]
+
+    def check(self, scope, expected):
+        self.scoped_actor()
+        self.grant(VIEW, scope)
+        self.grant(CUT_PIECE_PRINTING, scope)
+        request = SimpleNamespace(user=get_user_model().objects.get(pk=self.scope_user.pk), employee=self.scope_employee,
+                                  query_params={}, META={}, headers={}, method='GET')
+        self.assertEqual(self.options(), expected)
+        self.assertEqual([str(craft.pk) for craft in workshop_crafts(request)], expected)
+
+    def test_options_still_lists_the_same_crafts(self):
+        """搬出来以后，外协看到的工艺和原来一样。"""
+        self.assertGreater(len(self.names()), 1)
+        self.check('MODULE', self.names())
+
+    def test_the_merchandiser_still_sees_printing_only(self):
+        self.check('FOLLOWED', self.names(outsourcing_code='SCREEN_PRINTING'))
+
+    def test_the_warehouse_still_goes_by_its_own_rights(self):
+        self.scoped_actor()
+        self.grant(DISPATCH)
+        self.assertEqual(self.options(warehouse_stage='all'), self.names())

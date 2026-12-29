@@ -1,6 +1,6 @@
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
 from apps.access_control.module_policy import has_permission
-from apps.access_control.resource_scopes import filter_crafts, enabled
+from apps.access_control.resource_scopes import enabled
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -13,7 +13,7 @@ from ..models import OutsourcingFactory, TubeOutsourcingOrder
 from ..selectors import factories_with_context
 from ..unified_selectors import (
     SOURCE_GROUP_LABELS, SOURCE_LABELS, TUBE_STATUS_LABELS, VIEW_PERMISSION, UnifiedOrderFilters,
-    unified_order_candidates, unified_order_rows, workshop_regular_access,
+    unified_order_candidates, unified_order_rows, workshop_crafts, workshop_regular_access,
 )
 from ..warehouse_access import WarehouseActionReadPermission, warehouse_crafts, warehouse_stage
 
@@ -45,16 +45,11 @@ class UnifiedOutsourcingOrderViewSet(viewsets.GenericViewSet):
         warehouse = warehouse_stage(request)
         printing = not warehouse and has_permission(request, CUT_PIECE_PRINTING)
         regular = bool(warehouse) or (workshop_regular_access(request) if printing else request.user.has_perm(VIEW_PERMISSION))
-        crafts = Craft.objects.filter(craft_type="EXTERNAL", status="ACTIVE", outsourcing_code__in=OutsourcingCode.values).order_by("name", "id")
         if warehouse:
-            crafts = warehouse_crafts(request, crafts)
+            crafts = warehouse_crafts(request, Craft.objects.filter(
+                craft_type="EXTERNAL", status="ACTIVE", outsourcing_code__in=OutsourcingCode.values).order_by("name", "id"))
         else:
-            visible = crafts if regular else crafts.none()
-            if regular and enabled():
-                visible = filter_crafts(crafts, request, VIEW_PERMISSION, 'pk')
-            if printing:
-                visible = visible | crafts.filter(outsourcing_code='SCREEN_PRINTING')
-            crafts = visible.distinct()
+            crafts = workshop_crafts(request)
         visible_craft_ids = set(crafts.values_list("pk", flat=True))
         factories = OutsourcingFactory.objects.filter(status="ACTIVE")
         if warehouse or not regular or enabled():

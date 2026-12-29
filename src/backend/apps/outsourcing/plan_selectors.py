@@ -20,6 +20,7 @@ from .fabric_plan_groups import legacy_fabric_part_keys, saved_fabric_plan_key, 
 from .component_source_snapshots import frozen_component_source_materials
 from .tube_selectors import (CANCEL_PERMISSION, DISPATCH_PERMISSION, RETURN_PERMISSION, VIEW_PERMISSION,
                             require_saved_order_access, source_factory_options)
+from .unified_selectors import OPEN_STATUSES, overdue_days
 from .warehouse_access import warehouse_stage
 
 
@@ -189,7 +190,8 @@ def plan_detail_data(order, data, request):
         screen_print_pieces=bool(order.source_snapshot.get('screen_print_pieces')),
         sewing_inputs=bool(order.source_snapshot.get('sewing_inputs')),
         fees_deferred=bool(order.source_snapshot.get('fees_deferred')),
-        billing_basis=order.source_snapshot.get('billing_basis'))
+        billing_basis=order.source_snapshot.get('billing_basis'),
+        overdue_days=overdue_days(order.expected_return_date, order.status in OPEN_STATUSES))
     data['inputs'] = []
     fabric_plan = data['sewing_inputs'] or data['screen_print_pieces']
     legacy_keys = legacy_fabric_part_keys(order) if fabric_plan else {}
@@ -244,7 +246,7 @@ def plan_detail_data(order, data, request):
                                      and pickup_permission(request))
     data['permissions'] = permissions
     from .tube_materials import material_data
-    batches = order.dispatch_batches.filter(status__in=['PROCESSING', 'COMPLETED'], actions__kind='DISPATCH').select_related('zone').prefetch_related('lines', 'materials__order_line', 'actions__actor_employee')
+    batches = order.dispatch_batches.filter(status__in=['PROCESSING', 'COMPLETED'], actions__kind='DISPATCH').select_related('zone').prefetch_related('lines', 'inputs', 'materials__order_line', 'actions__actor_employee')
     data['dispatch_records'] = []
     for batch in batches:
         dispatch = next(record for record in batch.actions.all() if record.kind == 'DISPATCH')

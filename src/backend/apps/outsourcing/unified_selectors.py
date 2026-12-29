@@ -2,15 +2,19 @@
 
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
 from apps.access_control.module_policy import has_permission
-from apps.access_control.resource_scopes import has_legacy_permission
+from apps.access_control.resource_scopes import enabled, filter_crafts, has_legacy_permission
 from apps.access_control.sales_policy import access_for
 from collections import defaultdict
+from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
 from django.db.models import Case, CharField, Exists, F, OuterRef, Prefetch, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 from rest_framework import serializers
+
+from apps.workshop_config.models import Craft, OutsourcingCode
 
 from .models import (
     TubeOutsourcingLine, TubeOutsourcingInput, TubeOutsourcingMaterial, TubeOutsourcingOrder,
@@ -33,6 +37,7 @@ SOURCE_GROUP_KINDS = {"RAW": ("RAW_PIPE",), "TUBE_PUBLIC": ("PUBLIC_SEMI",),
                       "CUTTING_PUBLIC": ("PUBLIC_CUTTING",), "SEWING": ("SEWING",), "PROCESSOR": ("PROCESSOR",),
                       "TUBE_METAL": ("TUBE_METAL",)}
 TUBE_STATUS_LABELS = {"PENDING_DISPATCH": "待外发", "PROCESSING": "加工中", "COMPLETED": "已结束", "CANCELLED": "已取消"}
+OPEN_STATUSES = ('PENDING_DISPATCH', 'PROCESSING')  # 没结束的：待外发、加工中
 
 
 class UnifiedOrderFilters(serializers.Serializer):
@@ -46,11 +51,21 @@ class UnifiedOrderFilters(serializers.Serializer):
     factory_id = serializers.UUIDField(required=False)
     production_task_id = serializers.UUIDField(required=False)
     product_line_id = serializers.UUIDField(required=False)
+    open_only = serializers.BooleanField(default=False, help_text='只要没结束的（待外发、加工中）。')
+    overdue = serializers.BooleanField(default=False, help_text='只要超期的：交期早于今天、没结束。')
+    ordering = serializers.ChoiceField(required=False, choices=['delivery_date'], help_text='按交期排，早的在前；不传按最近改过的排。')
 
     def validate(self, attrs):
         if attrs['waiting'] and 'warehouse_stage' not in attrs:
             raise serializers.ValidationError({'waiting': '只有仓库委外管理可以筛选待办。'})
+        if attrs['overdue']:
+            attrs.update(open_only=True, due_to=timezone.localdate() - timedelta(days=1))
         return attrs
+
+
+def overdue_days(due, is_open):
+    """超了几天：没结束、交期早于今天才有。"""
+    return max((timezone.localdate() - due).days, 0) if due and is_open else 0
 
 
 def workshop_regular_access(request):
@@ -63,6 +78,19 @@ def workshop_list_access(request, permission):
     access = access_for(request)
     scopes = access['actions'].get(permission, {}).get('scopes', [])
     return access['is_superuser'] or set(scopes) != {'FOLLOWED'} or has_legacy_permission(request, permission)
+
+
+def workshop_crafts(request):
+    """他在外发列表里看得到的工艺（仓库委外管理另算）。"""
+    crafts = Craft.objects.filter(craft_type="EXTERNAL", status="ACTIVE", outsourcing_code__in=OutsourcingCode.values).order_by("name", "id")
+    printing = has_permission(request, CUT_PIECE_PRINTING)
+    regular = workshop_regular_access(request) if printing else request.user.has_perm(VIEW_PERMISSION)
+    visible = crafts if regular else crafts.none()
+    if regular and enabled():
+        visible = filter_crafts(crafts, request, VIEW_PERMISSION, 'pk')
+    if printing:
+        visible = visible | crafts.filter(outsourcing_code='SCREEN_PRINTING')
+    return visible.distinct()
 
 
 def unified_order_sources(request, filters, *, workshop_list=False):
@@ -83,17 +111,22 @@ def unified_order_sources(request, filters, *, workshop_list=False):
     return _tube_candidates(request, filters, queryset=tube_orders, detail_access=detail_access)
 
 
+def order_fields(filters):
+    return ("expected_return_date", "id") if filters.get('ordering') == 'delivery_date' else ("-updated_at", "-id")
+
+
 def unified_order_candidates(request, filters):
     """只选择排序和定位列；统一计数、排序和分页。"""
     tubes = unified_order_sources(request, filters, workshop_list=True)
     if filters.get('waiting'):
         from apps.inventory.warehouse_workbench_external import waiting_order_ids
         tubes = tubes.filter(group_key__in=waiting_order_ids(request) or [])
-    fields = ("id", "updated_at", "record_type", "unified_source", "unified_access")
-    return tubes.order_by().values(*fields).distinct().order_by("-updated_at", "-id")
+    fields = ("id", "updated_at", "record_type", "unified_source", "unified_access", "expected_return_date")
+    return tubes.order_by().values(*fields).distinct().order_by(*order_fields(filters))
 
 
 def _tube_candidates(request, filters, *, queryset, detail_access=None):
+    """filters 除了列表参数，另认三个只在代码里传的：due_from、due_to（日期，含两端）、outsourcing_codes（工艺代码）。"""
     tubes = queryset.filter(plan__isnull=True).annotate(
         record_type=Value("TUBE", output_field=CharField()),
         unified_access=detail_access if detail_access is not None else Value('TUBE', output_field=CharField()),
@@ -104,6 +137,8 @@ def _tube_candidates(request, filters, *, queryset, detail_access=None):
     for key in ("craft_id", "product_line_id"):
         if filters.get(key):
             tubes = tubes.filter(**{key: filters[key]})
+    if filters.get("outsourcing_codes"):
+        tubes = tubes.filter(craft__outsourcing_code__in=filters["outsourcing_codes"])
     if filters.get("production_task_id"):
         tubes = tubes.filter(product_line__production_task_id=filters["production_task_id"])
     if filters.get("source_kind"):
@@ -138,6 +173,13 @@ def _tube_candidates(request, filters, *, queryset, detail_access=None):
     representative = visible.filter(group_key=OuterRef('group_key')).order_by(
         F('sewing_group_id').asc(nulls_first=True), 'product_line__line_number', 'pk')
     result = visible.filter(group_key__in=matched_keys, pk=Subquery(representative.values('pk')[:1]))
+    # 交期按列表行上显示的那张算；合单只要组里还有一款没结束就算没结束。
+    if filters.get('open_only'):
+        result = result.filter(Exists(visible.filter(group_key=OuterRef('group_key'), status__in=OPEN_STATUSES)))
+    if filters.get('due_from'):
+        result = result.filter(expected_return_date__gte=filters['due_from'])
+    if filters.get('due_to'):
+        result = result.filter(expected_return_date__lte=filters['due_to'])
     status = filters.get('status')
     if status:
         different_state = Exists(visible.filter(group_key=OuterRef('group_key')).exclude(status=OuterRef('status')))
@@ -161,8 +203,8 @@ def _base_row(order, record_type, source_kind, detail_access):
         "source_kind": source_kind, "source_label": SOURCE_LABELS[source_kind], "detail_access": detail_access,
         "source_group": next(group for group, kinds in SOURCE_GROUP_KINDS.items() if source_kind in kinds),
         "order_number": order.order_number,
-        "schedule_id": "", "schedule_number": "", "production_task_number": "", "craft": {"id": "", "name": ""},
-        "delivery_date": None, "status": order.status,
+        "schedule_id": "", "schedule_number": "", "production_task_number": "", "craft": {"id": "", "name": "", "outsourcing_code": ""},
+        "delivery_date": None, "overdue_days": 0, "status": order.status,
         "status_display": TUBE_STATUS_LABELS.get(order.status, order.status),
         "product": {}, "product_count": 0, "processing_count": 0, "returned_processing_count": None,
         "factory_names": [], "factory_count": 0, "planned_amount": None,
@@ -227,8 +269,9 @@ def _tube_rows(candidates, filters):
             production_task_number=order.product_line.production_task.task_number,
             product={**{field: product.get(field, "") for field in ("product_name", "product_number", "item_number", "color_name")},
                      "material": product.get("material", order.product_line.material_snapshot)},
-            product_count=1, craft={"id": str(order.craft_id), "name": order.craft.name},
-            delivery_date=order.expected_return_date, processing_count=len(lines),
+            product_count=1, craft={"id": str(order.craft_id), "name": order.craft.name, "outsourcing_code": order.craft.outsourcing_code},
+            delivery_date=order.expected_return_date,
+            overdue_days=overdue_days(order.expected_return_date, order.status in OPEN_STATUSES), processing_count=len(lines),
             factory_names=sorted(factories.values()), factory_count=len(factories),
             planned_amount=planned_amount(lines),
             receipt_state="NOT_RECEIVED", shortage_quantities=[],
@@ -320,6 +363,7 @@ def _grouped_tube_rows(request, candidates, filters):
         states = {product.status for product in products}
         if len(states) > 1:
             representative.update(status='PROCESSING', status_display='加工中')
+        representative['overdue_days'] = overdue_days(representative['delivery_date'], bool(states & set(OPEN_STATUSES)))
         if any(row['receipt_state'] == 'RECORDED' for row in items):
             representative['receipt_state'] = 'RECORDED'
         summaries = [row['plan_summary'] for row in items]

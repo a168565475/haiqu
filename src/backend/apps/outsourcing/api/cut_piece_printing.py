@@ -14,7 +14,7 @@ from ..plan_services import plan_source_context
 from ..printing_todos import unordered_printing_tasks
 from ..tube_selectors import (printing_source, product_display, product_summary, saved_orders_for_permission,
                               source_factory_options, tube_options)
-from ..unified_selectors import UnifiedOrderFilters, _tube_candidates, unified_order_rows
+from ..unified_selectors import UnifiedOrderFilters, _tube_candidates, order_fields, unified_order_rows
 from .sewing_workbench import SewingUnordered
 from .tube_serializers import SewingGroupWriteSerializer, TubeOrderWriteSerializer
 from .tube_views import TubeOutsourcingOrderViewSet
@@ -95,7 +95,7 @@ class CutPiecePrintingViewSet(TubeOutsourcingOrderViewSet):
         filters.pop('warehouse_stage', None)
         orders = saved_orders_for_permission(request, CUT_PIECE_PRINTING)
         candidates = _tube_candidates(request, filters, queryset=orders,
-            detail_access=Value('CUT_PIECE_PRINTING', output_field=CharField())).order_by('-updated_at', '-id')
+            detail_access=Value('CUT_PIECE_PRINTING', output_field=CharField())).order_by(*order_fields(filters))
         page = list(self.paginate_queryset(candidates.values('id', 'record_type', 'unified_source', 'unified_access')))
         return self.get_paginated_response(unified_order_rows(request, page, filters))
 

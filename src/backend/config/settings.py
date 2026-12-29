@@ -91,6 +91,7 @@ INSTALLED_APPS = [
     "apps.mailer",
     "apps.outreach",
     "apps.assistant",
+    "apps.business_purchasing",
 ]
 
 # 只连接专属运行服务，不向 ERP 环境导入 Codex 认证文件或代理配置。
@@ -103,6 +104,8 @@ ASSISTANT_FACTORY_WRITE_OPERATIONS = frozenset(
 )
 FACTORY_MCP_ORIGIN = os.getenv("FACTORY_MCP_ORIGIN", "http://127.0.0.1:8080" if DEBUG else "").rstrip("/")
 FACTORY_WORK_ENABLED = env_bool("FACTORY_WORK_ENABLED", DEBUG and FACTORY_MCP_ORIGIN == "http://127.0.0.1:8080")
+# 业务部的采购，和工厂采购无关；关着时接口 404、菜单不出现。
+BUSINESS_PURCHASING_ENABLED = env_bool("BUSINESS_PURCHASING_ENABLED", False)
 FACTORY_WORK_READER_ENABLED = env_bool("FACTORY_WORK_READER_ENABLED", False)
 FACTORY_WORK_WECOM_ENABLED = env_bool("FACTORY_WORK_WECOM_ENABLED", False)
 FACTORY_INSPECTION_ENABLED = env_bool("FACTORY_INSPECTION_ENABLED", DEBUG and FACTORY_MCP_ORIGIN == "http://127.0.0.1:8080")

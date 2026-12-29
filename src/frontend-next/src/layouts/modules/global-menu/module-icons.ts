@@ -10,6 +10,7 @@ import {
   Promotion,
   SetUp,
   Setting,
+  Shop,
   ShoppingCart,
   User,
   UserFilled
@@ -23,6 +24,7 @@ const moduleIcons: Record<string, Component> = {
   'product-management': Box,
   'production-management': Document,
   'procurement-management': ShoppingCart,
+  'business-purchasing-management': Shop,
   'workshop-management': SetUp,
   'warehouse-management': House,
   'finance-management': Money,

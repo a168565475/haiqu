@@ -21,6 +21,7 @@ const hiddenModules = new Set(['customer-management', 'sample-management']);
 export function visibleModules(auth: ReturnType<typeof useAuthStore>): MenuItem[] {
   const workshopOnly = hasWorkshopOnlyPlanAccess(auth);
   const canShow = (item: MenuItem) => {
+    if (item.key === 'business-purchasing-management' && !auth.user?.business_purchasing_enabled) return false;
     if (workshopOnly && item.key === 'workshop-scheduling') return false;
     if (workshopOnly && item.key === 'warehouse-management' && !auth.hasPermission('inventory.receive_material')) {
       return false;

@@ -2,6 +2,7 @@ from django.contrib.auth.models import Permission
 from rest_framework.exceptions import ValidationError
 
 from apps.assistant.permissions import ASSISTANT_PERMISSIONS
+from apps.business_purchasing.permissions import BUSINESS_PURCHASING_PERMISSIONS, OWN_SCOPED
 from apps.knowledge_base.permissions import KNOWLEDGE_BASE_PERMISSIONS
 
 from .catalog_codes import PERMISSION_CODES as BASE_PERMISSION_CODES
@@ -20,7 +21,7 @@ FULL_DATA_CODES = (
 )
 
 PERMISSION_CODES = tuple(sorted(set(BASE_PERMISSION_CODES) | set(FULL_DATA_CODES) | set(OUTREACH_PERMISSIONS)
-    | set(KNOWLEDGE_BASE_PERMISSIONS) | set(ASSISTANT_PERMISSIONS) | {'organizations.manage_organization', 'workshop_reporting.delete_workreport', 'procurement.add_supplierpurchasesheet', 'procurement.change_supplierpurchasesheet', 'procurement.manage_packagingpurchase',
+    | set(KNOWLEDGE_BASE_PERMISSIONS) | set(ASSISTANT_PERMISSIONS) | set(BUSINESS_PURCHASING_PERMISSIONS) | {'organizations.manage_organization', 'workshop_reporting.delete_workreport', 'procurement.add_supplierpurchasesheet', 'procurement.change_supplierpurchasesheet', 'procurement.manage_packagingpurchase',
     'outsourcing.manage_cutpieceprinting', 'preferences.view_savedview', 'preferences.add_savedview', 'preferences.change_savedview',
     'production_tasks.view_productiontaskcost', 'production_tasks.manage_productiontaskexpense',
     'production_task_imports.import_production_task'} | {f"access_control.{code}" for code, _, _ in EXTRA_OPERATIONS}))
@@ -28,6 +29,7 @@ PERMISSION_CODES = tuple(sorted(set(BASE_PERMISSION_CODES) | set(FULL_DATA_CODES
 SALES_APPS = {"customers", "inquiries", "quotations", "sales_orders", "crm"}
 MODULE_NAMES = {
     "assistant": "企业智能体",
+    "business_purchasing": "业务采购",
     "outreach": "获客",
     "knowledge_base": "知识库",
     "finance": "财务管理",
@@ -62,6 +64,8 @@ def module_for(code):
 def scopes_for(code):
     from .resource_scopes import configured, scope_kind
     from .role_policy import CUT_PIECE_PRINTING, FOLLOWED_TASK_PERMISSIONS, PACKAGING_PERMISSION, STATEMENT_OWN_PERMISSIONS
+    if code in OWN_SCOPED:
+        return ('OWN', 'ALL')
     if code == PACKAGING_PERMISSION:
         return ('FOLLOWED',)
     if code == CUT_PIECE_PRINTING:  # 跟单办本人跟的单；厂长、外协办全部

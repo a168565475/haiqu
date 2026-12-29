@@ -1,0 +1,67 @@
+"""业务采购的权限码、总开关和数据范围。"""
+from django.conf import settings
+from django.db.models import Q
+from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.permissions import BasePermission
+
+APP = "business_purchasing"
+VIEW_ORDER, CHANGE_ORDER, FOLLOW_ORDER = "view_bizorder", "change_bizorder", "follow_bizorder"
+VIEW_SUPPLIER, CHANGE_SUPPLIER, SUPPLIER_ACCOUNT = "view_bizsupplier", "change_bizsupplier", "view_bizsupplieraccount"
+MANAGE_SETTINGS = "manage_bizsettings"
+
+# 权限码 → (资源, 资源名称, 动作, 动作名称)
+BUSINESS_PURCHASING_PERMISSIONS = {
+    f"{APP}.{VIEW_ORDER}": (f"{APP}.bizorder", "业务采购订单", "view", "查看"),
+    f"{APP}.{CHANGE_ORDER}": (f"{APP}.bizorder", "业务采购订单", "change", "新建和修改"),
+    f"{APP}.{FOLLOW_ORDER}": (f"{APP}.bizorder", "业务采购订单", "special", "登记正本、完成订单"),
+    f"{APP}.{VIEW_SUPPLIER}": (f"{APP}.bizsupplier", "业务采购供应商", "view", "查看"),
+    f"{APP}.{CHANGE_SUPPLIER}": (f"{APP}.bizsupplier", "业务采购供应商", "change", "新建和修改"),
+    f"{APP}.{SUPPLIER_ACCOUNT}": (f"{APP}.bizsupplier", "业务采购供应商", "special", "查看和修改收款账户"),
+    f"{APP}.{MANAGE_SETTINGS}": (f"{APP}.bizsettings", "业务采购设置", "special", "维护购货单位和合同条款"),
+}
+OWN_SCOPED = {f"{APP}.{code}" for code in (VIEW_ORDER, CHANGE_ORDER, FOLLOW_ORDER)}
+ORDER_ROLES = ("salesperson", "purchaser", "order_follower", "inspector")
+
+
+def enabled():
+    return bool(getattr(settings, "BUSINESS_PURCHASING_ENABLED", False))
+
+
+class BusinessPurchasingEnabled(BasePermission):
+    def has_permission(self, request, view):
+        if not enabled():
+            raise NotFound()
+        return True
+
+
+def can(request, code):
+    from apps.access_control.module_policy import has_permission
+    return has_permission(request, f"{APP}.{code}")
+
+
+def require(request, code):
+    if not can(request, code):
+        raise PermissionDenied("当前账号没有执行此操作的权限。")
+
+
+def sees_all(request, code):
+    from apps.access_control import module_policy, sales_policy
+    if not module_policy.enabled():
+        return request.user.is_superuser
+    access = sales_policy.access_for(request)
+    if not access["active"]:
+        return False
+    # 只有明确给了“全部”才看全部；直接挂在账号上、没写范围的权限按“本人”算
+    return access["is_superuser"] or "ALL" in access["actions"].get(f"{APP}.{code}", {}).get("scopes", [])
+
+
+def visible_orders(request, code=VIEW_ORDER):
+    from .models import BizOrder
+    if not can(request, code):
+        return BizOrder.objects.none()
+    if sees_all(request, code):
+        return BizOrder.objects.all()
+    own = Q(created_by=request.employee)
+    for role in ORDER_ROLES:
+        own |= Q(**{role: request.employee})
+    return BizOrder.objects.filter(own)

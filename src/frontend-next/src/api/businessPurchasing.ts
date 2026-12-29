@@ -1,0 +1,105 @@
+import type { AxiosResponse } from 'axios';
+import { createClientUuid } from '@/utils/clientUuid';
+import type {
+  BizFile,
+  BizOptions,
+  BizPage,
+  BizSettings,
+  BizSupplier,
+  BizWorkbench,
+  BuyerCompany,
+  LastPrices,
+  OrderContent,
+  OrderDetail,
+  OrderRow,
+  Phrase,
+  TemplateContent,
+  TemplateVersion,
+  Versioned
+} from '@/types/businessPurchasing';
+import { fetchProtectedResource } from './protectedResources';
+import { apiClient } from './request';
+
+const root = '/api/v1/business-purchasing/';
+type Data<T> = { data: T };
+
+const versioned = <T>(response: AxiosResponse<Data<T>>): Versioned<T> => ({
+  data: response.data.data,
+  etag: typeof response.headers.etag === 'string' ? response.headers.etag : ''
+});
+/** 存单子要重算整张，图多的合同更慢，给足时间 */
+const match = (etag: string) => ({ headers: { 'If-Match': etag }, timeout: 30000 });
+/** 同一次提交重试时用同一个编号，后端只建一张 */
+const once = (key: string) => ({ headers: { 'Idempotency-Key': key }, timeout: 30000 });
+export const newSubmitKey = createClientUuid;
+
+const read = async <T>(path: string, params?: object) =>
+  (await apiClient.get<Data<T>>(root + path, { params })).data.data;
+
+export const fetchBizOptions = () => read<BizOptions>('options/');
+
+export async function uploadBizFile(file: File, kind: 'image' | 'document'): Promise<BizFile> {
+  const body = new FormData();
+  body.append('file', file);
+  body.append('kind', kind);
+  return (await apiClient.post<Data<BizFile>>(`${root}files/`, body, { timeout: 120000 })).data.data;
+}
+
+export const fetchBizSuppliers = async (params: object) =>
+  (await apiClient.get<BizPage<BizSupplier>>(`${root}suppliers/`, { params })).data;
+export const fetchBizSupplier = async (id: string) =>
+  versioned(await apiClient.get<Data<BizSupplier>>(`${root}suppliers/${id}/`));
+export const createBizSupplier = async (body: object, key: string) =>
+  versioned(await apiClient.post<Data<BizSupplier>>(`${root}suppliers/`, body, once(key)));
+export const updateBizSupplier = async (id: string, body: object, etag: string) =>
+  versioned(await apiClient.patch<Data<BizSupplier>>(`${root}suppliers/${id}/`, body, match(etag)));
+
+export const fetchBizSettings = () => read<BizSettings>('settings/');
+export const createBuyer = async (body: object) =>
+  (await apiClient.post<Data<BuyerCompany>>(`${root}buyers/`, body)).data.data;
+export const updateBuyer = async (id: string, body: object, etag: string) =>
+  (await apiClient.patch<Data<BuyerCompany>>(`${root}buyers/${id}/`, body, match(etag))).data.data;
+export const saveTemplate = async (content: TemplateContent, base_version: number) =>
+  (await apiClient.post<Data<TemplateVersion>>(`${root}template/`, { content, base_version })).data.data;
+export const saveAliases = (aliases: { employee_id: string; alias: string }[]) =>
+  apiClient.put(`${root}staff-aliases/`, { aliases });
+
+export const savePhrase = async (id: string, body: Omit<Phrase, 'id' | 'used_count'>) =>
+  (
+    await (id
+      ? apiClient.put<Data<Phrase>>(`${root}phrases/${id}/`, body)
+      : apiClient.post<Data<Phrase>>(`${root}phrases/`, body))
+  ).data.data;
+export const deletePhrase = (id: string) => apiClient.delete(`${root}phrases/${id}/`);
+
+export const fetchBizWorkbench = () => read<BizWorkbench>('orders/workbench/');
+export const fetchBizOrders = async (params: object) =>
+  (await apiClient.get<BizPage<OrderRow>>(`${root}orders/`, { params })).data;
+export const fetchBizOrder = async (id: string) =>
+  versioned(await apiClient.get<Data<OrderDetail>>(`${root}orders/${id}/`));
+export const fetchBizOrderCopy = (id: string) => read<OrderContent>(`orders/${id}/copy/`);
+export const createBizOrder = async (body: object, key: string) =>
+  versioned(await apiClient.post<Data<OrderDetail>>(`${root}orders/`, body, once(key)));
+export const updateBizOrder = async (id: string, body: object, etag: string) =>
+  versioned(await apiClient.put<Data<OrderDetail>>(`${root}orders/${id}/`, body, match(etag)));
+export const deleteBizOrder = (id: string, etag: string) => apiClient.delete(`${root}orders/${id}/`, match(etag));
+export const generateBizContract = async (id: string, etag: string) =>
+  versioned(await apiClient.post<Data<OrderDetail>>(`${root}orders/${id}/contracts/`, {}, match(etag)));
+export const changeBizOrder = async (
+  id: string,
+  change: 'complete' | 'cancel' | 'reopen',
+  { reason, etag }: { reason: string; etag: string }
+) => versioned(await apiClient.post<Data<OrderDetail>>(`${root}orders/${id}/${change}/`, { reason }, match(etag)));
+export const saveBizOriginal = async (
+  id: string,
+  body: { received_on: string | null; file_ids: string[] },
+  etag: string
+) => versioned(await apiClient.post<Data<OrderDetail>>(`${root}orders/${id}/original/`, body, match(etag)));
+export const fetchLastPrices = (params: { product_name: string; supplier?: string; exclude_order?: string }) =>
+  read<LastPrices>('orders/last-prices/', params);
+
+/** 合同是当场生成的，图多时要等几秒 */
+const slow = { timeout: 60000 };
+export const fetchContractPreview = (id: string) => fetchProtectedResource(`${root}orders/${id}/preview/`, slow);
+export const fetchContractFile = (id: string, version: number, kind: 'pdf' | 'xlsx') =>
+  fetchProtectedResource(`${root}orders/${id}/contracts/${version}/${kind}/`, slow);

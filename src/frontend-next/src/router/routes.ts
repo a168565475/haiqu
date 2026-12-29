@@ -5,6 +5,7 @@ import { administrationRoutes } from './modules/administration';
 import { assistantRoutes } from './modules/assistant';
 import { boardsRoutes } from './modules/boards';
 import { bomRoutes } from './modules/boms';
+import { businessPurchasingRoutes } from './modules/business-purchasing';
 import { customerRoutes } from './modules/customers';
 import { financeRoutes } from './modules/finance';
 import { inventoryRoutes } from './modules/inventory';
@@ -34,6 +35,7 @@ export const businessRoutes: RouteRecordRaw[] = [
   ...productionRoutes,
   ...bomRoutes,
   ...procurementRoutes,
+  ...businessPurchasingRoutes,
   ...workshopRoutes,
   ...outsourcingRoutes,
   ...workbenchRoutes,

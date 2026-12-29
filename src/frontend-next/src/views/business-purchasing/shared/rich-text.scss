@@ -1,0 +1,56 @@
+.is-red {
+  color: var(--erp-color-badge);
+}
+
+.is-big {
+  font-size: 1.35em;
+}
+
+.rich-text-box {
+  outline: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+
+  &:empty {
+    display: inline-block;
+    min-width: 120px;
+
+    &::before {
+      color: var(--erp-color-text-muted);
+      content: attr(data-placeholder);
+    }
+  }
+}
+
+.rich-text-tools {
+  position: fixed;
+  z-index: 3000;
+  display: flex;
+  padding: 3px;
+  border: 1px solid var(--erp-color-control-border);
+  border-radius: var(--erp-radius-tag);
+  background: var(--erp-color-elevated);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+
+  button {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 3px;
+    background: transparent;
+    cursor: pointer;
+    font-size: 13px;
+
+    &:not(.is-red) {
+      color: var(--erp-color-text-primary);
+    }
+
+    &:hover {
+      background: var(--erp-color-neutral-hover);
+    }
+
+    &[aria-pressed='true'] {
+      background: var(--erp-color-selected);
+      font-weight: 600;
+    }
+  }
+}

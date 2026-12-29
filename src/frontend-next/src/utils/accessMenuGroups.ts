@@ -2,7 +2,9 @@ import { settingsMenu, sidebarMenuItems } from '@/config/sidebarMenu'
 import type { CatalogEntry } from '@/types/access'
 
 // 仅决定权限编辑器的显示归属；权限代码、可用范围与保存契约仍由后端目录定义。
-export const accessMenuOptions = [...sidebarMenuItems.map(({ key, label }) => ({ key, label })), settingsMenu]
+// 两个菜单都叫“采购”，授权时要分得清是工厂的还是业务部的
+const accessLabels: Record<string, string> = { 'procurement-management': '采购（生产）', 'business-purchasing-management': '采购（业务部）' }
+export const accessMenuOptions = [...sidebarMenuItems.map(({ key, label }) => ({ key, label: accessLabels[key] ?? label })), settingsMenu]
 const moduleMenus: Record<string, string> = {
   customers: 'customer-management', inquiries: 'customer-management', quotations: 'customer-management',
   sales_orders: 'customer-management', crm: 'customer-management', workflow: 'customer-management', preferences: 'customer-management',
@@ -10,7 +12,7 @@ const moduleMenus: Record<string, string> = {
   samples: 'sample-management',
   products: 'product-management', product_catalog: 'product-management', material_catalog: 'product-management',
   production_tasks: 'production-management', boms: 'production-management',
-  procurement: 'procurement-management',
+  procurement: 'procurement-management', business_purchasing: 'business-purchasing-management',
   production_scheduling: 'workshop-management', material_issues: 'workshop-management', outsourcing: 'workshop-management',
   workshop_config: 'workshop-management', workshop_reporting: 'workshop-management',
   inventory: 'warehouse-management', finance: 'finance-management',

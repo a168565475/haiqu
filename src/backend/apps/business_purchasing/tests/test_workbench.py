@@ -1,0 +1,78 @@
+from datetime import timedelta
+from decimal import Decimal
+
+from django.utils import timezone
+
+from apps.business_purchasing.models import BizOrder
+
+from .support import FOLLOWER, OWN_ORDER, ROOT, SUPPLIER, BusinessPurchasingCase
+
+
+class WorkbenchTests(BusinessPurchasingCase):
+    def setUp(self):
+        super().setUp()
+        self.base()
+        self.today = timezone.localdate()
+        self.boss = self.person("主管", FOLLOWER)
+
+    def signed(self, client, order_no, **changes):
+        data = {"signed_on": str(self.today), "delivery_on": str(self.today + timedelta(days=5)), **changes}
+        order = self.create_order(client, order_no=order_no, **data)
+        done = self.post(client, f"orders/{order.data['data']['id']}/contracts/", etag=order["ETag"])
+        self.assertEqual(done.status_code, 200, done.data)
+        return done
+
+    def board(self, client):
+        response = client.get(f"{ROOT}orders/workbench/")
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data["data"]
+
+    def test_deliveries_nearest_first_and_undated_last(self):
+        self.signed(self.boss, "T3", delivery_on=str(self.today + timedelta(days=20)))
+        self.signed(self.boss, "T4", delivery_kind="AFTER_READY", delivery_days=45, delivery_on=None)
+        self.signed(self.boss, "T1")
+        self.create_order(self.boss, order_no="T9")
+        board = self.board(self.boss)
+        self.assertEqual([row["order_no"] for row in board["deliveries"]], ["T1", "T3", "T4"])
+        self.assertIsNone(board["deliveries"][-1]["delivery_on"])
+        self.assertEqual(board["active"], {"count": 3, "amount": "15003.00"})
+        self.assertEqual([row["order_no"] for row in board["drafts"]["rows"]], ["T9"])
+
+    def test_batches_show_the_next_one(self):
+        def day(offset):
+            return str(self.today + timedelta(days=offset))
+
+        order = self.signed(self.boss, "T1", signed_on=day(-30), delivery_kind="BATCHES", batches=[
+            {"delivery_on": day(-3), "quantities": {"a": 100, "b": 300, "c": 3}}, {"delivery_on": day(9), "quantities": {"a": 100}}])
+        row = self.board(self.boss)["deliveries"][0]
+        self.assertEqual((row["batch"], row["batch_count"], row["quantity"], str(row["delivery_on"])), (2, 2, 100, day(9)))
+        BizOrder.objects.get(pk=order.data["data"]["id"]).batches.update(delivery_on=self.today - timedelta(days=1))
+        self.assertEqual(self.board(self.boss)["deliveries"][0]["batch"], 2)
+
+    def test_originals_and_changed_contracts(self):
+        order = self.signed(self.boss, "T1")
+        board = self.board(self.boss)
+        self.assertEqual((board["originals"]["count"], board["originals"]["rows"][0]["days"], board["changed"]["count"]), (1, 0, 0))
+        BizOrder.objects.filter(pk=order.data["data"]["id"]).update(order_no="T1A", updated_at=timezone.now() + timedelta(minutes=1))
+        self.assertEqual(self.board(self.boss)["changed"]["rows"][0]["order_no"], "T1A")
+        BizOrder.objects.update(original_received_on=self.today)
+        self.assertEqual(self.board(self.boss)["originals"], {"count": 0, "rows": []})
+
+    def test_spend_counts_signed_orders_only(self):
+        self.signed(self.boss, "T1")
+        self.signed(self.boss, "T2")
+        self.create_order(self.boss, order_no="T9", signed_on=str(self.today))
+        board = self.board(self.boss)
+        self.assertEqual(len(board["months"]), 12)
+        self.assertEqual((board["months"][-1]["month"], Decimal(board["months"][-1]["amount"])), (str(self.today)[:7], Decimal("10002")))
+        self.assertEqual([(row["name"], Decimal(row["amount"]), row["orders"]) for row in board["suppliers"]],
+                         [("一号工厂有限公司", Decimal("10002"), 2)])
+
+    def test_only_own_orders_and_only_with_permission(self):
+        mine = self.person("业务甲", OWN_ORDER)
+        self.signed(self.boss, "T1")
+        self.signed(mine, "T2")
+        board = self.board(mine)
+        self.assertEqual(([row["order_no"] for row in board["deliveries"]], board["active"]["count"], board["own_only"]), (["T2"], 1, True))
+        self.assertFalse(self.board(self.boss)["own_only"])
+        self.assertEqual(self.person("只管供应商", SUPPLIER).get(f"{ROOT}orders/workbench/").status_code, 403)

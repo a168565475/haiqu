@@ -1,0 +1,57 @@
+"""订单列表和上次价。"""
+from django.db.models import Case, F, Max, Q, When, Window
+
+from .models import BizOrder, BizOrderLine, OrderStatus
+from .permissions import ORDER_ROLES, visible_orders
+
+
+def order_list(request, filters):
+    rows = visible_orders(request)
+    if q := filters.get("q"):
+        rows = rows.filter(Q(order_no__icontains=q) | Q(supplier__full_name__icontains=q)
+                           | Q(supplier__short_name__icontains=q) | Q(supplier__pinyin__contains=q.lower())
+                           | Q(products__name__icontains=q)).distinct()
+    for name in ("supplier", "status", *ORDER_ROLES):
+        if filters.get(name):
+            rows = rows.filter(**{name: filters[name]})
+    if filters.get("original") == "RECEIVED":
+        rows = rows.filter(original_received_on__isnull=False)
+    elif filters.get("original") == "MISSING":
+        rows = rows.filter(original_received_on__isnull=True).exclude(status__in=[OrderStatus.DRAFT, OrderStatus.CANCELLED])
+    if filters.get("delivery_from"):
+        rows = rows.filter(delivery_on__gte=filters["delivery_from"])
+    if filters.get("delivery_to"):
+        rows = rows.filter(delivery_on__lte=filters["delivery_to"])
+    # 同一个订单号的几家供应商挨在一起，最近动过的订单号在前；没填订单号的草稿各算各的
+    return (BizOrder.objects.filter(pk__in=rows.order_by().values("pk"))
+            .annotate(group_latest=Case(
+                When(order_no="", then=F("created_at")),
+                default=Window(Max("created_at"), partition_by=[F("order_no")])))
+            .select_related("buyer", "supplier", *ORDER_ROLES)
+            .prefetch_related("products__lines")
+            .order_by("-group_latest", "order_no", "-created_at", "-id"))
+
+
+def last_prices(request, supplier_id, product_name, exclude_order=None):
+    """同一个品名最近的价：这家的和别家的各五次。自己看不到的单子只给价，不给订单号。"""
+    name = " ".join(str(product_name or "").split())
+    if not name:
+        return {"same_supplier": [], "others": []}
+    lines = (BizOrderLine.objects.filter(product__name__iexact=name, is_sample=False, unit_price__gt=0,
+                                         product__order__supplier__isnull=False,
+                                         product__order__status__in=[OrderStatus.ACTIVE, OrderStatus.COMPLETED])
+             .select_related("product__order__supplier")
+             .order_by(F("product__order__signed_on").desc(nulls_last=True), "-product__order__created_at", "position"))
+    if exclude_order:
+        lines = lines.exclude(product__order_id=exclude_order)
+
+    def rows(queryset):
+        found = list(queryset[:5])
+        mine = set(visible_orders(request).filter(pk__in=[line.product.order_id for line in found]).values_list("pk", flat=True))
+        return [{"unit_price": str(line.unit_price), "color": line.color, "taxed": line.product.order.taxed,
+                 "signed_on": line.product.order.signed_on, "supplier_name": line.product.order.supplier.short_name or line.product.order.supplier.full_name,
+                 "order_no": line.product.order.order_no if line.product.order_id in mine else None} for line in found]
+
+    same = lines.filter(product__order__supplier_id=supplier_id) if supplier_id else lines.none()
+    others = lines.exclude(product__order__supplier_id=supplier_id) if supplier_id else lines
+    return {"same_supplier": rows(same), "others": rows(others)}

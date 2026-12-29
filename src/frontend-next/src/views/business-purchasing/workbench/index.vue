@@ -1,0 +1,132 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useRouter } from 'vue-router';
+import { Plus } from '@element-plus/icons-vue';
+import { fetchBizWorkbench } from '@/api/businessPurchasing';
+import { onPageReturn } from '@/composables/usePageActive';
+import { formatAmount } from '@/utils/format';
+import { useAuthStore } from '@/stores/auth';
+import PagePanel from '@/components/page/page-panel.vue';
+import PageState from '@/components/page/page-state.vue';
+import { useRequest } from '@/views/workbench/components/use-request';
+import { longDate, shortDay } from '@/views/workbench/components/workbench-text';
+import { useBizAccess } from '../shared/biz-access';
+import { daysLeft, deliveryColumns } from './delivery-columns';
+import OrderColumn from './modules/order-column.vue';
+import SpendPanels from './modules/spend-panels.vue';
+
+const router = useRouter();
+const auth = useAuthStore();
+const can = useBizAccess();
+const {
+  data: summary,
+  error,
+  retry,
+  refresh
+} = useRequest([() => auth.identityGeneration], fetchBizWorkbench, '加载采购工作台');
+onPageReturn(refresh);
+
+const columns = computed(() => (summary.value ? deliveryColumns(summary.value.deliveries, summary.value.as_of) : []));
+const orders = (query: Record<string, string>) => ({ name: 'biz-orders', query });
+</script>
+
+<template>
+  <PageState :loading="!summary" :error="error" error-title="采购工作台加载失败" @retry="retry">
+    <section v-if="summary" class="biz-workbench h-full overflow-auto" aria-label="采购工作台">
+      <header class="mb-12px flex flex-wrap items-center gap-x-16px gap-y-8px">
+        <h1 class="text-20px font-600 leading-28px">采购工作台</h1>
+        <p>
+          进行中 {{ summary.active.count }} 张，合计 {{ formatAmount(summary.active.amount, '¥') }}
+          <span v-if="summary.own_only" class="ml-8px text-secondary">只算你经手的订单</span>
+        </p>
+        <time class="ml-auto text-secondary" :datetime="summary.as_of">{{ longDate(summary.as_of) }}</time>
+        <ElButton
+          v-if="can('change_bizorder')"
+          type="primary"
+          :icon="Plus"
+          @click="router.push({ name: 'biz-order-create' })"
+        >
+          新建订单
+        </ElButton>
+      </header>
+      <div class="grid gap-12px">
+        <PagePanel title="离交期还有几天" flush>
+          <div class="columns is-delivery">
+            <OrderColumn
+              v-for="column in columns"
+              :key="column.key"
+              :title="column.title"
+              :count="column.rows.length"
+              :rows="column.rows"
+              :urgent="column.key === 'late'"
+            >
+              <template #note="{ row }">{{ row.batch ? `${row.batch}/${row.batch_count} 批` : '' }}</template>
+              <template #mark="{ row }">{{ daysLeft(row.left) }}</template>
+              <template #side="{ row }">{{ row.delivery_on ? shortDay(row.delivery_on) : '' }}</template>
+            </OrderColumn>
+          </div>
+        </PagePanel>
+        <PagePanel title="合同要处理的" flush>
+          <div class="columns is-contract">
+            <OrderColumn
+              title="正本还没收到"
+              :count="summary.originals.count"
+              :rows="summary.originals.rows"
+              :to="orders({ original: 'MISSING' })"
+            >
+              <template #mark="{ row }">{{ row.days ? `等了 ${row.days} 天` : '今天出的' }}</template>
+            </OrderColumn>
+            <OrderColumn title="改过，合同没重出" :count="summary.changed.count" :rows="summary.changed.rows" />
+            <OrderColumn
+              title="草稿"
+              :count="summary.drafts.count"
+              :rows="summary.drafts.rows"
+              :to="orders({ status: 'DRAFT' })"
+              :edit="can('change_bizorder')"
+            >
+              <template #side="{ row }">{{ shortDay(row.updated_at) }} 改的</template>
+            </OrderColumn>
+          </div>
+        </PagePanel>
+        <SpendPanels :summary="summary" />
+      </div>
+    </section>
+  </PageState>
+</template>
+
+<style scoped lang="scss">
+.biz-workbench {
+  container-type: inline-size;
+}
+
+.columns {
+  display: grid;
+  overflow: hidden;
+
+  // 每列左边一条竖线，最左边那条藏到外面
+  > * {
+    margin-left: -1px;
+  }
+
+  &.is-delivery {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  &.is-contract {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 1000px) {
+  .columns.is-delivery {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 640px) {
+  .columns.is-delivery,
+  .columns.is-contract {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

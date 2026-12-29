@@ -16,6 +16,7 @@ export interface AuthUser {
   permissions: string[]
   production_task_pmc_approval_enabled?: boolean
   factory_work_enabled?: boolean
+  business_purchasing_enabled?: boolean
   data_scope: string
   waiting_for_role?: boolean
   sales_access_enabled?: boolean

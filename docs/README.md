@@ -11,6 +11,7 @@
 ## 正在做的模块
 
 - 获客：[进度](outreach/PROGRESS.md)、[决策](outreach/DECISIONS.md)、[路线图](outreach/ROADMAP.md)
+- 业务采购（业务部向外面工厂买成品，和工厂采购无关）：[方案](superpowers/specs/2026-12-28-business-purchasing-design.md)、[第一期计划](superpowers/plans/2026-12-28-business-purchasing-phase1.md)
 - 企业智能体：`assistant/`（上线说明、考试说明）和 `superpowers/`（方案、分步计划）
 - 新前端：`frontend-next/` 各模块迁移报告
 - BOM 导入：[上线与回退](BOM导入_单人试点上线与回退.md)、[审查清单](BOM导入_PR说明与审查清单.md)、[WorkBuddy 专属包](WorkBuddy_BOM专属包.md)、[管材余量提示词](WorkBuddy-管材余量末款汇总提示词.md)

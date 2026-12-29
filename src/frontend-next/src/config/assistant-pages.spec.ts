@@ -20,8 +20,8 @@ import { sidebarMenuItems } from './sidebarMenu';
 /** 智能体的带路清单在后端登记；菜单加了页面、改了地址或权限，那边要跟着改，不然它会带错路 */
 const backend = resolve(process.cwd(), '../backend/apps/assistant/menu_pages.py');
 const access = resolve(process.cwd(), 'src/router/pageAccess.ts');
-/** 甲方暂不使用的板块，菜单里不显示，智能体也不带 */
-const HIDDEN = new Set(['customer-management', 'sample-management']);
+/** 甲方暂不使用的板块，菜单里不显示，智能体也不带；业务采购还没接智能体 */
+const HIDDEN = new Set(['customer-management', 'sample-management', 'business-purchasing-management']);
 
 /** 页面上“教我……”入口的字，和引导的名字；两处“确认入库”分别在车间入库和成品汇总 */
 const ENTRIES: Record<string, string[]> = {

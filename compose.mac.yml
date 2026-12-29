@@ -64,6 +64,7 @@ services:
       DEV_AUTO_LOGIN_ENABLED: "false"
       PURCHASE_TRACKING_WECOM_ENABLED: "false"
       TUBE_OUTSOURCING_ENABLED: "True"
+      BUSINESS_PURCHASING_ENABLED: "true"
       # “生产任务单”页的“同步正式站数据”按钮；后端只放条子，连服务器的是电脑上的小帮手
       LOCAL_PRODUCTION_SYNC_ENABLED: "true"
     networks: [application, storage]

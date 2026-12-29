@@ -1,0 +1,629 @@
+// 录单页就是那张合同：白纸、细线、照 Excel 的格子，不铺底色。没填的格子右上角有个黄角，填了就没了
+.contract-page {
+  --line: var(--erp-color-border-strong);
+  --aside: 140px;
+  // 分几批就多几列，纸跟着变宽，不挤别的格子
+  --sheet-min: calc(1048px + 104px * var(--batches, 0));
+
+  overflow: auto;
+  padding: 4px 0 16px;
+}
+
+.contract-sheet {
+  min-width: var(--sheet-min);
+  max-width: max(1560px, var(--sheet-min));
+  color: var(--erp-color-text-primary);
+  font-size: 13px;
+  line-height: 20px;
+
+  // 纸只到产品表右边线，外侧那一条是写给自己看的
+  .sheet-title,
+  .sheet-head,
+  .sheet-party,
+  .clause,
+  .goods-row {
+    margin-right: var(--aside);
+    border: 1px solid var(--line);
+    border-bottom: 0;
+    background: var(--erp-color-surface);
+  }
+
+  .sheet-title {
+    padding: 12px 0 10px;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 6px;
+    line-height: 32px;
+    text-align: center;
+  }
+
+  .sheet-head {
+    display: grid;
+    grid-template-columns: 68px minmax(100px, 1.2fr) repeat(4, 56px minmax(82px, 1fr)) 44px minmax(100px, 1fr);
+  }
+
+  .sheet-party {
+    display: grid;
+    grid-template-columns: 68px minmax(0, 1fr) 68px minmax(0, 1.3fr);
+  }
+
+  .sheet-label {
+    display: grid;
+    padding: 0 4px;
+    border-right: 1px solid var(--line);
+    font-weight: 600;
+    place-items: center;
+  }
+
+  .sheet-cell {
+    position: relative;
+    min-width: 0;
+    min-height: 34px;
+    border-right: 1px solid var(--line);
+
+    &:last-child {
+      border-right: 0;
+    }
+  }
+
+  .sheet-text {
+    display: block;
+    padding: 7px 8px;
+  }
+
+  // 格子里的输入框不画自己的边，点进去才亮一圈
+  input,
+  .el-textarea__inner {
+    width: 100%;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    font: inherit;
+  }
+
+  .date-blank {
+    display: block;
+    height: 100%;
+  }
+
+  .date-blank > input,
+  .sheet-cell > input,
+  .spec input,
+  .blank > input {
+    height: 100%;
+    min-height: 30px;
+    padding: 0 8px;
+    outline: 0;
+  }
+
+  .el-textarea__inner {
+    min-height: 30px !important;
+    padding: 5px 8px;
+    line-height: 20px;
+    resize: none;
+  }
+
+  .el-select__wrapper,
+  .el-input__wrapper {
+    min-height: 32px;
+    padding: 0 8px;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none !important;
+  }
+
+  .el-select {
+    width: 100%;
+    height: 100%;
+  }
+
+  .sheet-cell,
+  .spec,
+  .blank,
+  .batch-head {
+    &:focus-within {
+      z-index: 1;
+      outline: 2px solid var(--erp-color-focus);
+      outline-offset: -1px;
+    }
+  }
+
+  .is-blank {
+    background: linear-gradient(225deg, var(--el-color-warning) 0 6px, transparent 6px) no-repeat;
+  }
+
+  // 填好的下拉不留箭头，点进去、鼠标移上去才有
+  .sheet-cell .el-select:not(:hover, :focus-within) .el-select__caret {
+    opacity: 0;
+  }
+
+  .is-wrong {
+    background: var(--erp-color-danger-soft);
+    color: var(--erp-color-danger);
+  }
+
+  // 产品表
+  .goods-row {
+    display: grid;
+    grid-template-columns: minmax(96px, 116px) 112px minmax(200px, 1fr) auto;
+
+    > * {
+      min-width: 0;
+      border-right: 1px solid var(--line);
+
+      &:last-child {
+        border-right: 0;
+      }
+    }
+  }
+
+  .goods-head {
+    font-weight: 600;
+    text-align: center;
+
+    > span,
+    .goods-line > span {
+      display: grid;
+      place-items: center;
+    }
+
+    .el-select {
+      display: grid;
+      align-items: center;
+    }
+
+    .el-select__wrapper {
+      padding: 0 4px;
+      font-weight: 600;
+    }
+  }
+
+  .goods-lines {
+    display: grid;
+    grid-auto-rows: minmax(34px, 1fr);
+  }
+
+  .goods-line {
+    display: grid;
+    grid-template-columns: var(--line-columns);
+    border-bottom: 1px solid var(--line);
+
+    > * {
+      min-width: 0;
+      border-right: 1px solid var(--line);
+
+      &:last-child {
+        border-right: 0;
+      }
+    }
+
+    &:last-child {
+      border-bottom: 0;
+    }
+  }
+
+  .goods-adds {
+    display: flex;
+    align-self: end;
+    align-items: center;
+    height: 34px;
+    padding: 0 6px;
+  }
+
+  .goods-lines:has(> .goods-adds) {
+    grid-auto-rows: auto;
+    grid-template-rows: repeat(auto-fit, minmax(34px, auto));
+    align-content: start;
+  }
+
+  .batch-head {
+    padding-top: 5px;
+    line-height: 16px;
+
+    .date-blank > input {
+      height: 26px;
+      min-height: 26px;
+    }
+
+    input {
+      font-weight: 400;
+      text-align: center;
+    }
+  }
+
+  .goods-product {
+    position: relative;
+  }
+
+  .goods-name,
+  .goods-image {
+    display: grid;
+    align-items: center;
+  }
+
+  .goods-name .el-textarea__inner {
+    text-align: center;
+  }
+
+  .goods-image {
+    padding: 8px;
+    place-items: center;
+  }
+
+  .spec {
+    position: relative;
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr);
+    border-bottom: 1px solid var(--erp-color-border);
+
+    .spec-label {
+      padding: 5px 4px;
+      border-right: 1px solid var(--erp-color-border);
+      text-align: center;
+    }
+  }
+
+  .goods-color {
+    display: flex;
+    align-items: center;
+
+    .el-textarea {
+      flex: 1;
+    }
+  }
+
+  .is-number input {
+    text-align: right;
+  }
+
+  .goods-amount {
+    position: relative;
+    display: grid;
+    align-items: center;
+    justify-content: end;
+    padding: 0 8px;
+  }
+
+  .line-remove {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 22px;
+    background: transparent;
+    color: var(--erp-color-text-secondary);
+    cursor: pointer;
+    opacity: 0;
+  }
+
+  .goods-line:hover .line-remove,
+  .goods-line:focus-within .line-remove,
+  .line-remove:focus-visible {
+    opacity: 1;
+  }
+
+  .goods-total {
+    .total-label {
+      display: grid;
+      font-weight: 600;
+      place-items: center;
+    }
+
+    .goods-line > * {
+      padding: 7px 8px;
+      text-align: right;
+    }
+
+    .goods-line {
+      min-height: 34px;
+    }
+  }
+
+  // 表格外侧，像他们写在 Excel 右边那样
+  .goods-aside {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: calc(var(--aside) - 12px);
+    overflow: hidden auto;
+    color: var(--erp-color-text-secondary);
+
+    .aside-price {
+      padding: 7px 8px 2px;
+    }
+  }
+
+  .aside-actions {
+    display: flex;
+    padding: 4px 8px;
+  }
+
+  .spec-value {
+    padding: 5px 8px;
+    cursor: text;
+
+    .rich-text-box {
+      display: block;
+      min-height: 20px;
+    }
+  }
+
+  .goods-specs > .el-button {
+    margin: 5px 6px;
+  }
+
+  .goods-total {
+    align-items: stretch;
+
+    > .el-button {
+      place-self: center;
+    }
+
+    // 单元格的右边线跟着格子走，不跟着按钮走
+    > .el-button + span {
+      border-left: 1px solid var(--line);
+    }
+  }
+
+  .is-red {
+    color: var(--erp-color-badge);
+  }
+
+  // 没填的规格不印，名称也淡下去
+  .spec.is-empty .spec-label {
+    color: var(--erp-color-text-muted);
+  }
+
+  // 条款：看着就是印出来的样子
+  .clause {
+    position: relative;
+    padding: 8px 10px;
+    line-height: 22px;
+
+    &:last-of-type {
+      border-bottom: 1px solid var(--line);
+    }
+
+    > strong {
+      font-weight: 600;
+    }
+  }
+
+  .rich-text-box:hover:not(:focus) {
+    background: var(--erp-color-hover);
+  }
+
+  // 正在改的那条整条框起来
+  .clause:has(.rich-text-box:focus) {
+    z-index: 1;
+    outline: 2px solid var(--erp-color-focus);
+    outline-offset: -1px;
+  }
+
+  // 填好的空就是正文，鼠标移上去才看得出能点
+  .printed {
+    padding: 0;
+    background: transparent;
+    cursor: text;
+    font: inherit;
+    text-align: left;
+    white-space: pre-wrap;
+
+    &:not(.is-red) {
+      color: inherit;
+    }
+
+    &.is-big {
+      font-size: 1.35em;
+    }
+
+    &:hover {
+      background: var(--erp-color-hover);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--erp-color-focus);
+    }
+  }
+
+  // 纸外面，不印的
+  .clause-aside {
+    position: absolute;
+    top: 6px;
+    left: calc(100% + 13px);
+    width: calc(var(--aside) - 16px);
+    color: var(--erp-color-text-secondary);
+    line-height: 20px;
+  }
+
+  // 正在填的空：一个输入框
+  .blank {
+    position: relative;
+    display: inline-block;
+    height: 30px;
+    border: 1px solid var(--erp-color-control-border);
+    border-radius: var(--erp-radius-tag);
+    background: var(--erp-color-surface);
+    vertical-align: middle;
+
+    &.is-blank {
+      border-color: var(--el-color-warning);
+    }
+
+    &.is-wide {
+      width: 300px;
+    }
+
+    &.is-short {
+      width: 60px;
+    }
+
+    &.is-money {
+      width: 116px;
+    }
+
+    &.is-date {
+      display: block;
+      width: 112px;
+      margin: 2px 0;
+    }
+
+    &.is-full {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    > input,
+    .date-blank > input {
+      min-height: 28px;
+    }
+  }
+
+  .is-short input,
+  .is-money input {
+    text-align: right;
+  }
+
+  // 付款要填几样，填的时候是一个框，和印的字分得开
+  .fill-panel {
+    display: grid;
+    gap: 8px;
+    margin: 6px 0 2px;
+    padding: 10px 12px;
+    border: 1px solid var(--erp-color-control-border);
+    border-radius: var(--erp-radius-control);
+  }
+
+  .fill-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .fill-buttons {
+    display: inline-flex;
+    margin-left: 6px;
+  }
+}
+
+.el-popper.delivery-popper {
+  padding: 0;
+}
+
+.delivery-preview {
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--erp-color-border);
+  color: var(--erp-color-text-primary);
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.delivery-picker {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  min-height: 306px;
+}
+
+.delivery-kinds {
+  padding: 8px 0;
+  border-right: 1px solid var(--erp-color-border);
+
+  button {
+    display: block;
+    width: 100%;
+    height: 36px;
+    padding: 0 14px;
+    background: transparent;
+    color: var(--erp-color-text-primary);
+    cursor: pointer;
+    text-align: left;
+
+    &:hover {
+      background: var(--erp-color-hover);
+    }
+
+    &[aria-selected='true'] {
+      background: var(--erp-color-selected);
+      color: var(--erp-color-selected-text);
+      font-weight: 600;
+    }
+  }
+}
+
+.delivery-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px;
+  color: var(--erp-color-text-primary);
+  line-height: 20px;
+
+  &:has(.el-picker-panel) {
+    padding: 0;
+  }
+
+  .el-button {
+    margin-left: 0;
+  }
+
+  > p:last-child:not(:first-child) {
+    color: var(--erp-color-text-secondary);
+  }
+}
+
+.delivery-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.delivery-month {
+  display: grid;
+  grid-template-columns: 82px repeat(4, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+// 常用内容：最多露出七条，长的只显示一行，鼠标停住看全
+.el-popper.phrase-popper {
+  padding: 4px 0;
+
+  ul {
+    max-height: 238px;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  button {
+    display: block;
+    overflow: hidden;
+    width: 100%;
+    padding: 7px 14px;
+    background: transparent;
+    color: var(--erp-color-text-primary);
+    cursor: pointer;
+    line-height: 20px;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &:hover {
+      background: var(--erp-color-hover);
+    }
+
+    &[aria-pressed='true'] {
+      background: var(--erp-color-selected);
+      color: var(--erp-color-selected-text);
+      font-weight: 600;
+    }
+  }
+}
+
+.contract-extras {
+  max-width: 1420px;
+  min-width: 908px;
+  margin-top: 16px;
+}

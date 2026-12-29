@@ -312,7 +312,11 @@
   ],
   "overrides": [
     "src/styles/crm/_tokens.scss",
-    "src/config/systemSettings.ts"
+    "src/config/systemSettings.ts",
+    "src/config/sidebarMenu.ts",
+    "src/router/pageAccess.ts",
+    "src/types/auth.ts",
+    "src/utils/accessMenuGroups.ts"
   ],
   "files": [
     "src/api/access.ts",

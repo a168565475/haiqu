@@ -1,13 +1,15 @@
-"""仓管按“谁送的货”收一车货：一张表列出各类别，提交后仍按类别各生成入库单。"""
+"""仓管按材料或供应商收一车货：一张表列出各类别，提交后仍按类别各生成入库单。"""
 from decimal import Decimal
 from uuid import uuid4
 
+from django.contrib.auth import get_user_model
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.access_control.models import MaterialSectionGrant
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
+from apps.organizations.models import Employee
 from apps.procurement.models import PurchaseOrder
 from apps.procurement.tests.test_multi_product_purchase import MultiProductPurchaseFixture
 
@@ -181,6 +183,27 @@ class DeliveryReceivingTests(MultiProductPurchaseFixture, ScopedActorMixin, APIT
         screw, = self.page().data["data"]["lines"]
         self.assertEqual((str(screw["suggested_warehouse_id"]), str(screw["suggested_zone_id"])),
                          (str(self.zone.warehouse_id), str(self.zone.pk)))
+
+    def test_zone_used_by_a_colleague_is_suggested_when_this_person_never_received_it(self):
+        page = self.page()
+        screw, = page.data["data"]["lines"]
+        self.post(page, self.body([{"line_key": screw["id"], "received_quantity": "10"}]))
+        user = get_user_model().objects.create_user(username="other-keeper", password="unused-in-test")
+        colleague = Employee.objects.create(user=user, employee_code="OTHER_KEEPER", display_name="别的仓管")
+        MaterialInbound.objects.update(received_by_employee=colleague)
+        screw, = self.page().data["data"]["lines"]
+        self.assertEqual(str(screw["suggested_zone_id"]), str(self.zone.pk))
+
+    def test_suppliers_who_supplied_the_material_before_come_with_the_line(self):
+        page = self.page()
+        self.assertEqual(page.data["data"]["lines"][0]["known_supplier_ids"], [])
+        self.assertTrue(all(row["pinyin_search"] for row in page.data["data"]["suppliers"]))
+        line, = page.data["data"]["lines"]
+        self.post(page, self.body([{"line_key": line["id"], "received_quantity": "10"}]))
+        line, = self.page().data["data"]["lines"]
+        expected = [str(self.supplier.pk)] if line["material_catalog_id"] else []
+        self.assertEqual(line["known_supplier_ids"], expected)
+        self.assertTrue(line["material_catalog_id"], "用例的材料要有物料档案，不然没测到")
 
     @override_settings(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
     def test_receiver_limited_to_hardware_only_sees_and_receives_hardware(self):

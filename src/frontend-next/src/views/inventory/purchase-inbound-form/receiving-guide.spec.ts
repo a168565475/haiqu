@@ -58,7 +58,7 @@ async function open() {
   window.history.replaceState({ guide: true }, '');
   wrapper = mount(InboundForm, {
     attachTo: document.body,
-    global: { plugins: [ElementPlus], stubs: { PurchaseInboundHistory: true } }
+    global: { plugins: [ElementPlus] }
   });
   await vi.waitFor(() => expect(bubble().exists()).toBe(true));
 }
@@ -121,36 +121,49 @@ describe('教我收货', () => {
         warnings: [],
         suppliers: [{ id: 's', supplier_name: '五金厂', supplier_categories: ['HARDWARE'] }],
         pending_suppliers: pending,
-        lines
+        lines: lines.map(item => ({ material_section: 'HARDWARE', material_section_display: '五金', ...item }))
       }
     } as never);
   }
 
-  it('按任务收：先说是哪家送的，数量已经带出只改对不上的，几样一起选库区，核对后由用户提交', async () => {
+  /** 在面板上点选再确定 */
+  async function pick(...labels: string[]) {
+    for (const label of labels) {
+      await page
+        .findAll('.picker-option')
+        .find(item => item.text().startsWith(label))!
+        .trigger('click');
+    }
+    await page.get('.source-picker .el-button--primary').trigger('click');
+    await flushPromises();
+  }
+
+  it('按任务收：先选材料，数量已经带出只改对不上的，几样一起选库区，核对后由用户提交', async () => {
     task(
       [
         line('a', '螺丝', ordered('s', '五金厂', '200')),
         line('b', '铆钉', ordered('s', '五金厂', '50')),
-        line('c', '垫片', ordered('t', '垫片厂', '30'))
+        line('c', '网布', {
+          ...ordered('t', '布厂', '30'),
+          material_section: 'FABRIC',
+          material_section_display: '布面'
+        })
       ],
       [
         { id: 's', supplier_name: '五金厂' },
-        { id: 't', supplier_name: '垫片厂' }
+        { id: 't', supplier_name: '布厂' }
       ]
     );
     const said = vi.spyOn(ElNotification, 'success').mockImplementation(() => ({ close: vi.fn() }));
     await open();
-    expect(bubble().text()).toContain('这车货是哪家供应商送的？');
-    await choose('送货供应商', 's');
-    await sayGuide('数量已经按还没到的带出来了');
+    expect(bubble().text()).toContain('这次到的是什么材料？');
+    await pick('五金');
+    await sayGuide('下过单的，数量已经带出来了');
     expect(bubble().text()).toContain('现在填了 2 样');
     await fill('第 2 项到货数量', '40');
     await guideAction('数目都对了');
     await sayGuide('有 2 样还没说放哪');
-    await choose('批量材料仓', 'w');
-    await sayGuide('放在哪个库区？');
-    await choose('批量库区', 'z2');
-    await guideAction('帮我填上');
+    await choose('没选位置的放在', 'z2');
     await sayGuide('对了就点「提交收货」');
     expect(guideList()).toEqual(['螺丝：200 个', '铆钉：40 个']);
     expect(bubble().text()).toContain('放在 五金仓 / 二楼');
@@ -165,16 +178,16 @@ describe('教我收货', () => {
     expect(bubble().exists()).toBe(false);
   });
 
-  it('按任务收没下采购单的货：再问实际是哪家送的，到了的一样一样填数量', async () => {
+  it('按任务收没下采购单的货：到了的填数量，再选是哪家送的', async () => {
     task([line('a', '螺丝', { purchased_quantity: '', suggested_supplier_category: 'HARDWARE' })], []);
     await open();
-    expect(bubble().text()).toContain('实际是哪家送的？');
-    await choose('实际送货的供应商', 's');
-    await sayGuide('这次到了哪几样？到了的，把数量填上');
+    expect(bubble().text()).toContain('这次到了哪几样？到了的，把数量填上');
     await fill('第 1 项到货数量', '100');
-    expect(bubble().text()).toContain('已填 1 样');
-    await guideAction('都填好了');
-    await sayGuide('「螺丝」放在哪个仓？');
+    expect(bubble().text()).toContain('现在填了 1 样');
+    await guideAction('数目都对了');
+    await sayGuide('「螺丝」是哪家供应商送的？');
+    await choose('第 1 项供应商', 's');
+    await sayGuide('「螺丝」放在哪？');
   });
 
   it('打样的料要全部到齐才能收，不让去掉勾', async () => {

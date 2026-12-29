@@ -23,7 +23,8 @@ import {
   receivedQuantityText,
   remainingQuantityText
 } from '../receiving-text';
-import { supplierTotalsOf } from '../use-delivery-supplier';
+import { isUnordered, remainingOf, supplierTotalsOf } from '../use-receiving-pick';
+import SupplierSelect from './supplier-select.vue';
 
 /** 收货明细的一行；列的条件和顺序与 receiving-columns.ts 一致 */
 /** 直接改这一行的内容，不会替换整行 */
@@ -45,27 +46,33 @@ const {
   mode,
   locked,
   allRowsByRoots,
-  delivery,
+  pick,
+  setRowSupplier,
   overOrdered,
   validSupplier,
   rowWarehouses,
   warehouseZones,
   rowWarehouseChanged,
+  rowPlaces,
+  setRowPlace,
   validRowWarehouse,
+  validRowZone,
   readyRow
 } = useInboundFormContext();
 
-const { unordered } = delivery;
 const line = computed(() => row.value.line);
 /** 按任务收货选了订过货的供应商时，采购、已收、未到都只看这一家的数 */
-const ordered = computed(() =>
-  isDirect && !unordered.value ? supplierTotalsOf(line.value, row.value.supplierId) : undefined
+const ordered = computed(() => (isDirect ? supplierTotalsOf(line.value, row.value.supplierId) : undefined));
+const supplierGroups = computed(() => (isDirect ? pick.supplierGroups(line.value) : []));
+const emptyLabel = computed(() =>
+  ordered.value && !remainingOf(line.value, row.value.supplierId) ? '已到齐' : '未填写'
 );
-const purchaseText = computed(() =>
-  ordered.value
+const purchaseText = computed(() => {
+  if (isDirect && isUnordered(line.value)) return '没下单';
+  return ordered.value
     ? directQuantityText(line.value, ordered.value.purchased_quantity)
-    : purchaseQuantityText(line.value, mode.value)
-);
+    : purchaseQuantityText(line.value, mode.value);
+});
 const receivedText = computed(() =>
   ordered.value
     ? directQuantityText(line.value, ordered.value.received_quantity)
@@ -78,6 +85,7 @@ const invalid = computed(() => ({
   supplier: checked.value && !validSupplier(row.value),
   quantity: checked.value && !validQuantity(row.value, mode.value),
   warehouse: checked.value && !validRowWarehouse(row.value),
+  place: checked.value && !validRowZone(row.value),
   remark: missingOverReceiptRemark(row.value, mode.value)
 }));
 const quantityName = computed(() => (isWeightPipe(line.value) || isHardware(line.value) ? '重量' : '数量'));
@@ -117,11 +125,23 @@ function focusQuantity(event: FocusEvent) {
         {{ materialSpecificationValue(line) }}
       </BomAttributesTooltip>
     </td>
-    <td v-if="!isDirect" class="supplier-cell" :title="line.supplier_name">{{ line.supplier_name || '—' }}</td>
+    <td v-if="isDirect" class="supplier-cell">
+      <SupplierSelect
+        :model-value="row.supplierId"
+        :groups="supplierGroups"
+        :aria-label="`第 ${number} 项供应商`"
+        placeholder="选择供应商"
+        :disabled="locked"
+        :class="{ 'invalid-field': invalid.supplier }"
+        :aria-invalid="invalid.supplier"
+        @update:model-value="setRowSupplier(row, $event)"
+      />
+    </td>
+    <td v-else class="supplier-cell" :title="line.supplier_name">{{ line.supplier_name || '—' }}</td>
     <template v-if="!isSample">
       <td v-for="label in attributeLabels" :key="label">{{ attributes.get(label) ?? '—' }}</td>
     </template>
-    <td v-if="isDirect && unordered" class="num purchase-quantity-cell">
+    <td v-if="isDirect" class="num purchase-quantity-cell">
       {{ directQuantityText(line, line.demand_quantity) }}
     </td>
     <td class="num purchase-quantity-cell" :title="purchaseText">{{ purchaseText }}</td>
@@ -131,10 +151,7 @@ function focusQuantity(event: FocusEvent) {
         合格及待检
       </small>
     </td>
-    <td v-if="ordered" class="num purchase-quantity-cell" data-testid="unarrived-quantity">
-      {{ directQuantityText(line, ordered.remaining_quantity) }}
-    </td>
-    <td v-else-if="!isSample && !isDirect" class="num purchase-quantity-cell">{{ remainingQuantityText(line) }}</td>
+    <td v-if="!isSample && !isDirect" class="num purchase-quantity-cell">{{ remainingQuantityText(line) }}</td>
     <td v-if="isSample" class="num" data-testid="sample-receiving-quantity">{{ remainingQuantityText(line) }}</td>
     <td v-else>
       <ElInput
@@ -153,7 +170,21 @@ function focusQuantity(event: FocusEvent) {
         <template #suffix>{{ quantityUnit }}</template>
       </ElInput>
     </td>
-    <td>
+    <td v-if="isDirect">
+      <ElSelect
+        :model-value="validRowZone(row) ? row.zoneId : ''"
+        :aria-label="`第 ${number} 项存放位置`"
+        placeholder="选择位置"
+        filterable
+        :disabled="locked"
+        :class="{ 'invalid-field': invalid.place }"
+        :aria-invalid="invalid.place"
+        @update:model-value="setRowPlace(row, $event)"
+      >
+        <ElOption v-for="item in rowPlaces(line)" :key="item.zoneId" :label="item.label" :value="item.zoneId" />
+      </ElSelect>
+    </td>
+    <td v-if="!isDirect">
       <ElSelect
         v-model="row.warehouseId"
         :aria-label="`第 ${number} 项材料仓`"
@@ -166,7 +197,7 @@ function focusQuantity(event: FocusEvent) {
         <ElOption v-for="item in rowWarehouses(line)" :key="item.id" :label="item.warehouse_name" :value="item.id" />
       </ElSelect>
     </td>
-    <td>
+    <td v-if="!isDirect">
       <ElSelect
         v-model="row.zoneId"
         :aria-label="`第 ${number} 项库区`"
@@ -194,7 +225,7 @@ function focusQuantity(event: FocusEvent) {
       <small v-if="invalid.remark" class="over-receipt-hint">超出待收量，备注必填</small>
     </td>
     <td>
-      <span v-if="!checked" class="text-secondary">未填写</span>
+      <span v-if="!checked" class="text-secondary">{{ emptyLabel }}</span>
       <StatusTag v-else-if="!readyRow(row)" tone="waiting" label="待完善" />
       <ElTooltip v-else-if="over" placement="top" :content="`比订单多 ${over}，多的记成没下采购单的到货`">
         <StatusTag tone="active" label="多收" />

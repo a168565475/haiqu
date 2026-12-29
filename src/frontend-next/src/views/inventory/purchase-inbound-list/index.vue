@@ -136,15 +136,6 @@ const { page, pageSize, pageRows } = useLocalPaging(filteredRows);
           </ElTooltip>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="材料明细" width="92" align="right">
-        <template #default="{ row }">
-          <span class="block">共 {{ row.line_count }} 项</span>
-          <span class="block text-12px text-secondary">
-            待收
-            <span data-testid="remaining-receipt-lines">{{ row.remaining_line_count }} 项</span>
-          </span>
-        </template>
-      </ElTableColumn>
       <ElTableColumn label="到货进度" width="144">
         <template #default="{ row }"><ProgressCell :percent="receiptProgress(row)" /></template>
       </ElTableColumn>

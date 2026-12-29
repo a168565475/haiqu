@@ -257,7 +257,7 @@ describe('采购收货和样品采购全部入库', () => {
     await flushPromises();
     const vm = formState(wrapper);
     expect(wrapper.find('.receiving-notice').text()).not.toContain('根数可核实修改');
-    expect(wrapper.findComponent({ name: 'PurchaseInboundHistory' }).props('showPipeRoots')).toBe(false);
+    expect(wrapper.findComponent({ name: 'PurchaseInboundHistory' }).exists()).toBe(false);
     expect(wrapper.findAll('[data-testid="sample-receiving-quantity"]').map(cell => cell.text())).toEqual([
       '7.25 kg',
       '4 个'

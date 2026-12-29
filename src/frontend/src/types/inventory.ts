@@ -234,7 +234,10 @@ export interface DirectReceivingLine extends Omit<EligibleMaterialLine, 'remaini
   suggested_supplier_category: import('./supplier').SupplierCategory | null
   /** 一车货一张表时，每行带着自己的材料类别 */
   material_section?: WarehouseMaterialSection
-  /** 这个人上次在这个仓库用的库区 */
+  material_section_display?: string
+  /** 以前供过这样料的供应商，最近的在前 */
+  known_supplier_ids?: string[]
+  /** 这类材料上次放的库区 */
   suggested_zone_id?: string | null
 }
 export interface DirectReceivingDetails {
@@ -264,7 +267,8 @@ export interface DirectMaterialReceivingPayload {
   }[]
 }
 /** 一车货一张表：一张任务单各类别的可收材料，各行自带类别 */
-export interface DeliveryDetails extends Omit<DirectReceivingDetails, 'material_section_display'> {
+export interface DeliveryDetails extends Omit<DirectReceivingDetails, 'material_section_display' | 'suppliers'> {
+  suppliers: (DirectReceivingDetails['suppliers'][number] & { pinyin_search?: string })[]
   /** 订了货还没到齐的供应商 */
   pending_suppliers: { id: string; supplier_name: string }[]
 }

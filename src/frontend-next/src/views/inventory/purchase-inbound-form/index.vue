@@ -7,7 +7,6 @@ import type { StatusTone } from '@/components/list/status-tone';
 import DetailHeader from '@/components/page/detail-header.vue';
 import FormActions from '@/components/page/form-actions.vue';
 import PagePanel from '@/components/page/page-panel.vue';
-import PurchaseInboundHistory from '@/components/procurement/PurchaseInboundHistory.vue';
 import { provideInboundForm } from './form-context';
 import BatchSettings from './modules/batch-settings.vue';
 import LineTables from './modules/line-tables.vue';
@@ -25,26 +24,22 @@ const {
   mode,
   canReceive,
   directDetails,
-  selectedPurchaseOrderId,
   selectedOrder,
-  materialSection,
   materialSectionLabel,
   loading,
   submitting,
   loadError,
-  historyRefreshKey,
   rows,
   form,
   receiptCreated,
   locked,
-  isCurrent,
   selectedRows,
   materialTables,
   zoneReadyCount,
   unfinishedCount,
   readyToSubmit,
   allSelected,
-  delivery,
+  pick,
   canFillAll,
   fillAll,
   clearAll,
@@ -52,12 +47,12 @@ const {
   saveDraft,
   submitReceiving
 } = inbound;
-const { unordered } = delivery;
+const { panelOpen } = pick;
 
 const texts = {
   DIRECT: {
     selected: '已填',
-    quantity: '到货数量已按还没到的带出，没到的清空就不入库',
+    quantity: '到货数量留空的物料不入库',
     waiting: '待收货',
     done: '已入库 · 待质检',
     submit: '提交收货'
@@ -77,11 +72,7 @@ const texts = {
     submit: '提交收货'
   }
 };
-const text = computed(() => {
-  // 没下采购单的到货没有“还没到”的数可带，要一样一样填
-  if (isDirect && unordered.value) return { ...texts.DIRECT, quantity: '到货数量留空的物料不入库' };
-  return texts[mode.value];
-});
+const text = computed(() => texts[mode.value]);
 const effect = computed(() =>
   isSample.value
     ? '确认剩余采购材料已全部到齐后，按剩余采购量全部入库，无需品质确认。'
@@ -137,6 +128,16 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
 
       <PagePanel class="shrink-0" :title="isDirect ? '入库明细' : '采购明细'" :note="`共 ${rows.length} 项`" flush>
         <template #actions>
+          <ElButton
+            v-if="isDirect"
+            type="primary"
+            plain
+            data-testid="pick-material"
+            :disabled="locked || panelOpen"
+            @click="panelOpen = true"
+          >
+            选择材料
+          </ElButton>
           <ElCheckbox
             v-if="!isDirect && materialTables.length > 1"
             v-model="allSelected"
@@ -146,8 +147,12 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
             全选物料
           </ElCheckbox>
           <template v-if="canFillAll">
-            <ElButton :disabled="locked" title="每一样都按还没到的数量填上" @click="fillAll">全部到齐</ElButton>
-            <ElButton :disabled="locked" title="把到货数量都清掉，再填到了的那几样" @click="clearAll">清空</ElButton>
+            <ElButton class="ml-0!" :disabled="locked" title="每一样都按还没到的数量填上" @click="fillAll">
+              全部到齐
+            </ElButton>
+            <ElButton class="ml-0!" :disabled="locked" title="把到货数量都清掉，再填到了的那几样" @click="clearAll">
+              清空
+            </ElButton>
           </template>
         </template>
         <BatchSettings />
@@ -162,28 +167,12 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
             :class="zoneReadyCount === selectedRows.length && selectedRows.length ? 'text-success' : 'text-warning'"
           >
             {{
-              selectedRows.length > 100 ? '每批最多提交 100 项' : `库区完成 ${zoneReadyCount}/${selectedRows.length}`
+              selectedRows.length > 100 ? '每批最多提交 100 项' : `${isDirect ? '存放位置' : '库区'}完成 ${zoneReadyCount}/${selectedRows.length}`
             }}
           </strong>
           <span v-if="unfinishedCount" class="text-warning">还有 {{ unfinishedCount }} 项待完善</span>
         </footer>
       </PagePanel>
-
-      <PurchaseInboundHistory
-        v-if="directDetails && isCurrent()"
-        class="inbound-records shrink-0"
-        :inbounds="directDetails.inbounds"
-        :material-section="materialSection"
-        @refresh="loadBase"
-      />
-      <PurchaseInboundHistory
-        v-else-if="selectedPurchaseOrderId && isCurrent()"
-        class="inbound-records shrink-0"
-        :purchase-order-id="selectedPurchaseOrderId"
-        :material-section="materialSection"
-        :hide-material-section="isSample"
-        :refresh-key="historyRefreshKey"
-      />
     </div>
 
     <FormActions
@@ -208,10 +197,6 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
     <ReceivingGuide v-if="guiding" :form="inbound" :submit-text="text.submit" @close="closeGuide" />
   </section>
 </template>
-
-<style lang="scss">
-@use '../inbound-records';
-</style>
 
 <style scoped lang="scss">
 .bom-warnings {

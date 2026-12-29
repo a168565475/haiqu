@@ -246,7 +246,7 @@ describe('入库进度和操作', () => {
     expect(wrapper.findComponent({ name: 'ElProgress' }).props('percentage')).toBe(Number(percent));
     expect(wrapper.get('[data-testid="receipt-progress"]').text()).toBe(`${Number(percent)}%`);
     expect(wrapper.get('[data-testid="receiving-status"]').text()).toBe('部分到货');
-    expect(wrapper.get('[data-testid="remaining-receipt-lines"]').text()).toBe('1 项');
+    expect(wrapper.text()).not.toContain('材料明细');
     expect(wrapper.get('[data-testid="pending-quality-batches"]').text()).toBe('1 批');
     expect(wrapper.text()).not.toMatch(/累计到货|1,020|多单位，查看明细/);
   });

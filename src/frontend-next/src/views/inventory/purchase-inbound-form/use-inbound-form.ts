@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { CanceledError, isCancel } from 'axios';
@@ -12,7 +12,8 @@ import { hasArrivalQuantity, missingOverReceiptRemark, validQuantity } from './r
 import type { ReceivingLine, ReceivingRow } from './receiving-line';
 import { asRecord, remarkOf, restoreRow } from './receiving-restore';
 import { receivingErrorMessage } from './request-error';
-import { remainingOf, useDeliverySupplier } from './use-delivery-supplier';
+import { remainingOf, useReceivingPick } from './use-receiving-pick';
+import type { PickBy } from './use-receiving-pick';
 import { useReceivingSource } from './use-receiving-source';
 import type { LoadedLines } from './use-receiving-source';
 import { useReceivingSubmit } from './use-receiving-submit';
@@ -29,7 +30,7 @@ function deliverySummary(result: DeliveryReceivingResult | undefined): string {
   return `已入库 · 待质检：${parts.join('、')}，共生成 ${receipts} 张入库单。`;
 }
 
-/** 采购单收货和按任务收一车货共用的填写页 */
+/** 采购单收货和按任务收货共用的填写页 */
 export function useInboundForm() {
   const auth = useAuthStore();
   const router = useRouter();
@@ -43,13 +44,10 @@ export function useInboundForm() {
   const loading = ref(false);
   const submitting = ref(false);
   const loadError = ref('');
-  const historyRefreshKey = ref(0);
   const materialSectionLabel = ref('');
   const receivingVersion = ref('');
   const rows = ref<ReceivingRow[]>([]);
-  /** 按任务收货时读回来的全部物料；表上只列所选供应商的那部分 */
-  const taskLines = shallowRef<ReceivingLine[]>([]);
-  const delivery = useDeliverySupplier(directDetails);
+  const pick = useReceivingPick(directDetails);
   const form = reactive({ inboundDate: localToday(), remark: '' });
 
   const owned = useIdentityOwnedStorage({
@@ -59,8 +57,8 @@ export function useInboundForm() {
   });
   let draftRaw: string | null = null;
   let disposed = false;
-  /** 草稿里的供应商只在第一次打开时带回，之后以页面上选的为准 */
-  let supplierRestored = false;
+  /** 草稿里选的材料只在第一次打开时带回，之后以页面上选的为准 */
+  let pickRestored = false;
 
   function assertCurrent() {
     owned.assertCurrent();
@@ -83,10 +81,7 @@ export function useInboundForm() {
     receivingVersion,
     submitting,
     assertCurrent: owned.assertCurrent,
-    isCurrent: owned.isCurrent,
-    refreshHistory: () => {
-      historyRefreshKey.value += 1;
-    }
+    isCurrent: owned.isCurrent
   });
   const { receiptCreated } = submission;
   const locked = computed(() => !owned.isCurrent() || loading.value || submitting.value || receiptCreated.value);
@@ -100,12 +95,11 @@ export function useInboundForm() {
     editable: computed(() => !locked.value && canReceive.value)
   });
 
-  /** 按任务收货时整张表共用一家供应商，选了才能填 */
-  const validSupplier = (row: ReceivingRow) => !isDirect || Boolean(row.supplierId);
+  const validSupplier = (row: ReceivingRow) => !isDirect || pick.canSupply(row.line, row.supplierId);
 
   /** 这一行比这家订的还多：多出来的记成没下采购单的到货 */
   function overOrdered(row: ReceivingRow): string {
-    if (!isDirect || delivery.unordered.value) return '';
+    if (!isDirect) return '';
     const remaining = remainingOf(row.line, row.supplierId);
     const extra = Number(row.receivedQuantity) - Number(remaining);
     if (!remaining || !Number.isFinite(extra) || extra <= 0) return '';
@@ -161,14 +155,14 @@ export function useInboundForm() {
     };
   }
 
-  /** 按所选供应商列出物料：填过的带回，没填过的按这家还没到的数量带出 */
+  /** 填过的带回；没填过的，供应商和还没到的数量按采购单带出 */
   function buildRows(lines: ReceivingLine[], savedRows: Record<string, unknown>) {
     rows.value = lines.map(line => {
       const saved = asRecord(savedRows[line.id]);
       const row = restoreRow(line, saved, mode.value);
       if (isDirect) {
-        row.supplierId = delivery.supplierId.value;
-        if (saved.receivedQuantity === undefined) row.receivedQuantity = delivery.defaultQuantity(line);
+        if (!saved.supplierId || !pick.canSupply(line, row.supplierId)) row.supplierId = pick.defaultSupplier(line);
+        if (saved.receivedQuantity === undefined) row.receivedQuantity = remainingOf(line, row.supplierId);
       }
       zones.settleRowZone(row);
       return row;
@@ -176,18 +170,37 @@ export function useInboundForm() {
     zones.settleBulkCategory();
   }
 
-  /** 换了送货的供应商：表上换成这家的物料，数量、仓库重新带出 */
-  function supplierChanged() {
+  /** 选好材料或供应商：两次都选中的物料，填过的内容留着 */
+  function applyPick(by: PickBy, keys: string[]) {
     if (!isDirect || locked.value) return;
-    buildRows(delivery.linesFor(taskLines.value), {});
+    // 按供应商选时，供应商以这次选的为准
+    const kept = by === pick.by.value && by === 'MATERIAL' ? asRecord(currentInput()?.rows) : {};
+    pick.choose(by, keys);
+    buildRows(pick.pickedLines.value, kept);
+  }
+
+  /** 换了供应商：数量还是带出来的那个数，就换成这一家还没到的；自己填过的不动 */
+  function setRowSupplier(row: ReceivingRow, supplierId: string) {
+    const untouched = !hasArrivalQuantity(row) || row.receivedQuantity === remainingOf(row.line, row.supplierId);
+    row.supplierId = supplierId;
+    if (untouched) row.receivedQuantity = remainingOf(row.line, supplierId);
+  }
+
+  /** 没下单的几样是同一家送的，一次选好 */
+  function setUnorderedSupplier(supplierId: string) {
+    if (locked.value || !supplierId) return;
+    pick
+      .unorderedRows(rows.value)
+      .filter(row => pick.canSupply(row.line, supplierId))
+      .forEach(row => setRowSupplier(row, supplierId));
   }
 
   /** 全部到齐：每一样都按还没到的数量填上；清空：一样都不填 */
-  const canFillAll = computed(() => isDirect && !delivery.unordered.value && rows.value.length > 0);
+  const canFillAll = computed(() => isDirect && rows.value.some(row => remainingOf(row.line, row.supplierId)));
   function fillAll() {
     if (locked.value || !canFillAll.value) return;
     rows.value.forEach(row => {
-      row.receivedQuantity = remainingOf(row.line, row.supplierId);
+      row.receivedQuantity = remainingOf(row.line, row.supplierId) || row.receivedQuantity;
     });
   }
   function clearAll() {
@@ -227,13 +240,10 @@ export function useInboundForm() {
       buildRows(response.data, asRecord(draft.rows));
       return;
     }
-    taskLines.value = response.data;
-    if (!supplierRestored) delivery.restore(draft);
-    supplierRestored = true;
-    const before = delivery.supplierId.value;
-    delivery.settle();
-    // 选的那家已经到齐、被换成别家时，原来填的数量不带过去
-    buildRows(delivery.linesFor(response.data), delivery.supplierId.value === before ? asRecord(draft.rows) : {});
+    if (!pickRestored) pick.restore(draft);
+    pickRestored = true;
+    pick.settle();
+    buildRows(pick.pickedLines.value, asRecord(draft.rows));
   }
 
   async function loadBase() {
@@ -244,7 +254,6 @@ export function useInboundForm() {
     if (locked.value || !canReceive.value) return;
     loading.value = true;
     loadError.value = '';
-    historyRefreshKey.value += 1;
     try {
       const loaded = await source.loadSource(assertCurrent);
       if (typeof loaded === 'string') {
@@ -266,12 +275,13 @@ export function useInboundForm() {
       ...draftSource.value,
       inboundDate: form.inboundDate,
       remark: form.remark,
-      ...(isDirect ? delivery.draft() : {}),
+      ...(isDirect ? pick.draft() : {}),
       rows: Object.fromEntries(
         rows.value.map(row => [
           row.line.id,
           {
             included: row.included,
+            ...(isDirect ? { supplierId: row.supplierId } : {}),
             receivedQuantity: row.receivedQuantity,
             quantityInputUnit: row.quantityInputUnit,
             warehouseId: row.warehouseId,
@@ -287,7 +297,7 @@ export function useInboundForm() {
   function saveDraft() {
     if (locked.value || !canReceive.value) return;
     if (!sourceId.value || !rows.value.length) {
-      ElMessage.warning(isDirect ? '请先选这次送货的供应商。' : '请先选择有待收货明细的采购单。');
+      ElMessage.warning(isDirect ? '请先选择材料。' : '请先选择有待收货明细的采购单。');
       return;
     }
     try {
@@ -350,7 +360,6 @@ export function useInboundForm() {
     loading,
     submitting,
     loadError,
-    historyRefreshKey,
     materialSectionLabel,
     rows,
     form,
@@ -358,8 +367,10 @@ export function useInboundForm() {
     locked,
     isCurrent: owned.isCurrent,
     selectedRows,
-    delivery,
-    supplierChanged,
+    pick,
+    applyPick,
+    setRowSupplier,
+    setUnorderedSupplier,
     canFillAll,
     fillAll,
     clearAll,

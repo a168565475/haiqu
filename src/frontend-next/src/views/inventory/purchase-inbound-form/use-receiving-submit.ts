@@ -21,12 +21,10 @@ interface SubmitContext {
   submitting: Ref<boolean>;
   assertCurrent: () => void;
   isCurrent: () => boolean;
-  /** 重新读取下方入库记录 */
-  refreshHistory: () => void;
 }
 
 const notReadyMessages: Record<ReceivingMode, string> = {
-  DIRECT: '请核对送货供应商、到货日期、数量和库区，每次最多提交 100 项。',
+  DIRECT: '请核对供应商、到货日期、数量和库区，每次最多提交 100 项。',
   SAMPLE: '请核对入库日期和全部明细的库区；每批最多提交 100 项。',
   ORDER: '请核对到货日期、数量和库区；每批最多提交 100 项。'
 };
@@ -114,11 +112,8 @@ export function useReceivingSubmit(context: SubmitContext) {
   }
 
   function reportFailure(error: unknown) {
-    const direct = mode.value === 'DIRECT';
     if (mode.value !== 'SAMPLE' && receiptResponseUncertain(error)) {
-      context.refreshHistory();
-      const place = direct ? '请刷新核对本任务的入库记录' : '请先核对这张采购单的收货明细';
-      ElMessage.warning(`暂未收到收货结果，${place}。`);
+      ElMessage.warning('暂未收到收货结果，请先在采购入库列表点「查看详情」，核对有没有入库。');
       return;
     }
     const fallback =
@@ -137,7 +132,6 @@ export function useReceivingSubmit(context: SubmitContext) {
       context.assertCurrent();
       if (sourceId.value !== submittedSourceId) return false;
       receiptCreated.value = true;
-      context.refreshHistory();
       return true;
     } catch (error) {
       if (isCancel(error) || !context.isCurrent()) return false;

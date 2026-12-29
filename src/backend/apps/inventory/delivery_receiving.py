@@ -1,4 +1,4 @@
-"""仓管按“谁送的货”收一车货。一张表列出这张任务各类别的材料，提交后仍按类别各生成入库单。"""
+"""仓管按材料或供应商收一车货。一张表列出这张任务各类别的材料，提交后仍按类别各生成入库单。"""
 from collections import defaultdict
 from decimal import Decimal
 from uuid import uuid5
@@ -7,6 +7,8 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 
 from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired
 from apps.core.api.exceptions import Conflict
+from apps.procurement.models import PurchaseOrderLine, PurchaseOrderStatus
+from apps.reference_data.pinyin_search import build_pinyin_search
 
 from .catalog_manual_receipts import lock_manual_request
 from .direct_receiving import (
@@ -42,15 +44,26 @@ def _etag(tags):
 
 
 def _last_placements(employee):
-    """这个人最近收货放过的位置：每类材料最后用的仓库，每个仓库最后用的库区。"""
-    rows = with_receiving_section(MaterialInboundLine.objects.filter(
-        inbound__received_by_employee=employee, zone__isnull=False,
-    )).order_by("-inbound__created_at", "-pk").values_list("receiving_section", "zone__warehouse_id", "zone_id")[:300]
+    """每类材料放哪：先看这个人上次放的，他没收过这一类就看别人上次放的。"""
+    placed = with_receiving_section(MaterialInboundLine.objects.filter(zone__isnull=False)).order_by(
+        "-inbound__created_at", "-pk").values_list("receiving_section", "zone__warehouse_id", "zone_id")
     warehouses, zones = {}, {}
-    for section, warehouse_id, zone_id in rows:
+    for section, warehouse_id, zone_id in [*placed.filter(inbound__received_by_employee=employee)[:300], *placed[:300]]:
         warehouses.setdefault(section, str(warehouse_id))
-        zones.setdefault(str(warehouse_id), str(zone_id))
+        zones.setdefault((section, str(warehouse_id)), str(zone_id))
     return warehouses, zones
+
+
+def _known_suppliers(lines):
+    """每样料以前是哪几家供的，最近的在前。只用来排在前面给人选，不替人填。"""
+    catalogs = {line["material_catalog_id"] for line in lines if line["material_catalog_id"]}
+    known = defaultdict(dict)
+    for catalog_id, supplier_id in PurchaseOrderLine.objects.filter(
+        material_catalog_id__in=catalogs, supplier__isnull=False,
+    ).exclude(purchase_order__status=PurchaseOrderStatus.DRAFT).order_by(
+        "-purchase_order__created_at", "-pk").values_list("material_catalog_id", "supplier_id"):
+        known[catalog_id].setdefault(str(supplier_id))
+    return {catalog_id: list(ids) for catalog_id, ids in known.items()}
 
 
 def _pending_suppliers(lines):
@@ -75,16 +88,20 @@ def delivery_details(request, production_task_id):
     for section, page in pages.items():
         name = PURCHASE_RECEIVING_SECTION_NAMES[section]
         for row in page["rows"]:
-            # 档案上设了原料仓的用档案的，没设就用这个人上次给这类材料选的仓库；库区用他上次在这个仓库选的。
+            # 档案上设了原料仓的用档案的，没设就用这类材料上次放的仓库；库区也用上次的。
             warehouse = row["suggested_warehouse_id"] or warehouses.get(section)
             lines.append({**row, "material_section": section, "material_section_display": name,
-                          "suggested_warehouse_id": warehouse, "suggested_zone_id": zones.get(warehouse)})
+                          "suggested_warehouse_id": warehouse, "suggested_zone_id": zones.get((section, warehouse))})
         suppliers.update(page["suppliers"])
         warnings.extend(page["warnings"])
         purchase_lines.update({line.pk: line for line in page["purchase_lines"]})
+    known = _known_suppliers(lines)
+    for line in lines:
+        line["known_supplier_ids"] = known.get(line["material_catalog_id"], [])
+    suppliers = [{**row, "pinyin_search": build_pinyin_search(row["supplier_name"])} for row in suppliers.values()]
     tags = {section: page["etag"] for section, page in pages.items() if page["has_sources"]}
     return {"task_number": task.task_number, "order_number": task.order_number, "warnings": warnings,
-            "lines": lines, "suppliers": list(suppliers.values()), "pending_suppliers": _pending_suppliers(lines),
+            "lines": lines, "suppliers": suppliers, "pending_suppliers": _pending_suppliers(lines),
             "inbounds": _history(task, list(pages), list(purchase_lines.values()))}, _etag(tags)
 
 

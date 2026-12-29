@@ -79,7 +79,7 @@ export function useInboundOrders() {
     if (!canOpenReceiving(row)) return;
     const state = guided ? { state: guideState } : {};
     if (row.task_receipts) {
-      // 生产任务按任务收：各类材料在一张表上，进去再选是哪家送的货
+      // 生产任务按任务收：进去先选这次到的是什么材料
       router.push({ name: 'material-purchase-direct-inbound', params: { taskId: row.id }, ...state });
       return;
     }

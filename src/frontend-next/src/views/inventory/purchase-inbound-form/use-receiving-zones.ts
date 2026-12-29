@@ -59,6 +59,25 @@ export function useReceivingZones(context: ZoneContext) {
     row.zoneId = zones.length === 1 ? zones[0].id : '';
   }
 
+  /** 仓库和库区合成一个位置来选：这样料带出的仓库排最前 */
+  function rowPlaces(line: ReceivingLine): { zoneId: string; label: string }[] {
+    const suggested = line.suggested_warehouse_id;
+    return [...rowWarehouses(line)]
+      .sort((left, right) => Number(right.id === suggested) - Number(left.id === suggested))
+      .flatMap(warehouse =>
+        warehouseZones(warehouse.id).map(zone => ({
+          zoneId: zone.id,
+          label: `${warehouse.warehouse_name} / ${zone.zone_name}`
+        }))
+      );
+  }
+  function setRowPlace(row: ReceivingRow, zoneId: string) {
+    const zone = options.value.zones.find(item => item.id === zoneId);
+    if (!zone || !rowPlaces(row.line).some(place => place.zoneId === zoneId)) return;
+    row.warehouseId = zone.warehouse;
+    row.zoneId = zone.id;
+  }
+
   /** 仓库或库区已停用时清掉，再按物料的建议仓补上 */
   function settleRowZone(row: ReceivingRow) {
     const suggested = row.line.suggested_warehouse_id;
@@ -176,6 +195,8 @@ export function useReceivingZones(context: ZoneContext) {
     warehouseZones,
     rowWarehouses,
     rowWarehouseChanged,
+    rowPlaces,
+    setRowPlace,
     validRowWarehouse,
     validRowZone
   };

@@ -7,6 +7,7 @@ import { missingOverReceiptRemark, validQuantity } from './receiving-line';
 import type { ReceivingRow } from './receiving-line';
 import { materialTitle } from './receiving-text';
 import type { InboundForm } from './use-inbound-form';
+import { isUnordered } from './use-receiving-pick';
 
 export const receivingPhases = ['选单子', '点数', '选库区', '核对提交'];
 export const receivingArea = '.line-tables';
@@ -38,37 +39,25 @@ function rowViews({ materialTables, selectedRows }: InboundForm): RowView[] {
     });
 }
 
-/** 按任务收货先说清是谁送的货：订过货的选供应商，没下采购单的再选实际是哪家 */
-function supplierSteps({ delivery }: InboundForm): GuideStep[] {
-  const { choice, unordered, actualSupplierId, pending } = delivery;
-  const steps: GuideStep[] = [
+/** 按任务收货先选材料，或按供应商选；选了才列物料 */
+function pickSteps({ pick, rows }: InboundForm): GuideStep[] {
+  const { panelOpen } = pick;
+  return [
     {
-      key: 'supplier',
+      key: 'pick',
       phase: 1,
-      text: '这车货是哪家供应商送的？',
-      tip: pending.value.length
-        ? '看送货单上的名字。没下过采购单的货，选「没下采购单的到货」。'
-        : '这张单没有等着到货的采购单，选「没下采购单的到货」。',
-      target: selectBox('送货供应商'),
-      done: Boolean(choice.value)
+      text: panelOpen.value ? '这次到的是什么材料？点一下选上，再点「确定」。' : '先点「选择材料」。',
+      tip: '可以多选。想按送货的那家来找，点「按供应商」。',
+      target: panelOpen.value ? find('.source-picker') : find('[data-testid="pick-material"]'),
+      done: !panelOpen.value && rows.value.length > 0,
+      hold: 'choosing'
     }
   ];
-  if (unordered.value) {
-    steps.push({
-      key: 'actual-supplier',
-      phase: 1,
-      text: '实际是哪家送的？',
-      tip: '可以直接打名字找。找不到就先请采购添加。',
-      target: selectBox('实际送货的供应商'),
-      done: Boolean(actualSupplierId.value)
-    });
-  }
-  return steps;
 }
 
 /** 到了哪几样、各多少：数量已经带出来的只改对不上的；没下采购单的到货要逐样填 */
 function countSteps(form: InboundForm, views: RowView[], guide: GuideContext): GuideStep[] {
-  const { mode, rows, delivery } = form;
+  const { mode, rows } = form;
   const table = find(receivingArea);
   if (mode.value === 'SAMPLE') {
     return [
@@ -83,30 +72,20 @@ function countSteps(form: InboundForm, views: RowView[], guide: GuideContext): G
       }
     ];
   }
-  if (mode.value === 'DIRECT' && !delivery.unordered.value) {
-    return [
-      {
-        key: COUNTED,
-        phase: 1,
-        text: '数量已经按还没到的带出来了。一样一样点数，对不上的改成实际收到的数。',
-        tip: `没到的那样，把数量清掉就不入库。现在填了 ${views.length} 样。`,
-        target: views[0] ? quantityField(views[0]) : table,
-        done: guide.settled.has(COUNTED) && views.length > 0,
-        action: views.length ? { label: '数目都对了', run: () => guide.settle(COUNTED) } : undefined
-      }
-    ];
-  }
   if (mode.value === 'DIRECT') {
+    const ordered = views.some(({ row }) => !isUnordered(row.line));
     return [
       {
         key: COUNTED,
         phase: 1,
-        text: '这次到了哪几样？到了的，把数量填上。',
-        tip: `没到的空着，不会入库。已填 ${views.length} 样，填完一个按回车到下一行。`,
-        target: table,
+        text: ordered
+          ? '下过单的，数量已经带出来了。一样一样点数，对不上的改成实际收到的数。'
+          : '这次到了哪几样？到了的，把数量填上。',
+        tip: `没到的那样，把数量清掉就不入库。没下单的，到了才填。现在填了 ${views.length} 样。`,
+        target: views[0] && ordered ? quantityField(views[0]) : table,
         reveal: firstInput('到货数量', receivingArea),
         done: guide.settled.has(COUNTED) && views.length > 0,
-        action: views.length ? { label: '都填好了', run: () => guide.settle(COUNTED) } : undefined
+        action: views.length ? { label: '数目都对了', run: () => guide.settle(COUNTED) } : undefined
       }
     ];
   }
@@ -134,9 +113,17 @@ function countSteps(form: InboundForm, views: RowView[], guide: GuideContext): G
 
 /** 每一行还差什么，一样一样补 */
 function rowSteps(form: InboundForm, view: RowView): GuideStep[] {
-  const { mode } = form;
+  const { mode, validSupplier } = form;
   const { row, name, number } = view;
   const over = missingOverReceiptRemark(row, mode.value);
+  const supplier: GuideStep = {
+    key: `supplier:${number}`,
+    phase: 1,
+    text: `「${name}」是哪家供应商送的？`,
+    tip: '以前供过这样料的排在前面。打名字或拼音首字母也能找。',
+    target: selectBox(`第 ${number} 项供应商`),
+    done: validSupplier(row)
+  };
   const quantity: GuideStep = {
     key: `quantity:${number}`,
     phase: 1,
@@ -157,7 +144,7 @@ function rowSteps(form: InboundForm, view: RowView): GuideStep[] {
     hold: 'typing',
     autoFocus: true
   };
-  return [quantity, remark];
+  return [supplier, quantity, remark];
 }
 
 /** 还没选库区的，几样一起选；一起选不了的逐行选 */
@@ -166,6 +153,19 @@ function zoneSteps(form: InboundForm, views: RowView[]): GuideStep[] {
     form;
   const missing = views.filter(({ row }) => !validRowZone(row));
   if (!missing.length) return [];
+  if (form.isDirect) {
+    const place = (label: string, text: string): GuideStep => ({
+      key: label,
+      phase: 2,
+      text,
+      target: selectBox(label),
+      done: false
+    });
+    if (form.rows.value.filter(row => !validRowZone(row)).length > 1) {
+      return [place('没选位置的放在', `有 ${missing.length} 样还没说放哪，在这里一次选好。`)];
+    }
+    return missing.map(({ name, number }) => place(`第 ${number} 项存放位置`, `「${name}」放在哪？`));
+  }
   if (missing.length > 1 && bulkWarehouses.value.length && !bulk.category) {
     return [
       {
@@ -221,16 +221,13 @@ function placeText({ options }: InboundForm, views: RowView[]) {
 export function receivingSteps(form: InboundForm, submitText: string, guide: GuideContext): GuideStep[] {
   const { loadError, rows, isSample, isDirect, form: inbound } = form;
   if (loadError.value) return [blockedStep('这张单现在不能收货。', loadError.value, guide.changeDoc)];
-  const suppliers = isDirect ? supplierSteps(form) : [];
-  // 还没说清是谁送的货，表上是空的，先把供应商选了
-  if (suppliers.some(step => !step.done)) return suppliers;
-  if (!rows.value.length) {
-    const reason = isDirect ? '这家供应商在这张单上没有要收的货，换一家看看。' : '采购的都收完了。';
-    return [blockedStep('这张单没有要收的货。', reason, guide.changeDoc)];
-  }
+  const picks = isDirect ? pickSteps(form) : [];
+  // 还没选材料，表上是空的，先选
+  if (picks.some(step => !step.done)) return picks;
+  if (!rows.value.length) return [blockedStep('这张单没有要收的货。', '采购的都收完了。', guide.changeDoc)];
   const views = rowViews(form);
   return [
-    ...suppliers,
+    ...picks,
     ...countSteps(form, views, guide),
     ...views.flatMap(view => rowSteps(form, view)),
     ...zoneSteps(form, views),

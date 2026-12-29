@@ -43,7 +43,7 @@ function hardwarePieces(line: ReceivingLine): boolean {
   return isHardware(line) && !kilogramUnits.includes(String(line.quantity_unit || line.piece_unit || '').toUpperCase());
 }
 
-export const hasArrivalQuantity = (row: ReceivingRow) => row.receivedQuantity.trim() !== '';
+export const hasArrivalQuantity = (row: Pick<ReceivingRow, 'receivedQuantity'>) => row.receivedQuantity.trim() !== '';
 
 const remainingAmount = (line: ReceivingLine) => line.remaining_weight_kg ?? line.remaining_quantity;
 

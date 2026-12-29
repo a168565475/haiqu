@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/inventory';
 import type { DeliveryDetails, DirectReceivingLine } from '@/types/inventory';
 import { factTexts, formState, headerTexts, mountInboundForm } from './spec-support';
-import { UNORDERED } from './use-delivery-supplier';
 
 const route = vi.hoisted(() => ({
   name: 'material-purchase-direct-inbound',
@@ -48,6 +47,7 @@ const screw: DirectReceivingLine = {
   part_name: '螺丝',
   category: '五金件',
   material_section: 'HARDWARE',
+  material_section_display: '五金',
   unit: '个',
   demand_quantity: '200',
   purchased_quantity: '200',
@@ -71,6 +71,7 @@ const fabric: DirectReceivingLine = {
   part_name: '面料',
   category: '面料',
   material_section: 'FABRIC',
+  material_section_display: '布面',
   unit: '米',
   demand_quantity: '50',
   purchased_quantity: '50',
@@ -79,8 +80,14 @@ const fabric: DirectReceivingLine = {
   supplier_totals: [ordered('supplier', '50', '0')]
 };
 const suppliers: DeliveryDetails['suppliers'] = [
-  { id: 'supplier', supplier_name: '五金厂', supplier_categories: ['HARDWARE', 'TUBE'] },
-  { id: 'other', supplier_name: '布厂', supplier_categories: ['FABRIC'] }
+  {
+    id: 'supplier',
+    supplier_name: '五金厂',
+    supplier_categories: ['HARDWARE', 'TUBE'],
+    pinyin_search: 'wujinchang wjc'
+  },
+  { id: 'other', supplier_name: '布厂', supplier_categories: ['FABRIC'], pinyin_search: 'buchang bc' },
+  { id: 'third', supplier_name: '标准件厂', supplier_categories: ['HARDWARE'], pinyin_search: 'biaozhunjianchang bzjc' }
 ];
 const pendingOf = (lines: DirectReceivingLine[]) => {
   const waiting = lines.flatMap(line => line.supplier_totals.filter(item => Number(item.remaining_quantity) > 0));
@@ -109,17 +116,23 @@ async function openForm() {
   const vm = formState(wrapper);
   const input = (index = 0) => wrapper.findAll('tbody tr')[index]!.findComponent(ElInput);
   const enter = (value: string, index = 0) => input(index).vm.$emit('update:modelValue', value);
-  /** 下拉被屏蔽了，直接改选中的值再触发一次切换 */
-  const choose = async (choice: string, actual = '') => {
-    Object.assign(vm.delivery, { choice, actualSupplierId: actual });
-    vm.supplierChanged();
+  const panel = () => wrapper.find('.source-picker');
+  const options = () => panel().findAll('.picker-option');
+  /** 在面板上点选再确定 */
+  const choose = async (...labels: string[]) => {
+    for (const label of labels) {
+      await options()
+        .find(item => item.text().startsWith(label))!
+        .trigger('click');
+    }
+    await panel().get('.el-button--primary').trigger('click');
     await flushPromises();
   };
   const submitted = () => vi.mocked(api.createDelivery).mock.calls[0]?.[0];
-  return { wrapper, vm, enter, choose, submitted };
+  return { wrapper, vm, enter, panel, options, choose, submitted };
 }
 
-describe('按任务收一车货', () => {
+describe('按任务收货', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     localStorage.clear();
@@ -150,20 +163,24 @@ describe('按任务收一车货', () => {
     wrapper.unmount();
   });
 
-  it('只有一家没到齐时自动选上，各类材料一张表，数量按还没到的带出，点一次提交', async () => {
-    const { wrapper, vm, submitted } = await openForm();
+  it('先选这次到的材料，供应商和还没到的数量按采购单带出，点一次提交', async () => {
+    const { wrapper, vm, panel, options, choose, submitted } = await openForm();
     expect(api.fetchDeliveryLines).toHaveBeenCalledWith('task');
     expect(api.fetchEligibleMaterialPurchaseOrders).not.toHaveBeenCalled();
     expect(factTexts(wrapper)).toContain('生产任务单号 SC-001');
-    expect(vm.delivery.choice).toBe('supplier');
+    expect(vm.rows).toHaveLength(0);
+    expect(options().map(item => item.text())).toEqual(['五金待收 1', '布面待收 1']);
+    expect(panel().get('.el-button--primary').attributes('disabled')).toBeDefined();
+    await choose('五金', '布面');
+    expect(panel().exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('入库记录');
     const tables = wrapper.findAll('table.receiving-table');
     expect(tables.map(table => table.attributes('aria-label'))).toEqual(['五金件', '面料']);
     const headers = headerTexts(tables[0]!);
-    expect(headers).not.toContain('供应商');
-    expect(headers).not.toContain('需求数量');
-    expect(headers.slice(-8, -4)).toEqual(['采购数量', '累计已收', '未到数量', '本次到货数量']);
+    expect(headers).toContain('供应商');
+    expect(headers.slice(-7, -3)).toEqual(['需求数量', '采购数量', '累计已收', '本次到货数量']);
     const cells = tables[0]!.findAll('tbody td').map(td => td.text());
-    expect(cells.slice(-8, -5)).toEqual(['200 个', '4 个', '196 个']);
+    expect(cells.slice(-7, -4)).toEqual(['200 个', '200 个', '4 个']);
     expect(wrapper.findComponent(ElCheckbox).exists()).toBe(false);
     for (const table of tables) {
       expect(table.findAll('col')).toHaveLength(table.findAll('th').length);
@@ -200,7 +217,8 @@ describe('按任务收一车货', () => {
   });
 
   it('只到一部分：清空后填到了的那几样，没填的不入库；全部到齐一键填回；比订单多也能收', async () => {
-    const { wrapper, vm, enter, submitted } = await openForm();
+    const { wrapper, vm, enter, choose, submitted } = await openForm();
+    await choose('五金', '布面');
     const buttons = () => wrapper.findAll('button').filter(button => ['全部到齐', '清空'].includes(button.text()));
     expect(buttons()).toHaveLength(2);
     await buttons()[1]!.trigger('click');
@@ -229,73 +247,123 @@ describe('按任务收一车货', () => {
     wrapper.unmount();
   });
 
-  it('几家都没到齐时先选是哪家送的，表上只列这家还没到的料；换一家就换成那家的', async () => {
+  it('也可以按供应商选：只列这家还没到的，供应商就是这家', async () => {
     details([{ ...screw, supplier_totals: [ordered('supplier', '200', '200'), ordered('other', '30', '10')] }, fabric]);
-    const { wrapper, vm, choose } = await openForm();
-    expect(vm.delivery.choice).toBe('');
-    expect(vm.rows).toHaveLength(0);
-    expect(wrapper.get('.table-empty').text()).toBe('先在上面选这次是哪家供应商送的货。');
-    expect(vm.readyToSubmit).toBe(false);
-    await choose('other');
+    const { wrapper, vm, options, choose } = await openForm();
+    const bySupplier = async () => {
+      await wrapper.findAll<HTMLInputElement>('.source-picker input[type="radio"]')[1]!.setValue();
+      await flushPromises();
+    };
+    await bySupplier();
+    expect(options().map(item => item.text())).toEqual(['布厂待收 1', '五金厂待收 1']);
+    await choose('布厂');
     // 五金厂的螺丝已经到齐，布厂还差 20 个
     expect(vm.rows.map(row => [row.line.id, row.receivedQuantity, row.supplierId])).toEqual([['screw', '20', 'other']]);
     expect(
       wrapper
         .findAll('tbody td')
         .map(td => td.text())
-        .slice(-8, -5)
-    ).toEqual(['30 个', '10 个', '20 个']);
-    await choose('supplier');
+        .slice(-7, -4)
+    ).toEqual(['200 个', '30 个', '10 个']);
+    await wrapper.get('[data-testid="pick-material"]').trigger('click');
+    await choose('布厂', '五金厂');
     expect(vm.rows.map(row => [row.line.id, row.receivedQuantity])).toEqual([['fabric', '50']]);
     wrapper.unmount();
   });
 
-  it('没下采购单的到货：再选实际是哪家送的，只列这家做的那几类，数量自己填', async () => {
+  it('同一样料几家都没到齐：在那一行选是哪家送的，选了才带出这家的数量', async () => {
+    details([{ ...screw, supplier_totals: [ordered('supplier', '200', '150'), ordered('other', '30', '10')] }]);
+    const { wrapper, vm, enter } = await openForm();
+    // 只有一类材料，不用选
+    expect(wrapper.find('.source-picker').exists()).toBe(false);
+    expect(vm.rows.map(row => [row.supplierId, row.receivedQuantity])).toEqual([['', '']]);
+    vm.setRowSupplier(vm.rows[0]!, 'other');
+    expect(vm.rows[0]!.receivedQuantity).toBe('20');
+    vm.setRowSupplier(vm.rows[0]!, 'supplier');
+    expect(vm.rows[0]!.receivedQuantity).toBe('50');
+    enter('45');
+    vm.setRowSupplier(vm.rows[0]!, 'other');
+    expect(vm.rows[0]!.receivedQuantity).toBe('45');
+    wrapper.unmount();
+  });
+
+  it('同一类里没下单的排在下面，以前供过的供应商排前面但不替人选，几样可以一次选好', async () => {
+    const plain = { ...screw, purchased_quantity: '', supplier_totals: [] };
     details([
-      { ...screw, purchased_quantity: '', supplier_totals: [] },
-      { ...fabric, purchased_quantity: '', supplier_totals: [] }
+      { ...plain, id: 'nut', part_name: '螺母', known_supplier_ids: ['third', 'other'] },
+      { ...plain, id: 'washer', part_name: '垫片' },
+      screw
     ]);
-    const { wrapper, vm, enter, choose, submitted } = await openForm();
-    expect(vm.delivery.choice).toBe(UNORDERED);
-    expect(vm.rows).toHaveLength(0);
-    expect(wrapper.get('.table-empty').text()).toBe('先在上面选实际送货的供应商。');
-    await choose(UNORDERED, 'supplier');
-    expect(vm.rows.map(row => [row.line.id, row.receivedQuantity, row.supplierId])).toEqual([
-      ['screw', '', 'supplier']
+    const { wrapper, vm, enter, submitted } = await openForm();
+    expect(vm.rows.map(row => [row.line.id, row.supplierId, row.receivedQuantity])).toEqual([
+      ['screw', 'supplier', '196'],
+      ['nut', '', ''],
+      ['washer', '', '']
     ]);
-    const headers = headerTexts(wrapper);
-    expect(headers).not.toContain('未到数量');
-    expect(headers.slice(-8, -4)).toEqual(['需求数量', '采购数量', '累计已收', '本次到货数量']);
-    expect(
-      wrapper
-        .findAll('tbody td')
-        .map(td => td.text())
-        .slice(-8, -5)
-    ).toEqual(['200 个', '—', '4 个']);
-    expect(wrapper.findAll('button').some(button => button.text() === '全部到齐')).toBe(false);
+    const groups = vm.pick
+      .supplierGroups(vm.rows[1]!.line)
+      .map(item => [item.label, item.options.map(one => one.name)]);
+    // 布厂以前供过，但档案里不做五金，不能选
+    expect(groups).toEqual([
+      ['以前供过这样料', ['标准件厂']],
+      ['其他供应商', ['五金厂']]
+    ]);
+    expect(wrapper.findAll('tbody tr').map(row => row.text().includes('没下单'))).toEqual([false, true, true]);
+    enter('250', 1);
     expect(vm.readyToSubmit).toBe(false);
-    enter('250');
+    vm.setUnorderedSupplier('third');
+    expect(vm.rows.map(row => row.supplierId)).toEqual(['supplier', 'third', 'third']);
+    expect(vm.rows.map(row => row.receivedQuantity)).toEqual(['196', '250', '']);
     expect(vm.readyToSubmit).toBe(true);
     await vm.submitReceiving();
-    expect(submitted()?.items).toEqual([
-      { line_key: 'screw', supplier_id: 'supplier', zone_id: 'zone', received_quantity: '250', remark: '' }
+    expect(submitted()?.items.map(item => [item.line_key, item.supplier_id, item.received_quantity])).toEqual([
+      ['screw', 'supplier', '196'],
+      ['nut', 'third', '250']
     ]);
     wrapper.unmount();
   });
 
-  it('草稿按任务隔离，带回选的供应商和填的数量；刷新保留手填并用新版本提交', async () => {
+  it('重新选材料时，两次都选中的物料填过的数量留着；取消就不变', async () => {
+    const { wrapper, vm, enter, panel, choose } = await openForm();
+    await choose('五金');
+    enter('8');
+    await wrapper.get('[data-testid="pick-material"]').trigger('click');
+    await choose('布面');
+    expect(vm.rows.map(row => [row.line.id, row.receivedQuantity])).toEqual([
+      ['screw', '8'],
+      ['fabric', '50']
+    ]);
+    await wrapper.get('[data-testid="pick-material"]').trigger('click');
+    await panel().findAll('.el-button')[0]!.trigger('click');
+    expect(panel().exists()).toBe(false);
+    expect(vm.rows).toHaveLength(2);
+    wrapper.unmount();
+  });
+
+  it('已经到齐的也列出来，不带数量', async () => {
+    details([{ ...screw, supplier_totals: [ordered('supplier', '200', '200')] }]);
+    const { wrapper, vm } = await openForm();
+    expect(vm.rows.map(row => [row.supplierId, row.receivedQuantity])).toEqual([['supplier', '']]);
+    expect(wrapper.get('tbody tr').text()).toContain('已到齐');
+    wrapper.unmount();
+  });
+
+  it('草稿按任务隔离，带回选的材料和填的数量；刷新保留手填并用新版本提交', async () => {
     const original = await openForm();
+    await original.choose('五金', '布面');
     original.enter('10');
     original.enter('', 1);
     original.vm.saveDraft();
     original.wrapper.unmount();
     route.params.taskId = 'task2';
     const other = await openForm();
+    await other.choose('五金', '布面');
     expect(other.vm.rows.map(row => row.receivedQuantity)).toEqual(['196', '50']);
     other.wrapper.unmount();
     route.params.taskId = 'task';
     const restored = await openForm();
-    expect(restored.vm.delivery.choice).toBe('supplier');
+    expect(restored.vm.pick.picked).toEqual(['HARDWARE', 'FABRIC']);
+    expect(restored.panel().exists()).toBe(false);
     // 特意清空的那一行不会被重新带出数量
     expect(restored.vm.rows.map(row => row.receivedQuantity)).toEqual(['10', '']);
     restored.enter('11');
@@ -330,8 +398,8 @@ describe('按任务收一车货', () => {
       wrapper
         .findAll('tbody td')
         .map(td => td.text())
-        .slice(-8, -5)
-    ).toEqual(['6 根', '4 根', '2 根']);
+        .slice(-7, -4)
+    ).toEqual(['200 根', '6 根', '4 根']);
     enter('1.5');
     expect(vm.readyToSubmit).toBe(false);
     enter('7');
@@ -350,7 +418,7 @@ describe('按任务收一车货', () => {
     wrapper.unmount();
   });
 
-  it('计重五金按公斤提交；上次用的库区优先带出，批量库区只应用到已填行', async () => {
+  it('计重五金按公斤提交；上次放的位置优先带出，可以改到别的位置', async () => {
     vi.mocked(api.fetchMaterialReceivingOptions).mockResolvedValue({
       warehouses: [{ id: 'wh', warehouse_number: 'WH', warehouse_name: '材料仓' }],
       zones: [
@@ -368,7 +436,8 @@ describe('按任务收一车货', () => {
       supplier_totals: [ordered('supplier', '5', '3'), ordered('other', '1', '1')]
     };
     details([weighed, { ...fabric, suggested_zone_id: null }]);
-    const { wrapper, vm, enter, submitted } = await openForm();
+    const { wrapper, vm, enter, choose, submitted } = await openForm();
+    await choose('五金', '布面');
     expect(vm.rows.map(row => [row.receivedQuantity, row.zoneId])).toEqual([
       ['2', 'last'],
       ['50', '']
@@ -378,13 +447,16 @@ describe('按任务收一车货', () => {
         .get('tbody tr')
         .findAll('td')
         .map(td => td.text())
-        .slice(-8, -5)
-    ).toEqual(['5 kg', '3 kg', '2 kg']);
+        .slice(-7, -4)
+    ).toEqual(['200 kg', '5 kg', '3 kg']);
     enter('', 1);
     enter('1.25');
-    Object.assign(vm.bulk, { warehouseId: 'wh', zoneId: 'zone' });
-    vm.applyBulkZone();
-    expect(vm.rows.map(row => row.zoneId)).toEqual(['zone', '']);
+    expect(vm.rowPlaces(vm.rows[0]!.line).map(item => item.label)).toEqual(['材料仓 / A 区', '材料仓 / B 区']);
+    vm.setRowPlace(vm.rows[0]!, 'zone');
+    expect(vm.rows.map(row => [row.warehouseId, row.zoneId])).toEqual([
+      ['wh', 'zone'],
+      ['wh', '']
+    ]);
     expect(vm.readyToSubmit).toBe(true);
     await vm.submitReceiving();
     expect(submitted()?.items).toEqual([

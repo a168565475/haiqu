@@ -114,6 +114,25 @@ class OutsourcingFeatureTests(SewingGroupFixture, APITestCase):
             "side": "超 3 天", "tone": "danger",
             "target": {"kind": "outsourcing_order", "id": str(order.pk), "access": "CUT_PIECE_PRINTING"}})
 
+    def test_a_printing_order_opens_as_one_for_the_administrator_too(self):
+        """超级管理员在外发列表里看丝印单，走的是外发查看那一支；手机上还是要打开丝印单。"""
+        order = self.order("SCREEN_PRINTING", -3)
+        self.client.force_authenticate(self.user)
+        row, = self.section("outsourcing.overdue")["rows"]
+        self.assertEqual(row["target"], {"kind": "outsourcing_order", "id": str(order.pk), "access": "CUT_PIECE_PRINTING"})
+        self.assertEqual(self.client.get(f"/api/v1/cut-piece-printing-orders/{order.pk}/").status_code, 200)
+
+    def test_printing_on_sewn_parts_is_not_a_cut_piece_order(self):
+        """印在车缝好的部位上的单，工艺也是丝印，但丝印单那个接口打不开它，照外发单打开。"""
+        plan = self.create_part_plan("SEWING", self.print_craft)
+        TubeOutsourcingOrder.objects.filter(pk=plan["id"]).update(expected_return_date=self.today - timedelta(days=1),
+                                                                 planned_dispatch_date=self.today - timedelta(days=1))
+        self.login_as("OUTSOURCING")
+        row, = self.section("outsourcing.overdue")["rows"]
+        self.assertEqual((row["target"]["access"], row["tail"]), ("TUBE", "丝印还差 100"))
+        self.assertEqual(self.client.get(f"/api/v1/tube-outsourcing-orders/{plan['id']}/").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/v1/cut-piece-printing-orders/{plan['id']}/").status_code, 404)
+
     def test_a_printing_order_with_nothing_sent_says_so(self):
         self.login_as("OUTSOURCING")
         self.order("SCREEN_PRINTING", -1, "PENDING_DISPATCH")

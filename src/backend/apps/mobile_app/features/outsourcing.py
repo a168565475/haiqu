@@ -62,13 +62,18 @@ def due_this_week_rows(request, limit: int) -> list[Row]:
     return _rows(request, _due_this_week(request), limit)
 
 
+def _prints_cut_pieces(row: dict) -> bool:
+    """是不是裁片丝印单。不能只看工艺：印在车缝好的部位上的单，工艺也是丝印，但按普通外发单办。"""
+    return any("receivable_quantity" in amount for amount in row["plan_summary"]["quantity_totals"])
+
+
 def _progress(row: dict) -> str:
     """还差多少。几种单位的合单没有总数，按各单位加起来算。"""
     amounts = row["plan_summary"]["quantity_totals"]
 
     def total(field):
         return sum(int(amount[field]) for amount in amounts)
-    if any("receivable_quantity" in amount for amount in amounts):  # 丝印：发出去的还有多少没回
+    if _prints_cut_pieces(row):  # 丝印：发出去的还有多少没回
         if not total("dispatched_quantity"):
             return "还没发"
         missing = total("receivable_quantity")
@@ -80,8 +85,10 @@ def _progress(row: dict) -> str:
 def order_row(row: dict) -> Row:
     """外发列表的一行 → 待办里的一行。"""
     late = row["overdue_days"]
+    # 超级管理员看裁片丝印单，列表给的是 TUBE；手机上还是要打开丝印单
+    access = "CUT_PIECE_PRINTING" if _prints_cut_pieces(row) else row["detail_access"]
     return Row(
         title=row["product"].get("product_name", ""), soft=row["product"].get("color_name", ""),
         tail=row["craft"]["name"] + _progress(row), number=row["production_task_number"], sub="、".join(row["factory_names"]),
         side=f"超 {late} 天" if late else f"{row['delivery_date']:%m-%d} 交", tone="danger" if late else "",
-        target={"kind": "outsourcing_order", "id": row["id"], "access": row["detail_access"]})
+        target={"kind": "outsourcing_order", "id": row["id"], "access": access})

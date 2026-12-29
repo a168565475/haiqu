@@ -7,15 +7,17 @@ import {
   confirmAssemblyReceiptRecord,
   deleteAssemblyReceiptRecord
 } from '@/api/finishedReceipts';
+import { deleteOffTaskReceipt } from '@/api/offTaskReceipts';
 import { fetchInventoryOptions } from '@/api/inventory';
 import type { FinishedPlacement, FinishedRecord } from '@/types/finishedReceipts';
 import type { InventoryOptions } from '@/types/inventory';
+import { quantity } from '@/views/workshop/finished-receipts/finished-display';
 import { selectedFinishedLocation, validBoxQuantity } from '../FinishedPlacementFields.vue';
 import { recordErrorMessage } from './use-inbound-records';
 
 interface PlacementOptions {
   canConfirm: () => boolean;
-  /** 已入库的历史记录不能删除 */
+  /** 已入库的历史记录不能删除，只有不在任务单里的填错了可以删 */
   readOnly: () => boolean;
   list: { rows: Ref<FinishedRecord[]>; state: { page: number }; load: () => Promise<void> };
   /** 单据已删除或已变化，正开着的来源详情要关掉 */
@@ -28,6 +30,8 @@ const newPlacement = (item?: FinishedRecord): FinishedPlacement => ({
   locationId: item?.location_id || '',
   perBox: item?.quantity_per_box === null || item?.quantity_per_box === undefined ? '' : String(item.quantity_per_box)
 });
+
+const isOffTask = (row: FinishedRecord) => row.source_type === 'OFF_TASK';
 
 const boxQuantity = (value: string) => (value === '' ? null : Number(value));
 
@@ -88,7 +92,8 @@ export function usePlacement({ canConfirm, readOnly, list, closeDetail }: Placem
   }
 
   async function openPlacement(row: FinishedRecord, viewOnly = false) {
-    if (confirming.value || deleting.value || row.source_type !== 'ASSEMBLY') return;
+    if (confirming.value || deleting.value) return;
+    if (row.source_type !== 'ASSEMBLY' && !(viewOnly && isOffTask(row))) return;
     if (!viewOnly && (row.status !== 'PENDING' || !canConfirm())) return;
     latest += 1;
     batchViewOnly.value = viewOnly;
@@ -159,7 +164,8 @@ export function usePlacement({ canConfirm, readOnly, list, closeDetail }: Placem
       return;
     }
     try {
-      await deleteAssemblyReceiptRecord(row.id, row.etag);
+      if (isOffTask(row)) await deleteOffTaskReceipt(row.id, row.etag);
+      else await deleteAssemblyReceiptRecord(row.id, row.etag);
     } catch (cause) {
       const message = recordErrorMessage(cause, '删除失败，请重试。');
       if (outdated(cause)) {
@@ -177,12 +183,16 @@ export function usePlacement({ canConfirm, readOnly, list, closeDetail }: Placem
   }
 
   async function remove(row: FinishedRecord) {
-    if (readOnly() || confirming.value || deleting.value || row.status !== 'PENDING' || !row.can_delete) return;
+    if (confirming.value || deleting.value || !row.can_delete) return;
+    if (!isOffTask(row) && (readOnly() || row.status !== 'PENDING')) return;
     const inBatch = placementVisible.value && batchRows.value.some(({ item }) => item.id === row.id);
     actionError.value = '';
     deleting.value = row.id;
     try {
-      await ElMessageBox.confirm(`确定删除待入库单“${row.receipt_number}”？删除后可重新提交入库。`, '删除待入库记录', {
+      const [question, title] = isOffTask(row)
+        ? [`入库单“${row.receipt_number}”会删掉，库存同时减掉 ${quantity(row)}。`, '删除这张入库单？']
+        : [`确定删除待入库单“${row.receipt_number}”？删除后可重新提交入库。`, '删除待入库记录'];
+      await ElMessageBox.confirm(question, title, {
         type: 'warning',
         confirmButtonText: '删除',
         cancelButtonText: '取消'

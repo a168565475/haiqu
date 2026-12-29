@@ -33,7 +33,7 @@ const headline = computed(() => {
   const current = detail.value;
   if (!current) return [];
   return [
-    { label: '生产任务单号', value: taskNumbers.value },
+    { label: '任务单号 / 原单号', value: taskNumbers.value },
     { label: '出货日期', value: current.shipment_date || '—' },
     {
       label: '出库负责人',
@@ -93,7 +93,7 @@ onBeforeUnmount(() => {
 
       <PagePanel class="shrink-0" title="出库明细" :note="`共 ${detail.lines.length} 条`" flush>
         <ElTable :data="detail.lines" row-key="id" empty-text="暂无出库明细">
-          <ElTableColumn label="生产任务单号" min-width="126" fixed="left" show-overflow-tooltip>
+          <ElTableColumn label="任务单号 / 原单号" min-width="150" fixed="left" show-overflow-tooltip>
             <template #default="{ row }">{{ row.task_number_snapshot || '—' }}</template>
           </ElTableColumn>
           <ElTableColumn label="品名" min-width="120" show-overflow-tooltip>

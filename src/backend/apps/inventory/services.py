@@ -418,7 +418,8 @@ def _place_finished_receipt(receipt, location, quantity_per_box, actor_employee,
     ])
     write_audit_log(
         object_type="FINISHED_GOODS_RECEIPT", object_id=receipt.pk, action="CONFIRMED",
-        context_type="PRODUCTION_TASK", context_id=receipt.production_task_product.production_task_id,
+        **({"context_type": "PRODUCTION_TASK", "context_id": receipt.production_task_product.production_task_id}
+           if receipt.production_task_product_id else {}),
         actor_employee=actor_employee,
         after_data={"receipt_number": receipt.receipt_number, "quantity": receipt.received_quantity,
                     "location_id": str(receipt.location_id), "status": receipt.status},
@@ -479,9 +480,12 @@ def create_finished_goods_outbound(*, items, receiver_name, used_for_order_numbe
         for receipt in locked_receipts
     ):
         raise Conflict("样品入库来源的成品库存请在样品库办理出库或借出，避免重复扣减。")
-    task_ids = {receipt.production_task_product.production_task_id for receipt in locked_receipts if receipt.production_task_product_id}
-    if len(task_ids) != 1 or any(not receipt.production_task_product_id for receipt in locked_receipts):
-        raise ValidationError({"items": "一张出货单只能包含同一生产任务单的库存。"})
+    # 不在任务单里的库存按原单号出库，不与任务单的库存混在一张出货单里。
+    orders = {receipt.production_task_product.production_task_id if receipt.production_task_product_id
+              else receipt.task_number_snapshot if receipt.source_type == FinishedGoodsReceiptSource.OFF_TASK
+              else None for receipt in locked_receipts}
+    if len(orders) != 1 or None in orders:
+        raise ValidationError({"items": "一张出货单只能包含同一生产任务单或同一原单号的库存。"})
     receipt_map = {receipt.pk: receipt for receipt in locked_receipts}
     location_ids = sorted({receipt.location_id for receipt in locked_receipts}, key=str)
     list(WarehouseLocation.objects.select_for_update().filter(pk__in=location_ids).order_by("id"))
@@ -529,7 +533,7 @@ def create_finished_goods_outbound(*, items, receiver_name, used_for_order_numbe
         )
         receipt.remaining_quantity = after_quantity
         receipt.remaining_box_slots = remaining_slots
-        if not receipt.material_snapshot:
+        if not receipt.material_snapshot and receipt.production_task_product_id:
             receipt.material_snapshot = receipt.production_task_product.material_snapshot
         receipt.save(update_fields=["remaining_quantity", "remaining_box_slots", "material_snapshot", "updated_at"])
 

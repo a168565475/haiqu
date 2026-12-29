@@ -2,6 +2,7 @@ from rest_framework.routers import SimpleRouter
 from .consumables import ConsumableViewSet
 from .internal_receipts import InternalReceiptViewSet
 from .finished_receipts import AssemblyReceiptViewSet, FinishedRecordViewSet
+from .off_task_receipts import OffTaskReceiptViewSet
 from .material_inbound_sources import MaterialInboundSourceViewSet
 from .material_transfers import MaterialTransferViewSet
 from .material_stock_records import MaterialStockRecordsView
@@ -22,6 +23,7 @@ router = SimpleRouter()
 router.register("consumables", ConsumableViewSet, basename="consumable")
 router.register("warehouse-workbench", WarehouseWorkbenchViewSet, basename="warehouse-workbench")
 router.register("assembly-finished-receipts", AssemblyReceiptViewSet, basename="assembly-finished-receipt")
+router.register("off-task-finished-receipts", OffTaskReceiptViewSet, basename="off-task-finished-receipt")
 router.register("finished-goods-records", FinishedRecordViewSet, basename="finished-goods-record")
 router.register("semi-finished-receipts", InternalReceiptViewSet, basename="semi-finished-receipt")
 router.register("warehouses", WarehouseViewSet, basename="warehouse")

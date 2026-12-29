@@ -43,8 +43,13 @@ export function recordFacts(detail: FinishedRecord) {
   return [
     // 没有任务单号时标题显示入库单号，这里说明任务单号为空
     taskNumber ? { label: '入库单号', value: detail.receipt_number } : { label: '生产任务单号', value: '' },
-    { label: '订单号', value: detail.order_number_snapshot },
-    { label: '装配计划', value: detail.schedule_number },
+    // 不在任务单里的，标题就是原单号，没有装配计划
+    ...(detail.source_type === 'OFF_TASK'
+      ? []
+      : [
+          { label: '订单号', value: detail.order_number_snapshot },
+          { label: '装配计划', value: detail.schedule_number }
+        ]),
     { label: '收货日期', value: detail.receipt_date },
     { label: '成品仓 / 库区', value: warehouseText(detail) },
     { label: '库位', value: locationText(detail) },

@@ -24,6 +24,11 @@ export function canOpenMenu(item: MenuItem, auth: PageAccessReader): boolean {
   if (item.key === 'warehouse-workbench') {
     return auth.user?.effective_access?.roles.some(role => role.code === 'WAREHOUSE_KEEPER') === true
   }
+  // 仓管要看成品入库记录，但不管车间
+  if (item.key === 'workshop-workbench'
+    && auth.user?.effective_access?.roles.some(role => role.code === 'WAREHOUSE_KEEPER')) {
+    return auth.hasPermission('production_scheduling.view_productionschedule') || auth.hasPermission('workshop_reporting.view_workreport')
+  }
   if (item.key === 'merchandiser-workbench'
     && !auth.user?.effective_access?.roles.some(role => role.code === 'MERCHANDISER')) return false
   // 跟单关联读取不开放独立列表；兼岗的独立授权仍逐项生效。

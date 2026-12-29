@@ -31,7 +31,7 @@ const facts = computed(() => {
   const target = placementTarget.value;
   if (!target) return [];
   return [
-    { label: '生产任务单号', value: target.task_number_snapshot },
+    { label: target.source_type === 'OFF_TASK' ? '原单号' : '生产任务单号', value: target.task_number_snapshot },
     { label: '产品', value: target.product_name_snapshot },
     { label: '本次数量', value: quantity(target) },
     { label: '日期', value: target.receipt_date }

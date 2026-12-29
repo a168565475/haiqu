@@ -122,6 +122,8 @@ export interface FinishedStockProduct {
 export interface FinishedTaskStock extends Pick<FinishedGoodsInventoryRow, 'inventory_key' | 'task_number' |
   'category' | 'product_number' | 'product_code' | 'product_name' | 'item_number' | 'specification' |
   'actual_color' | 'unit_name' | 'warehouse_name' | 'zone_name' | 'batch_count' | 'latest_inbound_time' | 'receipt_ids'> {
+  /** 不在生产任务单里的成品，task_number 是原单号 */
+  off_task?: boolean
   production_task_id: string | null; inventory_quantity: number | null; occupied_box_slots: number | null
   products: FinishedStockProduct[]
   quantity_totals: { unit: string; quantity: number }[]

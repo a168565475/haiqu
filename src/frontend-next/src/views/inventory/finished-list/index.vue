@@ -19,6 +19,7 @@ import AssemblyFinishedReceiptDialog from '../AssemblyFinishedReceiptDialog.vue'
 import AssemblyPlanPicker from '../AssemblyPlanPicker.vue';
 import ReceiptBatchColors from '../ReceiptBatchColors.vue';
 import InboundRecords from '../finished-inbound-records/index.vue';
+import OffTaskDialog from './modules/off-task-dialog.vue';
 import StockActions from './modules/stock-actions.vue';
 import StockDetailDialog from './modules/stock-detail-dialog.vue';
 import { notCalculated, outboundQuery, stockProduct, stockQuantity } from './stock-display';
@@ -54,6 +55,7 @@ const receiptRecords = ref<InstanceType<typeof InboundRecords>>();
 const detailDialog = ref<InstanceType<typeof StockDetailDialog>>();
 const warehouseConfiguration = ref<InstanceType<typeof WarehouseConfigurationDialogs>>();
 const planPickerVisible = ref(false);
+const offTaskDialog = ref<InstanceType<typeof OffTaskDialog>>();
 const finishedReceiptPlanId = ref<string | null>(null);
 
 function showTab(value: StockTab) {
@@ -85,7 +87,7 @@ function openOutbound(row?: StockRow) {
     return;
   }
   if (new Set(items.map(item => item.production_task_id || item.task_number)).size !== 1) {
-    ElMessage.warning('请只选择同一生产任务单的库存。');
+    ElMessage.warning('请只选择同一生产任务单或同一原单号的库存。');
     return;
   }
   const first = items[0]!;
@@ -113,7 +115,7 @@ async function startGuide(value: StockGuideValue, key: string) {
 
 function rowActions(row: StockRow) {
   return [
-    ...(canOutbound.value && row.production_task_id ? [{ key: 'outbound', label: '成品出库' }] : []),
+    ...(canOutbound.value && (row.production_task_id || row.off_task) ? [{ key: 'outbound', label: '成品出库' }] : []),
     { key: 'detail', label: '库存详情' }
   ];
 }
@@ -145,10 +147,12 @@ onMounted(() => {
         <StockActions
           :can-configure="canConfigure"
           :can-inbound="canInbound"
+          :can-direct="canDirect"
           :guides="guides"
           @guide="startGuide"
           @configure="warehouseConfiguration?.open($event)"
           @inbound="planPickerVisible = true"
+          @off-task="offTaskDialog?.open()"
         />
       </template>
       <template #tabs>
@@ -167,10 +171,12 @@ onMounted(() => {
         <StockActions
           :can-configure="canConfigure"
           :can-inbound="canInbound"
+          :can-direct="canDirect"
           :guides="guides"
           @guide="startGuide"
           @configure="warehouseConfiguration?.open($event)"
           @inbound="planPickerVisible = true"
+          @off-task="offTaskDialog?.open()"
         />
       </template>
 
@@ -179,7 +185,7 @@ onMounted(() => {
           <ListSearch
             v-model="draft.q"
             class="w-224px!"
-            label="搜索生产任务单号、品号、品名、货号、规格或颜色"
+            label="搜索生产任务单号、原单号、品号、品名、货号、规格或颜色"
             placeholder="任务单号、品名、货号、颜色"
             @search="stock.search"
           />
@@ -225,7 +231,7 @@ onMounted(() => {
         @selection-change="selectedRows = $event"
       >
         <ElTableColumn v-if="canOutbound" type="selection" width="44" fixed="left" />
-        <ElTableColumn label="生产任务单号" min-width="130" fixed="left" show-overflow-tooltip>
+        <ElTableColumn label="任务单号 / 原单号" min-width="150" fixed="left" show-overflow-tooltip>
           <template #default="{ row }">{{ row.task_number || '—' }}</template>
         </ElTableColumn>
         <ElTableColumn label="品名 / 规格" min-width="150">
@@ -305,6 +311,7 @@ onMounted(() => {
       @submitted="receiptSubmitted"
       @closed="finishedReceiptPlanId = null"
     />
+    <OffTaskDialog ref="offTaskDialog" @submitted="receiptSubmitted" />
     <StockDetailDialog ref="detailDialog" />
     <WarehouseConfigurationDialogs ref="warehouseConfiguration" warehouse-type="FINISHED" @saved="configurationSaved" />
   </div>

@@ -138,7 +138,7 @@ it('同一任务的不同单位各算各的，不把箱和个相加', async () =
 it('同单不同任务逐行保留各自数量、单位和仓库，整单费用及分页不重复', async () => {
   await render();
   expect(wrapper.get('h1').text()).toBe('成品出库记录');
-  expect(headings().slice(0, 2)).toEqual(['生产任务单号', '出货单号']);
+  expect(headings().slice(0, 2)).toEqual(['任务单号 / 原单号', '出货单号']);
   expect(rows()).toHaveLength(2);
   const [first, second] = rows();
   for (const value of ['HT-001', 'CODE-A', '产品A', '10×20', '红', '2,000 箱', '800 箱', '300 箱', '成品仓A']) {

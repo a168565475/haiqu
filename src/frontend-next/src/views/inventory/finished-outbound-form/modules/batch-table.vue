@@ -24,7 +24,7 @@ defineExpose({ focusFirst });
 <template>
   <div ref="table" class="outbound-table" @keydown.down.enter="focusTableInputBelow">
     <ElTable :data="rows" row-key="id" :empty-text="loading ? '加载中' : '暂无可出库批次'">
-      <ElTableColumn label="生产任务单号" min-width="126" fixed="left" show-overflow-tooltip>
+      <ElTableColumn label="任务单号 / 原单号" min-width="150" fixed="left" show-overflow-tooltip>
         <template #default="{ row }">{{ row.task_number_snapshot || '—' }}</template>
       </ElTableColumn>
       <ElTableColumn label="品名 / 规格" min-width="116">

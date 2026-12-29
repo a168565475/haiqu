@@ -70,7 +70,7 @@ const fee = (value: string | number | null | undefined) => formatAmount(String(v
       @update:page="list.changePage"
       @update:page-size="list.changePageSize"
     >
-      <ElTableColumn label="生产任务单号" min-width="126" fixed="left" show-overflow-tooltip>
+      <ElTableColumn label="任务单号 / 原单号" min-width="150" fixed="left" show-overflow-tooltip>
         <template #default="{ row }">
           <strong class="font-500">
             {{ row.line?.task_number_snapshot || row.document.task_number_snapshot || '—' }}

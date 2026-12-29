@@ -152,7 +152,7 @@ it('依次提示缺负责人、跨任务和图片不合要求，不提交', asyn
   expect(warning).toHaveBeenLastCalledWith('请选择出库负责人。');
   await chooseWorker();
   await submit();
-  expect(warning).toHaveBeenLastCalledWith('一张出货单只能包含同一生产任务单的库存。');
+  expect(warning).toHaveBeenLastCalledWith('一张出货单只能包含同一生产任务单或同一原单号的库存。');
   await quantities()[2].setValue('');
   const document = new File(['x'], '装卸.pdf');
   const upload = wrapper.getComponent(ElUpload).props('onChange') as (file: unknown, files: unknown[]) => void;

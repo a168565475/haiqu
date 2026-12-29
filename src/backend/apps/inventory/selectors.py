@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.db.models import Case, CharField, Count, DecimalField, Exists, F, Max, OuterRef, Prefetch, Q, Sum, Value, Subquery, When
-from django.db.models.functions import Cast, Coalesce
+from django.db.models.functions import Cast, Coalesce, Concat
 from django.db.models.fields.json import KeyTextTransform
 from .pipe_receipt_basis import ROOT_RECEIPT, root_receipt_line_ids
 from .product_identity import finished_product_selection_key
@@ -79,10 +79,11 @@ def visible_confirmed_material_receipts(request):
 def with_receipt_batch_key(queryset):
     """提交摘要包含请求编号，单色和历史无有效摘要的记录保留原单粒度。"""
     if queryset.model is FinishedGoodsReceipt:
-        key = When(assembly_source__payload_hash__regex=r'^[0-9a-f]{64}$', then=F('assembly_source__payload_hash'))
+        keys = (When(assembly_source__payload_hash__regex=r'^[0-9a-f]{64}$', then=F('assembly_source__payload_hash')),
+                When(off_task_source__isnull=False, then=F('off_task_source__payload_hash')))
     else:
-        key = When(source_snapshot__batch_size__gt=1, then=F('request_payload_hash'))
-    return queryset.annotate(batch_key=Case(key, default=Cast('pk', CharField()), output_field=CharField()))
+        keys = (When(source_snapshot__batch_size__gt=1, then=F('request_payload_hash')),)
+    return queryset.annotate(batch_key=Case(*keys, default=Cast('pk', CharField()), output_field=CharField()))
 
 
 def scoped_finished_receipts(queryset, request, permission='inventory.view_finishedgoodsreceipt'):
@@ -292,9 +293,11 @@ def finished_goods_inventory_rows(*, keyword="", **filters):
 
 
 def finished_task_stock_page(*, keyword, offset, limit, **filters):
-    """先限定仓、库区和权限，再按命中任一款的任务分页。无任务关联的原单单独显示。"""
-    rows = finished_goods_stock(**filters).annotate(
-        stock_task=Coalesce('production_task_product__production_task_id', 'pk'))
+    """先限定仓、库区和权限，再按命中任一款的任务分页。不在任务单里的按原单号合并，其余无任务的单独显示。"""
+    rows = finished_goods_stock(**filters).annotate(stock_task=Case(
+        When(source_type='OFF_TASK', then=Concat(Value('order:'), F('task_number_snapshot'))),
+        default=Cast(Coalesce('production_task_product__production_task_id', 'pk'), CharField()),
+        output_field=CharField()))
     tasks = _stock_matches(rows, keyword).order_by().values('stock_task').annotate(
         latest=Max('received_at')).order_by('-latest', 'stock_task')
     count = tasks.count()
@@ -326,6 +329,7 @@ def _task_stock_summary(key, rows):
     single = next(iter(totals.values())) if len(totals) == 1 else None
     return dict(**fields, inventory_key=str(key),
                 production_task_id=first.production_task_product.production_task_id if first.production_task_product_id else None,
+                off_task=first.source_type == 'OFF_TASK',
                 task_number=first.task_number_snapshot, actual_color=first.actual_color, products=list(products.values()),
                 inventory_quantity=single['quantity'] if single else None, unit_name=single['unit'] if single else '',
                 quantity_totals=list(totals.values()), receipt_ids=[str(r.pk) for r in rows], batch_count=len(rows),

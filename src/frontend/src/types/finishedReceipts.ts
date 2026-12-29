@@ -38,7 +38,7 @@ export type FinishedRecord = Omit<FinishedGoodsReceipt,'source_type' | 'received
   received_quantity: number | null
   batch_items?: FinishedRecord[]
   quantity_totals?: Record<string, number>
-  source_type:'PRODUCTION_ORDER'|'SAMPLE_INVENTORY'|'ASSEMBLY'; receipt_date:string; schedule_number:string; status?: 'PENDING'|'CONFIRMED'
+  source_type:'PRODUCTION_ORDER'|'SAMPLE_INVENTORY'|'ASSEMBLY'|'OFF_TASK'; receipt_date:string; schedule_number:string; status?: 'PENDING'|'CONFIRMED'
   confirmed_by_name?: string; confirmed_at?: string | null
   etag?: string; can_delete?: boolean
   received_before:number|null; received_after:number|null; maximum_receivable:number|null

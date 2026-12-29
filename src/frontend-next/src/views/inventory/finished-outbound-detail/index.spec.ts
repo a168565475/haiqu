@@ -88,7 +88,7 @@ it('详情展示产品数量、来源仓库、负责人、费用和装卸图片'
   await render();
   expect(api.detail).toHaveBeenCalledExactlyOnceWith('out-1');
   for (const text of ['CK-TEST', 'SC-TEST', '钢管']) expect(wrapper.text()).toContain(text);
-  expect(fact('生产任务单号')).toBe('SC-TEST、SC-OTHER');
+  expect(fact('任务单号 / 原单号')).toBe('SC-TEST、SC-OTHER');
   expect(fact('出库负责人')).toBe('测试负责人');
   expect(fact('装卸费用')).toBe('12.5');
   expect(fact('其他费用')).toBe('2');

@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   zones: vi.fn(),
   locations: vi.fn()
 }));
+const offTask = vi.hoisted(() => ({ open: vi.fn() }));
 const auth = vi.hoisted(() => ({ hasPermission: vi.fn() }));
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }));
 vi.mock('@/api/inventory', async importOriginal => ({
@@ -68,7 +69,8 @@ async function render(query: LocationQueryRaw = {}) {
           ElDialog: true,
           AppWindowDialog: DialogStub,
           AssemblyPlanPicker: true,
-          AssemblyFinishedReceiptDialog: true
+          AssemblyFinishedReceiptDialog: true,
+          OffTaskDialog: { name: 'OffTaskDialog', methods: { open: offTask.open }, template: '<i />' }
         }
       }
     }
@@ -78,6 +80,13 @@ async function render(query: LocationQueryRaw = {}) {
 const button = (text: string) => wrapper.findAll('button').find(item => item.text() === text);
 async function click(text: string) {
   await button(text)!.trigger('click');
+  await flushPromises();
+}
+/** 仓库能直接入库时先选“生产任务单”还是“不在任务单里” */
+async function startInbound(kind = 'task') {
+  const entry = wrapper.findAllComponents(ElDropdown).find(item => item.text().includes('成品入库'));
+  if (entry) entry.vm.$emit('command', kind);
+  else await button('成品入库')!.trigger('click');
   await flushPromises();
 }
 async function choose(index: number, value: string) {
@@ -201,8 +210,9 @@ it.each([
   );
   await render();
   expect(Boolean(button('成品入库'))).toBe(enabled || add);
+  expect(wrapper.findAllComponents(ElDropdown).some(item => item.text().includes('成品入库'))).toBe(enabled);
   if (!button('成品入库')) return;
-  await click('成品入库');
+  await startInbound();
   const picker = wrapper.getComponent(AssemblyPlanPicker);
   expect(picker.props('warehouseDirect')).toBe(enabled);
   picker.vm.$emit('select', 'plan-1');
@@ -216,7 +226,7 @@ it.each([
 
 it('成品入库先选装配计划再填数量，都在本页弹窗里完成', async () => {
   await render();
-  await click('成品入库');
+  await startInbound();
   const picker = wrapper.getComponent(AssemblyPlanPicker);
   expect(picker.props('modelValue')).toBe(true);
   picker.vm.$emit('select', 'plan-1');
@@ -234,9 +244,39 @@ it('成品入库先选装配计划再填数量，都在本页弹窗里完成', a
   expect(router.push).not.toHaveBeenCalled();
 });
 
+it('选“不在任务单里”打开另一张填写表，入库后刷新库存', async () => {
+  await render();
+  await startInbound('off-task');
+  expect(offTask.open).toHaveBeenCalledOnce();
+  expect(wrapper.getComponent(AssemblyPlanPicker).props('modelValue')).toBe(false);
+  wrapper.getComponent({ name: 'OffTaskDialog' }).vm.$emit('submitted');
+  await flushPromises();
+  expect(api.stock).toHaveBeenCalledTimes(2);
+});
+
+it('不在任务单里的库存照常能出库，按入库批次带过去', async () => {
+  const row = {
+    inventory_key: 'order:OLD-1',
+    task_number: 'OLD-1',
+    off_task: true,
+    products: [],
+    inventory_quantity: 5,
+    unit_name: '张',
+    receipt_ids: ['a', 'b']
+  };
+  api.stock.mockResolvedValue({ count: 1, results: [row] });
+  await render();
+  expect(wrapper.get('tbody').text()).toContain('OLD-1');
+  await wrapper.get('[data-action="outbound"]').trigger('click');
+  expect(router.push).toHaveBeenCalledWith({
+    name: 'finished-goods-outbound-new',
+    query: { receipt_ids: 'a,b' }
+  });
+});
+
 it('待确认栏里提交入库后只刷新待确认记录', async () => {
   await render({ tab: 'pending' });
-  await click('成品入库');
+  await startInbound();
   wrapper.getComponent(AssemblyPlanPicker).vm.$emit('select', 'plan-1');
   await flushPromises();
   wrapper.getComponent(AssemblyFinishedReceiptDialog).vm.$emit('submitted');
@@ -351,7 +391,7 @@ it('勾选了不同任务的库存时提示，不进入出库', async () => {
   await second.setValue(true);
   await flushPromises();
   await click('批量出库');
-  expect(warning).toHaveBeenCalledExactlyOnceWith('请只选择同一生产任务单的库存。');
+  expect(warning).toHaveBeenCalledExactlyOnceWith('请只选择同一生产任务单或同一原单号的库存。');
   expect(router.push).not.toHaveBeenCalled();
 });
 

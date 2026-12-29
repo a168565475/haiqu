@@ -162,6 +162,7 @@ class WarehouseLocation(NoPhysicalDeleteMixin, TimeStampedModel):
 class FinishedGoodsReceiptSource(models.TextChoices):
     PRODUCTION_ORDER = "PRODUCTION_ORDER", "生产订单入库"
     SAMPLE_INVENTORY = "SAMPLE_INVENTORY", "样品入库"
+    OFF_TASK = "OFF_TASK", "不在任务单里"
 
 
 class FinishedGoodsReceiptStatus(models.TextChoices):
@@ -253,6 +254,10 @@ class FinishedGoodsReceipt(TimeStampedModel):
             models.CheckConstraint(
                 condition=Q(status__in=FinishedGoodsReceiptStatus.values),
                 name="inv_receipt_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=~Q(source_type="OFF_TASK") | Q(production_task_product__isnull=True),
+                name="inv_receipt_off_task_valid",
             ),
             models.CheckConstraint(
                 condition=Q(location__isnull=False) | Q(status="PENDING", source_type="PRODUCTION_ORDER"),
@@ -1026,4 +1031,5 @@ class PublicStockCutoverControl(TimeStampedModel):
 from .internal_receipt_models import (InternalReceiptStatus, InternalSemiFinishedReceipt,
                                       InternalSemiFinishedReceiptLine)  # noqa: F401,E402
 from .assembly_receipt_models import AssemblyReceiptSource  # noqa: F401,E402
+from .off_task_receipt_models import OffTaskReceiptSource  # noqa: F401,E402
 from .consumable_models import Consumable, ConsumableMovement  # noqa: F401,E402

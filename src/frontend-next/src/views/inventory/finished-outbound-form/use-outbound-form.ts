@@ -126,7 +126,7 @@ export function useOutboundForm(focusFirst: () => void) {
     if (!form.shipment_date) return '请选择出货日期。';
     if (!selectedRows.value.length) return '请至少填写一条出库数量。';
     if (new Set(selectedRows.value.map(row => row.task_number_snapshot)).size !== 1) {
-      return '一张出货单只能包含同一生产任务单的库存。';
+      return '一张出货单只能包含同一生产任务单或同一原单号的库存。';
     }
     if (selectedRows.value.length > MAX_LINES) {
       return `每张出货单最多填写 ${MAX_LINES} 个入库批次，请分单出库。`;

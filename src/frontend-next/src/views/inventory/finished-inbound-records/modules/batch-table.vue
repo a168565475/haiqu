@@ -12,7 +12,9 @@ const emit = defineEmits<{ show: [id: string]; remove: [row: FinishedRecord] }>(
 const { batchRows, batchViewOnly, placementOptions, placementTarget } = props.state;
 
 const confirmed = computed(() => batchViewOnly.value && placementTarget.value?.status === 'CONFIRMED');
-const deletable = computed(() => !props.readOnly && batchRows.value.some(({ item }) => item.can_delete));
+const canDelete = (item: FinishedRecord) =>
+  item.can_delete === true && (!props.readOnly || item.source_type === 'OFF_TASK');
+const deletable = computed(() => batchRows.value.some(({ item }) => canDelete(item)));
 </script>
 
 <template>
@@ -64,7 +66,7 @@ const deletable = computed(() => !props.readOnly && batchRows.value.some(({ item
     <ElTableColumn v-if="deletable" label="操作" width="72" fixed="right">
       <template #default="{ row }">
         <ElButton
-          v-if="row.item.can_delete"
+          v-if="canDelete(row.item)"
           link
           type="danger"
           data-testid="delete-batch-item"

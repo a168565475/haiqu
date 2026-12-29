@@ -14,7 +14,8 @@ const api = vi.hoisted(() => ({
   placements: vi.fn(),
   confirm: vi.fn(),
   batch: vi.fn(),
-  remove: vi.fn()
+  remove: vi.fn(),
+  removeOffTask: vi.fn()
 }));
 const permissions = vi.hoisted(() => new Set<string>());
 vi.mock('@/api/finishedReceipts', () => ({
@@ -24,6 +25,7 @@ vi.mock('@/api/finishedReceipts', () => ({
   confirmAssemblyReceiptBatch: api.batch,
   deleteAssemblyReceiptRecord: api.remove
 }));
+vi.mock('@/api/offTaskReceipts', () => ({ deleteOffTaskReceipt: api.removeOffTask }));
 vi.mock('@/api/inventory', () => ({
   fetchFinishedGoodsFilterOptions: api.options,
   fetchInventoryOptions: api.placements
@@ -502,5 +504,50 @@ describe('待入库删除', () => {
     expect(api.records).toHaveBeenCalledTimes(2);
     expect(wrapper.text()).toContain('记录已被确认，不能删除。');
     expect(wrapper.find(deleteButton).exists()).toBe(false);
+  });
+});
+
+describe('不在任务单里的入库', () => {
+  const offTask = (id: string, changes = {}) => ({
+    id,
+    receipt_number: `CPRK-${id}`,
+    source_type: 'OFF_TASK',
+    source_type_display: '不在任务单里',
+    status: 'CONFIRMED',
+    task_number_snapshot: 'OLD-1',
+    product_name_snapshot: '沙滩椅',
+    received_quantity: 5,
+    unit_name: '张',
+    etag: `"${id}"`,
+    can_delete: true,
+    ...changes
+  });
+
+  it('已入库的填错了能删，出过库的没有删除', async () => {
+    api.records.mockResolvedValue({ items: [offTask('a'), offTask('b', { can_delete: false })], total: 2 });
+    await render('CONFIRMED');
+    expect(wrapper.findAll(deleteButton)).toHaveLength(1);
+    await wrapper.get(deleteButton).trigger('click');
+    await flushPromises();
+    expect(vi.mocked(ElMessageBox.confirm).mock.calls[0][0]).toContain('库存同时减掉 5 张');
+    expect(api.removeOffTask).toHaveBeenCalledExactlyOnceWith('a', '"a"');
+    expect(api.remove).not.toHaveBeenCalled();
+    expect(api.records).toHaveBeenCalledTimes(2);
+  });
+
+  it('一次入了几行的，点查看列出每行，可以单独删一行', async () => {
+    const items = [offTask('a'), offTask('b', { can_delete: false })];
+    api.records.mockResolvedValue({ items: [{ ...items[0], can_delete: false, batch_items: items }], total: 1 });
+    await render('CONFIRMED');
+    await wrapper.get('[data-action="view"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="placement-facts"]').text()).toContain('原单号');
+    expect(api.placements).not.toHaveBeenCalled();
+    const buttons = wrapper.findAll('[data-testid="delete-batch-item"]');
+    expect(buttons).toHaveLength(1);
+    await buttons[0].trigger('click');
+    await flushPromises();
+    expect(api.removeOffTask).toHaveBeenCalledExactlyOnceWith('a', '"a"');
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
   });
 });

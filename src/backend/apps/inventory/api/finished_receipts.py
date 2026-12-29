@@ -22,6 +22,7 @@ from ..assembly_receipts import (
     delete_pending_assembly_receipt,
 )
 from ..receipt_permissions import DIRECT_FINISHED_PERMISSION, can_delete_pending_receipt, receipt_record_workshops
+from ..off_task_receipts import can_delete_off_task_receipt
 from ..receipt_color_batches import confirm_finished_batch
 from ..models import FinishedGoodsReceipt, FinishedGoodsReceiptStatus
 from ..selectors import receipt_batches, require_inventory_overview, scoped_finished_receipts, with_receipt_batch_key
@@ -102,7 +103,7 @@ class FinishedBatchConfirmation(serializers.Serializer):
 
 class Filters(serializers.Serializer):
     q = serializers.CharField(required=False, allow_blank=True, max_length=150, default='')
-    source = serializers.ChoiceField(choices=['','ASSEMBLY','WAREHOUSE_DIRECT','PRODUCTION_ORDER','SAMPLE_INVENTORY'], default='')
+    source = serializers.ChoiceField(choices=['','ASSEMBLY','WAREHOUSE_DIRECT','PRODUCTION_ORDER','SAMPLE_INVENTORY','OFF_TASK'], default='')
     exclude_sample = serializers.BooleanField(default=False)
     status = serializers.ChoiceField(choices=FinishedGoodsReceiptStatus.values, required=False)
     warehouse_history = serializers.BooleanField(default=False)
@@ -125,13 +126,14 @@ def read_data(serializer_class, data):
 
 def record_queryset(request):
     return scoped_finished_receipts(receipt_batches(), request).select_related('assembly_source').annotate(
-        business_date=Coalesce('assembly_source__receipt_date', TruncDate('received_at')))
+        business_date=Coalesce('assembly_source__receipt_date', 'off_task_source__receipt_date', TruncDate('received_at')))
 
 
 def record_payload(row, request=None):
     result = dict(FinishedGoodsReceiptSerializer(row).data)
     source = getattr(row,'assembly_source',None)
-    result.update(etag=etag_for_instance(row), can_delete=bool(source and can_delete_pending_receipt(request, row, 'ASSEMBLY')),
+    result.update(etag=etag_for_instance(row), can_delete=(can_delete_off_task_receipt(request, row) if row.source_type == 'OFF_TASK'
+                    else bool(source and can_delete_pending_receipt(request, row, 'ASSEMBLY'))),
         receipt_date=str(row.business_date), schedule_number='', received_before=None, received_after=None,
         maximum_receivable=None, source_type_display='生产入库' if row.source_type=='PRODUCTION_ORDER' else row.get_source_type_display())
     if source:
@@ -154,7 +156,7 @@ def grouped_receipt_records(rows, matches, request, filters):
     start = (filters['page'] - 1) * filters['page_size']
     members = {(row['batch_key'], row['status']): [] for row in keys[start:start + filters['page_size']]}
     for row in rows.filter(batch_key__in={key for key, _ in members}).order_by(
-            'assembly_source__schedule_product__line_number', 'pk'):
+            'assembly_source__schedule_product__line_number', 'receipt_number', 'pk'):
         batch = members.get((row.batch_key, row.status))
         if batch is not None:
             batch.append(record_payload(row, request))

@@ -65,6 +65,12 @@ watch(placementVisible, shown => {
 
 const batchProducts = (row: FinishedRecord) => (row.batch_items ?? []).map(batchProduct);
 
+/** 已入库的一般只有“查看”，不在任务单里的还能删除 */
+const actionWidth = computed(() => {
+  if (pending.value) return 164;
+  return rows.value.some(row => row.can_delete) ? 140 : 84;
+});
+
 /** 待入库单把“确认入库”放在外面，其余收进菜单 */
 function rowActions(row: FinishedRecord) {
   const waiting = pending.value && row.status === 'PENDING';
@@ -74,7 +80,9 @@ function rowActions(row: FinishedRecord) {
       ? [{ key: 'confirm', label: '确认入库', disabled }]
       : []),
     { key: 'view', label: '查看' },
-    ...(waiting && row.can_delete ? [{ key: 'delete', label: '删除', danger: true, divided: true, disabled }] : [])
+    ...((waiting || row.source_type === 'OFF_TASK') && row.can_delete
+      ? [{ key: 'delete', label: '删除', danger: true, divided: true, disabled }]
+      : [])
   ];
 }
 
@@ -137,6 +145,7 @@ defineExpose({ load, loadOptions: list.loadOptions, startGuide });
           <ElOption label="装配入库" value="ASSEMBLY" />
           <ElOption v-if="!pending" label="仓库直入" value="WAREHOUSE_DIRECT" />
           <ElOption label="生产入库" value="PRODUCTION_ORDER" />
+          <ElOption v-if="!pending" label="不在任务单里" value="OFF_TASK" />
         </ElSelect>
       </ListFilters>
     </template>
@@ -203,7 +212,7 @@ defineExpose({ load, loadOptions: list.loadOptions, startGuide });
       <ElTableColumn label="状态" width="86">
         <template #default="{ row }"><StatusTag v-bind="statusTag(row)" /></template>
       </ElTableColumn>
-      <ElTableColumn label="操作" :width="pending ? 164 : 84" fixed="right">
+      <ElTableColumn label="操作" :width="actionWidth" fixed="right">
         <template #default="{ row }">
           <RowActions :label="`${row.receipt_number}操作`" :actions="rowActions(row)" @select="select(row, $event)" />
         </template>

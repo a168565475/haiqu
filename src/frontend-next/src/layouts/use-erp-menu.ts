@@ -17,6 +17,16 @@ export interface MenuSection {
 /** 甲方暂不使用的板块，只是不在菜单显示；权限、旧链接和别的单据里的入口都不受影响 */
 const hiddenModules = new Set(['customer-management', 'sample-management']);
 
+/** 车间里只看得到“外协收发”的是仓库的人，把它放到仓库下面，不单独出一个“车间” */
+function movementsUnderWarehouse(modules: MenuItem[]): MenuItem[] {
+  const workshop = modules.find(item => item.key === 'workshop-management');
+  const warehouse = modules.find(item => item.key === 'warehouse-management');
+  const only = workshop?.children?.length === 1 ? workshop.children[0] : undefined;
+  if (!warehouse?.children || only?.key !== 'workshop-outsourcing-movements') return modules;
+  const moved = { ...warehouse, children: [...warehouse.children, { ...only, section: '车间与委外' }] };
+  return modules.filter(item => item !== workshop).map(item => (item === warehouse ? moved : item));
+}
+
 /** 当前账号能看到的模块；规则与旧前端侧边栏一致 */
 export function visibleModules(auth: ReturnType<typeof useAuthStore>): MenuItem[] {
   const workshopOnly = hasWorkshopOnlyPlanAccess(auth);
@@ -29,13 +39,14 @@ export function visibleModules(auth: ReturnType<typeof useAuthStore>): MenuItem[
     return canOpenMenu(item, auth);
   };
 
-  return sidebarMenuItems
+  const modules = sidebarMenuItems
     .filter(item => !hiddenModules.has(item.key) && canShow(item))
     .flatMap(item => {
       if (!item.children) return [item];
       const children = item.children.filter(canShow);
       return children.length ? [{ ...item, children }] : [];
     });
+  return movementsUnderWarehouse(modules);
 }
 
 export function groupSections(items: MenuItem[] = []): MenuSection[] {

@@ -86,7 +86,7 @@ const {
 } = issueForm;
 
 const canGuide = computed(() => !warehouseDirect && !editing.value);
-const { guiding, closeGuide } = useGuideSwitch(() => canGuide.value);
+const { guiding, closeGuide } = useGuideSwitch(() => !warehouseDirect);
 
 const headline = computed(() => [
   { label: '生产任务单号', value: [taskNumber.value, customerName.value].filter(Boolean).join(' · ') || '—' },

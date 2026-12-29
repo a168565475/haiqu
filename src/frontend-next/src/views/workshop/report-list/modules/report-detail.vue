@@ -12,7 +12,7 @@ const props = defineProps<{
   loading: boolean;
   canEdit: boolean;
 }>();
-const emit = defineEmits<{ edit: [report: WorkReport] }>();
+const emit = defineEmits<{ edit: [report: WorkReport]; remove: [report: WorkReport] }>();
 
 /** 只有金工管件有切割长度，只有装配分生产线，别的车间不占位置 */
 const showCuttingLength = computed(() => props.report?.workshop.name === '金工车间');
@@ -66,6 +66,16 @@ const partNote = (line: WorkReportLine) => {
           <strong class="text-18px font-600">{{ formatWageMoney(report.total_amount) }}</strong>
         </span>
         <ElButton v-if="canEdit" data-testid="edit-work-report" @click="emit('edit', report)">编辑</ElButton>
+        <ElButton
+          v-if="report.can_delete"
+          class="ml-0!"
+          type="danger"
+          plain
+          data-testid="delete-work-report"
+          @click="emit('remove', report)"
+        >
+          删除
+        </ElButton>
       </div>
     </header>
     <div v-loading="loading" class="min-h-0 flex-1 border-line border-solid" :class="{ 'border-t-1': report }">

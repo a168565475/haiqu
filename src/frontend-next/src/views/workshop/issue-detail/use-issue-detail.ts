@@ -8,6 +8,7 @@ import {
   returnMaterialIssue
 } from '@/api/materialIssues';
 import { canOpenPage } from '@/router/pageAccess';
+import { guideState } from '@/components/guide/guide-start';
 import { useAuthStore } from '@/stores/auth';
 import type { MaterialIssue, MaterialIssuePreviewLine } from '@/types/materialIssue';
 import { requestMessage } from '../issue-form/request-message';
@@ -189,7 +190,7 @@ export function useIssueDetail() {
     else router.push({ name: 'workshop-scheduling' });
   }
 
-  function edit() {
+  function edit(guided = false) {
     // 旧的合并装配单不能直接改，回到装配领料重新选
     if (issue.value?.assembly_products?.length) {
       router.push({
@@ -197,7 +198,11 @@ export function useIssueDetail() {
         query: { production_task_id: taskId.value, plan_category: 'ASSEMBLY', issue_scope: 'TASK_ASSEMBLY' }
       });
     } else {
-      router.push({ name: 'material-issue-edit', params: { issueId: issueId.value } });
+      router.push({
+        name: 'material-issue-edit',
+        params: { issueId: issueId.value },
+        ...(guided ? { state: guideState } : {})
+      });
     }
   }
 

@@ -51,7 +51,8 @@ export interface IssueGuideInput {
   actions: IssueGuideActions;
 }
 
-export const issuePhases = ['选任务单', '选材料', '填数量', '核对提交'];
+export const issuePhases = (editing: boolean) =>
+  editing ? ['改错的地方', '核对提交'] : ['选任务单', '选材料', '填数量', '核对提交'];
 export const issueTables = '.issue-partitions';
 
 const find = (selector: string) => () => document.querySelector(selector);
@@ -373,6 +374,22 @@ function deadEnd(issue: IssueForm) {
   return { text: '这张单要的材料，仓库现在都没货。', tip: '等仓库收到货、入了库，再来领。' };
 }
 
+/** 改退回来的领料单：原来填的都在，只改错的地方 */
+function editSteps(issue: IssueForm, state: IssueGuideState, actions: IssueGuideActions): GuideStep[] {
+  return [
+    {
+      key: 'correct',
+      phase: 0,
+      text: '原来填的都在，哪里错了就改哪里。',
+      tip: '数量直接改；少领了哪样，点「选择」再勾上；领料人也能换。改好了点「改好了」。',
+      target: find(issueTables),
+      done: state.settled.has('corrected'),
+      action: { label: '改好了', run: () => actions.settle('corrected') }
+    },
+    { ...submitStep(issue), phase: 1 }
+  ];
+}
+
 /** 生产领料的每一步，全部由表单当前的内容推出 */
 export function issueSteps(input: IssueGuideInput): GuideStep[] {
   const { issue, picker, state, actions } = input;
@@ -380,7 +397,7 @@ export function issueSteps(input: IssueGuideInput): GuideStep[] {
     return [
       {
         key: 'overage',
-        phase: 3,
+        phase: issue.editing.value ? 1 : 3,
         text: '领的比这张单还需要的多，看看「超出数量」对不对。',
         tip: '确实要多领就点「确认提交」，填错了就点「返回修改」。',
         target: find('.issue-confirm-table'),
@@ -388,6 +405,7 @@ export function issueSteps(input: IssueGuideInput): GuideStep[] {
       }
     ];
   }
+  if (issue.editing.value) return editSteps(issue, state, actions);
   const reason = deadEnd(issue);
   if (reason) {
     const action = { label: '换一张单', run: actions.changeTask };

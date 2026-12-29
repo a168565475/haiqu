@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
 import { Guide } from '@element-plus/icons-vue';
 import { formatDateTime } from '@/utils/format';
 import { isRawIssuePipe, issueLineQuantityText } from '@/utils/materialIssueQuantities';
@@ -47,7 +47,10 @@ const {
   openRoot,
   openMetalProcessing
 } = issueDetail;
+const FixGuide = defineAsyncComponent(() => import('./fix-guide.vue'));
 const { guiding, closeGuide } = useGuideSwitch(() => true);
+/** 车间来改自己的领料单，不是仓库来发料 */
+const fixing = ref(guiding.value && window.history.state?.purpose === 'fix');
 
 const rawLines = computed(() => issue.value?.lines.filter(line => line.line_type === 'RAW') || []);
 const semiLines = computed(() => issue.value?.lines.filter(line => line.line_type === 'SEMI') || []);
@@ -133,7 +136,12 @@ onMounted(load);
           >
             金工完成登记
           </ElButton>
-          <ElButton v-if="canEdit && (isReturned || issue.status === 'DRAFT')" type="primary" @click="edit">
+          <ElButton
+            v-if="canEdit && (isReturned || issue.status === 'DRAFT')"
+            type="primary"
+            data-testid="edit-issue"
+            @click="edit(fixing && guiding)"
+          >
             修改领料单
           </ElButton>
           <template v-if="canReview && issue.status === 'PENDING_REVIEW'">
@@ -261,7 +269,15 @@ onMounted(load);
         :acting="acting"
         @submit="submitReturn"
       />
-      <ReviewGuide v-if="guiding" :detail="issueDetail" :shortage="shortage" @close="closeGuide" />
+      <FixGuide
+        v-if="guiding && fixing"
+        :issue="issue"
+        :can-edit="canEdit"
+        :reason="returnEvent?.reason"
+        :loading="loading"
+        @close="closeGuide"
+      />
+      <ReviewGuide v-else-if="guiding" :detail="issueDetail" :shortage="shortage" @close="closeGuide" />
     </section>
     <template #actions>
       <ElButton @click="back">{{ backText }}</ElButton>

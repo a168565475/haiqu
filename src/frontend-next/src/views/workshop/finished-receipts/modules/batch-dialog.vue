@@ -4,11 +4,12 @@ import { formatQuantity } from '@/utils/format';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import FactList from '@/components/page/fact-list.vue';
 import type { FinishedRecord } from '@/types/finishedReceipts';
+import { canRemove } from '../../receipt-removal/use-receipt-removal';
 import { quantity } from '../finished-display';
 
 /** 一次交了几个颜色：逐张列出原单，点单号看那一张的详情 */
-const props = defineProps<{ target?: FinishedRecord }>();
-const emit = defineEmits<{ show: [id: string] }>();
+const props = defineProps<{ target?: FinishedRecord; removing: string }>();
+const emit = defineEmits<{ show: [id: string]; remove: [row: FinishedRecord] }>();
 const visible = defineModel<boolean>({ required: true });
 
 const facts = computed(() =>
@@ -21,6 +22,7 @@ const facts = computed(() =>
       ]
     : []
 );
+const removable = computed(() => Boolean(props.target?.batch_items?.some(canRemove)));
 /** 待入库的还没有分配库位，不显示库位各列 */
 const confirmed = computed(() => props.target?.status === 'CONFIRMED');
 </script>
@@ -60,6 +62,20 @@ const confirmed = computed(() => props.target?.status === 'CONFIRMED');
           </template>
           <ElTableColumn label="备注" min-width="130" show-overflow-tooltip>
             <template #default="{ row }">{{ row.remark || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn v-if="removable" label="操作" width="72" fixed="right">
+            <template #default="{ row }">
+              <ElButton
+                v-if="canRemove(row)"
+                link
+                type="danger"
+                data-testid="remove-receipt"
+                :disabled="Boolean(removing)"
+                @click="emit('remove', row)"
+              >
+                删除
+              </ElButton>
+            </template>
           </ElTableColumn>
         </ElTable>
       </section>

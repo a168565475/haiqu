@@ -18,7 +18,7 @@ const reportForm = useReportForm();
 provideReportForm(reportForm);
 const { isEdit, form, loading, saving, total, canManageEmployees, load, refreshEmployees, save, back } = reportForm;
 const managerVisible = ref(false);
-const { guiding, closeGuide } = useGuideSwitch(() => !isEdit.value);
+const { guiding, closeGuide } = useGuideSwitch(() => true);
 
 onMounted(load);
 </script>

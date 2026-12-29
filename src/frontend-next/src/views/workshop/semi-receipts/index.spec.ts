@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import type { Router } from 'vue-router';
-import ElementPlus from 'element-plus';
+import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus';
 import { AxiosError } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/internalReceipts';
@@ -10,7 +10,11 @@ import type { SemiReceiptRecord } from '@/types/internalReceipt';
 import SemiReceipts from './index.vue';
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: {}, hasPermission: () => false }) }));
-vi.mock('@/api/internalReceipts', () => ({ fetchSemiReceiptRecords: vi.fn(), fetchSemiReceiptRecord: vi.fn() }));
+vi.mock('@/api/internalReceipts', () => ({
+  fetchSemiReceiptRecords: vi.fn(),
+  fetchSemiReceiptRecord: vi.fn(),
+  deleteInternalReceiptRecord: vi.fn()
+}));
 
 const record: SemiReceiptRecord = {
   id: 'record-1',
@@ -322,5 +326,56 @@ describe('来源详情', () => {
     finish({ ...record, production_order: 'HT-迟到' });
     await flushPromises();
     expect(dialog().get('h2').text()).toBe('HT-002');
+  });
+});
+
+describe('删掉填错的半成品入库', () => {
+  const pending: SemiReceiptRecord = {
+    ...record,
+    status: 'PENDING',
+    can_delete: true,
+    etag: '"v2"',
+    receipt_id: 'main-1'
+  };
+
+  it('自己交的、仓库还没收的可以删，取消就不动', async () => {
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel');
+    listOf([pending]);
+    await open();
+    await view(pending);
+    const press = async () => {
+      await wrapper.get('[data-testid="remove-receipt"]').trigger('click');
+      await flushPromises();
+    };
+    await press();
+    expect(api.deleteInternalReceiptRecord).not.toHaveBeenCalled();
+    confirm.mockResolvedValueOnce('confirm' as never);
+    await press();
+    expect(api.deleteInternalReceiptRecord).toHaveBeenCalledExactlyOnceWith('main-1', '"v2"');
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+  });
+
+  it('仓库刚好收了，说明原因并重新读列表', async () => {
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never);
+    const failed = vi.spyOn(ElMessage, 'error').mockReturnValue({ close: vi.fn() } as never);
+    vi.mocked(api.deleteInternalReceiptRecord).mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 409, data: { error: { message: '这张单已经入库。' } } }
+    });
+    listOf([pending]);
+    await open();
+    await view(pending);
+    await wrapper.get('[data-testid="remove-receipt"]').trigger('click');
+    await flushPromises();
+    expect(failed).toHaveBeenCalledWith('这张单已经入库。');
+    expect(api.fetchSemiReceiptRecords).toHaveBeenCalledTimes(2);
+  });
+
+  it('已经入库的、别人交的没有删除按钮', async () => {
+    await open();
+    await view(record);
+    expect(wrapper.find('[data-testid="remove-receipt"]').exists()).toBe(false);
+    await view({ ...pending, can_delete: false });
+    expect(wrapper.find('[data-testid="remove-receipt"]').exists()).toBe(false);
   });
 });

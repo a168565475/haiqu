@@ -3,6 +3,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { fetchReportingContext, fetchWorkReportTaskOptions, fetchWorkReportWorkshops } from '@/api/workshopReporting';
 import { onPageReturn } from '@/composables/usePageActive';
 import { workReportWorkshopChoices } from '@/utils/workReportWorkshopChoices';
+import { guideState } from '@/components/guide/guide-start';
 import { useAuthStore } from '@/stores/auth';
 import type { ReportingContext, ReportingOption, WorkReport, WorkReportFilters } from '@/types/workshopReporting';
 import { recordsError } from './report-format';
@@ -73,6 +74,9 @@ export function useReportRecords() {
   );
   const canCreate = computed(() => Boolean(activeFilters.value?.schedule_product_id) && mayReport.value);
   const canEdit = computed(() => auth.user?.is_superuser || auth.hasPermission('workshop_reporting.change_workreport'));
+  const canDelete = computed(
+    () => Boolean(auth.user?.is_superuser) || auth.hasPermission('workshop_reporting.delete_workreport')
+  );
   const activeWorkshopName = computed(() => {
     const { workshop_id: workshopId, plan_category: category } = activeFilters.value ?? {};
     const choice = workshopChoices.value.find(item => item.workshopId === workshopId && item.planCategory === category);
@@ -209,7 +213,7 @@ export function useReportRecords() {
     router.push({ name: 'work-report-new', query: { schedule_product_id, workshop_id, craft_id, plan_category } });
   }
 
-  function editReport(report: WorkReport) {
+  function editReport(report: WorkReport, guided = false) {
     const filters = activeFilters.value;
     const onlyTask = filters?.production_task_ids?.length === 1 ? report.production_task.id : undefined;
     const taskId = filters?.production_task_id || onlyTask;
@@ -221,7 +225,8 @@ export function useReportRecords() {
     router.push({
       name: 'work-report-edit',
       params: { reportId: report.id },
-      ...(Object.keys(query).length ? { query } : {})
+      ...(Object.keys(query).length ? { query } : {}),
+      ...(guided ? { state: guideState } : {})
     });
   }
 
@@ -254,6 +259,7 @@ export function useReportRecords() {
     mayReport,
     canCreate,
     canEdit,
+    canDelete,
     applyFilters,
     resetFilters,
     createReport,

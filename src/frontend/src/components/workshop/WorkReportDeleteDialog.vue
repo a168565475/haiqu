@@ -41,6 +41,8 @@ async function refresh() {
     else error.value = message(cause)
   } finally { busy.value = false }
 }
+// 只给新界面的操作引导看填到哪一步。
+defineExpose({ reason, busy, needsRefresh })
 </script>
 
 <template>

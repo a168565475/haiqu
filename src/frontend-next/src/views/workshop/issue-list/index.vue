@@ -24,7 +24,7 @@ import GuideEntry from '../guide/guide-entry.vue';
 import DirectIssuePicker from '../material-issues/DirectIssuePicker.vue';
 import { issueOrderingOptions, issueStatusOptions, statusTag, toListRow } from './issue-row';
 import type { IssueListRow, IssueOrdering } from './issue-row';
-import { reviewGuide } from './review-guide';
+import { fixGuide, reviewGuide } from './review-guide';
 
 const newFilters = () => ({
   search: '',
@@ -50,6 +50,9 @@ const canCreate = computed(
 );
 const canReview = computed(
   () => Boolean(auth.user?.is_superuser) || auth.hasPermission('material_issues.review_materialissue')
+);
+const canFix = computed(
+  () => Boolean(auth.user?.is_superuser) || auth.hasPermission('material_issues.change_materialissue')
 );
 const options = ref<MaterialIssueOptions>({ production_tasks: [], workshops: [], recipients: [] });
 
@@ -125,6 +128,11 @@ onMounted(() => {
       <span v-if="!canIssueDirectly" class="self-center text-secondary">生产领料从作业计划发起。</span>
       <ElButton :icon="Refresh" :loading="loading" @click="list.load">刷新</ElButton>
       <GuideEntry v-if="canCreate" :topics="['issue']" />
+      <DocGuideEntry
+        v-if="canFix"
+        :guides="[fixGuide]"
+        @pick="router.push({ ...detailRoute($event), state: { ...guideState, purpose: 'fix' } })"
+      />
       <DocGuideEntry
         v-if="canReview"
         :guides="[reviewGuide]"

@@ -10,6 +10,8 @@ export function usePlanAccess() {
   return {
     canReceiveFinished: computed(() => auth.hasPermission('inventory.add_finishedgoodsreceipt')),
     canReceiveSemi: allowed('inventory.add_internalsemifinishedreceipt', 'inventory.view_internalsemifinishedreceipt'),
+    canDeleteSemi: allowed('inventory.delete_internalsemifinishedreceipt'),
+    canDeleteFinished: allowed('inventory.delete_finishedgoodsreceipt'),
     canViewMetalProcessing: allowed('material_issues.view_metalprocessingsource'),
     canViewMaterialIssue: allowed('material_issues.view_materialissue'),
     canCreateMaterialIssue: allowed('material_issues.add_materialissue', 'material_issues.view_materialissue'),

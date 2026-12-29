@@ -79,7 +79,7 @@ useGuideFinish(
   <PageGuide
     v-model:picking="picking"
     :step="current"
-    :phases="issuePhases"
+    :phases="issuePhases(issue.editing.value)"
     topic="issue"
     :category="planCategory"
     @close="emit('close')"

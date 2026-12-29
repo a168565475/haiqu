@@ -16,7 +16,8 @@ const api = vi.hoisted(() => ({
   workshops: vi.fn(),
   count: vi.fn(),
   pending: vi.fn(),
-  confirm: vi.fn()
+  confirm: vi.fn(),
+  remove: vi.fn()
 }));
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 const auth = vi.hoisted(() => ({
@@ -40,7 +41,8 @@ vi.mock('@/api/workshopReporting', () => ({
   fetchWorkReports: api.records,
   fetchWorkReportTaskOptions: api.tasks,
   fetchWorkReportProductOptions: api.products,
-  fetchWorkReportWorkshops: api.workshops
+  fetchWorkReportWorkshops: api.workshops,
+  deleteWorkReport: api.remove
 }));
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => auth
@@ -300,6 +302,28 @@ it('待核列表允许只读查看，数量读取失败可重试', async () => {
   await flushPromises();
   expect(dialog.get('.pending-details').text()).toContain('只读可见');
   expect(dialog.findAll('button').some(item => item.text() === '整单提交')).toBe(false);
+});
+
+it('能删的报工有删除按钮，写了原因才删，删完重新读列表', async () => {
+  api.records.mockResolvedValue({ data: [{ ...report, can_delete: true, etag: '"r1"' }], meta: { total: 1 } });
+  const wrapper = mount(WorkReportList, { attachTo: document.body, global: { plugins: [ElementPlus] } });
+  await flushPromises();
+  const before = api.records.mock.calls.length;
+  await wrapper.get('[data-testid="delete-work-report"]').trigger('click');
+  await flushPromises();
+  const page = new DOMWrapper(document.body);
+  expect(page.get('.delete-confirm').attributes('disabled')).toBeDefined();
+  await page.get('#work-report-delete-reason').setValue('报重了');
+  await page.get('.delete-confirm').trigger('click');
+  await flushPromises();
+  expect(api.remove).toHaveBeenCalledExactlyOnceWith('report-1', '报重了', '"r1"');
+  expect(api.records.mock.calls.length).toBe(before + 1);
+});
+
+it('没有删除权限的报工不显示删除按钮', async () => {
+  const wrapper = mount(WorkReportList, { global: { plugins: [ElementPlus] } });
+  await flushPromises();
+  expect(wrapper.find('[data-testid="delete-work-report"]').exists()).toBe(false);
 });
 
 it('只读账号不显示新增按钮', async () => {

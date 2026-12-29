@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
+import { deleteAssemblyReceiptRecord } from '@/api/finishedReceipts';
 import { formatDate } from '@/utils/format';
 import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
@@ -10,18 +11,37 @@ import ReceiptBatchColors from '@/views/inventory/ReceiptBatchColors.vue';
 import type { FinishedRecord } from '@/types/finishedReceipts';
 import GuideEntry from '../guide/guide-entry.vue';
 import { usePlanAccess } from '../plan-list/use-plan-access';
+import { useReceiptRemoval } from '../receipt-removal/use-receipt-removal';
 import { batchProduct, locationText, quantity, receiptNumbers, statusTag, warehouseText } from './finished-display';
 import BatchDialog from './modules/batch-dialog.vue';
 import RecordDialog from './modules/record-dialog.vue';
 import { useFinishedDetail } from './use-finished-detail';
-import { useFinishedRecords } from './use-finished-records';
+import { recordErrorMessage, useFinishedRecords } from './use-finished-records';
 
-/** 车间只读查看；待入库的确认、分配库位和删除由仓库办理 */
-const { canReceiveFinished } = usePlanAccess();
+/** 车间查看自己交的货；仓库还没收的，填错了可以删掉重填 */
+const { canReceiveFinished, canDeleteFinished } = usePlanAccess();
 const detailState = useFinishedDetail();
 const { visible, detail, detailLoading, detailError, batchVisible, batchTarget, show, open, closeAll } = detailState;
 const list = useFinishedRecords(closeAll);
 const { rows, total, loading, error, draft, state, hasFilters, scoped, load, search, reset, clearPlan } = list;
+
+const { removing, removedCount, remove } = useReceiptRemoval({
+  request: deleteAssemblyReceiptRecord,
+  errorMessage: recordErrorMessage,
+  refresh: () => {
+    closeAll();
+    return load();
+  }
+});
+const openedReceipts = computed(() => {
+  if (visible.value) return detail.value ? [detail.value] : [];
+  return batchVisible.value ? (batchTarget.value?.batch_items ?? []) : [];
+});
+
+/** 点了引导才加载 */
+const RemoveGuide = defineAsyncComponent(() => import('../receipt-removal/remove-guide.vue'));
+const removeGuiding = ref(false);
+const extraGuides = computed(() => (canDeleteFinished.value ? [{ key: 'remove', title: '教我删填错的入库' }] : []));
 
 const batchProducts = (row: FinishedRecord) => (row.batch_items ?? []).map(batchProduct);
 
@@ -30,7 +50,13 @@ onMounted(load);
 
 <template>
   <ListPage title="成品入库记录">
-    <template v-if="canReceiveFinished" #actions><GuideEntry :topics="['finished']" /></template>
+    <template #actions>
+      <GuideEntry
+        :topics="canReceiveFinished ? ['finished'] : []"
+        :extras="extraGuides"
+        @extra="removeGuiding = true"
+      />
+    </template>
 
     <template v-if="scoped" #notice>
       <div class="flex-y-center shrink-0 gap-12px text-secondary" role="status">
@@ -125,7 +151,23 @@ onMounted(load);
       </template>
     </ListTable>
 
-    <BatchDialog v-model="batchVisible" :target="batchTarget" @show="show" />
-    <RecordDialog v-model="visible" :detail="detail" :loading="detailLoading" :error="detailError" />
+    <BatchDialog v-model="batchVisible" :target="batchTarget" :removing="removing" @show="show" @remove="remove" />
+    <RecordDialog
+      v-model="visible"
+      :detail="detail"
+      :loading="detailLoading"
+      :error="detailError"
+      :removing="removing"
+      @remove="remove"
+    />
+    <RemoveGuide
+      v-if="removeGuiding"
+      :opened="openedReceipts"
+      :asking="Boolean(removing)"
+      :empty="!rows.length"
+      :loading="loading || detailLoading"
+      :removed-count="removedCount"
+      @close="removeGuiding = false"
+    />
   </ListPage>
 </template>

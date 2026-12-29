@@ -36,7 +36,8 @@ const cell = (index: number, testIds: string[]) => () => {
   return input?.closest('.el-input, .el-select');
 };
 
-export function wageGuidePhases({ isMetalWorkshop, returnReason }: WageForm) {
+export function wageGuidePhases({ isMetalWorkshop, returnReason, changingApproved }: WageForm) {
+  if (changingApproved.value) return ['改工价', '核对提交'];
   if (returnReason.value) return ['照原因改', '核对提交'];
   return ['选任务单', isMetalWorkshop.value ? '选工序' : '选方案', '填工价', '核对提交'];
 }
@@ -320,14 +321,18 @@ function submitStep(wage: WageForm): GuideStep {
   };
 }
 
-/** 被退回的方案：先说为什么退回，改好了再核对提交 */
+/** 被退回的，或者给已批准的改价：在表格里改好，再核对提交 */
 function correctionSteps(wage: WageForm, { corrected }: WageGuideState, actions: WageGuideActions): GuideStep[] {
   return [
     {
       key: 'correct',
       phase: 0,
-      text: `退回原因：${wage.returnReason.value}`,
-      tip: '直接在表格里改单价、次数，或者加行、删行。改好了点「改好了」。',
+      text: wage.changingApproved.value
+        ? '要改哪道工序，直接在表格里改它的单价或次数。'
+        : `退回原因：${wage.returnReason.value}`,
+      tip: wage.changingApproved.value
+        ? '「以往工价」是现在用的价，可以对着改。不做的工序，把状态改成「作废」。改好了点「改好了」。'
+        : '直接在表格里改单价、次数，或者加行、删行。改好了点「改好了」。',
       target: find(wageTable),
       done: corrected,
       action: { label: '改好了', run: actions.corrected }
@@ -338,7 +343,7 @@ function correctionSteps(wage: WageForm, { corrected }: WageGuideState, actions:
 
 /** 新建工价的每一步，全部由表单当前的内容推出 */
 export function wageSteps(wage: WageForm, state: WageGuideState, actions: WageGuideActions): GuideStep[] {
-  if (wage.returnReason.value) return correctionSteps(wage, state, actions);
+  if (wage.returnReason.value || wage.changingApproved.value) return correctionSteps(wage, state, actions);
   const scope = scopeSteps(wage);
   if (scope.some(step => !step.done)) return scope;
   const reason = deadEnd(wage);

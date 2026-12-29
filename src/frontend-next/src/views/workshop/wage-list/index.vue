@@ -19,7 +19,7 @@ import GuideEntry from '../guide/guide-entry.vue';
 import WageSchemeDetailDialog from '../wage-schemes/WageSchemeDetailDialog.vue';
 import SchemeFilters from './modules/scheme-filters.vue';
 import { craftNames, schemeType, wageListError, wageStatusText, wageStatusTone } from './scheme-display';
-import { returnedGuide } from './returned-docs';
+import { changeGuide, returnedGuide } from './returned-docs';
 import { buildSchemeQuery, newSchemeFilters, orderingOptions } from './scheme-query';
 import type { SchemeFilters as SchemeFilterValues, SchemeOrdering } from './scheme-query';
 import { useWorkshopOptions } from './use-workshop-options';
@@ -98,7 +98,7 @@ onMounted(() => {
       <GuideEntry v-if="canCreate" :topics="['wage']" />
       <DocGuideEntry
         v-if="canChange && canSubmit"
-        :guides="[returnedGuide]"
+        :guides="[returnedGuide, changeGuide]"
         @pick="router.push({ name: 'wage-scheme-change', params: { schemeId: $event }, state: guideState })"
       />
       <ElButton v-if="canCreate" type="primary" :icon="Plus" @click="router.push({ name: 'wage-scheme-new' })">

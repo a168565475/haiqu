@@ -26,6 +26,7 @@ const {
   loadError,
   load,
   returnReason,
+  changingApproved,
   saving,
   canSubmit,
   moneyTotal,
@@ -53,7 +54,11 @@ onMounted(load);
       <div class="min-h-0 flex-col flex-1 gap-12px overflow-auto pb-12px">
         <div class="flex-y-center shrink-0 gap-12px">
           <h1 class="text-20px font-600 leading-28px">{{ title }}</h1>
-          <ElButton v-if="canSubmit && (!isChange || returnReason) && !guiding" :icon="Guide" @click="guiding = true">
+          <ElButton
+            v-if="canSubmit && (!isChange || returnReason || changingApproved) && !guiding"
+            :icon="Guide"
+            @click="guiding = true"
+          >
             教我填
           </ElButton>
         </div>

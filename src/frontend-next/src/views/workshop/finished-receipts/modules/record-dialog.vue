@@ -4,9 +4,17 @@ import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import FactList from '@/components/page/fact-list.vue';
 import type { FinishedRecord } from '@/types/finishedReceipts';
+import { canRemove } from '../../receipt-removal/use-receipt-removal';
 import { packagingFacts, receivedSummary, recordFacts, statusTag } from '../finished-display';
 
-defineProps<{ detail?: FinishedRecord; loading: boolean; error: string }>();
+defineProps<{
+  detail?: FinishedRecord;
+  loading: boolean;
+  error: string;
+  /** 正在删的单号；不传就没有删除按钮，仓库页面有自己的删除 */
+  removing?: string;
+}>();
+const emit = defineEmits<{ remove: [row: FinishedRecord] }>();
 const visible = defineModel<boolean>({ required: true });
 </script>
 
@@ -60,6 +68,18 @@ const visible = defineModel<boolean>({ required: true });
         </p>
       </div>
     </div>
-    <template #footer><ElButton @click="visible = false">关闭</ElButton></template>
+    <template #footer>
+      <ElButton
+        v-if="removing !== undefined && detail && canRemove(detail)"
+        type="danger"
+        plain
+        data-testid="remove-receipt"
+        :disabled="Boolean(removing)"
+        @click="emit('remove', detail)"
+      >
+        删除
+      </ElButton>
+      <ElButton @click="visible = false">关闭</ElButton>
+    </template>
   </AppWindowDialog>
 </template>

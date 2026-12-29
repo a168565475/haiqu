@@ -3,7 +3,7 @@ import ElementPlus, { ElNotification, ElSelect } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ReportForm from './index.vue';
 
-const api = vi.hoisted(() => ({ context: vi.fn(), price: vi.fn(), create: vi.fn(), push: vi.fn() }));
+const api = vi.hoisted(() => ({ context: vi.fn(), price: vi.fn(), create: vi.fn(), push: vi.fn(), report: vi.fn() }));
 const route = vi.hoisted(() => ({ params: {} as Record<string, string>, query: {} as Record<string, string> }));
 
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ back: vi.fn(), push: api.push }) }));
@@ -11,7 +11,7 @@ vi.mock('@/api/workshopReporting', () => ({
   createWorkReport: api.create,
   fetchPriceContext: api.price,
   fetchReportingContext: api.context,
-  fetchWorkReport: vi.fn(),
+  fetchWorkReport: api.report,
   updateWorkReport: vi.fn(),
   fetchPlanWageStatuses: vi.fn().mockResolvedValue([])
 }));
@@ -189,5 +189,42 @@ describe('教我报工', () => {
     expect(api.create).toHaveBeenCalledOnce();
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: '报工交上去了' }));
     expect(bubble().exists()).toBe(false);
+  });
+
+  it('改交过的报工：先改错的地方，再核对保存', async () => {
+    route.params = { reportId: 'report-1' };
+    route.query = {};
+    const saved = {
+      id: 'report-1',
+      production_date: '2026-12-28',
+      schedule_product_id: 'product-1',
+      product_line_id: 'line-1',
+      scheme_id: 'scheme-1',
+      recorder: '主任甲',
+      production_task: { id: 'task-1', task_number: 'HT26220' },
+      product: { name: '椅子', number: 'P1' },
+      workshop: { id: 'workshop-1', name: '车间' },
+      scope_craft: { id: 'craft-1', name: '工艺', plan_category: 'METAL' },
+      lines: [
+        {
+          id: 'saved-1',
+          scheme_line_id: 'l1',
+          work_item_id: 'l1',
+          workshop_employee_id: 'e1',
+          employee_name: '张三',
+          production_line: null,
+          quantity: '50',
+          operation_name: '割管',
+          display_name: '扶手管'
+        }
+      ]
+    };
+    api.report.mockResolvedValue({ data: saved, etag: '"7"' });
+    await openWithGuide();
+    expect(bubble().text()).toContain('哪里错了就改哪里');
+    await action('改好了')!.trigger('click');
+    await flushPromises();
+    expect(bubble().text()).toContain('点「保存修改」');
+    expect(page.get('[data-testid="guide-list"]').text()).toContain('张三 · 扶手管 · 割管：50 次');
   });
 });

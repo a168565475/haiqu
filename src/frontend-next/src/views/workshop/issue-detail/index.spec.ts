@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sayGuide } from '@/test/guide';
 import { carton, detail, metalPipe, product, semi } from '../issue-form/spec-fixtures';
 import type { useIssueDetail } from './use-issue-detail';
 import IssueDetail from './index.vue';
@@ -72,7 +73,29 @@ beforeEach(() => {
   vi.resetAllMocks();
   Object.assign(access, { superuser: true, scope: 'MODULE', permissions: [] });
 });
-afterEach(() => wrappers.splice(0).forEach(wrapper => wrapper.unmount()));
+afterEach(() => {
+  wrappers.splice(0).forEach(wrapper => wrapper.unmount());
+  window.history.replaceState(null, '');
+});
+
+describe('教我改领料单', () => {
+  it('退回的单写明原因，点修改后接着带着改', async () => {
+    window.history.replaceState({ guide: true, purpose: 'fix' }, '');
+    const events = [{ id: 'e', action: 'RETURNED', reason: '数量多了', actor: { name: '仓管甲' }, created_at: '' }];
+    const view = await detailView({ ...detail(), status: 'RETURNED', audit_events: events });
+    await sayGuide('仓库退回的原因：数量多了');
+    await view.get('[data-testid="edit-issue"]').trigger('click');
+    expect(navigation.push).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'material-issue-edit', state: { guide: true } })
+    );
+  });
+
+  it('还在仓库手里的，说明要请仓库退回', async () => {
+    window.history.replaceState({ guide: true, purpose: 'fix' }, '');
+    await detailView({ ...detail(), status: 'PENDING_REVIEW' });
+    await sayGuide('车间现在改不了');
+  });
+});
 
 describe('数量展示、库存提示与出库预检', () => {
   it.each(['PUBLIC_V2', null] as const)('待审%s超过BOM参考但可用库存足够时不报无法出库', async stockMode => {

@@ -314,6 +314,49 @@ describe('教我改退回的工价', () => {
   });
 });
 
+describe('教我改已批准的工价', () => {
+  it('在原来的明细上改，对着以往工价，改好再提交', async () => {
+    const context = reportingContext('ASSEMBLY', ['堆架子'], []);
+    const line = {
+      work_item_id: 'work-1',
+      craft_id: 'craft-1',
+      operation_id: 'operation-1',
+      display_name: '堆架子',
+      counting_mode: 'ORDER',
+      production_description: '',
+      previous_price: null,
+      revised_price: null,
+      unit_price: '0.2000',
+      times_per_product: 2,
+      declared_price: '0.4000',
+      status: 'ACTIVE',
+      note: ''
+    };
+    api.detail.mockResolvedValue({
+      data: {
+        id: 'scheme-1',
+        status: 'APPROVED',
+        schedule_product_id: 'product-1',
+        workshop: context.workshops[0],
+        crafts: context.crafts,
+        operation_product_name: '行军床',
+        remark: '',
+        events: [],
+        lines: [line]
+      },
+      etag: '"3"'
+    });
+    route.params = { schemeId: 'scheme-1' };
+    await openWithGuide(context);
+    expect(bubble().text()).toContain('要改哪道工序');
+    await typePrice(0, '0.25');
+    await action('改好了')!.trigger('click');
+    await flushPromises();
+    expect(bubble().text()).toContain('核对一下，对了就点「提交」');
+    expect(page.get('[data-testid="guide-list"]').text()).toBe('堆架子：0.5 元 / 件（0.25 × 2 次）');
+  });
+});
+
 describe('推荐工价方案', () => {
   const schemes = ['扶手椅', '夹棉扶手椅', '行军床', '床'];
   it('先找同名，再找产品名里包含的最长一个', () => {

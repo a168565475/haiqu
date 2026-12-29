@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref } from 'vue';
+import { computed, defineAsyncComponent, ref } from 'vue';
 import { Plus, Refresh } from '@element-plus/icons-vue';
+import WorkReportDeleteDialog from '@/components/workshop/WorkReportDeleteDialog.vue';
+import type { WorkReport } from '@/types/workshopReporting';
 import ListPage from '@/components/list/list-page.vue';
 import GuideEntry from '../guide/guide-entry.vue';
 import PendingWorkReportDialog from '../work-reports/PendingWorkReportDialog.vue';
@@ -40,6 +42,7 @@ const {
   mayReport,
   canCreate,
   canEdit,
+  canDelete,
   applyFilters,
   resetFilters,
   createReport,
@@ -51,11 +54,40 @@ const {
 const PendingGuide = defineAsyncComponent(() => import('./pending-guide.vue'));
 const pending = ref<InstanceType<typeof PendingWorkReportDialog>>();
 const pendingGuiding = ref(false);
-const extraGuides = [{ key: 'pending', title: '教我核实打卡报工' }];
+const FixGuide = defineAsyncComponent(() => import('./fix-guide.vue'));
+/** 正在带着改还是删 */
+const fixing = ref<'edit' | 'delete'>();
+const extraGuides = computed(() => [
+  { key: 'pending', title: '教我核实打卡报工' },
+  ...(canEdit.value ? [{ key: 'edit', title: '教我改报工' }] : []),
+  ...(canDelete.value ? [{ key: 'delete', title: '教我删报工' }] : [])
+]);
 
-function startPendingGuide() {
+function startGuide(key: string) {
+  fixing.value = key === 'edit' || key === 'delete' ? key : undefined;
+  if (fixing.value) return;
   pending.value?.openPending();
   pendingGuiding.value = true;
+}
+
+const deleteOpen = ref(false);
+const deletingReport = ref<WorkReport | null>(null);
+const deleteDialog = ref<InstanceType<typeof WorkReportDeleteDialog>>();
+/** 删掉过几张，引导据此收尾 */
+const deletedCount = ref(0);
+
+function openDelete(report: WorkReport) {
+  deletingReport.value = report;
+  deleteOpen.value = true;
+}
+function deleted() {
+  deletedCount.value += 1;
+  refresh();
+}
+
+function edit(report: WorkReport) {
+  editReport(report, fixing.value === 'edit');
+  fixing.value = undefined;
 }
 </script>
 
@@ -63,7 +95,7 @@ function startPendingGuide() {
   <ListPage title="报工记录" data-testid="work-report-days">
     <template #actions>
       <ElButton :icon="Refresh" :loading="reportLoading" :disabled="contextLoading" @click="refresh">刷新</ElButton>
-      <GuideEntry v-if="mayReport" :topics="['report']" :extras="extraGuides" @extra="startPendingGuide" />
+      <GuideEntry v-if="mayReport" :topics="['report']" :extras="extraGuides" @extra="startGuide" />
       <PendingWorkReportDialog ref="pending" @confirmed="refresh" />
       <ElButton v-if="canCreate" type="primary" :icon="Plus" data-testid="create-work-report" @click="createReport">
         新增报工
@@ -118,9 +150,24 @@ function startPendingGuide() {
         :workshop-name="activeWorkshopName"
         :loading="reportLoading"
         :can-edit="Boolean(canEdit)"
-        @edit="editReport"
+        @edit="edit"
+        @remove="openDelete"
       />
     </div>
+    <WorkReportDeleteDialog ref="deleteDialog" v-model="deleteOpen" :report="deletingReport" @deleted="deleted" />
+    <FixGuide
+      v-if="fixing"
+      :key="fixing"
+      :mode="fixing"
+      :report="selectedReport"
+      :loading="reportLoading || contextLoading"
+      :can-edit="Boolean(canEdit)"
+      :deleting="deleteOpen"
+      :reason="deleteDialog?.reason ?? ''"
+      :busy="Boolean(deleteDialog?.busy)"
+      :deleted-count="deletedCount"
+      @close="fixing = undefined"
+    />
     <PendingGuide v-if="pendingGuiding && pending" :dialog="pending" @close="pendingGuiding = false" />
   </ListPage>
 </template>

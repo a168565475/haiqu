@@ -2,14 +2,22 @@ import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import type { Router } from 'vue-router';
-import ElementPlus from 'element-plus';
+import ElementPlus, { ElMessageBox, ElNotification } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bubble, guideAction, sayGuide } from '@/test/guide';
 import { button } from '@/test/list-page';
 import FinishedReceipts from './index.vue';
 
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: {}, hasPermission: () => false }) }));
-const api = vi.hoisted(() => ({ records: vi.fn(), detail: vi.fn() }));
-vi.mock('@/api/finishedReceipts', () => ({ fetchFinishedRecords: api.records, fetchFinishedRecord: api.detail }));
+const access = vi.hoisted(() => ({ permissions: [] as string[] }));
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ user: {}, hasPermission: (code: string) => access.permissions.includes(code) })
+}));
+const api = vi.hoisted(() => ({ records: vi.fn(), detail: vi.fn(), remove: vi.fn() }));
+vi.mock('@/api/finishedReceipts', () => ({
+  fetchFinishedRecords: api.records,
+  fetchFinishedRecord: api.detail,
+  deleteAssemblyReceiptRecord: api.remove
+}));
 
 const receipt = {
   id: 'receipt-1',
@@ -53,6 +61,7 @@ async function view() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  access.permissions = [];
   api.records.mockResolvedValue({ items: [receipt], total: 1 });
 });
 afterEach(() => wrapper.unmount());
@@ -169,6 +178,7 @@ describe('一次交多个颜色', () => {
     actual_color: color,
     product_name_snapshot: '扶手椅',
     receipt_number: `R-${index}`,
+    etag: '"v1"',
     received_quantity: 3 + index,
     unit_name: '张'
   }));
@@ -198,7 +208,7 @@ describe('一次交多个颜色', () => {
     expect(api.detail).toHaveBeenCalledWith('id-1');
   });
 
-  it('待入库的可以查看各颜色的原单，不能分配库位、确认或删除', async () => {
+  it('待入库的可以查看各颜色的原单，不能分配库位、确认；填错的那一张自己能删', async () => {
     api.records.mockResolvedValue({
       items: [{ ...members[0], batch_items: members, received_quantity: 7 }],
       total: 1
@@ -210,6 +220,55 @@ describe('一次交多个颜色', () => {
     expect(table.text()).toContain('深灰');
     expect(table.text()).not.toContain('库位');
     expect(wrapper.text()).not.toContain('确认入库');
-    expect(wrapper.text()).not.toContain('删除');
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never);
+    await table.findAll('[data-testid="remove-receipt"]')[1]!.trigger('click');
+    await flushPromises();
+    expect(confirm.mock.lastCall![0]).toContain('R-1');
+    expect(api.remove).toHaveBeenCalledExactlyOnceWith('id-1', '"v1"');
+    expect(wrapper.find('[data-testid="finished-batches"]').exists()).toBe(false);
+    expect(api.records).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('教我删填错的入库', () => {
+  const start = async () => {
+    access.permissions = ['inventory.delete_finishedgoodsreceipt'];
+    await open();
+    await button(wrapper, '教我删填错的入库').trigger('click');
+    await sayGuide('点它后面的「查看」');
+  };
+
+  it('带着找到那张、删掉，删完引导结束', async () => {
+    const notify = vi.spyOn(ElNotification, 'success').mockReturnValue({ close: vi.fn() } as never);
+    let answer!: (value: never) => void;
+    vi.spyOn(ElMessageBox, 'confirm').mockReturnValue(new Promise(resolve => {
+        answer = resolve;
+      }) as never);
+    await start();
+    api.detail.mockResolvedValue({ ...receipt, etag: '"v1"' });
+    await view();
+    await sayGuide('点「删除」');
+    await wrapper.get('[data-testid="remove-receipt"]').trigger('click');
+    await sayGuide('确定是这张');
+    answer('confirm' as never);
+    await flushPromises();
+    expect(api.remove).toHaveBeenCalledWith('receipt-1', '"v1"');
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: '删掉了' }));
+    expect(bubble().exists()).toBe(false);
+  });
+
+  it('仓库已经收了的说清该找谁，没有删除按钮', async () => {
+    await start();
+    api.detail.mockResolvedValue({ ...receipt, status: 'CONFIRMED', can_delete: false });
+    await view();
+    await sayGuide('仓库已经收了这张单，车间删不了');
+    expect(wrapper.find('[data-testid="remove-receipt"]').exists()).toBe(false);
+    await guideAction('知道了');
+    expect(bubble().exists()).toBe(false);
+  });
+
+  it('没有删除权限的不显示这项引导', async () => {
+    await open();
+    expect(wrapper.text()).not.toContain('教我删填错的入库');
   });
 });

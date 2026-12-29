@@ -35,7 +35,10 @@ export function useWageForm() {
     return source.value.status === 'APPROVED' ? '变更工价方案' : '修改工价申请';
   });
 
-  return { ...scope, ...lines, ...picker, ...history, ...submission, ...loader, submitted, title };
+  /** 正在给已批准的工价改价 */
+  const changingApproved = computed(() => scope.isChange.value && source.value.status === 'APPROVED');
+
+  return { ...scope, ...lines, ...picker, ...history, ...submission, ...loader, submitted, title, changingApproved };
 }
 
 export type WageForm = ReturnType<typeof useWageForm>;

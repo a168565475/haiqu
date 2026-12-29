@@ -17,6 +17,7 @@ const pageActive = usePageActive();
 const picking = ref(false);
 const line = ref(0);
 const restSkipped = ref(false);
+const corrected = ref(false);
 const planCategory = computed(() => (report.reportCategory.value || undefined) as PlanCategory | undefined);
 
 /** 工价方案还在读时先不说话，免得闪一下“不能报工” */
@@ -35,7 +36,7 @@ const { current, focused } = useStepGuide(
   () =>
     reportSteps(
       report,
-      { line: line.value, restSkipped: restSkipped.value },
+      { line: line.value, restSkipped: restSkipped.value, corrected: corrected.value },
       {
         release: leaveField,
         closeQuantities: () => {
@@ -48,6 +49,10 @@ const { current, focused } = useStepGuide(
         },
         skipRest: () => {
           restSkipped.value = true;
+          leaveField();
+        },
+        corrected: () => {
+          corrected.value = true;
           leaveField();
         },
         changeTask: () => {
@@ -65,7 +70,10 @@ watch(report.scheme, () => {
 });
 useGuideFinish(
   report.submitted,
-  { title: '报工交上去了', message: '已经算进报工记录。报错了，可以在报工记录里打开修改。' },
+  () =>
+    report.isEdit.value
+      ? { title: '改好了', message: '数量和工钱已经按新的算。' }
+      : { title: '报工交上去了', message: '已经算进报工记录。报错了，在报工记录里点「教我改报工」。' },
   () => emit('close')
 );
 </script>
@@ -74,7 +82,7 @@ useGuideFinish(
   <PageGuide
     v-model:picking="picking"
     :step="current"
-    :phases="reportPhases"
+    :phases="reportPhases(report.isEdit.value)"
     topic="report"
     :category="planCategory"
     @close="emit('close')"

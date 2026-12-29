@@ -6,12 +6,20 @@ import ProcessingMaterialDetails from '@/components/inventory/ProcessingMaterial
 import StatusTag from '@/components/list/status-tag.vue';
 import FactList from '@/components/page/fact-list.vue';
 import type { SemiReceiptRecord } from '@/types/internalReceipt';
+import { canRemove } from '../../receipt-removal/use-receipt-removal';
 import { attributeColumns, receiptLineAttributes } from '../receipt-attributes';
 import { batchProduct, detailFacts, detailLines, statusTag } from '../receipt-display';
 
-const props = defineProps<{ detail: SemiReceiptRecord | null; loading: boolean; error: string }>();
+const props = defineProps<{
+  detail: SemiReceiptRecord | null;
+  loading: boolean;
+  error: string;
+  removing: string;
+}>();
+const emit = defineEmits<{ remove: [row: SemiReceiptRecord] }>();
 const visible = defineModel<boolean>({ required: true });
 
+const batchRemovable = computed(() => Boolean(props.detail?.batch_items?.some(canRemove)));
 const hasBatches = computed(() => Boolean(props.detail?.batch_items?.length));
 const detailTableRows = computed(() =>
   props.detail ? detailLines(props.detail).map(line => ({ line, fields: receiptLineAttributes(line) })) : []
@@ -62,6 +70,20 @@ const partLabel = computed(() => (hasBatches.value && props.detail?.plan_categor
             <ElTableColumn label="备注" min-width="140" show-overflow-tooltip>
               <template #default="{ row }">{{ row.remark || '—' }}</template>
             </ElTableColumn>
+            <ElTableColumn v-if="batchRemovable" label="操作" width="72" fixed="right">
+              <template #default="{ row }">
+                <ElButton
+                  v-if="canRemove(row)"
+                  link
+                  type="danger"
+                  data-testid="remove-receipt"
+                  :disabled="Boolean(removing)"
+                  @click="emit('remove', row)"
+                >
+                  删除
+                </ElButton>
+              </template>
+            </ElTableColumn>
           </ElTable>
         </section>
 
@@ -106,6 +128,18 @@ const partLabel = computed(() => (hasBatches.value && props.detail?.plan_categor
         </p>
       </div>
     </div>
-    <template #footer><ElButton @click="visible = false">关闭</ElButton></template>
+    <template #footer>
+      <ElButton
+        v-if="detail && !hasBatches && canRemove(detail)"
+        type="danger"
+        plain
+        data-testid="remove-receipt"
+        :disabled="Boolean(removing)"
+        @click="emit('remove', detail)"
+      >
+        删除
+      </ElButton>
+      <ElButton @click="visible = false">关闭</ElButton>
+    </template>
   </AppWindowDialog>
 </template>

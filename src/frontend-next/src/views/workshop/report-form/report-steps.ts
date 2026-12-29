@@ -13,16 +13,20 @@ export interface ReportGuideState {
   line: number;
   /** 用户已说明其余工序没做 */
   restSkipped: boolean;
+  /** 改原来的报工时，用户说已经改好了 */
+  corrected: boolean;
 }
 
 export interface ReportGuideActions {
   release: () => void;
   closeQuantities: () => void;
   skipRest: () => void;
+  corrected: () => void;
   changeTask: () => void;
 }
 
-export const reportPhases = ['选任务单', '填谁做了多少', '核对提交'];
+export const reportPhases = (isEdit: boolean) =>
+  isEdit ? ['改错的地方', '核对保存'] : ['选任务单', '填谁做了多少', '核对提交'];
 export const reportTable = '.wr-work-report-table';
 
 const field = (label: string) => () =>
@@ -160,18 +164,35 @@ function submitStep(report: ReportForm): GuideStep {
   if (problem) return { ...base, text: '还差一点才能提交。', tip: problem };
   return {
     ...base,
-    text: '核对一下，对了就点「提交报工」。',
+    text: `核对一下，对了就点「${report.isEdit.value ? '保存修改' : '提交报工'}」。`,
     list: report.filledLines().map(entry => {
       const line = report.schemeLine(entry.scheme_line_id);
       const where = entry.production_line ? `（${entry.production_line} 线）` : '';
       return `${report.employeeName(entry.workshop_employee_id)}${where} · ${lineName(line)}：${entry.quantity} ${countUnit(line)}`;
     }),
-    tip: `生产日期 ${report.form.productionDate}，工费一共 ${formatWageMoney(report.total.value)}。提交后马上算数，不用审批。`
+    tip: `生产日期 ${report.form.productionDate}，工费一共 ${formatWageMoney(report.total.value)}。${report.isEdit.value ? '保存' : '提交'}后马上算数，不用审批。`
   };
+}
+
+/** 改已经交过的报工：原来填的都在，只改错的地方 */
+function editSteps(report: ReportForm, { corrected }: ReportGuideState, actions: ReportGuideActions): GuideStep[] {
+  return [
+    {
+      key: 'correct',
+      phase: 0,
+      text: '原来报的都在表里，哪里错了就改哪里。',
+      tip: '人选错了换人，数量错了改数字，这道没做就把数量清空。改好了点「改好了」。',
+      target: () => document.querySelector(reportTable),
+      done: corrected,
+      action: { label: '改好了', run: actions.corrected }
+    },
+    { ...submitStep(report), phase: 1 }
+  ];
 }
 
 /** 报工的每一步，全部由表单当前的内容推出 */
 export function reportSteps(report: ReportForm, state: ReportGuideState, actions: ReportGuideActions): GuideStep[] {
+  if (report.isEdit.value) return editSteps(report, state, actions);
   const scope = scopeSteps(report);
   if (scope.some(step => !step.done)) return scope;
   const reason = deadEnd(report);

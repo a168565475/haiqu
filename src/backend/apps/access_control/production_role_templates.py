@@ -1,5 +1,6 @@
 """2026-11-02确认的角色目标；精确启用使用configure_confirmed_roles。"""
 from .catalog import PERMISSION_CODES, scopes_for
+from .module_operations import PICKUP_PRINTED_PIECES
 from .role_policy import CUT_PIECE_PRINTING, FOLLOWED_TASK_PERMISSIONS
 from .superuser_services import SUPERUSER_ROLE_CODES
 
@@ -125,7 +126,7 @@ def templates(workshops, coating_craft_ids=()):
     result['OUTSOURCING'] = module_rows('outsourcing.view_outsourcingorder', 'outsourcing.add_outsourcingorder',
         'outsourcing.cancel_outsourcingorder', 'outsourcing.view_outsourcingfactory',
         'outsourcing.add_outsourcingfactory', 'outsourcing.change_outsourcingfactory', 'outsourcing.disable_outsourcingfactory',
-        CUT_PIECE_PRINTING)
+        CUT_PIECE_PRINTING, PICKUP_PRINTED_PIECES)
     result['COATING_MATERIALS'] = scoped_rows((
         'outsourcing.view_outsourcingorder', 'outsourcing.confirm_dispatch_outsourcingorder',
         'outsourcing.confirm_return_outsourcingorder', 'material_issues.view_metalprocessingsource',

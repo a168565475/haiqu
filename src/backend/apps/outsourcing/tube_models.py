@@ -64,6 +64,7 @@ class TubeOutsourcingOrder(TimeStampedModel):
             ('confirm_dispatch_outsourcingorder', '可确认委外发料'),
             ('confirm_return_outsourcingorder', '可确认委外回厂'),
             ('manage_cutpieceprinting', '办理本人跟进任务的裁片丝印外发'),
+            ('pickup_printed_pieces', '可在丝印厂登记拉货送车缝'),
         ]
         ordering = ['-created_at', '-id']
         constraints = [

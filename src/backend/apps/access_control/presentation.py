@@ -123,6 +123,9 @@ def presentation(code, permission, module):
     if code == "outsourcing.manage_cutpieceprinting":
         return {"resource": "outsourcing.cutpieceprinting", "resource_name": "裁片丝印",
                 "action": "special", "action_name": "办理外发", "label": "裁片丝印 · 办理外发"}
+    if code == "outsourcing.pickup_printed_pieces":
+        return {"resource": "outsourcing.cutpieceprinting", "resource_name": "裁片丝印",
+                "action": "special", "action_name": "登记拉货", "label": "裁片丝印 · 登记拉货"}
     if code in {"outsourcing.view_outsourcingqualityreceipt", "outsourcing.confirm_outsourcingqualityreceipt"}:
         viewing = code == "outsourcing.view_outsourcingqualityreceipt"
         name = "查看" if viewing else "品质确认"

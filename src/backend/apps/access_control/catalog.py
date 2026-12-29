@@ -22,7 +22,7 @@ FULL_DATA_CODES = (
 
 PERMISSION_CODES = tuple(sorted(set(BASE_PERMISSION_CODES) | set(FULL_DATA_CODES) | set(OUTREACH_PERMISSIONS)
     | set(KNOWLEDGE_BASE_PERMISSIONS) | set(ASSISTANT_PERMISSIONS) | set(BUSINESS_PURCHASING_PERMISSIONS) | {'organizations.manage_organization', 'workshop_reporting.delete_workreport', 'procurement.add_supplierpurchasesheet', 'procurement.change_supplierpurchasesheet', 'procurement.manage_packagingpurchase',
-    'outsourcing.manage_cutpieceprinting', 'preferences.view_savedview', 'preferences.add_savedview', 'preferences.change_savedview',
+    'outsourcing.manage_cutpieceprinting', 'outsourcing.pickup_printed_pieces', 'preferences.view_savedview', 'preferences.add_savedview', 'preferences.change_savedview',
     'production_tasks.view_productiontaskcost', 'production_tasks.manage_productiontaskexpense',
     'production_task_imports.import_production_task'} | {f"access_control.{code}" for code, _, _ in EXTRA_OPERATIONS}))
 

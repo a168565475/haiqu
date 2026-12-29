@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:erp/app/feature_registry.dart';
 import 'package:erp/design/components/components.dart';
 import 'package:erp/features/auth/login_page.dart';
 import 'package:erp/features/todo/todo_page.dart';
@@ -154,6 +155,54 @@ void main() {
       expect(find.byType(LoginPage), findsOneWidget);
     });
   }
+
+  group('onShellReady', () {
+    FeatureModule module(String id, void Function() ready) =>
+        FeatureModule(id: id, onShellReady: (_, _) async => ready());
+
+    testWidgets('every module is told once, also when one of them fails', (
+      tester,
+    ) async {
+      final told = <String>[];
+      final server = signedInServer();
+      await tester.openApp(
+        server,
+        overrides: [
+          withModules([
+            module('broken', () {
+              told.add('broken');
+              throw StateError('坏了');
+            }),
+            module('fine', () => told.add('fine')),
+          ]),
+        ],
+      );
+      expect(tester.takeException(), isStateError);
+      expect(told, ['broken', 'fine']);
+      expect(find.byType(TodoPage), findsOneWidget);
+      await background(tester);
+      await foreground(tester);
+      expect(told, ['broken', 'fine']);
+    });
+
+    testWidgets('not before somebody is signed in', (tester) async {
+      var told = 0;
+      final server = signedOutServer()
+        ..on(login, signedInReply)
+        ..on(devices, deviceReply)
+        ..on(todo, emptyTodoReply);
+      await tester.openApp(
+        server,
+        overrides: [
+          withModules([module('m', () => told++)]),
+        ],
+      );
+      expect(told, 0);
+      server.replace(config, configReply(person: person()));
+      await tester.signIn();
+      expect(told, 1);
+    });
+  });
 
   testWidgets('a person without a role yet sees empty pages, not 没连上', (
     tester,

@@ -97,15 +97,18 @@ final screen = find.byKey(_screenKey);
 CookieJar _phoneCookies = CookieJar();
 
 extension AppTester on WidgetTester {
-  /// 从头打开 App，接口都由 [server] 假扮。
+  /// 从头打开 App，接口都由 [server] 假扮，[stored] 是手机上已经存着的。
   Future<void> openApp(
     FakeAdapter server, {
     String version = '1.0.0',
     List<Override> overrides = const [],
+    Map<String, String> stored = const {},
   }) async {
     usePhone();
+    // 一个测试里打开好几次时，上一次的整个丢掉。
+    await pumpWidget(const SizedBox());
     _phoneCookies = CookieJar();
-    FlutterSecureStorage.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({...stored});
     addTearDown(() => expect(server.unexpected, isEmpty));
     PackageInfo.setMockInitialValues(
       appName: '嗨趣',

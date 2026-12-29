@@ -41,11 +41,27 @@ abstract final class OutsourcingStrings {
   static const registered = '已登记';
   static const finish = '完成';
 
+  static const noAnswer = '没收到结果，再按一次不会登记重复';
+  static const notRegistered = '没登记上';
+  static const ok = '知道了';
+  static const lastRegistered = '上次那一笔已经登记上了';
+  static const lastNotRegistered = '上次那一笔没登记上';
+  static const giveUp = '不登记了';
+  static const again = '再登记一次';
+
+  static String lastWhat(String product, String pickedUp) =>
+      '$product　$pickedUp';
+  static String lastWhere(String from, String to, DateTime date) =>
+      '$from 送到 $to　${day(date)}';
+
   static const separator = '、';
 
-  static String pickedUp(int quantity, String unit) => '拉走 $quantity $unit';
-  static String received(int quantity, String unit) => '回货 $quantity $unit';
-  static String sent(int quantity, String unit) => '发出 $quantity $unit';
+  static String pickedUp(int quantity, String unit) =>
+      '拉走 $quantity $unit'.trimRight();
+  static String received(int quantity, String unit) =>
+      '回货 $quantity $unit'.trimRight();
+  static String sent(int quantity, String unit) =>
+      '发出 $quantity $unit'.trimRight();
 
   static String pickedUpBy(String who, String factories) => '$who　送到$factories';
   static String receivedParts(Iterable<(String, int)> parts) =>

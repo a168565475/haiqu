@@ -12,9 +12,14 @@ extension PageTester on WidgetTester {
   /// 打开 App 再打开 [page]，盖在标签上面，和从工作台点进去一样。
   ///
   /// 从 [page] 再打开单子时，页面上写着去的是哪种、哪一张。
-  Future<void> openOver(FakeAdapter server, Widget page) async {
+  Future<void> openOver(
+    FakeAdapter server,
+    Widget page, {
+    Map<String, String> stored = const {},
+  }) async {
     await openApp(
       server,
+      stored: stored,
       overrides: [
         withModules([
           FeatureModule(

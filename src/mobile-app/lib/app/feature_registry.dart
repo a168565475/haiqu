@@ -13,6 +13,7 @@ class FeatureModule {
     this.entries = const {},
     this.targets = const {},
     this.tab,
+    this.onShellReady,
   });
 
   final String id;
@@ -25,6 +26,10 @@ class FeatureModule {
 
   /// 这个模块自己带一个底部标签时填。
   final TabSpec? tab;
+
+  /// 主界面第一次显示出来以后（打开 App、登录以后）调一次。
+  final Future<void> Function(BuildContext context, WidgetRef ref)?
+  onShellReady;
 }
 
 class TabSpec {

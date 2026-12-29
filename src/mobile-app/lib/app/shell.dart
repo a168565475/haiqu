@@ -29,6 +29,23 @@ class _ShellState extends ConsumerState<Shell> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: _resumed);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_tellModules());
+    });
+  }
+
+  /// 挨个来，一个出错不影响别的。
+  Future<void> _tellModules() async {
+    for (final module in ref.read(featureRegistryProvider).modules) {
+      try {
+        await module.onShellReady?.call(context, ref);
+      } catch (error, stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stack),
+        );
+      }
+      if (!mounted) return;
+    }
   }
 
   @override

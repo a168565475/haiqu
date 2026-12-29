@@ -73,7 +73,8 @@ class _QtyRowState extends State<QtyRow> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final closed = widget.limit == 0;
+    // 已经填了数、后来拉光了的不能关上，得让人改。
+    final closed = widget.limit == 0 && widget.value == 0;
     final bad = widget.value > widget.limit;
     return Padding(
       padding: EdgeInsets.symmetric(

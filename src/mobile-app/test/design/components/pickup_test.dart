@@ -281,6 +281,15 @@ void main() {
     expect(tester.testTextInput.isVisible, isFalse);
   });
 
+  testWidgets('a row that ran out can still be emptied', (tester) async {
+    // 填了 200 以后别人拉光了：框要能改，不然这一笔再也登记不了。
+    await tester.pumpComponents([const _Quantity(limit: 0, value: 200)]);
+    expect(borderOf(tester).top.color, tokens.red);
+    await tester.enterText(find.byType(EditableText), '');
+    await tester.pump();
+    expect(borderOf(tester).top.color, tokens.floor);
+  });
+
   testWidgets('a locked QtyRow looks the same but cannot be focused', (
     tester,
   ) async {
@@ -358,6 +367,33 @@ void main() {
     expect(fired, ['不登记了']);
     await tester.tap(find.text('再登记一次'));
     expect(fired, ['不登记了', '再登记一次']);
+  });
+
+  testWidgets('a dialog with a choice cannot be closed with the back key', (
+    tester,
+  ) async {
+    tester.usePhone();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: testTheme(),
+        home: Builder(
+          builder: (context) => LinkText(
+            '打开',
+            onTap: () => showAppDialog(
+              context,
+              title: '上次那一笔没登记上',
+              reject: '不登记了',
+              accept: '再登记一次',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.text('上次那一笔没登记上'), findsOneWidget);
   });
 
   testWidgets('a dialog stays until a button is pressed', (tester) async {

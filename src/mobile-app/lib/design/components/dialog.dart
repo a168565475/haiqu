@@ -7,7 +7,8 @@ import 'tap.dart';
 
 enum DialogAnswer { accept, reject }
 
-/// 弹一句话出来。点外面不会关；按手机的返回键关掉时，回来的是空的。
+/// 弹一句话出来，点外面不会关。只有一个按钮的，按手机的返回键也能关；
+/// 两个按钮的必须选一个。
 Future<DialogAnswer?> showAppDialog(
   BuildContext context, {
   required String title,
@@ -23,14 +24,17 @@ Future<DialogAnswer?> showAppDialog(
     // 比正中间高一点，稿子上是自己高度的 4%。
     child: FractionalTranslation(
       translation: const Offset(0, -0.04),
-      child: AppDialog(
-        title: title,
-        strong: strong,
-        text: text,
-        reject: reject,
-        onReject: () => Navigator.pop(context, DialogAnswer.reject),
-        accept: accept,
-        onAccept: () => Navigator.pop(context, DialogAnswer.accept),
+      child: PopScope(
+        canPop: reject == null,
+        child: AppDialog(
+          title: title,
+          strong: strong,
+          text: text,
+          reject: reject,
+          onReject: () => Navigator.pop(context, DialogAnswer.reject),
+          accept: accept,
+          onAccept: () => Navigator.pop(context, DialogAnswer.accept),
+        ),
       ),
     ),
   ),

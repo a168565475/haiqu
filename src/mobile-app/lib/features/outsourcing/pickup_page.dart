@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/routes.dart';
+import '../../core/api_error.dart';
 import '../../core/session.dart';
 import '../../core/strings.dart';
 import '../../design/components/components.dart';
 import 'outsourcing_api.dart';
+import 'pending_pickup.dart';
 import 'pickup_controller.dart';
 import 'pickup_done_page.dart';
 import 'strings.dart';
@@ -32,6 +34,9 @@ class _PickupPageState extends ConsumerState<PickupPage> {
   );
   final _remark = TextEditingController();
 
+  /// 发出去没收到结果的那一笔，再按还是发它。
+  PendingPickup? _unanswered;
+
   @override
   void initState() {
     super.initState();
@@ -45,8 +50,26 @@ class _PickupPageState extends ConsumerState<PickupPage> {
     super.dispose();
   }
 
-  /// 取去向；没有直接选上的，先让人选送到哪。
+  /// 先弄清上一笔，不然返回再进来就能登记第二遍；再取去向。
   Future<void> _start() async {
+    final last = await resolvePendingPickup(
+      context,
+      ref,
+      show: (page) => context.replacePage(page),
+    );
+    if (!mounted) return;
+    switch (last) {
+      case PendingOutcome.clear:
+        await _load();
+      case PendingOutcome.unknown:
+        _form.fail();
+      case PendingOutcome.registered:
+        return;
+    }
+  }
+
+  /// 取去向；没有直接选上的，先让人选送到哪。
+  Future<void> _load() async {
     await _form.load();
     if (!mounted || _form.failed || _form.target != null) return;
     await _pickTarget();
@@ -117,12 +140,39 @@ class _PickupPageState extends ConsumerState<PickupPage> {
   }
 
   Future<void> _submit() async {
+    final person = signedInPerson(ref);
+    if (person == null) return;
     _hideKeyboard();
-    final summary = await _form.submit(_remark.text);
+    final pending = _unanswered ??= PendingPickup(
+      person: person,
+      printingOrderId: widget.printingOrderId,
+      draft: _form.draft(_remark.text),
+      summary: _form.summary(),
+    );
+    _form.sendingStarted();
+    try {
+      await ref.read(pickupSenderProvider).send(pending);
+    } on ApiError catch (error) {
+      if (!mounted) return;
+      final answered = !canRetry(error);
+      if (answered) _unanswered = null;
+      _form.sendingEnded(answered: answered);
+      if (answered) await _refused(error);
+      return;
+    }
     if (!mounted) return;
     context.replacePage(
-      PickupDonePage(summary: summary, printingOrderId: widget.printingOrderId),
+      PickupDonePage(
+        summary: pending.summary,
+        printingOrderId: pending.printingOrderId,
+      ),
     );
+  }
+
+  /// 不让登记：说为什么，再看看现在还能拉多少，填的数留着。
+  Future<void> _refused(ApiError error) async {
+    await showNotRegistered(context, error);
+    if (mounted) await _load();
   }
 
   @override
@@ -142,6 +192,7 @@ class _PickupPageState extends ConsumerState<PickupPage> {
           : BottomBar(
               sumLabel: OutsourcingStrings.total,
               sum: _form.total,
+              note: _form.unanswered ? OutsourcingStrings.noAnswer : null,
               child: PrimaryButton(
                 label: OutsourcingStrings.pickup,
                 onPressed: _form.canSubmit ? _submit : null,
@@ -160,6 +211,9 @@ class _PickupPageState extends ConsumerState<PickupPage> {
     );
   }
 
+  /// 锁住时点不动，样子照旧。
+  VoidCallback? _unlocked(VoidCallback action) => _form.locked ? null : action;
+
   List<Widget> _sections(PickupTarget target) => [
     SectionBlock(
       lead: TitleBlock(
@@ -171,7 +225,8 @@ class _PickupPageState extends ConsumerState<PickupPage> {
         KvRow.value(
           label: OutsourcingStrings.from,
           value: [KvText(_form.printer?.name ?? '')],
-          onTap: _form.printers.length > 1 ? _pickPrinter : null,
+          arrow: _form.printers.length > 1,
+          onTap: _form.printers.length > 1 ? _unlocked(_pickPrinter) : null,
         ),
         KvRow.value(
           label: OutsourcingStrings.to,
@@ -179,13 +234,17 @@ class _PickupPageState extends ConsumerState<PickupPage> {
             KvText(target.factoryNames.join(OutsourcingStrings.separator)),
             KvNumber(target.orderNumber),
           ],
-          onTap: _form.canChangeTarget ? _pickTarget : null,
+          arrow: _form.canChangeTarget,
+          onTap: _form.canChangeTarget ? _unlocked(_pickTarget) : null,
         ),
       ],
     ),
     SectionBlock(
       title: OutsourcingStrings.thisTime,
-      action: LinkText(OutsourcingStrings.fillAll, onTap: _form.fillAll),
+      action: LinkText(
+        OutsourcingStrings.fillAll,
+        onTap: _unlocked(_form.fillAll),
+      ),
       children: [
         for (final line in _form.lines)
           QtyRow(
@@ -195,6 +254,7 @@ class _PickupPageState extends ConsumerState<PickupPage> {
             limit: line.pickable,
             unit: line.unit,
             value: _form.quantityOf(line),
+            locked: _form.locked,
             onChanged: (quantity) => _form.setQuantity(line, quantity),
           ),
       ],
@@ -208,12 +268,14 @@ class _PickupPageState extends ConsumerState<PickupPage> {
             if (_form.date == _form.today)
               const KvText(OutsourcingStrings.today),
           ],
-          onTap: _pickDate,
+          arrow: true,
+          onTap: _unlocked(_pickDate),
         ),
         InputRow(
           label: OutsourcingStrings.remark,
           controller: _remark,
           hint: OutsourcingStrings.remarkHint,
+          locked: _form.locked,
         ),
       ],
     ),

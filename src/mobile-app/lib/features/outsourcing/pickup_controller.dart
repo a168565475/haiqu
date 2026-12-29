@@ -21,6 +21,22 @@ class PickupSummary {
     required this.lines,
   });
 
+  factory PickupSummary.fromJson(Json json) => PickupSummary(
+    productName: json['product_name'] as String,
+    colorName: json['color_name'] as String,
+    taskNumber: json['task_number'] as String,
+    fromFactory: json['from_factory'] as String,
+    toFactories: json['to_factories'] as String,
+    orderNumber: json['order_number'] as String,
+    unit: json['unit'] as String,
+    date: DateTime.parse(json['date'] as String),
+    total: json['total'] as int,
+    lines: [
+      for (final line in (json['lines'] as List).cast<Json>())
+        (name: line['name'] as String, quantity: line['quantity'] as int),
+    ],
+  );
+
   final String productName;
   final String colorName;
   final String taskNumber;
@@ -35,6 +51,21 @@ class PickupSummary {
   final DateTime date;
   final int total;
   final List<({String name, int quantity})> lines;
+
+  Json toJson() => {
+    'product_name': productName,
+    'color_name': colorName,
+    'task_number': taskNumber,
+    'from_factory': fromFactory,
+    'to_factories': toFactories,
+    'order_number': orderNumber,
+    'unit': unit,
+    'date': isoDate(date),
+    'total': total,
+    'lines': [
+      for (final line in lines) {'name': line.name, 'quantity': line.quantity},
+    ],
+  };
 }
 
 /// 一家丝印厂，和它那里一共可拉多少。
@@ -53,13 +84,19 @@ class PickupForm extends ChangeNotifier {
   DateTime? _date;
   bool _failed = false;
   bool _sending = false;
+  bool _unanswered = false;
   bool _disposed = false;
 
   /// 裁片 → 数量，只管选着的这家丝印厂的。
   final _quantities = <String, int>{};
 
   bool get failed => _failed;
-  bool get sending => _sending;
+
+  /// 发出去了没收到结果，只能原样再发一次。
+  bool get unanswered => _unanswered;
+
+  /// 在路上，或者没收到结果：填的都不能改，改了再发就成了另一笔。
+  bool get locked => _sending || _unanswered;
   List<PickupTarget> get targets => _targets?.targets ?? const [];
 
   /// 送到哪张车缝单，还没选就是空的。
@@ -79,13 +116,23 @@ class PickupForm extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  /// 能送的只有一张就直接选上。
+  /// 上一笔还没弄清，去向先不取。
+  void fail() {
+    _failed = true;
+    _changed();
+  }
+
+  /// 能送的只有一张就直接选上。已经选了的再取一次，填的数留着。
   Future<void> load() async {
     try {
       final targets = await fetchPickupTargets(_api, _printingOrderId);
       _targets = targets;
       _failed = false;
       _date ??= targets.today;
+      _target = targets.targets
+          .where((target) => target.planId == _target?.planId)
+          .where((target) => target.planId != null)
+          .firstOrNull;
       final open = targets.targets.where((target) => target.available);
       if (_target == null && open.length == 1) _select(open.single);
     } on StaleError {
@@ -165,6 +212,18 @@ class PickupForm extends ChangeNotifier {
 
   bool get canSubmit => total > 0 && !_over && !_sending;
 
+  /// 开始发、发完有了结果时调。[answered] 是服务器回话了没有。
+  void sendingStarted() {
+    _sending = true;
+    _changed();
+  }
+
+  void sendingEnded({required bool answered}) {
+    _sending = false;
+    _unanswered = !answered;
+    _changed();
+  }
+
   /// 服务器的今天。
   DateTime get today => _targets!.today;
 
@@ -175,27 +234,13 @@ class PickupForm extends ChangeNotifier {
     _changed();
   }
 
-  /// 登记填好的这一笔，成了就回来登记了什么。
-  Future<PickupSummary> submit(String remark) async {
-    final draft = _draft(remark);
-    final summary = _summary();
-    _sending = true;
-    _changed();
-    try {
-      await submitPickup(_api, draft);
-      return summary;
-    } finally {
-      _sending = false;
-      _changed();
-    }
-  }
-
   List<PickupLine> get _filled => [
     for (final line in lines)
       if (quantityOf(line) > 0) line,
   ];
 
-  PickupDraft _draft(String remark) {
+  /// 填好的这一笔，每次都是新的编号。
+  PickupDraft draft(String remark) {
     final target = _target!;
     return PickupDraft(
       requestId: newUuid(),
@@ -213,7 +258,7 @@ class PickupForm extends ChangeNotifier {
     );
   }
 
-  PickupSummary _summary() {
+  PickupSummary summary() {
     final target = _target!;
     final units = {for (final line in _filled) line.unit};
     return PickupSummary(

@@ -1,4 +1,9 @@
+import 'dart:convert';
+
 import 'package:erp/design/components/components.dart';
+import 'package:erp/features/outsourcing/outsourcing_api.dart';
+import 'package:erp/features/outsourcing/pending_pickup.dart';
+import 'package:erp/features/outsourcing/pickup_controller.dart';
 import 'package:erp/features/outsourcing/printing_order_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -30,12 +35,47 @@ final drawnTargets = [
   pickupTarget(planId: null, color: '黑', reason: '还没有车缝单', lines: []),
 ];
 
+/// 没收到结果就关了的一笔，照设计稿 `13` 右。登录的人在测试里是 7 号。
+PendingPickup pendingPickup({String person = '7'}) => PendingPickup(
+  person: person,
+  printingOrderId: 'p-0147',
+  draft: PickupDraft(
+    requestId: 'r-1',
+    planId: 's-0101',
+    etag: '"s-0101-v3"',
+    merged: false,
+    date: DateTime(2026, 12, 29),
+    remark: '',
+    quantities: {'c-1': 800, 'c-2': 200},
+    printLineIds: {'c-1': 'l-1', 'c-2': 'l-2'},
+  ),
+  summary: PickupSummary(
+    productName: '露营椅',
+    colorName: '卡其',
+    taskNumber: 'SC-2612-0158',
+    fromFactory: '永兴丝印',
+    toFactories: '顺发车缝',
+    orderNumber: 'CF-2612-0101',
+    unit: '件',
+    date: DateTime(2026, 12, 29),
+    total: 1000,
+    lines: const [(name: '坐布', quantity: 800), (name: '扶手套', quantity: 200)],
+  ),
+);
+
+/// 手机上存着 [pending] 时，安全存储里的样子。
+Map<String, String> storedPickup(PendingPickup? pending) => {
+  if (pending != null) 'pending_pickup': jsonEncode(pending.toJson()),
+};
+
 /// 登记拉货这一页在测试里怎么填、怎么看。
 extension PickupTester on WidgetTester {
   /// 从丝印单点“登记拉货”进来。[reply] 是几个去向，或者整个回应。
   Future<FakeAdapter> openPickup(
     Object reply, {
     String today = '2026-12-29',
+    PendingPickup? pending,
+    Object? pendingResult,
   }) async {
     final server = signedInServer()
       ..on(printing, dataReply(printingDetail()))
@@ -45,7 +85,14 @@ extension PickupTester on WidgetTester {
             ? targetsReply(reply, today: today)
             : reply,
       );
-    await openOver(server, const PrintingOrderPage('p-0147'));
+    if (pendingResult != null) {
+      server.on(pickupResult('r-1'), pendingResult);
+    }
+    await openOver(
+      server,
+      const PrintingOrderPage('p-0147'),
+      stored: storedPickup(pending),
+    );
     await tap(find.text('登记拉货'));
     await settle();
     return server;
@@ -90,6 +137,8 @@ extension PickupTester on WidgetTester {
     for (final row in widgetList<QtyRow>(find.byType(QtyRow)))
       row.label: row.value,
   };
+
+  String? get note => widget<BottomBar>(find.byType(BottomBar)).note;
 
   int? get sum => widget<BottomBar>(find.byType(BottomBar)).sum;
 

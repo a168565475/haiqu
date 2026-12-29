@@ -62,6 +62,9 @@ class PunchCardTests(PunchCase):
     def test_another_day_only_if_he_said_so(self):
         yesterday = timezone.localdate() - timedelta(days=1)
         self.refused(self.submit("核一下今天的打卡报工", date=yesterday.isoformat()), "他没有说过")
+        before = (timezone.localdate() - timedelta(days=2)).isoformat()
+        for args in ({}, {"date": before}):  # 前天没有就说没有，不能换成今天的
+            self.refused(self.submit("前天 HT90008 的打卡报工核一下", task_number="HT90008", **args), "前天 HT90008 没有等着核实")
         card = self.card("把HT90008昨天的打卡报工交了", task_number="HT90008", date=yesterday.isoformat())
         self.assertEqual(card.items.get().parameters["date"], yesterday.isoformat())
         self.press(card, self.order(day=yesterday)["etag"])

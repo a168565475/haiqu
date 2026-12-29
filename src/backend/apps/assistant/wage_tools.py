@@ -19,7 +19,7 @@ from .reasons import as_he_said
 from .spoken import knows_material, knows_task
 from .tool_queries import Found
 
-REVIEW = Intent("wage-decide", "审核工价", re.compile("审|批|同意|通过|放行|退回|退掉|退给|打回|驳回|不同意|给.{0,6}过了?$"),
+REVIEW = Intent("wage-decide", "审核工价", re.compile("审|批|签(掉|了|字|一下|$)|[拿调找]出?来|同意|通过|放行|退回|退掉|退给|打回|驳回|不同意|给.{0,6}过了?$"),
                 re.compile("(不要|不用|先不|先别|别|暂不)(急着)?(审|批|退|通过)|几级|几天|多久|流程|撤回|交上去|(交|报|送|递|提交?).{0,3}审"))
 SUBMIT = Intent("wage-hand-in", "把工价交审批", re.compile("交上去|交审|交了|交给|交一?下|提交|提上去|送审|送上去|报审|报上去|递上去|上报|(给|让|请)厂长(审|批)|交吧?$"),
                 re.compile("(不要|不用|先不|先别|别|暂不|还没)(急着)?(交|提|送|报)|交了(没|吗|几)|撤回|几级|几天|多久|流程"))

@@ -19,8 +19,8 @@ from .spoken import as_day, knows_task, normalize
 from .tool_queries import Found
 
 ACTION = "punch-submit"
-SUBMIT = Intent(ACTION, "核实打卡报工", re.compile("核一|核.{0,8}(报|数|产量)|核实|核对|核了|核掉|核完|核报工|审一|审核|交了|交上去|交一?下|提交|确认|整单交|过一?[下遍]|点头|签字|清掉|算进(去|工资)|算工[钱资]|报上去"),
-                re.compile("(不要|不用|先不|先别|别|暂不|还没)(急着)?(核|交|提|确认|报)|考勤|交了(没|吗|几)|核了(没|吗|几)"))
+SUBMIT = Intent(ACTION, "核实打卡报工", re.compile("核一|核.{0,8}(报|数|产量)|核实|核对|核了|核掉|核完|核报工|审一|审核|交了|交上去|交一?下|提交|确认|整单交|过一?[下遍]|点头|签字|清掉|补上|补核|算进(去|工资)|算工[钱资]|报上去"),
+                re.compile("(不要|不用|先不|先别|别|暂不)(急着)?(核|交|提|确认|报)|还没(核|交|提|确认|报)(?!.{0,8}(现在|这就|补|马上))|考勤|交了(没|吗|几)|核了(没|吗|几)"))
 WEEK = "一二三四五六日"
 LOOK_BACK = 30  # 这一天没有的，看看最近多少天里哪天还有
 
@@ -85,6 +85,11 @@ def note(rows: list) -> str:
 def _day(actor, args) -> date:
     today = timezone.localdate()
     if not args.get("date"):
+        said = _past_days(actor.said.words[-1:], today)
+        if said and today not in said:  # 他说了是哪天，模型漏了填：不能换成今天的
+            if len(said) > 1:
+                raise ValidationError("他说了几天的，一天一张卡，先问他核哪一天。")
+            return said.pop()
         return today
     day = date.fromisoformat(args["date"])
     if day != today and day not in _past_days(actor.said.words, today) and not actor.said.picked(ACTION, "date", args["date"]):

@@ -65,14 +65,18 @@ class SearchTests(SimpleTestCase):
         """真搜时它写过 a1234567 这种记串的网址，也常只写网站首页。"""
         seen = ["https://www.news.example/business/a74575306/camping-family-profit/", "https://www.news.example/sport/other/", "https://list.example/se", "https://shop.example/info/p746110_Barletta-Comfort-Klappstuhl.html",
                 "https://shop.example/de/p/lucca-comfort-klappstuhl-grau_117384", "https://jobs.example/jobdetail/10001-1004015916-S", "https://brandgroup.example/en/press-releases/brand-acquires-rival-a-fast-growing-innovator",
-                "https://other.example/brand-acquires-rival-ltd/", "https://retailer.example/p/othermaker-folding-camping-chair-deluxe-green"]
+                "https://other.example/brand-acquires-rival-ltd/", "https://retailer.example/p/othermaker-folding-camping-chair-deluxe-green",
+                "https://retailer.example/shop/othermaker-tall-camping-table-deluxe", "https://retailer.example/p/brandx-steel-camping-bed-deluxe"]
         for said, kept in (("https://www.news.example/business/a1234567/camping-family-profit/", seen[0]), (seen[2], seen[2]), ("https://list.example", "https://list.example"),
                            ("https://news.example/nothing/like/this", "https://news.example/"), ("https://never.example/x", "https://never.example/x"),
                            ("https://shop.example/info/p117384_Lucca-Comfort-Klappstuhl.html", "https://shop.example/de/p/lucca-comfort-klappstuhl-grau_117384"),  # 按商品号对
                            ("https://shop.example/de/p/venezia-comfort-klappstuhl", "https://shop.example/"),  # 差一个词就是别的产品，不指过去
                            ("https://jobs.example/jobdetail/10001-1003873237-S", "https://jobs.example/"),  # 编号对不上的也不指
                            ("https://www.brand.example/press/2018/brand-acquires-rival/", "https://brandgroup.example/en/press-releases/brand-acquires-rival-a-fast-growing-innovator"),  # 域名记错，同一篇
-                           ("https://www.brandx.example/products/folding-camping-chair-deluxe", "https://www.brandx.example/products/folding-camping-chair-deluxe")):  # 别家的同名产品，不换，留给后面筛掉
+                           ("https://www.brandx.example/products/folding-camping-chair-deluxe", "https://www.brandx.example/products/folding-camping-chair-deluxe"),  # 别家的同名产品，不换，留给后面筛掉
+                           ("https://www.ret.example/products/folding-camping-chair-deluxe", "https://www.ret.example/products/folding-camping-chair-deluxe"),  # 名字太短，撞进 retailer 里不算
+                           ("https://shop.brandx.example/products/tall-camping-table-deluxe", "https://shop.brandx.example/products/tall-camping-table-deluxe"),  # “shop”不是牌子名
+                           ("https://shop.brandx.co.uk/products/steel-camping-bed-deluxe", "https://retailer.example/p/brandx-steel-camping-bed-deluxe")):  # 别的网站上写着这家名字的，换
             with self.subTest(said):
                 self.assertEqual(deepseek_search._real_urls({"people": [{"source_url": said, "website": said}]}, seen), {"people": [{"source_url": kept, "website": said}]})
 

@@ -18,8 +18,9 @@ from apps.ai_gateway.models import AISettings, LLMCallLog
 from apps.ai_gateway.registry import LoggedLLMClient
 from apps.mailer.models import Suppression
 from apps.organizations.models import Employee
-from apps.outreach import imports, search, verification
+from apps.outreach import generation_queue, imports, search, verification
 from apps.outreach.models import (
+    SITE_CHECK,
     LeadCompany, LeadContact, SearchChannel, SearchRun, SearchSettings, SearchTrigger, VerifyStatus,
 )
 
@@ -176,6 +177,16 @@ class SearchFlowTests(Base, TestCase):
         self.assertEqual(found["info@gut.de"][0], "VALID")
         self.assertEqual(found["info@anders.de"], ("RISKY", "AI 搜到的邮箱，官网上没核到，发之前核实；官网上写的是 verkauf@anders.de"))
         self.assertEqual(found["info@leer.de"], ("RISKY", "AI 搜到的邮箱，官网上没核到，发之前核实"))
+
+    def test_an_unconfirmed_email_goes_last(self):
+        """官网上没核到的：写信挑人排最后；也不算“已经有邮箱”，官网上真的那个照样加进来。"""
+        lead = LeadCompany.objects.create(name="Anders", website_url="https://anders.de", country_code="DE")
+        guessed = LeadContact.objects.create(company=lead, email="info@anders.de", email_status="RISKY", email_verified_by=SITE_CHECK, is_decision_maker=True)
+        self.assertEqual(generation_queue.best_contact_per_company([guessed]), [guessed])  # 只有它时还是它
+        self.assertTrue(verification._add_site_email(lead, ["verkauf@anders.de"], "https://anders.de/kontakt"))
+        real = LeadContact.objects.get(email="verkauf@anders.de")
+        self.assertEqual(generation_queue.best_contact_per_company([guessed, real]), [real])
+        self.assertFalse(verification._add_site_email(lead, ["zwei@anders.de"], "https://anders.de/"))  # 已经有真的了
 
     def test_going_over_leaves_other_verdicts_alone(self):
         """找联系人时验证过能收信的、已经判了收不到的，官网上没有也不改。"""

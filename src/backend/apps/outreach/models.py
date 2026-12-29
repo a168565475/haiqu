@@ -182,6 +182,9 @@ class EmailStatus(models.TextChoices):
     INVALID = "INVALID", "无效"
 
 
+SITE_CHECK = "官网核对"  # email_verified_by 写这个：AI 给的邮箱，去官网核过，没核到
+
+
 class LeadContact(ArchivableModel):
     company = models.ForeignKey(LeadCompany, on_delete=models.PROTECT, related_name="contacts")
     full_name = models.CharField(max_length=150, blank=True)

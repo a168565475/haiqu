@@ -196,10 +196,11 @@ def read_site(company: LeadCompany, fetcher, *, pause: float = 1.0, look_for_ema
 
 
 def _has_usable_email(company: LeadCompany) -> bool:
-    from .models import EmailStatus, LeadContact
+    """AI 给的、官网上没核到的不算，官网上真的那个才加得进来。"""
+    from .models import SITE_CHECK, EmailStatus, LeadContact
 
     return LeadContact.objects.filter(company=company, archived_at__isnull=True).exclude(email_normalized="") \
-        .exclude(email_status=EmailStatus.INVALID).exists()
+        .exclude(email_status=EmailStatus.INVALID).exclude(email_verified_by=SITE_CHECK).exists()
 
 
 def _add_site_email(company: LeadCompany, emails: list[str], source_url: str) -> bool:

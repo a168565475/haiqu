@@ -88,14 +88,23 @@ def _codes(path: str) -> set[str]:
     return {number for part in parts for number in re.findall(r"\d{6,}", part)} | {part for part in parts if len(part) >= 8 and re.search(r"\d", part) and re.search(r"[a-z].*\d.*[a-z]", part)}
 
 
+def _brand(url: str) -> str:
+    """网址里那家的名字：shop.brandx.co.uk 是 brandx。"""
+    parts = urlsplit(url).netloc.lower().split(":")[0].split(".")[:-1]
+    if len(parts) > 1 and parts[-1] in ("co", "com", "net", "org"):
+        parts.pop()
+    return parts[-1] if parts else ""
+
+
 def _same_page(said: str, urls: list[str], *, elsewhere: bool = False) -> str:
     """看过的网页里就是它说的那一页：编号对得上，或者它网址里的词那页全都有。差一个词也不算，不然会指到别的产品上。
     ``elsewhere``：它说的网站没看过，去别的网站找。这时还要网址里带着原来那家的名字，不然会把甲牌子的事安到乙牌子头上。"""
     codes, words = _codes(urlsplit(said).path), _words(urlsplit(said).path)
     by_code = [url for url in urls if codes and all(code in unquote(url).lower() for code in codes)]
-    label = urlsplit(said).netloc.lower().removeprefix("www.").split(".")[0]
+    label = _brand(said)
+    named = [url for url in urls if not elsewhere or (len(label) >= 4 and label in unquote(url).lower())]  # 名字太短的容易撞上别的词，不换
     enough = len(words) >= (4 if codes else 3 if elsewhere else 2)  # 有编号却没对上的，要更多的词才敢认
-    found = by_code or [url for url in urls if enough and words <= _words(urlsplit(url).path) and (not elsewhere or label in unquote(url).lower())]
+    found = by_code or [url for url in named if enough and words <= _words(urlsplit(url).path)]
     return max(found, key=lambda url: (label in urlsplit(url).netloc, len(_words(urlsplit(url).path) & words), -len(url)), default="")
 
 

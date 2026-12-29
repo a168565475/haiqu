@@ -12,7 +12,7 @@ from rest_framework.exceptions import ValidationError
 from apps.mailer import queue as send_queue
 
 from . import finders, online_research, sequences, super_letters
-from .models import EmailStatus, GenerateStep, LeadContact, LeadGrade, LeadStatus, LetterStage, Sequence, VerifyStatus
+from .models import SITE_CHECK, EmailStatus, GenerateStep, LeadContact, LeadGrade, LeadStatus, LetterStage, Sequence, VerifyStatus
 
 logger = logging.getLogger(__name__)
 STUCK_AFTER = timedelta(minutes=20)  # 背调最多 10 分钟，进入写信那一步时会重新计时
@@ -24,9 +24,10 @@ EMAIL_STATUS_ORDER = {EmailStatus.VALID: 0, EmailStatus.RISKY: 1}
 
 
 def best_contact_per_company(contacts) -> list:
-    """每家公司只挑一个人：邮箱逐个验过的先于只查过域名的，再是决策人优先、能收信的优先，info@ 这类通用邮箱排后，先加进来的优先。"""
+    """每家公司只挑一个人：邮箱逐个验过的先于只查过域名的，再是决策人优先、能收信的优先，info@ 这类通用邮箱排后，先加进来的优先。
+    AI 给的、官网上没核到的邮箱排最后。"""
     def rank(contact):
-        return (contact.email_status not in EMAIL_STATUS_ORDER, not contact.is_decision_maker,
+        return (contact.email_verified_by == SITE_CHECK, contact.email_status not in EMAIL_STATUS_ORDER, not contact.is_decision_maker,
                 EMAIL_STATUS_ORDER.get(contact.email_status, 2), contact.is_generic_email, contact.created_at)
 
     best = {}

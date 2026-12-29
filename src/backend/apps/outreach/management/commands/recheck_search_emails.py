@@ -10,11 +10,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.outreach import verification
-from apps.outreach.models import CandidateResult, EmailStatus, LeadContact, SearchCandidate
+from apps.outreach.models import SITE_CHECK, CandidateResult, EmailStatus, LeadContact, SearchCandidate
 from apps.outreach.providers.registry import get_page_fetcher
 
 NOTE = "AI 搜到的邮箱，官网上没核到，发之前核实"
-CHECKED_BY = "官网核对"
 
 
 class Command(BaseCommand):
@@ -46,6 +45,6 @@ class Command(BaseCommand):
             if options["apply"]:
                 other = f"；官网上写的是 {on_site[0]}" if on_site else ""
                 LeadContact.objects.filter(pk=contact.pk, email_verified_by="").update(email_status=EmailStatus.RISKY, email_check_detail=f"{NOTE}{other}"[:200],
-                                                                email_verified_by=CHECKED_BY, email_checked_at=timezone.now(), updated_at=timezone.now())
+                                                                email_verified_by=SITE_CHECK, email_checked_at=timezone.now(), updated_at=timezone.now())
         done = "已标成有风险" if options["apply"] else "只看没改"
         self.stdout.write("，".join(f"{name} {count}" for name, count in counts.items()) + f"（{done}）")

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
-from apps.assistant import action_tools, lead_tools, schedule_tools, tube_tools, work_tools
+from apps.assistant import action_tools, lead_tools, schedule_tools, wage_tools, work_tools
 from apps.assistant.asking_now import CLAUSE, why_not
 from apps.assistant.memory import Said
 from apps.assistant.models import Pick, Proposal
@@ -25,9 +25,11 @@ from .test_asks import PickCase
 SENTENCES = json.loads((Path(__file__).parent / "sentences_now.json").read_text("utf-8"))
 INTENTS = {
     "暂停": action_tools.CHANGES["PAUSE"], "恢复": action_tools.CHANGES["RESUME"], "派工作": work_tools.ASSIGN, "改安排": work_tools.CHANGES["UPDATE"], "催办": work_tools.CHANGES["REMIND"],
-    "验收": work_tools.CHANGES["APPROVE"], "退回": work_tools.CHANGES["RETURN"], "排产": schedule_tools.CREATE, "外发": tube_tools.CREATE,
+    "验收": work_tools.CHANGES["APPROVE"], "退回": work_tools.CHANGES["RETURN"], "排产": schedule_tools.CREATE, "审工价": wage_tools.REVIEW,
     "开发信": lead_tools.SIGN_OFF, "不合适": lead_tools.MARK["UNFIT"], "恢复客户": lead_tools.MARK["RESTORE"], "写信": lead_tools.WRITE, "搜索": lead_tools.SEARCH,
 }
+RETIRED = {"外发"}  # 建喷塑外发单 2026-12-29 起带去页面填，不再在对话里认；句子原样留着
+KEPT = {name: groups for name, groups in SENTENCES.items() if name not in RETIRED}
 
 
 def passes(intent, *words: str) -> bool:
@@ -41,14 +43,14 @@ def passes(intent, *words: str) -> bool:
 
 class SentenceTests(SimpleTestCase):
     def test_every_sentence(self):
-        for name, groups in SENTENCES.items():
+        for name, groups in KEPT.items():
             for group, expected in (("yes", True), ("no", False), ("ask", False), ("leak", True)):
                 for text in groups[group]:
                     with self.subTest(f"{name} {group}：{text}"):
                         self.assertEqual(passes(INTENTS[name], text), expected)
 
     def test_the_next_thing_he_says_must_add_to_it(self):
-        for name, groups in SENTENCES.items():
+        for name, groups in KEPT.items():
             for group, expected in (("next", False), ("next_leak", True)):
                 for first, second in groups[group]:
                     with self.subTest(f"{name} {group}：{first} ／ {second}"):

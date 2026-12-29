@@ -1,54 +1,35 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { useAssistantStore } from '@/store/modules/assistant';
-import { apiErrorMessage } from '@/utils/api-error';
 import { formatDateTime } from '@/utils/format';
 import StatusTag from '@/components/list/status-tag.vue';
 import type { StatusTone } from '@/components/list/status-tone';
 import type {
-  AssistantPriceInput,
   AssistantProposal,
   AssistantProposalItem,
   AssistantProposalPress,
   AssistantProposalState
 } from '@/types/assistant';
+import { useProposal } from '../use-proposal';
 import { useRecordRefresh } from '../use-record-refresh';
-import { useReport } from '../use-report';
-import ProposalPrices from './proposal-prices.vue';
 
 /** 确认卡：写清会改什么，本人点了才执行 */
 const props = defineProps<{ proposal: AssistantProposal; turnId: string }>();
 const assistant = useAssistantStore();
 const router = useRouter();
 const refreshRecords = useRecordRefresh();
-const report = useReport();
-/** 整问已经标过“答得不对”的，卡上不再给一个 */
-const canReport = computed(() => !assistant.turns.find(turn => turn.id === props.turnId)?.reported);
-
 const states: Record<AssistantProposalState, { label: string; tone: StatusTone }> = {
-  PRICING: { label: '等你填单价', tone: 'waiting' },
+  PRICING: { label: '没有执行', tone: 'neutral' },
   WAITING: { label: '等你确认', tone: 'waiting' },
   EXPIRED: { label: '已过期', tone: 'neutral' },
   DONE: { label: '已执行', tone: 'done' },
   FAILED: { label: '没有执行', tone: 'danger' },
   CANCELLED: { label: '已取消', tone: 'neutral' }
 };
-const isOpen = (value: AssistantProposalState) => value === 'WAITING' || value === 'PRICING';
-const now = ref(Date.now());
-const timer = setInterval(() => (now.value = Date.now()), 5000);
-onBeforeUnmount(() => clearInterval(timer));
-
-/** 开着页面放久了，到点就按过期显示；真正的判断在服务器 */
-const state = computed<AssistantProposalState>(() => {
-  const { state: saved, expires_at: end } = props.proposal;
-  return isOpen(saved) && Date.parse(end) <= now.value ? 'EXPIRED' : saved;
-});
-const working = ref('');
-/** 正在改填过的单价；没重新算完之前不能确认 */
-const repricing = ref(false);
-const pricing = computed(() => state.value === 'PRICING' || (state.value === 'WAITING' && repricing.value));
+const isOpen = (value: AssistantProposalState) => value === 'WAITING';
+const { state, working, run, canReport, report } = useProposal(props);
 
 /** 几条的卡：逐条勾选，共同的内容只写一次 */
 const batch = computed(() => props.proposal.items.length > 1);
@@ -95,39 +76,6 @@ function resultOf(item: AssistantProposalItem) {
   return results[item.status];
 }
 
-/** 出错时以服务器为准：可能在别的窗口办过了，或已经过期 */
-async function run(action: string, work: () => Promise<void>, failed: (text: string) => void = ElMessage.error) {
-  if (working.value) return;
-  working.value = action;
-  try {
-    await work();
-  } catch (error) {
-    failed(apiErrorMessage(error, { fallback: '没有成功，请再试一次。' }));
-    await assistant.reloadTurn(props.turnId);
-  } finally {
-    working.value = '';
-  }
-}
-
-/** 单价没过的原因写在卡上，不能弹一下就没了 */
-const priceError = ref('');
-
-function editPrices(on: boolean) {
-  repricing.value = on;
-  priceError.value = '';
-}
-
-const savePrices = (prices: AssistantPriceInput[]) =>
-  run(
-    'price',
-    async () => {
-      priceError.value = '';
-      await assistant.priceProposal(props.turnId, props.proposal.id, prices);
-      repricing.value = false;
-    },
-    text => (priceError.value = text)
-  );
-
 const press = (action: AssistantProposalPress) =>
   run(action, async () => {
     const items = action === 'confirm' && batch.value ? [...chosen.value].sort((one, other) => one - other) : undefined;
@@ -145,14 +93,7 @@ const press = (action: AssistantProposalPress) =>
     <header class="flex flex-wrap items-center gap-8px">
       <strong class="font-600">{{ proposal.label }}</strong>
       <StatusTag :tone="states[state].tone" :label="headline" />
-      <ElButton
-        v-if="canReport"
-        text
-        class="ml-auto"
-        @click="report({ id: turnId, reported: false }, `${proposal.label} ${proposal.items[0]?.title ?? ''}`)"
-      >
-        备得不对
-      </ElButton>
+      <ElButton v-if="canReport" text class="ml-auto" @click="report">备得不对</ElButton>
     </header>
     <ElCheckbox v-if="batch && isOpen(state)" v-model="allChosen" class="h-auto!" :disabled="Boolean(working)">
       全选（{{ ready.length }} 项）
@@ -183,16 +124,6 @@ const press = (action: AssistantProposalPress) =>
         </template>
       </dl>
       <p v-if="item.error" class="text-danger" role="alert">{{ item.error }}</p>
-      <ProposalPrices
-        v-if="item.prices"
-        :prices="item.prices"
-        :editing="pricing"
-        :open="state === 'WAITING'"
-        :saving="working === 'price'"
-        :error="priceError"
-        @save="savePrices"
-        @edit="editPrices"
-      />
     </div>
     <dl v-if="shared.length" class="changes" aria-label="每一项都一样的">
       <template v-for="(row, index) in shared" :key="index">
@@ -210,7 +141,6 @@ const press = (action: AssistantProposalPress) =>
       </p>
       <footer class="flex flex-wrap items-center gap-8px">
         <ElButton
-          v-if="!pricing"
           type="primary"
           :loading="working === 'confirm'"
           :disabled="Boolean(working) || (batch && !chosen.length)"

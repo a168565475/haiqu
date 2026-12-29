@@ -1,15 +1,18 @@
 from copy import deepcopy
 from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from apps.access_control.resource_scopes import has_resource_grant
 from apps.access_control.workshop_scopes import filter_task_products
 from apps.core.api.exceptions import Conflict
 from apps.production_tasks.models import ProductionTaskProduct
 from apps.production_tasks.selectors import accessible_production_tasks
+from apps.workshop_reporting.approval import can_decide, final_approver
 from apps.workshop_reporting.api.serializers import CommentSerializer, WageSchemeApprovalSerializer, WageSchemeWriteSerializer
 from apps.workshop_reporting.api.views import _ensure_workshop_scope
+from apps.workshop_reporting.models import WageSchemeStatus
 from apps.workshop_reporting.selectors import accessible_wage_schemes
-from apps.workshop_reporting.services import approve_scheme, create_scheme, submit_scheme
+from apps.workshop_reporting.services import approve_scheme, create_scheme, return_scheme, submit_scheme
+from apps.workshop_reporting.task_wages import apply_wage_action, group_versions
 from .write_actions import BoundAction, fields, locked, validated, versioned
 
 WAGE_PERMISSIONS = {'wage-create':'workshop_reporting.add_wagescheme', 'wage-submit':'workshop_reporting.submit_wagescheme',
@@ -77,3 +80,51 @@ def bind_wage(request, action, pk, params, request_id):
                                 'operation_name_snapshot', 'unit_name_snapshot', 'status'))}
         effect = '按 ERP 流程送审或批准工价方案；本接口不提供撤销。'
     return BoundAction(scoped.headers['If-Match'], before, run, effect)
+
+
+DECIDE = 'workshop_reporting.approve_wagescheme'
+
+
+def _after(scheme, decision):
+    if decision == 'RETURN':
+        return {'status': str(WageSchemeStatus.RETURNED)}
+    approver = final_approver()
+    if approver and scheme.status == WageSchemeStatus.PENDING_APPROVAL:
+        return {'status': str(WageSchemeStatus.PENDING_FINAL), 'next_approver': approver.display_name}
+    return {'status': str(WageSchemeStatus.APPROVED), 'effective_from': str(timezone.localdate())}
+
+
+def bind_decision(request, action, pk, params, request_id):
+    """批准或退回一份工价，和工价方案页上的两个按钮同一套规则：两级审批、改价的版本、整单几款一起批。
+
+    只给 ERP 站内的智能体用，外部连接没有这一项。``decision`` 不填是先看是哪一份；``revision`` 是本人看到的那一版。
+    """
+    fields(params, ['decision', 'comment', 'revision'])
+    decision = params.get('decision')
+    scheme = locked(accessible_wage_schemes(request, permission=DECIDE), pk)
+    if not can_decide(request, scheme):
+        raise Conflict(f'这份工价现在不用你审批：{scheme.get_status_display()}。')
+    if decision and params.get('revision') != scheme.revision:
+        raise Conflict('这份工价刚改过，请看过新的再办。')
+    comment = validated(CommentSerializer, {'comment': params.get('comment', '')})['comment'].strip()
+    if decision == 'RETURN' and len(''.join(comment.split())) < 2:
+        raise ValidationError('退回要写原因，至少 2 个字。')
+    scoped = versioned(request, scheme)
+    after = _after(scheme, decision)
+
+    def run(*, preview):
+        if not decision:
+            return {}
+        if decision == 'APPROVE':
+            apply_wage_action(approve_scheme, scheme_id=pk, actor=request.employee, request=scoped, comment=comment, **({'preview': True} if preview else {}))
+        elif not preview:
+            apply_wage_action(return_scheme, scheme_id=pk, actor=request.employee, request=scoped, comment=comment)
+        return after
+
+    submitted = scheme.events.filter(action='SUBMITTED').select_related('actor_employee').order_by('-scheme_revision', '-created_at', '-pk').first()
+    versions = group_versions(scheme)
+    before = {'task_number': scheme.product_line.production_task.task_number, 'status': scheme.status, 'revision': scheme.revision,
+              'products': list(dict.fromkeys(row.product_name_snapshot for row in versions)), 'lines': len(versions),
+              'workshop': scheme.workshop.name, 'craft': scheme.scope_craft.name, 'change': bool(scheme.parent_scheme_id),
+              'submitted_by': submitted.actor_employee.display_name if submitted else scheme.created_by_employee.display_name}
+    return BoundAction(scoped.headers['If-Match'], before, run, '批准或退回一份工价方案，和工价方案页上的按钮一样。')

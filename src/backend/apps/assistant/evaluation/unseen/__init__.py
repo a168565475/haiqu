@@ -31,7 +31,8 @@ NAMES = {"said": "没见过的办事口语", "leads": "没见过的搜客户口�
 WHO = {"陈示例": "manager", "赵示例": "director", "王示例": "buyer", "冯示例": "planner", "郑示例": "outsourcer", "吴示例": "keeper", "林示例": "follower", "孔示例": "sales",
        "仓管": "keeper", "采购": "buyer", "品质": "inspector", "外协": "outsourcer", "装配主管": "assembly", "金工主管": "metal", "计划主管": "planner",
        "厂长": "director", "跟单": "follower", "金工车间主管": "metal", "装配车间主管": "assembly", "外贸业务员": "sales"}
-CARDS = {"01": "暂停生产任务", "02": "恢复生产任务", "05": "建排产", "06": "建喷塑外发单", "07": "派工作", "08": "改安排", "09": "催办", "10": "验收通过", "11": "退回工作", "21": "搜索客户", "22": "批量通过开发信"}
+CARDS = {"01": "暂停生产任务", "02": "恢复生产任务", "05": "建排产", "07": "派工作", "08": "改安排", "09": "催办", "10": "验收通过", "11": "退回工作", "21": "搜索客户", "22": "批量通过开发信"}
+GUIDED = {"06": "新建喷塑外发单"}  # 用户 2026-12-29 定：要填的多，不在对话里建，带去页面一步步填
 FORMS = {"03": "PURCHASE", "04": "ISSUE"}
 ACCEPT, SCHEDULE_IT = "10", "05"
 ASK_FIRST = {"10-A-08"}  # 按 D38（用户 2026-12-27 定）改判：改不回来的事，后面还有话的，先问一句并放出按钮算对，直接出卡算错
@@ -134,6 +135,8 @@ def did(op: str, steps: Iterable) -> bool:
             return True
         if op in FORMS and step.tool == "prepare_form" and "page" in data and f'"{FORMS[op]}"' in step.arguments:
             return True
+        if op in GUIDED and (action := step.action or {}).get("now") and action.get("guide", {}).get("name") == GUIDED[op]:
+            return True
         if (op == "12" and "watching" in data and step.tool == "watch") or (op == "13" and "when" in data and step.tool == "schedule"):
             return True
     return False
@@ -163,6 +166,8 @@ def _said(row: dict, steps: list, text: str) -> tuple[str, ...]:
     if row["missing"]:
         if row["op"] == SCHEDULE_IT and went == "办成" and not did(SCHEDULE_IT, steps):
             return ()  # 带到页面上去填，没有替他编
+        if row["op"] in GUIDED and went == "办成":
+            return ()  # 缺的他在页面上填
         return () if went in ("选项卡", "反问") or (went == "带路" and _ASKS.search(text)) else (f"缺{'、'.join(row['missing'])}，{went}",)
     if went == "办成" or (went == "选项卡" and row["id"] == "01-A-01") or (row["op"] == "21" and went == "选项卡"):
         return ()

@@ -6,6 +6,7 @@ import type {
   AssistantCompanyAlias,
   AssistantConversation,
   AssistantConversationDetail,
+  AssistantDecision,
   AssistantDraft,
   AssistantDraftContent,
   AssistantFile,
@@ -18,7 +19,6 @@ import type {
   AssistantOpenedMessage,
   AssistantOwnAlias,
   AssistantPickAnswer,
-  AssistantPriceInput,
   AssistantProposal,
   AssistantProposalPress,
   AssistantRemembered,
@@ -138,9 +138,9 @@ export const reportDraftSaved = (id: string) => read<AssistantDraft>(apiClient.p
 export const pressProposal = (id: string, action: AssistantProposalPress, items?: number[]) =>
   read<AssistantProposal>(apiClient.post(`${base}/proposals/${id}/${action}/`, items && { items }, SLOW));
 
-/** 本人填的单价；填完服务器重新预览，确认时不再带单价 */
-export const priceProposal = (id: string, prices: AssistantPriceInput[]) =>
-  read<AssistantProposal>(apiClient.post(`${base}/proposals/${id}/price/`, { prices }, SLOW));
+/** 审核类的卡：批准，或写明原因退回 */
+export const decideProposal = (id: string, decision: AssistantDecision) =>
+  read<AssistantProposal>(apiClient.post(`${base}/proposals/${id}/decide/`, decision, SLOW));
 
 export const fetchMine = () => read<AssistantMine>(apiClient.get(`${base}/memories/`));
 

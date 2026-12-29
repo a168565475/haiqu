@@ -14,6 +14,14 @@ const api = vi.hoisted(() => ({ list: vi.fn(), options: vi.fn() }));
 const late = vi.hoisted(() => ({ sewing: vi.fn(), printing: vi.fn() }));
 vi.mock('@/api/sewingOutsourcingWorkbench', () => ({ getSewingOverview: late.sewing }));
 vi.mock('@/api/cutPiecePrinting', () => ({ fetchUnorderedPrinting: late.printing }));
+vi.mock('@/api/tubeOutsourcing', () => {
+  const task = (number: string) => ({
+    id: number,
+    task_number: number,
+    products: [{ product_name: '躺椅', schedule_product_id: `s-${number}` }]
+  });
+  return { fetchTubeOptions: async () => ({ tasks: [task('HT7'), task('HT8')] }) };
+});
 const permissions = vi.hoisted(() => ({ superuser: true, values: [] as string[] }));
 vi.mock('@/api/unifiedOutsourcing', async original => ({
   ...(await original<object>()),
@@ -150,11 +158,24 @@ describe('该开还没开的外协单', () => {
     });
   });
 
+  it('教我开喷塑外发单：列还没建过单的，选了就带着开', async () => {
+    const { push } = await open();
+    requestGuide({ path: '/list', key: 'powder-order', keyword: 'ht7' });
+    await vi.waitFor(() => expect(rows()).toEqual(['HT7']));
+    await body.get('[data-testid="guide-task"]').trigger('click');
+    expect(push).toHaveBeenCalledWith({
+      name: 'workshop-outsourcing-tube-new',
+      query: { schedule_product_id: 's-HT7' },
+      state: { guide: true }
+    });
+  });
+
   it('只给开得了的引导', async () => {
     permissions.superuser = false;
     permissions.values = ['outsourcing.view_outsourcingorder', 'outsourcing.add_outsourcingorder'];
     await open();
-    expect(button(wrapper, '教我开车缝外发单').exists()).toBe(true);
+    requestGuide({ path: '/list', key: 'powder-order', keyword: '' });
+    await vi.waitFor(() => expect(rows()).toEqual(['HT8', 'HT7']));
     wrapper.unmount();
     permissions.values = ['outsourcing.manage_cutpieceprinting'];
     await open();

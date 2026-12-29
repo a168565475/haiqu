@@ -8,6 +8,7 @@ from datetime import date, datetime
 
 from django.conf import settings
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 from apps.access_control.module_policy import has_permission
 from apps.assistant_api.factory_work import perform_work
@@ -19,9 +20,9 @@ from apps.workshop_config.models import Craft
 
 from . import lead_actions
 from .pages import as_page, outsourcing_path, schedule_path, task_path, work_path
-from .tube_orders import may_create_tube, run_tube, tube_rows
+from .tube_orders import tube_rows
 
-PRODUCTION_TASK, FACTORY_WORK, OUTSOURCING = "PRODUCTION_TASK", "FACTORY_WORK", "OUTSOURCING"
+PRODUCTION_TASK, FACTORY_WORK, OUTSOURCING, WAGE_SCHEME = "PRODUCTION_TASK", "FACTORY_WORK", "OUTSOURCING", "WAGE_SCHEME"
 WORK_STATUS = {"PENDING": "待接单", "IN_PROGRESS": "进行中", "BLOCKED": "遇到阻碍", "SUBMITTED": "待厂长验收", "COMPLETED": "已完成"}
 PRIORITY = {"NORMAL": "普通", "HIGH": "高", "URGENT": "紧急"}
 MOST = 20  # 一张卡最多几条
@@ -48,7 +49,8 @@ class Action:
     rows: Callable[[dict, dict, dict], list[dict]]  # 卡片上“现在 → 之后”的几行
     path: Callable[[object, dict], str]  # 单据页面的地址：（单据编号，执行结果）
     undo: str = ""  # 反向操作；有的才给“撤回”
-    priced: bool = False  # 单价要本人在卡片上填，填了才能确认
+    decides: bool = False  # 审核类：卡上放内容，点的是“批准”或“退回”，不是“确认”
+    told: Callable[[dict], str] = lambda result: ""  # 办完写在卡上的一句：（执行结果）
     vary: Callable[[dict], Wording | None] = lambda parameters: None  # 同一个操作，参数不同说法也不同
     private_rows: frozenset[str] = frozenset()  # 这几行只给页面看，不给模型
     follows: str = ""  # 跟着哪个操作开关，设置里不单独列
@@ -220,6 +222,20 @@ def _later(name: str):
     return then
 
 
+def _wage(name: str):
+    """``wage_tools`` 要用这里的登记，只能用到时再取。"""
+    def call(*args):
+        from . import wage_tools
+
+        return getattr(wage_tools, name)(*args)
+
+    return call
+
+
+def _moved(actor, name, target_id, form, key, credential):
+    raise ValidationError("喷塑外发单改到「委外加工」页面上填了，请重新说一次，我带你去。")
+
+
 ACTIONS = {action.name: action for action in (
     Action("task-pause", "暂停生产任务", "暂停期间不能领料、下采购、外发和成品入库；报工照常可以录。", "可以撤回，或到生产任务页面点“恢复任务”。",
            PRODUCTION_TASK, _may("task-pause"), _on_task_page("pause"), _task_rows, _task_path, undo="task-resume"),
@@ -229,9 +245,11 @@ ACTIONS = {action.name: action for action in (
            "不能在这里撤回。要改回，到这张排产单的页面点“整单作废”，任务回到原来的状态。作废要有作废排产的权限，自己没有就找有权限的人。",
            PRODUCTION_TASK, _may("schedule-create"), _run_schedule, _schedule_rows,
            lambda pk, result: schedule_path(result["schedule_id"]) if result else task_path(pk)),
-    Action("tube-create", "建喷塑外发单", "建一张喷塑外发总单，不动库存，也不代表已经发货；发货另外办理。",
-           "不能在这里撤回。发货前可以到这张外发单的页面“取消委外总单”。取消要有取消外发单的权限，自己没有就找有权限的人。",
-           OUTSOURCING, may_create_tube, run_tube, tube_rows, lambda pk, result: outsourcing_path(pk), priced=True),
+    Action("wage-decide", "审核工价", "看过卡上的工序和单价，点“批准”或“退回”。规则和工价方案页一样：厂长批完转总经理，总经理批完当天生效；退回要写原因。",
+           "批准以后要改，到「工价方案」点“变更”，重新审批；退回的，车间改完会重新提交。",
+           WAGE_SCHEME, _wage("may_decide"), _wage("run_wage"), _wage("wage_rows"), _wage("wage_path"), decides=True, told=_wage("wage_told")),
+    Action("tube-create", "建喷塑外发单", "", "", OUTSOURCING, lambda actor: False, _moved, tube_rows, lambda pk, result: outsourcing_path(pk),
+           supported=lambda: False),  # 2026-12-29 改成带去页面填，不再出新卡；留着是为了以前的卡还看得见
     _work("work-create", "派工作", "他会收到通知，要先接单，做完提交结果由你验收；到期没提交会提醒你们两个。不改生产任务和排产。",
           "派出去以后不能撤掉，只能改时间、换人，或等他提交后验收。", _create_rows),
     _work("work-update", "改安排", "负责人会收到通知，到期提醒按新的来。", "不能撤回。要改回来就再改一次，负责人会再收到一次通知。", _update_rows, vary=_update_wording),

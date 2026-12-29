@@ -42,6 +42,7 @@ const ENTRIES: Record<string, string[]> = {
   教我做工价: ['wage'],
   教我半成品入库: ['semi'],
   教我成品入库: ['finished'],
+  教我开喷塑外发单: ['powder-order'],
   教我开车缝外发单: ['sewing-order'],
   教我开丝印外发单: ['printing-order'],
   教我派工: ['assign'],

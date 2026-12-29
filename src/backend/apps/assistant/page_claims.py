@@ -8,9 +8,11 @@ from collections.abc import Iterable
 from .menu_pages import LIST_PAGES
 
 _GAP = r"[^，。；！？\n]"
-_SAYS = re.compile("|".join((rf"已经?{_GAP}{{0,16}}(?:打开|带[你您](?:到|去))", rf"我(?:给|替|帮|为)[你您]{_GAP}{{0,16}}打开", r"我带[你您](?:到|去)")))
+_FOR = "(?:(?:给|替|帮|为)[你您])"
+_SAYS = re.compile("|".join((rf"已经?(?:用 ?open_page ?)?(?:直接|先)?{_FOR}?(?:直接|先)?(?:把{_GAP}{{0,14}})?(?:打开|带[你您](?:到|去))", rf"我(?:直接|先|就|这就|现在就)?{_FOR}{_GAP}{{0,16}}打开", r"我(?:直接|先|这就|现在就)?带[你您](?:到|去)")))
+_THIS_PAGE = re.compile("(?:这|该)(?:一|个)?页面?")  # 只说“已打开该页面”的，页面名字在前面
 _NOT_THIS = re.compile("没|未|无法|不能|不会|别|要不要|如果|要是|的话|再(?:给|替|帮|为|带)?[你您]?打开|之后|以后|告诉我|说一声|可以|要求|刚才|之前|上一|前面|吗")
-_IF = re.compile("如果|要是|的话|等你|等您")
+_IF = re.compile("如果|要是|的话|等你|等您")  # 说“已经”的不看这个：“要审的话，我已经带你到……”还是说已经开了
 _SENTENCE = re.compile(r"[。；！？\n]")
 _NAMES = re.compile("|".join(sorted(map(re.escape, LIST_PAGES), key=len, reverse=True)))
 OPENS = frozenset({"open_page", "prepare_form"})
@@ -24,7 +26,9 @@ def claimed_page(text: str) -> str:
         start = max((mark.end() for mark in _SENTENCE.finditer(text, 0, found.start())), default=0)
         end = next((mark.start() for mark in _SENTENCE.finditer(text, found.end())), len(text))
         part = next((part for part in re.split("[，,]", text[start:end]) if _SAYS.search(part)), text[start:end])
-        if (name := _NAMES.search(part)) and not _NOT_THIS.search(part) and not _IF.search(text[start:found.start()]) and text[end:end + 1] != "？":
+        name = _NAMES.search(part) or (_THIS_PAGE.search(part) and next(iter(reversed(list(_NAMES.finditer(text, 0, end)))), None))
+        waits = not found[0].startswith("已") and _IF.search(text[start:found.start()])
+        if name and not _NOT_THIS.search(part) and not waits and text[end:end + 1] != "？":
             return name[0]
     return ""
 

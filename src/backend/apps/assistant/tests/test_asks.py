@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from apps.ai_gateway.llm.chat import AssistantMessage, ToolCall, ToolMessage, UserMessage
 from apps.assistant import asks, features, operations
-from apps.assistant.actions import ACTIONS
+from apps.assistant.actions import ACTIONS, supported_actions
 from apps.assistant.actor import actor_for
 from apps.assistant.history import build_history
 from apps.assistant.memory import Choice, Said
@@ -63,7 +63,7 @@ class PickCase(ApiCase):
 
 class RegisterTests(PickCase):
     def test_everything_that_can_be_done_is_listed(self):
-        self.assertEqual({row.covers for row in OPERATIONS.values()}, {*ACTIONS, *DraftForm.values, "watch", "schedule"})
+        self.assertEqual({row.covers for row in OPERATIONS.values()}, {*supported_actions(), *DraftForm.values, "watch", "schedule"})
         for operation in OPERATIONS.values():
             properties = TOOLS[operation.tool].parameters["properties"]
             self.assertLessEqual({row.name for row in operation.fields} | operation.fixed.keys(), properties.keys(), operation.key)

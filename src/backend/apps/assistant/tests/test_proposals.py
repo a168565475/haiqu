@@ -12,7 +12,7 @@ from django.utils import timezone
 from apps.access_control.models import RoleActionGrant
 from apps.ai_gateway.llm.chat import FakeChatClient
 from apps.assistant import proposals
-from apps.assistant.actions import ACTIONS
+from apps.assistant.actions import ACTIONS, supported_actions
 from apps.assistant.actor import actor_for
 from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
 from apps.assistant.history import build_history
@@ -274,7 +274,7 @@ class ConversationTests(CardCase):
     def test_starts_with_nothing_opened(self):
         self.assertEqual(AssistantSettings().enabled_actions, [])
         page = self.boss.get(BASE + "settings/").data["data"]
-        self.assertEqual({row["name"] for row in page["actions"]}, {name for name, action in ACTIONS.items() if not action.follows})
+        self.assertEqual({row["name"] for row in page["actions"]}, {name for name, action in supported_actions().items() if not action.follows})
         self.assertNotIn("change_task", {row["name"] for row in page["tools"]})
         self.assertEqual(self.boss.patch(BASE + "settings/", {"enabled_actions": ["task-cancel"]}, format="json").status_code, 400)
         self.assertEqual(self.boss.patch(BASE + "settings/", {"enabled_actions": ["task-pause"]}, format="json").data["data"]["enabled_actions"], ["task-pause"])
@@ -312,8 +312,9 @@ class TwoWindowsTests(TransactionTestCase):
 class RegistryTests(CardCase):
     def test_only_the_agreed_actions_exist(self):
         self.assertLessEqual(set(ACTIONS), {"task-pause", "task-resume", "work-create", "work-update", "work-remind", "work-verify",
-                                            "schedule-create", "tube-create", "lead-search", "letters-approve", "leads-unfit", "leads-restore", "letters-write"})
-        self.assertTrue(all(action.impact and action.change_back and action.record for action in ACTIONS.values()))
+                                            "schedule-create", "tube-create", "wage-decide", "lead-search", "letters-approve", "leads-unfit", "leads-restore", "letters-write"})
+        self.assertTrue(all(action.impact and action.change_back and action.record for name, action in ACTIONS.items() if name != "tube-create"))
+        self.assertNotIn("tube-create", supported_actions())  # 留着只为看得见以前的卡
         self.assertTrue(all(ACTIONS[action.undo].undo == action.name for action in ACTIONS.values() if action.undo and not ACTIONS[action.undo].follows))
         self.assertEqual([name for name, action in ACTIONS.items() if action.follows], ["leads-restore"])  # 恢复以后要再标，得重新说原因，不给“撤回”
         self.assertTrue(import_module("apps.assistant.migrations.0007_proposals"))

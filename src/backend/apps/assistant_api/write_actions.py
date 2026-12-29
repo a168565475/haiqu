@@ -104,10 +104,10 @@ class TokenCredential:
 
 @transaction.atomic
 def perform(request, action, pk, form, key, credential=None):
-    from .write_catalog import OPERATIONS
+    from .write_catalog import OPERATIONS, SITE_ONLY
     credential = credential or TokenCredential(request)
     credential.require_open(action)
-    permission, bind = OPERATIONS[action]
+    permission, bind = SITE_ONLY[action] if action in SITE_ONLY and credential.source == 'erp_assistant' else OPERATIONS[action]
     if not has_permission(request, permission):
         raise PermissionDenied('本人没有该 ERP 操作权限。')
     executing = form['phase'] == 'execute'

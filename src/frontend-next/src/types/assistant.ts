@@ -141,7 +141,7 @@ export interface AssistantRecord {
   title: string;
 }
 
-/** PRICING 是等本人填单价；EXPIRED 是过了 15 分钟没确认 */
+/** EXPIRED 是过了 15 分钟没确认；PRICING 只有以前要填单价的卡有 */
 export type AssistantProposalState = 'PRICING' | 'WAITING' | 'EXPIRED' | 'DONE' | 'FAILED' | 'CANCELLED';
 
 export interface AssistantProposalItem {
@@ -154,37 +154,17 @@ export interface AssistantProposalItem {
   error: string;
   /** 新建的单据执行前还没有编号，id 和 path 是空的 */
   record: Omit<AssistantRecord, 'title'>;
-  /** 要本人填单价的卡才有 */
-  prices: AssistantPrices | null;
-}
-
-export type AssistantPriceUnit = 'PIECE' | 'SQUARE_METER';
-
-/** 单价和金额只在页面上，不进对话 */
-export interface AssistantPrices {
-  lines: Array<{
-    id: string;
-    name: string;
-    quantity: number;
-    /** 有喷塑面积，能按平方米计价 */
-    by_area: boolean;
-    /** 这个部位一共多少平方米 */
-    area: string | null;
-    price_unit: AssistantPriceUnit;
-    unit_price: string | null;
-    amount: string | null;
-  }>;
-  total: string | null;
-}
-
-export interface AssistantPriceInput {
-  id: string;
-  unit_price: string;
-  price_unit: AssistantPriceUnit;
 }
 
 /** 卡片上的按钮 */
 export type AssistantProposalPress = 'confirm' | 'cancel' | 'refresh' | 'undo';
+
+/** 审核类的卡：revision 是他看到的那一版，改过了就不能按原来的批 */
+export interface AssistantDecision {
+  decision: 'APPROVE' | 'RETURN';
+  comment: string;
+  revision: number;
+}
 
 /** 确认卡：AI 只拟，本人点了才执行 */
 export interface AssistantProposal {
@@ -199,6 +179,12 @@ export interface AssistantProposal {
   by_request: boolean;
   state: AssistantProposalState;
   can_undo: boolean;
+  /** 审核类：卡上放单据的内容，点“批准”或“退回” */
+  decides: boolean;
+  /** 他说过的退回原因，先放进框里 */
+  reason: string;
+  /** 审核类办成以后，接着到谁了、哪天生效 */
+  outcome: string;
   /** 撤回的是哪张卡 */
   reverses_id: string | null;
   expires_at: string;

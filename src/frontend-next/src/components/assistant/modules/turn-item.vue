@@ -21,6 +21,7 @@ import ScheduleCard from './schedule-card.vue';
 import TaskCard from './task-card.vue';
 import WatchCard from './watch-card.vue';
 import TodoCard from './todo-card.vue';
+import WageCard from './wage-card.vue';
 
 const props = defineProps<{ turn: AssistantTurn }>();
 const assistant = useAssistantStore();
@@ -147,7 +148,13 @@ async function undo(item: AssistantRemembered) {
     </p>
 
     <PickCard v-for="pick in turn.picks" :key="pick.id" :pick="pick" :turn-id="turn.id" />
-    <ProposalCard v-for="card in turn.proposals" :key="card.id" :proposal="card" :turn-id="turn.id" />
+    <component
+      :is="card.decides ? WageCard : ProposalCard"
+      v-for="card in turn.proposals"
+      :key="card.id"
+      :proposal="card"
+      :turn-id="turn.id"
+    />
 
     <TaskCard v-for="task in turn.tasks" :key="task.id" :task="task" :turn-id="turn.id" />
     <WatchCard v-for="item in turn.watches" :key="item.id" :item="item" />

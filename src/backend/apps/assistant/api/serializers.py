@@ -4,7 +4,6 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.ai_gateway.money import dollars
-from apps.outsourcing.models import PriceUnit
 
 from .. import asks, features, proposals, role_notes, schedules, ways
 from ..actions import ACTIONS, Wording
@@ -16,7 +15,6 @@ from ..models import (
 from ..operations import OPERATIONS
 from ..services import QUESTION_CHARS
 from ..tools import TOOLS
-from ..tube_orders import price_lines
 
 _DETAILS = ("task_number", "task_numbers", "keyword", "factory", "supplier", "page", "number", "search")
 
@@ -106,53 +104,19 @@ class ChangeRowSerializer(serializers.Serializer):
     after = serializers.CharField(allow_blank=True)
 
 
-class PriceLineSerializer(serializers.Serializer):
-    id = serializers.CharField()
-    name = serializers.CharField()
-    quantity = serializers.IntegerField()
-    by_area = serializers.BooleanField(help_text="有喷塑面积，能按平方米计价")
-    area = serializers.CharField(allow_null=True, help_text="这个部位一共多少平方米")
-    price_unit = serializers.CharField()
-    unit_price = serializers.CharField(allow_null=True)
-    amount = serializers.CharField(allow_null=True)
-
-
-class PricesSerializer(serializers.Serializer):
-    lines = PriceLineSerializer(many=True)
-    total = serializers.CharField(allow_null=True)
-
-
-class PriceInputSerializer(serializers.Serializer):
-    """本人填的单价；大小和小数位和外发单页面一样。"""
-
-    id = serializers.CharField(max_length=36)
-    unit_price = serializers.DecimalField(max_digits=16, decimal_places=2, min_value=0)
-    price_unit = serializers.ChoiceField(choices=PriceUnit.choices)
-
-
-class PricesInputSerializer(serializers.Serializer):
-    prices = PriceInputSerializer(many=True, allow_empty=False, max_length=30)
-
-
 class ProposalItemSerializer(serializers.ModelSerializer):
     changes = serializers.SerializerMethodField(help_text="会改什么")
     record = serializers.SerializerMethodField(help_text="受影响的单据，办完后页面按它刷新")
-    prices = serializers.SerializerMethodField(help_text="要本人填单价的卡才有；只给页面，不进对话")
 
     class Meta:
         model = ProposalItem
-        fields = ["number", "title", "changes", "status", "error", "record", "prices"]
+        fields = ["number", "title", "changes", "status", "error", "record"]
         read_only_fields = fields
 
     @extend_schema_field(ChangeRowSerializer(many=True))
     def get_changes(self, obj):
         action = ACTIONS.get(obj.proposal.action)
         return action.rows(obj.before, obj.after, obj.parameters) if action and obj.after else []  # 拟卡时就办不了的，没有改前改后
-
-    @extend_schema_field(PricesSerializer(allow_null=True))
-    def get_prices(self, obj):
-        action = ACTIONS.get(obj.proposal.action)
-        return price_lines(obj) if action and action.priced else None
 
     @extend_schema_field(serializers.DictField(child=serializers.CharField()))
     def get_record(self, obj):
@@ -167,6 +131,14 @@ class ConfirmSerializer(serializers.Serializer):
     items = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, max_length=proposals.MOST)
 
 
+class DecisionSerializer(serializers.Serializer):
+    """审核类的卡：批准，或写明原因退回。``revision`` 是页面上给他看的那一版。"""
+
+    decision = serializers.ChoiceField(choices=["APPROVE", "RETURN"])
+    comment = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
+    revision = serializers.IntegerField(min_value=1)
+
+
 class ProposalSerializer(serializers.ModelSerializer):
     """确认卡。内容全由程序给，不用模型写的字。"""
 
@@ -174,13 +146,16 @@ class ProposalSerializer(serializers.ModelSerializer):
     impact = serializers.SerializerMethodField()
     change_back = serializers.SerializerMethodField(help_text="能不能改回，去哪改回")
     final = serializers.SerializerMethodField(help_text="改不回来，要醒目")
-    state = serializers.SerializerMethodField(help_text="PRICING 等他填单价，WAITING、DONE、FAILED、CANCELLED，另加 EXPIRED 过期")
+    state = serializers.SerializerMethodField(help_text="WAITING、DONE、FAILED、CANCELLED，另加 EXPIRED 过期；PRICING 只有以前的卡有")
     can_undo = serializers.SerializerMethodField()
+    decides = serializers.SerializerMethodField(help_text="审核类：卡上放单据的内容，点“批准”或“退回”")
+    reason = serializers.SerializerMethodField(help_text="他说过的退回原因，先放进框里，他能改")
+    outcome = serializers.SerializerMethodField(help_text="办成以后接着到谁了、哪天生效")
     items = ProposalItemSerializer(many=True, read_only=True)
 
     class Meta:
         model = Proposal
-        fields = ["id", "label", "impact", "change_back", "final", "state", "by_request", "can_undo", "reverses_id", "expires_at", "finished_at", "items"]
+        fields = ["id", "label", "impact", "change_back", "final", "state", "by_request", "can_undo", "decides", "reason", "outcome", "reverses_id", "expires_at", "finished_at", "items"]
         read_only_fields = fields
 
     def _action(self, obj):
@@ -203,6 +178,17 @@ class ProposalSerializer(serializers.ModelSerializer):
 
     def get_state(self, obj) -> str:
         return "EXPIRED" if proposals.expired(obj) else obj.status
+
+    def get_decides(self, obj) -> bool:
+        action = self._action(obj)
+        return bool(action and action.decides)
+
+    def get_reason(self, obj) -> str:
+        item = next(iter(obj.items.all()), None)
+        return item.parameters.get("reason", "") if item and self.get_decides(obj) else ""
+
+    def get_outcome(self, obj) -> str:
+        return proposals.outcome_of(obj)
 
     def get_can_undo(self, obj) -> bool:
         action = self._action(obj)

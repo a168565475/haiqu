@@ -24,6 +24,7 @@ from .records import title, together
 TASK_VIEW = "production_tasks.view_productiontask"
 
 
+WAGES = "工价方案"
 RECORD_PAGES = ("生产任务单", "外发单", "采购单")
 PAGE_NAMES = tuple(dict.fromkeys((*RECORD_PAGES, *LIST_PAGES)))  # “采购单”既是清单页也是一张单：给了单号开那张，没给开清单
 
@@ -162,6 +163,21 @@ def _purchase_page(actor, number: str) -> tuple[str, str] | None:
     return (f"采购单 {found}", task_purchase_path(tasks[found])) if found else None
 
 
+def _wage_page(actor, number: str) -> tuple[str, str] | None:
+    """等他批的只有一份就直接打开那一份；有几份就只列这张单等他批的。没有等他批的照常按单号搜。"""
+    from . import wage_tools
+
+    if not number or not wage_tools.may_decide(actor):
+        return None
+    try:
+        rows = wage_tools.waiting(actor, number)
+    except PermissionDenied:
+        return None
+    if len(rows) == 1:
+        return f"{WAGES} {number}", wage_tools.wage_path(rows[0]["id"], {})
+    return (f"{WAGES} {number}", f"{LIST_PAGES[WAGES].path}?{urlencode({'status': 'TO_APPROVE', 'search': number})}") if rows else None
+
+
 def list_entry(actor, name: str) -> tuple[str, str] | None:
     """这个清单页面的入口；他打不开就没有。"""
     try:
@@ -189,6 +205,10 @@ def resolve_page(actor, name: str, *, number: str = "", search: str = "", status
     page = LIST_PAGES[name]
     if not can_open(actor, page):
         raise PermissionDenied(f"本人没有打开“{name}”的权限。" + denied_hint(actor, name))
+    if name == WAGES:
+        search = search.strip() or number
+        if found := _wage_page(actor, search.upper()):
+            return found
     query = dict(page.extra)
     if search.strip():
         if not page.search:

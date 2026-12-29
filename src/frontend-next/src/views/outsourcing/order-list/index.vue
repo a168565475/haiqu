@@ -30,13 +30,13 @@ import WarehouseOutsourcingActionDialog from '@/components/outsourcing/Warehouse
 import { useAuthStore } from '@/stores/auth';
 import type { OutsourcingPrintKind } from '@/types/outsourcingPrint';
 import type { UnorderedCraft } from '@/types/menuTodos';
-import type { SewingUnorderedTask } from '@/types/sewingOutsourcingWorkbench';
 import type { UnifiedOutsourcingOptions, UnifiedOutsourcingOrder } from '@/types/unifiedOutsourcing';
 import { outsourcingStatusTag } from '../outsourcing-labels';
 import ProgressCell from './modules/progress-cell.vue';
 import { factoryName, offersWarehouseAction, productName, productNote } from './order-display';
 import type { WarehouseAction } from './order-display';
 import { craftNames, createGuides, createPage } from './create-docs';
+import type { CreateCraft, CreateTask } from './create-docs';
 import { outsourcingGuides } from './outsourcing-docs';
 
 /** 点了引导才加载 */
@@ -146,19 +146,16 @@ type ActionKey = 'detail' | WarehouseAction | keyof typeof printCommands;
 
 const warehouseRequest = ref<{ row: UnifiedOutsourcingOrder; action: WarehouseAction } | null>(null);
 const warehouseDialog = ref<InstanceType<typeof WarehouseOutsourcingActionDialog>>();
-const canCreate = computed<Record<UnorderedCraft, boolean>>(() => ({
+const canCreate = computed<Record<CreateCraft, boolean>>(() => ({
+  POWDER_COATING: canCreateOriginal.value,
   SEWING: canCreateOriginal.value,
   SCREEN_PRINTING: canCreatePrint.value
 }));
-const creating = computed(() => crafts.filter(craft => canCreate.value[craft]).map(craft => createGuides[craft]));
-function startCreate(task: SewingUnorderedTask, key: string) {
-  router.push(
-    createPage(
-      crafts.find(craft => createGuides[craft].key === key)!,
-      task,
-      true
-    )
-  );
+const createCrafts: CreateCraft[] = ['POWDER_COATING', ...crafts];
+const creating = computed(() => createCrafts.filter(craft => canCreate.value[craft]).map(craft => createGuides[craft]));
+function startCreate(task: CreateTask, key: string) {
+  const craft = createCrafts.find(item => createGuides[item].key === key)!;
+  router.push(createPage(craft, task, true));
 }
 const guiding = ref(false);
 function startGuide(row: UnifiedOutsourcingOrder, action: string) {

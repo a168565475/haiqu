@@ -12,26 +12,22 @@ from django.db.models import Count, Exists, OuterRef
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from apps.assistant_api import orders
 from apps.assistant_api.write_catalog import OPERATIONS as WRITE_OPERATIONS
 from apps.material_issues.scopes import PLAN_WORKSHOP_NAMES, TASK_LABELS
 from apps.outreach.countries import country_options
 from apps.outreach.models import LetterStage, SearchSettings, UnfitReason
 from apps.outreach.search_options import BUYER_TYPE_NAMES
-from apps.outsourcing.models import TubeOutsourcingOrder
-from apps.outsourcing.tube_selectors import source_factories, visible_products
 from apps.production_scheduling.selectors import schedule_items_for_category
 from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 from apps.production_tasks.selectors import accessible_production_tasks
 from apps.workflow.factory_access import manager_work
 from apps.workflow.factory_selectors import list_work, search_assignees
 
-from . import lead_actions, lead_tools, schedules, tube_tools, watches
+from . import lead_actions, lead_tools, schedules, wage_tools, watches
 from . import tool_queries as queries
 from .actions import MILESTONES
 from .models import DraftForm, Schedule, ScheduleKind, Watch, WatchKind, WatchStatus
 from .pages import as_page, visible_tasks
-from .tube_orders import tube_parts
 
 CHOICE, TEXT, DATE, TIME = "CHOICE", "TEXT", "DATE", "TIME"
 NEEDED, NAMED = "NEEDED", "NAMED"  # 没有就问；工具点名缺它才问
@@ -201,24 +197,18 @@ def _workshops(actor, known) -> list[Option]:
             if task and task.pk in tasks]
 
 
-# ── 喷塑外发 ──
+# ── 工价 ──
 
 
-def _to_spray(actor, known) -> list[Option]:
-    permission = orders.create_permission(actor)
-    made = TubeOutsourcingOrder.objects.filter(is_plan=True, product_line_id=OuterRef("product_line_id")).exclude(status="CANCELLED")
-    products = visible_products(actor, permission).filter(~Exists(made), schedule__production_task__status__in=["READY", "IN_PRODUCTION"])
-    return _task_options(ProductionTask.objects.filter(pk__in=products.order_by().values("schedule__production_task_id")))
+def _wage_tasks(actor, known) -> list[Option]:
+    tasks: dict[str, list[dict]] = {}
+    for row in wage_tools.waiting(actor):
+        tasks.setdefault(row["task_number"], []).append(row)
+    return [Option(number, number, f"{len(rows)} 份等你批" if len(rows) > 1 else f"{wage_tools.label(rows[0])} · {wage_tools.note(rows[0])}") for number, rows in tasks.items()]
 
 
-def _parts(actor, known) -> list[Option]:
-    product, _ = tube_tools._product(actor, known["task_number"].strip().upper())
-    return [Option(row["name"], row["name"], f"订单要 {row['needed']} 支") for row in tube_parts(actor, product.pk) if row["needed"] > 0 and not row["blockers"]]
-
-
-def _factories(actor, known) -> list[Option]:
-    _, craft = tube_tools._product(actor, known["task_number"].strip().upper())
-    return [Option(row.name, row.name) for row in source_factories(actor, craft, orders.create_permission(actor))]
+def _wage_schemes(actor, known) -> list[Option]:
+    return [Option(row["id"], wage_tools.label(row), wage_tools.note(row)) for row in wage_tools.waiting(actor, known["task_number"].strip().upper())]
 
 
 # ── 厂长安排的工作 ──
@@ -346,10 +336,6 @@ def _work(key: str, label: str, change: str, covers: str, *fields: Field, submit
     return Operation(key, label, "change_work", (which, *fields), covers, {"change": change}, batch="numbers" if many else "")
 
 
-def _in_order(rows: list[Option]) -> list[dict]:
-    return [{"name": row.value} for row in rows]
-
-
 def _name(rows: list[Option]) -> str:
     return rows[0].label
 
@@ -368,12 +354,9 @@ OPERATIONS = {operation.key: operation for operation in (
         Field("task_number", "哪张单", options=_to_schedule, typed=TASK_TYPED, nothing=NO_TASK.format("排产")),
         Field("crafts", "走哪几道工艺", options=_crafts, many=True, nothing="没有能选的工艺。"),
         *(Field(name, label, DATE, _days(3, 7, 14)) for name, label in MILESTONES)), "schedule-create", page="计划排产"),
-    Operation("tube-create", "建喷塑外发单", "create_tube_order", (
-        Field("task_number", "哪张单", options=_to_spray, typed=TASK_TYPED, nothing=NO_TASK.format("建喷塑外发单")),
-        Field("parts", "哪几个部位", options=_parts, many=True, after=("task_number",), put=_in_order, nothing="这张单没有能发喷塑的部位。",
-              skip=lambda actor: bool(tube_tools.ALL.search(" ".join(actor.said.words[-2:])))),
-        Field("factory", "发去哪家", options=_factories, after=("task_number",), nothing="没有能做这道工艺的加工厂。"),
-        Field("dispatch_date", "哪天发出", DATE, _days(0, 1, 2)), Field("return_date", "哪天回来", DATE, _days(3, 5, 7))), "tube-create"),
+    Operation(wage_tools.ACTION, "审核工价", "review_wage", (
+        Field("task_number", "哪张单", options=_wage_tasks, typed=TASK_TYPED, nothing="现在没有等你批的工价。"),
+        Field("scheme", "哪一份", options=_wage_schemes, after=("task_number",), when=NAMED, nothing="这张单没有等你批的工价。")), wage_tools.ACTION),
     Operation("work-create", "派工作", "assign_work", (
         Field("title", "做什么", TEXT, typed="一句话写清楚要他做什么"), Field("assignee", "派给谁", **_WHO), Field("due_date", "哪天要", DATE, _days(0, 1, 2, 3, 7))), "work-create"),
     _work("work-update", "改安排", "UPDATE", "work-update", Field("due_date", "改到哪天", DATE, _days(1, 2, 3, 7), when=NAMED, optional=True, aside="不改时间就不选"),

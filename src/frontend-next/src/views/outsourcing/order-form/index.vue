@@ -50,15 +50,14 @@ const linesVisible = computed(() => {
   const readable = !powderPlan.value || showPowderProducts.value || editorGroups.value.some(group => group.loadError);
   return readable && (combined.value || activeMaterial.value === 'tube');
 });
-/** 管材的没有引导 */
-const { guiding, closeGuide } = useGuideSwitch(() => entry.cutting);
+const { guiding, closeGuide } = useGuideSwitch(() => true);
 const partHint = computed(() => hasPartProducts.value && !printPieces.value && !entry.sewingEntry);
 </script>
 
 <template>
   <section class="h-full flex-col gap-12px overflow-auto" :aria-label="`新建${orderName}`">
     <DetailHeader class="flex-none" :title="`新建${orderName}`">
-      <template v-if="entry.cutting && !guiding" #actions>
+      <template v-if="!guiding" #actions>
         <ElButton :icon="Guide" @click="guiding = true">教我填</ElButton>
       </template>
     </DetailHeader>

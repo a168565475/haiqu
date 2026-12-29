@@ -7,7 +7,16 @@ import * as api from '@/api/tubeOutsourcing';
 import { bubble, currentStep, guideAction, guideContext, guideList, page, sayGuide } from '@/test/guide';
 import { planSteps } from './plan-steps';
 import type { PlanGuideRow, PlanGuideState } from './plan-steps';
-import { cuttingContext, cuttingOptions, result, row, sewingContext, threeColorOptions } from './spec-support';
+import {
+  context,
+  cuttingContext,
+  cuttingOptions,
+  options,
+  result,
+  row,
+  sewingContext,
+  threeColorOptions
+} from './spec-support';
 import OrderFormPage from './index.vue';
 
 const routing = vi.hoisted(() => ({ push: vi.fn(), name: '', path: '/new', query: {} as Record<string, string> }));
@@ -135,7 +144,35 @@ describe('教我开外发单', () => {
     expect(guideList()).toEqual(['面片：200 片，测试加工厂，0.8 元/片']);
   });
 
-  it('平时进来没有引导，点“教我填”才有；管材的没有', async () => {
+  it('喷塑：部位带出来，按㎡填单价，一步步到保存', async () => {
+    vi.mocked(api.fetchTubeOptions).mockResolvedValue(structuredClone(options));
+    vi.mocked(api.fetchTubeSource).mockResolvedValue({
+      ...structuredClone(context),
+      source_kind: 'METAL',
+      zone_id: null,
+      rows: [
+        { ...row, order_required: '2000' },
+        { ...row, component_identity: 'back', part_name: '后腿管', unit_area_sqm: null }
+      ]
+    });
+    await open({ schedule_product_id: 'schedule-product' });
+    await sayGuide('哪几个部位送去喷塑？');
+    await guideAction('对的');
+    await sayGuide('送去哪家加工厂？');
+    await choose('统一加工厂', 'factory');
+    await sayGuide('哪天送回来？');
+    await pickDate('2099-10-14');
+    await sayGuide('「前腿管」加工费多少钱一㎡？');
+    await type('.line-price input', '6.5');
+    await sayGuide('「后腿管」没有喷塑面积，计价方式改成「按支」。');
+    await choose('后腿管计价方式', 'PIECE');
+    await sayGuide('「后腿管」加工费多少钱一支？');
+    await type('.line-price input', '0.8', 1);
+    await sayGuide('核对一下，对了就点「保存委外加工单」。');
+    expect(guideList()).toEqual(['前腿管：2,000 支，测试加工厂，6.5 元/㎡', '后腿管：2,000 支，测试加工厂，0.8 元/支']);
+  });
+
+  it('平时进来没有引导，点“教我填”才有', async () => {
     vi.mocked(api.fetchTubeOptions).mockResolvedValue(threeColorOptions());
     vi.mocked(api.fetchTubeSource).mockImplementation(async params => sewingContext(params.schedule_product_id!));
     await open({ category: 'cutting', schedule_product_id: 'schedule-product' });
@@ -143,9 +180,6 @@ describe('教我开外发单', () => {
     expect(bubble().exists()).toBe(false);
     await press('教我填');
     await sayGuide('这张单有 3 款能开');
-    wrapper.unmount();
-    await open({});
-    expect(page.findAll('button').some(item => item.text() === '教我填')).toBe(false);
   });
 });
 
@@ -156,12 +190,15 @@ describe('每一步说什么', () => {
     quantity: 10,
     factory: '外厂甲',
     dateIssue: '',
+    per: '个',
+    areaMissing: false,
     price: '1',
     priceIssue: '',
     ...values
   });
   const base: PlanGuideState = {
-    printing: false,
+    kind: 'SEWING',
+    area: '.plan-frame',
     submitText: '保存车缝外发单',
     pending: false,
     hasTask: true,

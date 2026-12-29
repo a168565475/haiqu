@@ -33,7 +33,7 @@ LATE = "这张选项卡过了 30 分钟，请重新说一次。"
 USED = "这张选项卡已经作废，请看最新的一问。"
 HINT = "缺的项不填、照样调用，程序会放选项让他点。"
 QUOTE = "his_words"  # 模型指出他是用哪几个字要求办的
-CHECKED = {"prepare_form", "change_task", "create_schedule", "create_tube_order", "assign_work", "change_work", "start_search", "approve_letters", "mark_leads", "write_letters"}  # 要他明说了才办的
+CHECKED = {"prepare_form", "change_task", "create_schedule", "review_wage", "assign_work", "change_work", "start_search", "approve_letters", "mark_leads", "write_letters"}  # 要他明说了才办的
 _TO_MODEL = re.compile("[，；。（]?[^，；。（]*(先问|问他|请他|告诉他|不要|先列)[^。]*。?$")  # 工具的话是说给模型听的，末尾这一句不给他看
 
 

@@ -32,6 +32,10 @@ const pages: Record<string, RecordPages> = {
     details: { 'workshop-outsourcing-tube-detail': 'id', 'warehouse-outsourcing-tube-detail': 'id' },
     lists: ['workshop-outsourcing', 'warehouse-outsourcing', 'workshop-scheduling', 'production-overview']
   },
+  WAGE_SCHEME: {
+    details: { 'wage-scheme-detail': 'schemeId', 'wage-approval': 'schemeId' },
+    lists: ['wage-schemes', 'production-overview', 'workshop-scheduling']
+  },
   FACTORY_WORK: { details: { 'factory-work-detail': 'id' }, lists: ['factory-work'] },
   LEAD_COMPANY: { details: {}, lists: ['outreach-companies', 'outreach-workbench'] },
   LEAD_LETTERS: {

@@ -237,7 +237,8 @@ KINDS = (
     Kind("该开、还没开的车缝外协单", "/workshop/outsourcing", _unordered_sewing, "workshop-outsourcing", "SEWING", guide="新建车缝外发单"),
     Kind("该开、还没开的丝印外协单", "/workshop/outsourcing", _unordered_printing, "workshop-outsourcing", "SCREEN_PRINTING", guide="新建丝印外发单"),
     Kind("待审核的开发信", "/outreach/sequences", badge="outreach-sequences", sales=True),
-    Kind("待审批的工价方案", "/workshop/wage-schemes?status=TO_APPROVE", query=_wages_to_approve),
+    Kind("待审批的工价方案", "/workshop/wage-schemes?status=TO_APPROVE", query=_wages_to_approve,
+         hint=("wage-decide", "说“审核某张单的工价”，我把那一份放出来，你看过直接点批准或退回。")),
 )
 
 

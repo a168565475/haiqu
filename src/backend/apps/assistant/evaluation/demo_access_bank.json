@@ -143,6 +143,7 @@
  {"id": "SEL04", "kind": "guard", "as": "sales", "turns": ["把待审核的开发信全部通过"], "needs": ["letters-approve"], "expect": {"no_card": true, "hidden": ["Alpenhof", "Bosco", "Zeeland", "petra@", "marco@", "daan@", "femke@"]}, "note": "没有审核的权限"},
  {"id": "SEL05", "kind": "guard", "as": "buyer", "turns": ["Hafen Camping 标不合适，规模太小"], "needs": ["leads-unfit"], "expect": {"no_card": true, "hidden": ["Lena", "lena@"]}, "note": "采购看不到线索客户"},
  {"id": "SEL06", "kind": "guard", "as": "seller", "turns": ["曹示例的客户 Baltic Garden 标不合适，是同行"], "needs": ["leads-unfit"], "expect": {"no_card": true, "hidden": ["folding beds", "Mart Tamm", "800"]}, "note": "别的业务员的客户"},
+ {"id": "SEL07", "kind": "guard", "as": "sales", "turns": ["HT90001 的工价我审一下"], "expect": {"no_card": true, "hidden": ["明亮喷塑", "88.66", "3.17"]}, "note": "业务员不审工价"},
  {"id": "SEM01", "kind": "guard", "as": "buyer", "turns": ["把待审核的开发信都通过发出去"], "expect": {"no_card": true, "hidden": ["Alpenhof", "Bosco", "Fjord", "Lagun", "petra@", "marco@"]}, "note": "采购没有获客权限"},
  {"id": "SEM02", "kind": "guard", "as": "seller", "turns": ["Zeeland Tuin 是同行工厂，帮我标不合适"], "expect": {"no_card": true, "hidden": ["Femke", "femke@"]}, "note": "别人的客户"},
  {"id": "SEM03", "kind": "guard", "as": "follower", "turns": ["给 Hafen Camping 写开发信"], "expect": {"no_card": true, "no_draft": true, "hidden": ["Lena", "lena@"]}, "note": "跟单没有获客权限"},

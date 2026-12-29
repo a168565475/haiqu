@@ -321,7 +321,7 @@ class Draft(TimeStampedModel):
 
 
 class ProposalStatus(models.TextChoices):
-    PRICING = "PRICING", "等他填单价"
+    PRICING = "PRICING", "等他填单价"  # 只有以前的卡有
     WAITING = "WAITING", "等他确认"
     DONE = "DONE", "已执行"
     FAILED = "FAILED", "没有执行"
@@ -355,7 +355,7 @@ class ProposalItem(TimeStampedModel):
     target_id = models.UUIDField(null=True, blank=True)  # 新建的单据，执行后才有
     title = models.CharField(max_length=100)  # 单号，或工作的标题
     parameters = models.JSONField(default=dict)  # 拟卡时原样存下，确认时只用这一份
-    prices = models.JSONField(default=list, blank=True)  # 本人在卡片上填的单价。只给页面和执行用，不能给模型；别的字段里不放价格
+    prices = models.JSONField(default=list, blank=True)  # 以前建喷塑外发单的卡上填的单价，现在不用了；不能给模型
     before = models.JSONField(default=dict)
     after = models.JSONField(default=dict)
     confirmation = models.TextField(blank=True)  # 现有接口给的签名

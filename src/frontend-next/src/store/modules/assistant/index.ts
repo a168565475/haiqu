@@ -17,8 +17,8 @@ import {
   pressFollowup,
   reportTurn,
   changeWatch as sendChangeWatch,
+  decideProposal as sendDecision,
   pressProposal as sendPress,
-  priceProposal as sendPrices,
   stopSchedule as sendStopSchedule,
   stopTask as sendStopTask,
   stopTurn,
@@ -29,11 +29,11 @@ import { localStg } from '@/utils/storage';
 import type {
   AssistantAction,
   AssistantConversation,
+  AssistantDecision,
   AssistantDraft,
   AssistantGuide,
   AssistantOpenedMessage,
   AssistantPickAnswer,
-  AssistantPriceInput,
   AssistantProposal,
   AssistantProposalPress,
   AssistantRemembered,
@@ -468,9 +468,9 @@ export const useAssistantStore = defineStore('assistant', () => {
     return keepProposal(turnId, await sendPress(id, action, items));
   }
 
-  /** 本人在卡片上填了单价 */
-  async function priceProposal(turnId: string, id: string, prices: AssistantPriceInput[]) {
-    return keepProposal(turnId, await sendPrices(id, prices));
+  /** 审核类的卡：批准或退回 */
+  async function decideProposal(turnId: string, id: string, decision: AssistantDecision) {
+    return keepProposal(turnId, await sendDecision(id, decision));
   }
 
   async function keepProposal(turnId: string, saved: AssistantProposal) {
@@ -546,7 +546,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     choose,
     chooseMore,
     pressProposal,
-    priceProposal,
+    decideProposal,
     reloadTurn,
     setPageOpener
   };

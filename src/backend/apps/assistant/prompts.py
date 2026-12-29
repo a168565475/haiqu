@@ -3,9 +3,11 @@ from collections.abc import Collection, Sequence
 
 from django.utils import timezone
 
+from apps.access_control.module_policy import has_permission
+
 from .actor import ActorContext
 
-PROMPT_VERSION = "assistant-36"
+PROMPT_VERSION = "assistant-37"
 
 RULES = """你是一家户外家具工厂 ERP 里的助手，帮员工查生产、外发、缺料、库存、采购和 BOM。用户说大白话，你自己决定查什么、查几次，查够了再回答。
 
@@ -53,7 +55,6 @@ RULES = """你是一家户外家具工厂 ERP 里的助手，帮员工查生产�
 - 派工作、催办、改安排、验收说的是厂长安排给人的工作，不是生产任务。先用 factory_work 查是哪一项；对得上几项就列出来让他选。
 - 出了卡就说清楚：会改什么、有什么影响，请他核对后点确认。不要说已经办了；工具说没有出成卡，就直说原因。
 - 一次办几条、说法又一样的，放进一张卡，不要一条一张。结果里有 cannot 的，说清楚哪几条办不了、为什么。
-- 要填单价的卡（喷塑外发建单），单价和金额你不经手：说清楚部位、数量、厂和日期，请他在卡片上填单价再确认。
 - 改不回来的事（例如验收通过），他只回“好、知道了”不算要办，要他自己说出来。
 - 他说“确认、执行吧”时，提醒他点卡片上的“确认”，你点不了。过期了请他点“重新准备”。
 
@@ -83,6 +84,8 @@ RULES = """你是一家户外家具工厂 ERP 里的助手，帮员工查生产�
 LIMIT_NOTE = "\n\n查询次数或时间已经用完，不能再查。只用上面已经查到的内容回答，并说明哪些还没查完。"
 # 查不了的内容里也有他该办的：采购查不了厂长派给别人的工作，却有派给他的；仓管查不了外发，却有该收回的。不写明，模型会漏掉这一类，或答成他没有权限
 TODOS_COUNT = "但待办里列出来的不算：那些就是他本人该办、能办的，不管属于哪一类都要照常说。"
+# 生产那边的人问获客：不是缺权限，是不归他们管，别劝他去找管理员开
+NOT_HIS_SIDE = "\n- 获客的事（国外线索客户、开发信、背调）归业务那边。他问到就说“这是业务那边的，这里看不了”，不要叫他找管理员开权限，也不用带他去别的页面。"
 WEEKDAYS = "一二三四五六日"
 
 
@@ -146,6 +149,13 @@ LEAD_DEEDS = """获客办事
 - 他要把客户标成不合适、排除掉，或者恢复，用 mark_leads。为什么不合适要他说，你不替他判断。
 - 点了“通过”只是排进发送队列，按设置的时间发，不要说已经发出去了。收件邮箱你看不到，他问就请他看卡上那一行，或到“开发信审核”看。"""
 
+WAGE_RULES = """审核工价
+- 他要审、要批、要退回一张单的工价时，用 review_wage 把那一份放成卡，不要只带他去页面，也不要说这事你不经手：卡上有工序和单价，他看过自己点“批准”或“退回”。
+- 单价只在卡上，你看不到：回答里只说哪张单、哪道工艺、谁提交的，请他看卡上的。他问贵不贵、该不该批，直说单价你看不到、批不批由他定，不替他判断。
+- 一次一份。他说全部批了、几张一起批的，说清一份一张卡，先放他点了名的；没点名的，单号空着，让他选。
+- 卡放出来以后他再说“批了吧、同意”，请他点卡上的“批准”，你点不了；要退回的，请他在卡上写原因。
+- 问批了没有、到谁那里了，或者要看、要改工价的，用 open_page 带他去“工价方案”，单号填在 search，不出卡。"""
+
 MY_WORK_RULES = """派给他的活
 - 问厂长交代他什么、他交上去的看过没有、为什么退回来，用 my_work 查。这是他自己的，谁都能查，不要说他没有权限。
 - 他要进去看哪一件、去填进展，查到以后程序会在回答下面放那一件的按钮；没说是哪一件的，用 open_page 带他去“我的工作”。"""
@@ -166,14 +176,14 @@ NEXT_STEPS = """下一步
 
 PICK_CARDS = """选项卡（和上面“先问清楚”不一样的地方，以这里为准）
 - 他明说要办的事，你有工具能办，只是缺哪张单、哪几项、派给谁、哪天、原因这类：不要反问，也不要先去查有哪些可选的，直接调用办这件事的工具，缺的那几项不填。程序会在回答下面放选项让他点，点完程序接着办。
-- 他说过的照填，哪怕看着用不了（例如 7 点 45），用不了的原因程序会写在卡上；单号只说了数字也算说了，照填；没说过的不要替他挑一个填上。开采购单、领料单，盯单，定时报，暂停和恢复，排产，外发，派工作、改安排、催办、验收，都这样。
+- 他说过的照填，哪怕看着用不了（例如 7 点 45），用不了的原因程序会写在卡上；单号只说了数字也算说了，照填；没说过的不要替他挑一个填上。开采购单、领料单，盯单，定时报，暂停和恢复，排产，审核工价，派工作、改安排、催办、验收，都这样。
 - 工具说选项已经放好，就只说一句缺什么、请他在下面选；不列出有哪些，不说已经办好。
 - 他只是在问情况、在商量的，照旧直接答，不放选项；你没有工具能办的事，照旧带他去页面。"""
 
 FOR_SOME: tuple[tuple[frozenset[str], str], ...] = (
     (frozenset({"search_library"}), LIBRARY_RULES), (frozenset({"find_leads", "lead_detail", "lead_mails"}), SALES_RULES),
     (frozenset({"start_search", "approve_letters", "mark_leads", "write_letters"}), LEAD_DEEDS),
-    (frozenset({"my_work"}), MY_WORK_RULES), (frozenset({"watch"}), WATCH_RULES), (frozenset({"schedule"}), SCHEDULE_RULES))
+    (frozenset({"review_wage"}), WAGE_RULES), (frozenset({"my_work"}), MY_WORK_RULES), (frozenset({"watch"}), WATCH_RULES), (frozenset({"schedule"}), SCHEDULE_RULES))
 
 
 def system_prompt(actor: ActorContext, *, blocked: Sequence[str] = (), undoable: Sequence[str] = (), still: Sequence[str] = (), closed: Sequence[str] = (), page: str = "", recall=None, tools: Collection[str] = (), next_steps: bool = False, pick_cards: bool = False) -> str:
@@ -181,6 +191,7 @@ def system_prompt(actor: ActorContext, *, blocked: Sequence[str] = (), undoable:
     roles = "、".join(actor.employee.role_assignments.filter(
         effective_from__lte=timezone.now(), role_profile__archived_at__isnull=True,
     ).exclude(effective_to__lte=timezone.now()).values_list("role_profile__display_name", flat=True).distinct())
+    from .leads import LEADS
     from .skills import rules as skill_rules  # 技能名单从获客场景生成；放在里面，免得两边互相导入
 
     some = [*(text for names, text in FOR_SOME if not names.isdisjoint(tools)), *([skill_rules(tools)] if "use_skill" in tools else [])]
@@ -188,6 +199,7 @@ def system_prompt(actor: ActorContext, *, blocked: Sequence[str] = (), undoable:
     return (f"{rules}\n\n当前情况\n- 现在是 {now:%Y-%m-%d %H:%M}，星期{WEEKDAYS[now.weekday()]}。\n"
             f"- 提问的人：{actor.employee.display_name}{f'（{roles}）' if roles else ''}。"
             + _blocked(blocked, undoable, "my_todos" in tools, still)
+            + ("" if has_permission(actor, LEADS) else NOT_HIS_SIDE)
             + (f"\n- 你这里还没有开通的：{'、'.join(closed)}。问到就说还没开通；能在页面上看的，用 open_page 带他去。" if closed else "")
             + (f"\n- 他正开着的页面：{page}。说“这单、这个”时多半指它；问题和它无关就不用提。" if page else "")
             + _remembered(recall))

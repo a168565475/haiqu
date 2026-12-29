@@ -1,7 +1,7 @@
 """工人平时怎么说：明说要办的认得出来，在问、在商量、说反话的不算。"""
 from django.test import SimpleTestCase
 
-from apps.assistant import action_tools, forms, schedule_tools, tube_tools, work_tools
+from apps.assistant import action_tools, forms, schedule_tools, wage_tools, work_tools
 from apps.assistant.memory import Said
 from apps.assistant.models import DraftForm
 from apps.assistant.spoken import asked, pointed
@@ -15,7 +15,7 @@ INTENTS = {
     "验收": work_tools.CHANGES["APPROVE"],
     "退回": work_tools.CHANGES["RETURN"],
     "排产": schedule_tools.CREATE,
-    "外发": tube_tools.CREATE,
+    "审工价": wage_tools.REVIEW,
 }
 # 每样：明说要办的，在问的
 PHRASES = {
@@ -43,9 +43,9 @@ PHRASES = {
     "排产": (
         ["HT90006 排一排", "给 HT90006 上计划", "把 90006 安排进车间", "HT90006 下到车间去做", "HT90006 可以投产了", "HT90006 排个生产计划", "把 HT90006 排了", "HT90006 上线", "安排 HT90006 生产", "HT90006 该安排做了", "HT90006 开始排", "把 HT90006 加到排产里", "HT90006 上车间", "HT90006 今天就给它排掉", "给 HT90006 定生产日期"],
         ["排了没有", "什么时候排的", "先不排", "怎么排产", "排产排到哪天了", "谁排的"]),
-    "外发": (
-        ["HT90001 的管子拿去喷", "把前脚管送出去喷", "前脚管发明亮喷塑厂", "HT90001 委外喷涂", "前脚管拉去喷黑", "给 HT90001 开张外协单", "把管子送到明亮喷塑厂", "HT90001 前脚管要喷塑", "前脚管给明亮那边喷一下", "前脚管交给明亮喷塑厂做", "HT90001 送外面加工喷塑", "前脚管拿到外面喷", "给明亮喷塑厂下张单"],
-        ["喷塑回来没有", "发出去了吗", "不要发", "外发了几张", "外发的在哪家", "喷好了没有"]),
+    "审工价": (
+        ["审核HT90001工价", "把 HT90001 的工价批了", "HT90001 的工价同意", "那份工价打回去，焊接高了", "工价审一下", "HT90001 工价我看过了，批吧", "我要审工价", "HT90001 工价给他过了"],
+        ["HT90001 的工价批了没有", "工价批下来没", "工价审到哪了", "先别批", "谁审的工价", "工价为什么退回", "工价审批要走几级"]),
 }
 FORMS = {
     DraftForm.PURCHASE: ["我要采购", "给 HT90002 买料", "HT90002 的料订一下", "HT90002 的螺丝补一下货", "去进点螺丝", "叫料"],

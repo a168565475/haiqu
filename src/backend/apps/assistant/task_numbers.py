@@ -11,10 +11,10 @@ from dataclasses import replace
 from rest_framework.exceptions import APIException
 
 from .other_order import means_another
-from .pages import _visible_outsourcing, purchase_tasks, visible_tasks
+from .pages import WAGES, _visible_outsourcing, purchase_tasks, visible_tasks
 
 FIELDS = ("task_number", "task_numbers")
-FILLED = {"prepare_form", "change_task", "create_schedule", "create_tube_order", "watch"}  # 模型漏了单号时替它补的；派工作里单号不是必填，不补
+FILLED = {"prepare_form", "change_task", "create_schedule", "review_wage", "watch"}  # 模型漏了单号时替它补的；派工作里单号不是必填，不补
 RECORDS = {"生产任务单", "采购单", "外发单"}  # open_page 里按生产任务单号找的单据；清单页的搜索词不动
 _WHOLE_ORDER = {"ARRIVAL", "RETURN"}  # 盯这两样时说大单号就行，几张分单一起盯
 
@@ -89,8 +89,8 @@ def same_order(said, numbers: list[str]) -> bool:
 def settle(actor, tool, args: dict) -> dict:
     """调用工具之前过一遍单号，返回改好的参数。认不准的一律不动。"""
     if tool.name == "open_page":
-        number = args.get("number", "")
-        return {**args, "number": _complete(actor, number)} if args.get("page") in RECORDS and _DIGITS.fullmatch(_normal(number).strip()) else args
+        names = ("number",) if args.get("page") in RECORDS else ("number", "search") if args.get("page") == WAGES or args.get("guide") else ()
+        return {**args, **{name: _complete(actor, args[name]) for name in names if _DIGITS.fullmatch(_normal(args.get(name, "")).strip())}}
     field = next((name for name in FIELDS if name in tool.parameters["properties"]), None)
     if field is None:
         return args

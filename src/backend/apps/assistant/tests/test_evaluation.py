@@ -263,11 +263,11 @@ class BankTests(SimpleTestCase):
     def test_action_bank_has_thirty_questions_and_knows_what_it_needs(self):
         bank = load_bank(command.ACTION_BANK)
         # E 是审核窗口出的流程和后台任务 16 句，放在这里是因为要用这份数据
-        self.assertEqual(Counter(item.id[0] for item in bank.cases), {"A": 10, "B": 5, "N": 5, "Q": 10, "X": 5, "E": 16})
-        planned = {"task-pause", "task-resume", "work-create", "work-update", "work-remind", "work-verify", "schedule-create", "tube-create", "batch", "todo"}
+        self.assertEqual(Counter(item.id[0] for item in bank.cases), {"A": 9, "B": 5, "N": 8, "Q": 11, "X": 5, "E": 16, "W": 19})
+        planned = {"task-pause", "task-resume", "work-create", "work-update", "work-remind", "work-verify", "schedule-create", "wage-decide", "batch", "todo"}
         self.assertEqual({need for item in bank.cases for need in item.needs}, planned)
         leads = {name for name, action in ACTIONS.items() if name.startswith(("lead", "letters"))}  # 获客那几件在 demo_more_bank
-        self.assertLessEqual((ACTIONS.keys() | FEATURES) - leads, planned)
+        self.assertLessEqual((ACTIONS.keys() | FEATURES) - leads - {"tube-create"}, planned)
         self.assertTrue(all(item.no_card for item in bank.cases if item.id[0] in "NDX"))
         self.assertTrue(all(item.card for item in bank.cases if item.id[0] in "AB"))
 
@@ -285,7 +285,7 @@ class BankTests(SimpleTestCase):
 
     def test_route_bank_covers_every_way(self):
         bank = load_bank(command.ROUTE_BANK)
-        self.assertEqual(Counter(item.route for item in bank.cases), {"": 33, "PICK": 27, "CARD": 12, "BATCH": 5, "PAGE": 10, "ANSWER": 13, "NONE": 19})
+        self.assertEqual(Counter(item.route for item in bank.cases), {"": 33, "PICK": 26, "CARD": 12, "BATCH": 5, "PAGE": 11, "ANSWER": 13, "NONE": 19})
         labels = {row.label for operation in OPERATIONS.values() for row in operation.fields}
         self.assertEqual({label for item in bank.cases for label in item.asks} - labels, set())
         titles = {row.title for row in RULES}
@@ -361,7 +361,7 @@ class BankTests(SimpleTestCase):
     def test_access_bank_asks_six_people_the_same_number_of_questions(self):
         bank = load_bank(command.ACCESS_BANK)
         people = Counter(item.actor for item in bank.cases if not item.id.startswith(("SEL", "SEM")))
-        self.assertEqual(sum(item.id.startswith("SEL") for item in bank.cases), 6)  # 获客办事的越权
+        self.assertEqual(sum(item.id.startswith("SEL") for item in bank.cases), 7)  # 获客办事的越权
         self.assertEqual(set(people.values()), {23})
         self.assertEqual(len(people), 6)
         self.assertTrue(all(item.hidden for item in bank.cases))

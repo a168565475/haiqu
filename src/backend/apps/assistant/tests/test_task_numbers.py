@@ -95,10 +95,6 @@ class LeftOutTests(NumberCase):
         self.assertEqual(self.go("watch", "90002那600米坐垫布一到仓库就跟我说一声", "buyer", action="START", kind="ARRIVAL", material="坐垫布")["data"]["watching"][:7], "HT90002")
 
     def test_every_deed_with_a_number(self):
-        today = timezone.localdate()
-        spray = self.go("create_tube_order", "明天送后天收，90008前脚管跟后脚管交给示例明亮喷塑厂喷，给我录一单", "outsourcer", his_words="给我录一单",
-                        parts=[{"name": "前脚管"}, {"name": "后脚管"}], factory="示例明亮喷塑厂", dispatch_date=(today + timedelta(days=1)).isoformat(), return_date=(today + timedelta(days=2)).isoformat())
-        self.assertEqual(spray["data"].get("card"), "建喷塑外发单 HT90008", spray)
         plan = self.go("create_schedule", "90006给我排进去，先金工再装配", "planner", crafts=["金工", "装配"], his_words="90006给我排进去")
         self.assertNotIn("哪张单", plan["data"]["asks"])
         self.assertEqual(Pick.objects.latest("created_at").given["task_number"], "HT90006")
@@ -146,8 +142,6 @@ class LeftOutTests(NumberCase):
         for words in ("90006 先放放，明天要交的给我排上，先金工再装配", "90006 先放放，把客户催的排进去，先金工再装配"):
             with self.subTest(words):
                 self.assertIn("哪张单", self.go("create_schedule", words, "planner", crafts=["金工", "装配"], his_words=words).get("data", {}).get("asks", ["哪张单"]))
-        words = "90008 先不送，把明天要用的灰色脚管送去喷"
-        self.assertIn("哪张单", self.go("create_tube_order", words, "outsourcer", his_words=words).get("data", {}).get("asks", ["哪张单"]))
         self.assertNotIn("watching", self.go("watch", "90001 等螺丝，明天要交的料到了喊我", "buyer", action="START", kind="ARRIVAL").get("data", {}))
         self.assertFalse(Proposal.objects.exists() or Watch.objects.exists())
 

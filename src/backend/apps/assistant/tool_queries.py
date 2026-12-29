@@ -689,6 +689,9 @@ def open_page(actor, args) -> Found:
         return Found({"page": title, "done": f"{done}。他能看这一页，但没有“{args['guide']}”的权限，要告诉他"}, action={"title": title, "path": path, "now": now})
     # 单号填进选单窗口，不拿去筛页面上的列表
     keyword = (search or args.get("number", "")).strip()
+    if keyword and guide.finished(actor, keyword.upper()):
+        title, path = resolve_page(actor, page, search=keyword)
+        return Found({"page": title, "done": f"{done}。{keyword} 的这件事已经办过了（{args['guide']}），不用再办，列出来的就是，要告诉他"}, action={"title": title, "path": path, "now": now})
     how = "弹出窗口让他选一张单，选好后一步步带着填" if guide.picks else "一步步带着他填"
     return Found({"page": title, "done": f"{done}，页面会{how}" if now else f"{done}，他点了以后页面会{how}"},
                  action={"title": title, "path": path, "now": now, "guide": {"name": args["guide"], "key": guide.key, "keyword": keyword}})

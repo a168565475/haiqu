@@ -38,10 +38,12 @@ class AbleTests(PickCase):
         self.refused(self.go("create_schedule", "HT90004 排产", task_number="HT90004"), "已暂停", "不能排产")
 
     def test_spraying(self):
-        outcome = self.go("create_tube_order", "HT90001 发喷塑，帮我建单", task_number="HT90001")
-        self.refused(outcome, "HT90001 的喷塑外发单已经建过了")
-        self.assertTrue(outcome.action["path"])
-        self.assertIn("pick", self.go("create_tube_order", "HT90008 发喷塑，帮我建单", task_number="HT90008").result["data"])
+        """建喷塑单带去页面填；开过的说开过了，不再带着开一次。"""
+        outcome = self.go("open_page", "HT90001 发喷塑，帮我建单", page="委外加工", guide="新建喷塑外发单", search="90001", now=True)
+        self.assertIn("已经办过了", outcome.result["data"]["done"])
+        self.assertEqual((outcome.action["path"], outcome.action.get("guide")), ("/workshop/outsourcing?search=HT90001", None))
+        outcome = self.go("open_page", "HT90008 发喷塑，帮我建单", page="委外加工", guide="新建喷塑外发单", search="HT90008", now=True)
+        self.assertEqual(outcome.action["guide"], {"name": "新建喷塑外发单", "key": "powder-order", "keyword": "HT90008"})
 
     def test_work_given_out(self):
         rows = {row["status"]: row["number"] for row in execute_tool(self.people["director"], "factory_work", "{}").result["data"]["work"]}

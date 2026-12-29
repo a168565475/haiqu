@@ -2,6 +2,7 @@
 
 ``key`` 要和前端引导的名字一致，权限和页面上“教我……”按钮显示的条件一致；``assistant-pages.spec.ts`` 会核对。
 """
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from rest_framework.exceptions import ValidationError
@@ -24,6 +25,17 @@ class Guide:
     any_of: tuple[str, ...] = ()  # 有其中一项就行
     picks: bool = True  # 先弹出窗口选一张单；没有的直接开始填
     also: str = ""  # 名字里看不出来、但也在这项里办的事，给模型对
+    finished: Callable[[object, str], bool] = lambda actor, number: False  # 这张单的这件事是不是已经办完了，办完的不带着再办一次
+
+
+def _sprayed(actor, number: str) -> bool:
+    """这张单要喷塑的产品都开过总单了。"""
+    from apps.outsourcing.models import TubeOutsourcingOrder
+    from apps.outsourcing.tube_selectors import visible_products
+
+    lines = set(visible_products(actor, "outsourcing.view_outsourcingorder").filter(schedule__production_task__task_number=number).values_list("product_line_id", flat=True))
+    planned = TubeOutsourcingOrder.objects.filter(is_plan=True, craft__outsourcing_code="POWDER_COATING", product_line_id__in=lines).exclude(status="CANCELLED")
+    return bool(lines) and lines == set(planned.values_list("product_line_id", flat=True))
 
 
 GUIDES = {
@@ -55,11 +67,12 @@ GUIDES = {
     "改报工": Guide("edit", ("报工记录",), REPORT_FIX + ("workshop_reporting.change_workreport",), picks=False),
     "删报工": Guide("delete", ("报工记录",), REPORT_FIX + ("workshop_reporting.delete_workreport",), picks=False),
     "改退回的工价": Guide("wage-returned", ("工价方案",), WAGE_FIX),
-    "改已批准的工价": Guide("wage-change", ("工价方案",), WAGE_FIX, also="改完要重新审批"),
+    "改已批准的工价": Guide("wage-change", ("工价方案",), WAGE_FIX, also="改完要重新审批，批准以后才按新工价算，以前报过的工不变"),
     "改领料单": Guide("issue-fix", ("车间领料",), ("material_issues.view_materialissue", "material_issues.change_materialissue"), also="仓库还没发料的"),
     "删填错的半成品入库": Guide("semi-remove", ("半成品入库记录",), ("inventory.view_internalsemifinishedreceipt", "inventory.delete_internalsemifinishedreceipt"), picks=False),
     "删填错的成品入库": Guide("finished-remove", ("车间成品入库记录",), ("inventory.delete_finishedgoodsreceipt",), picks=False),
     # 外发
+    "新建喷塑外发单": Guide("powder-order", ("委外加工",), ("outsourcing.add_outsourcingorder", "outsourcing.view_outsourcingorder"), also="管材部位送去外面喷塑、喷粉，开单", finished=_sprayed),
     "新建车缝外发单": Guide("sewing-order", ("委外加工",), ("outsourcing.add_outsourcingorder", "outsourcing.view_outsourcingorder"), also="裁片送去外面车缝，开单"),
     "新建丝印外发单": Guide("printing-order", ("委外加工",), ("outsourcing.manage_cutpieceprinting",), also="裁片送去外面印花、印标，开单"),
 }

@@ -305,7 +305,7 @@ it('数不对的在明细里改；没改完不能提交，改好了重新读，�
   api.pending
     .mockResolvedValueOnce({ data: [order], meta: { total: 1 } })
     .mockResolvedValue({ data: [changed], meta: { total: 1 } });
-  api.adjust.mockResolvedValue(changed.rows[0]);
+  api.adjust.mockResolvedValue({ ...changed.rows[0], notice: '' });
   const wrapper = mount(WorkReportList, { global: { plugins: [ElementPlus] } });
   await flushPromises();
   await wrapper.get('.wr-pending-entry').trigger('click');

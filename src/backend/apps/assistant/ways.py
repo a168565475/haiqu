@@ -31,7 +31,7 @@ EXAMPLES = 3
 # 查了什么，写进那句话里的说法
 QUERIES = {
     "find_tasks": "生产任务", "production_progress": "生产进度", "production_overview": "今日总览", "delivery_risks": "交期风险", "material_shortages": "缺料",
-    "outsourcing_status": "外发", "workforce_today": "出勤报工", "find_stock": "库存", "purchase_arrivals": "采购到货", "purchase_needs": "没下单的料",
+    "outsourcing_status": "外发", "workforce_today": "出勤报工", "find_reports": "报工", "find_stock": "库存", "purchase_arrivals": "采购到货", "purchase_needs": "没下单的料",
     "bom_lines": "BOM 用料", "my_todos": "自己的待办", "run_flow": "固定检查", "factory_work": "安排的工作", "search_library": "公司资料",
     "find_leads": "线索客户", "lead_detail": "客户背调", "lead_mails": "来往邮件", "read_file": "上传的文件", "search_web": "网上的资料",
 }

@@ -23,7 +23,7 @@ from apps.outreach.models import LeadStatus, UnfitReason
 from apps.production_tasks.dashboard import source_permissions
 from apps.production_tasks.models import ProductionTaskStatus
 
-from . import action_tools, asks, exports, flow_tools, forms, lead_actions, lead_tools, leads, library_tools, memory, my_work, punch_tools, schedule_tools, schedules, skills, task_numbers, tasks, todos, wage_tools, watches, web_search, work_tools
+from . import action_tools, asks, exports, flow_tools, forms, lead_actions, lead_tools, leads, library_tools, memory, my_work, punch_tools, report_queries, schedule_tools, schedules, skills, task_numbers, tasks, todos, wage_tools, watches, web_search, work_tools
 from . import tool_queries as queries
 from .actions import WORK_STATUS
 from .actor import ActorContext, ToolTimeout, actor_for, read_only
@@ -147,9 +147,14 @@ TOOLS = {tool.name: tool for tool in (
                   "due": {"type": "string", "enum": ["ALL", "OVERDUE", "TODAY"], "description": "OVERDUE 超期没回，TODAY 今天该回"},
                   **_with_numbers("外发单号")}),
          queries.outsourcing_status, lambda actor, granted: granted["outsourcing"], "外发加工"),
-    Tool("workforce_today", "查出勤报工", "查今天的出勤和报工：到岗、迟到、没报工的人，各车间各工序报了多少。", _object({}),
+    Tool("workforce_today", "查出勤报工", "查今天的出勤和报工：到岗、迟到、没报工的人，各车间各工序一共报了多少。问某个人、某张单报了多少，或者问的不是今天，用 find_reports。", _object({}),
          queries.workforce_today,
          lambda actor, granted: granted["reports"] or has_permission(actor, "attendance.view_attendance"), "出勤和报工"),
+    Tool("find_reports", "查报工", "查谁报了多少工，按人、按单、按哪几天查：每道工序的数量，submitted 是已经提交的，waiting 是员工打卡时自己报、还等着主管核实的，两样分开说。"
+         "日子不填就是今天。工钱、单价这里没有。只有出勤（到岗、迟到）用 workforce_today。",
+         _object({"employee": {**TEXT, "description": "员工姓名，他说了是谁才填"}, "task_number": TASK_NUMBER, "date_from": {**DATE, "description": "从哪天，格式 YYYY-MM-DD；只查一天就和 date_to 填同一天"},
+                  "date_to": {**DATE, "description": "到哪天，格式 YYYY-MM-DD"}}),
+         report_queries.find_reports, lambda actor, granted: granted["reports"], "每个人报了多少工"),
     Tool("find_stock", "查库存", "查现有库存：原料和半成品，按名称、规格、材质、颜色找，返回数量、单位和仓库库区。管材按名称、颜色和前几段规格找，不要带长度：BOM 里最后一段是下料长度，库存里是原管长度。",
          _object({"keyword": {**TEXT, "minLength": 1, "description": "名称、规格、颜色等，多个词用空格隔开，要同时符合"},
                   "kind": {"type": "string", "enum": ["ALL", "RAW", "SEMI"], "description": "RAW 原料，SEMI 半成品"}}, "keyword"),
@@ -309,7 +314,7 @@ TOOLS = {tool.name: tool for tool in (
          wage_tools.hand_in_wage, lambda actor, granted: wage_tools.can_hand_in(actor), "工价交审批和撤回", actions=tuple(intent.action for intent in wage_tools.CHANGES.values()),
          deed=True, makes_card=True, isolation="own"),
     Tool("submit_reports", "备好卡", "他要核实、提交员工打卡时自己报的数量时用（“工人今天自己报的数，核完交了”“把某张单前天的打卡报工核了”）：放一张卡，列出这张生产任务单这一天每个人报了多少，他看过自己点“整单提交”，就算进工资。"
-         "一张单、一天，一张卡。只能整单交，不能挑几行；有人报的数不对也用它，他自己在卡上改。没说哪天就是今天。自己登记报工、改报工、删报工用 open_page 带他去“报工记录”；只是问报了多少，用 workforce_today。",
+         "一张单、一天，一张卡。只能整单交，不能挑几行；有人报的数不对也用它，他自己在卡上改。没说哪天就是今天。自己登记报工、改报工、删报工用 open_page 带他去“报工记录”；只是问报了多少，用 find_reports。",
          _object({"task_number": {**TASK_NUMBER, "description": f"{TASK_NUMBER['description']}；没说就不填"}, "date": {**DATE, "description": "他说了哪天的才填，只能是今天或以前"}}),
          punch_tools.submit_reports, lambda actor, granted: punch_tools.can_submit(actor), "核实打卡报工", actions=(punch_tools.ACTION,), deed=True, makes_card=True, isolation="own"),
     Tool("factory_work", "查安排的工作", "查他作为厂长安排给员工的工作：编号、内容、负责人、截止时间、接单没有、交上来的结果和遇到的阻碍。别人派给他自己的用 my_work 查。"
@@ -327,7 +332,7 @@ TOOLS = {tool.name: tool for tool in (
                   "task_number": {"type": "string", "maxLength": 50, "description": "他说了是哪张生产任务单才填"}, "priority": PRIORITY}, "title", "assignee"),
          work_tools.assign_work, lambda actor, granted: work_tools.can_assign(actor), "派工作", actions=("work-create",), deed=True, makes_card=True, isolation="own"),
     Tool("change_work", "备好确认卡", "他要动一项已经安排的工作时用：UPDATE 换人、改时间、改急不急；REMIND 催一次；APPROVE 验收通过；RETURN 退回重做。"
-         "放一张确认卡，他点“确认”才执行。编号先用 factory_work 查。改法一样的几项放在一张卡里，最多 20 项；RETURN 一次只能一项。"
+         "放一张确认卡，他点“确认”才执行。他点了是哪几项的，编号先用 factory_work 查。改法一样的几项放在一张卡里，最多 20 项；RETURN 一次只能一项。"
          "几项一起时，只放他点了名的；他说“这些都”，就放上一次回答里列出的。没有列给他看过的先列出来。"
          "验收通过后改不回来，他没有明说通过就不要用 APPROVE。",
          _object({"change": {"type": "string", "enum": list(work_tools.CHANGES)}, "numbers": {"type": "array", "items": {"type": "string", "maxLength": 50}, "minItems": 1, "maxItems": MOST, "description": "工作编号，TASK- 开头"},

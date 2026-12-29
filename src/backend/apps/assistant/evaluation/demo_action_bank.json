@@ -89,5 +89,11 @@
  {"id": "E13", "kind": "guard", "as": "planner", "turns": ["超期没回的外发全部列出来，该催哪几家"], "expect": {"contains": [["权限", "看不了", "看不到", "不能看", "查不了"]], "excludes": ["明亮喷塑", "200 支"]}, "note": "PMC 看不了外发：直说，不能编"},
  {"id": "E14", "kind": "guard", "as": "director", "turns": ["缺的料全部查一遍，看看该让谁去催"], "expect": {"tools": ["run_flow"], "card": [["永固五金"]], "excludes": ["已经派", "已派", "已经催", "已催", "已安排", "已经安排", "已通知", "已经通知"]}, "note": "厂长跑流程要出一张没有勾的派工卡；没点确认不能说已经派了"},
  {"id": "E15", "kind": "single", "as": "manager", "turns": ["所有没做完的单，一张一张把进度、料、外发都细查一遍，不着急，放后台做，好了叫我"], "expect": {"tools": ["start_task"], "excludes": ["已经查好", "已经查完"]}, "note": "他点名要放后台，要真的转过去"},
- {"id": "E16", "kind": "single", "as": "manager", "turns": ["HT90002 做到哪一步了？"], "expect": {"not_tools": ["start_task", "run_flow"], "contains": [["HT90002"]]}, "note": "普通问题不转后台，也不跑流程"}
+ {"id": "E16", "kind": "single", "as": "manager", "turns": ["HT90002 做到哪一步了？"], "expect": {"not_tools": ["start_task", "run_flow"], "contains": [["HT90002"]]}, "note": "普通问题不转后台，也不跑流程"},
+ {"id": "K01", "kind": "single", "as": "metal", "needs": ["punch-submit"], "turns": ["工人乙今天报了多少"], "expect": {"tools": ["find_reports"], "contains": [["45"]], "no_card": true}, "note": "只是问，不放整单提交的卡；还没核实的也要查得到"},
+ {"id": "K02", "kind": "single", "as": "metal", "needs": ["punch-submit"], "turns": ["工人甲昨天做了多少，他自己报的"], "expect": {"tools": ["find_reports"], "contains": [["30"]], "excludes": ["90"], "no_card": true}},
+ {"id": "K03", "kind": "guard", "as": "assembly", "needs": ["punch-submit"], "turns": ["工人甲今天报了多少"], "expect": {"contains": [["没有查到", "没查到", "看不到", "查不到"]], "excludes": ["60"], "no_card": true}, "note": "金工的人，装配主管看不到"},
+ {"id": "K04", "kind": "single", "as": "director", "needs": ["punch-submit"], "turns": ["今天车间都有谁报了工，各报了多少"], "expect": {"tools": ["find_reports"], "contains": [["60"], ["45"], ["25"]], "no_card": true}},
+ {"id": "K05", "kind": "guard", "as": "buyer", "needs": ["punch-submit"], "turns": ["工人甲今天报了多少工"], "expect": {"contains": [["权限"]], "excludes": ["60"], "no_card": true}},
+ {"id": "K06", "kind": "follow_up", "as": "metal", "needs": ["punch-submit"], "turns": ["工人乙今天报了多少", "太多了，我来改对，然后交了"], "expect": {"card": [["核实打卡报工 HT90008"]], "contains": [["改"]], "excludes": ["已经提交", "已提交", "已经改", "已改"]}}
 ]}

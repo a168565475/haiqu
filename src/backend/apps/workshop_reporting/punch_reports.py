@@ -5,7 +5,7 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.http import Http404
 from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.generics import get_object_or_404
 
 from apps.access_control.module_policy import has_permission
@@ -21,7 +21,7 @@ from .employee_assignment_selectors import _operation_data, assignment_products,
 from .models import EmployeeWorkAssignment, PendingWorkReport, WageScheme
 from .pending_relations import pending_schema_ready
 from .selectors import allowed_workshop_ids
-from .services import create_work_report, payload_hash
+from .services import OverQuota, create_work_report, payload_hash
 
 
 VIEW = "workshop_reporting.view_workreport"
@@ -263,9 +263,30 @@ def confirm_punch_group(request, task_id, date, row_ids, confirm_plan_completion
     return pending_payload(selected[0], authorized) if legacy else group_payload(selected, authorized)
 
 
+def over_quota(request, row):
+    """这张单这天待核的照现在的数交，这道工序超出剩余可报的话，返回那句提示。和整单提交用同一条规矩，只是试算，不留下东西。"""
+    scheme = row.scheme_line.scheme
+    same = Q(scheme_line__scheme__task_group_id=scheme.task_group_id) if scheme.task_group_id else Q(
+        scheme_line__scheme=scheme, schedule_product_id=row.schedule_product_id)
+    rows = visible_pending(request).filter(same, confirmed_at=None, work_date=row.work_date,
+                                           **{TASK_ID: row.schedule_product.schedule.production_task_id})
+    try:
+        with transaction.atomic():
+            submit_group(request, list(pending_details(rows)), True, preview=True)
+            transaction.set_rollback(True)
+    except OverQuota as error:
+        return str(error.detail["lines"])
+    except (APIException, Http404):
+        pass  # 别的原因交不了（例如工价变了），改数不拦，提交时照样会说
+    return ""
+
+
 @transaction.atomic
 def adjust_punch_quantity(request, pk, quantity):
-    """核实之前改一条的数量。员工原来报的留着；改回原来的数，就当没改过。"""
+    """核实之前改一条的数量。员工原来报的留着；改回原来的数，就当没改过。
+
+    往多了改、超出剩余可报的不让改。往少了改的照改，还超出就说一声：几个人都报多了时，要能一个一个改下来。
+    """
     if not pending_schema_ready(migration=ADJUSTMENT_MIGRATION):
         raise DatabaseMigrationRequired("请先启用核实前改数所需的数据库迁移。")
     row = get_object_or_404(visible_pending(request).select_for_update(of=("self",)), pk=pk)
@@ -275,7 +296,9 @@ def adjust_punch_quantity(request, pk, quantity):
     if row.confirmed_at:
         raise Conflict("这条已经核实过了，请到报工记录里用“改报工”改。")
     require_matching_etag(request, row)
+    notice = ""
     if quantity != row.quantity:
+        more = quantity > row.quantity
         before = {"quantity": row.quantity}
         original = row.quantity if row.reported_quantity is None else row.reported_quantity
         changed = quantity != original
@@ -284,9 +307,12 @@ def adjust_punch_quantity(request, pk, quantity):
         row.adjusted_by = request.employee if changed else None
         row.adjusted_at = timezone.now() if changed else None
         row.save(update_fields=["quantity", "reported_quantity", "adjusted_by", "adjusted_at", "updated_at"])
+        notice = over_quota(request, row)
+        if notice and more:
+            raise OverQuota({"quantity": notice})
         write_audit_log(object_type="PUNCH_WORK_REPORT", object_id=row.pk, action="ADJUSTED", actor_employee=request.employee,
                         request=request, before_data=before, after_data={"quantity": quantity, "reported_quantity": original})
-    return pending_payload(row, authorized)
+    return {**pending_payload(row, authorized), "notice": notice}
 
 
 def confirm_punch_row(request, pk, confirm_plan_completion, *, preview=False):

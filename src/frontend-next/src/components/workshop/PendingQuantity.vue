@@ -35,8 +35,10 @@ async function save() {
   }
   saving.value = true;
   try {
-    await adjustPendingWorkReport(props.row, value.value);
+    const { notice } = await adjustPendingWorkReport(props.row, value.value);
     cancel();
+    // 往少了改的照存，还超出的说一声：别的人可能也报多了
+    if (notice) ElMessage.warning(`改好了，不过还是超出：${notice}`);
     emit('changed');
   } catch (error) {
     ElMessage.error(apiErrorMessage(error, { fallback: '没有改成，请再试一次。' }));

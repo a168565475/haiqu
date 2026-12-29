@@ -202,6 +202,42 @@ class PunchGroupTests(APITestCase):
         self.assertEqual(self.confirm(self.groups()["data"][0]).status_code, 200)
         self.assertEqual(WorkReport.objects.get().lines.get().quantity, 6)
 
+    def test_more_than_what_is_left_is_told_on_the_spot(self):
+        """剩余可报是同一张单同一天待核的加起来算的，和整单提交用同一条规矩。"""
+        left = int(self.lines[0].required_quantity_snapshot)
+        other = production_employee(workshop=self.workshop, position="操作工", name="同组员工", is_supervisor=False)
+        mine, his = self.capture(left - 10), self.capture(5, worker=other)
+        row = lambda pk: next(item for item in self.groups()["data"][0]["rows"] if item["id"] == str(pk))
+        refused = self.adjust(row(mine.pk), left)
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn(f"剩余可报 {left}，本次合计 {left + 5}，超出 5 次", str(refused.data))
+        mine.refresh_from_db()
+        self.assertEqual((mine.quantity, mine.reported_quantity), (left - 10, None))
+        self.assertFalse(AuditLog.objects.filter(object_type="PUNCH_WORK_REPORT").exists())
+        full = self.adjust(row(mine.pk), left - 5)  # 正好报完，不算超出
+        self.assertEqual((full.status_code, full.data["data"]["notice"]), (200, ""))
+        self.assertEqual(self.confirm(self.groups()["data"][0]).status_code, 200)
+        self.assertEqual(sorted(WorkReport.objects.get().lines.values_list("quantity", flat=True)), [5, left - 5])
+
+    def test_two_wrong_counts_can_be_brought_down_one_by_one(self):
+        left = int(self.lines[0].required_quantity_snapshot)
+        other = production_employee(workshop=self.workshop, position="操作工", name="同组员工", is_supervisor=False)
+        for quantity, worker in ((left * 3, self.worker), (left * 2, other)):
+            self.capture(quantity, worker=worker)
+        rows = {item["quantity"]: item for item in self.groups()["data"][0]["rows"]}
+        first = self.adjust(rows[left * 3], 1)
+        self.assertEqual(first.status_code, 200)
+        self.assertIn("剩余可报", first.data["data"]["notice"])  # 改了，另一条还多着，说一声
+        second = self.adjust(rows[left * 2], 2)
+        self.assertEqual((second.status_code, second.data["data"]["notice"]), (200, ""))
+
+    def test_another_problem_with_the_order_does_not_stop_the_correction(self):
+        self.capture(5)
+        PendingWorkReport.objects.update(scheme_revision=99)  # 工价后来变过，提交时才说
+        row = self.groups()["data"][0]["rows"][0]
+        self.assertEqual(self.adjust(row, 6).status_code, 200)
+        self.assertEqual(self.confirm(self.groups()["data"][0]).status_code, 409)
+
     def test_only_the_count_and_only_whole_numbers_can_be_changed(self):
         self.capture(45)
         row = self.groups()["data"][0]["rows"][0]

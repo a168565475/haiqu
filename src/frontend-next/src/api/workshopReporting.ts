@@ -3,6 +3,7 @@ import type { AxiosResponse } from 'axios'
 import { apiClient } from './request'
 import type { DataResponse } from '@/types/referenceData'
 import type {
+  AdjustedWorkReport,
   Paginated, PendingWorkReport, PendingWorkReportOrder, PlanWageStatus, ReportingContext, ReportingOption, ScheduleProgressStatus, Versioned, WageScheme, WageSchemeInput,
   WorkReport, WorkReportDay, WorkReportFilters, WorkReportProductOption, WorkReportTaskOption,
 } from '@/types/workshopReporting'
@@ -24,7 +25,7 @@ export async function fetchPendingWorkReportOrders(page: number, pageSize: numbe
 
 /** 核实前改一条的数量，员工原来报的会留着 */
 export async function adjustPendingWorkReport(row: Pick<PendingWorkReport, 'id' | 'etag'>, quantity: number) {
-  const { data } = await apiClient.patch<DataResponse<PendingWorkReport>>(
+  const { data } = await apiClient.patch<DataResponse<AdjustedWorkReport>>(
     `${pendingReportsUrl}${encodeURIComponent(row.id)}/`,
     { quantity },
     { headers: { 'If-Match': row.etag } },

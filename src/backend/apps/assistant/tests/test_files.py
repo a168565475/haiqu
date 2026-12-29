@@ -294,7 +294,7 @@ class ExportTests(MediaCase, LiveCase):
         from apps.assistant.exports import COLUMNS
 
         arguments = {"find_stock": {"keyword": "管"}, "bom_lines": {"keyword": "螺丝"}, "purchase_arrivals": {"status": "ALL"}, "purchase_needs": {"keyword": "螺丝"}}
-        for name in COLUMNS:
+        for name in COLUMNS.keys() - {"find_reports"}:  # 这份数据里没有报工，在 test_report_queries 里看
             with self.subTest(query=name):
                 rows, _, _ = self.sheet(self.export(query=name, args=arguments.get(name, {}))[0])
                 self.assertGreater(len(rows), 1)

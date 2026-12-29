@@ -260,6 +260,7 @@ describe('看过就办的卡', () => {
       vi.mocked(fetchPendingWorkReportOrders)
         .mockResolvedValueOnce(fixable('"v1"', 45, null))
         .mockResolvedValue(fixable('"v2"', 40, 45));
+      vi.mocked(adjustPendingWorkReport).mockResolvedValue({ notice: '' } as never);
       const { wrapper, press, button } = await open(punchCard());
       await press('改');
       expect(button('整单提交')!.attributes('disabled')).toBeDefined();

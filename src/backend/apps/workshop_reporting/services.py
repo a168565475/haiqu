@@ -1084,6 +1084,15 @@ def report_requirements_progress(requirements, cumulative_by_work_item):
     }
 
 
+def _plain_number(value):
+    """200.0000 写成 200。"""
+    return f"{Decimal(value).normalize():f}"
+
+
+class OverQuota(ValidationError):
+    """报的比这道工序剩余可报的还多。"""
+
+
 def _validated_work_report_lines(*, schedule_product, requested_scheme, data, exclude_report_id=None):
     if schedule_product.product_line.production_task.status not in WORK_REPORT_TASK_STATUSES:
         raise ValidationError({"schedule_product_id": "生产任务当前状态不允许报工。"})
@@ -1182,11 +1191,11 @@ def _validated_work_report_lines(*, schedule_product, requested_scheme, data, ex
             line = valid_lines[next(
                 line_id for line_id, item in valid_lines.items() if item.work_item_id == work_item_id
             )]
-            raise ValidationError({
+            raise OverQuota({
                 "lines": (
                     f"“{line.display_name_snapshot} / {line.operation_name_snapshot}”"
-                    f"剩余可报 {max(remaining, Decimal('0')):g}，本次合计 {submitted_quantity:g}，"
-                    f"超出 {submitted_quantity - max(remaining, Decimal('0')):g} 次。"
+                    f"剩余可报 {_plain_number(max(remaining, Decimal('0')))}，本次合计 {_plain_number(submitted_quantity)}，"
+                    f"超出 {_plain_number(submitted_quantity - max(remaining, Decimal('0')))} 次。"
                 )
             })
     plan_will_complete = all(

@@ -28,6 +28,7 @@ COLUMNS = {
     "find_stock": ("库存", {"kind": "类别", "name": "名称", "specification": "规格", "material": "材质", "color": "颜色", "category": "分类", "stage": "加工状态",
                           "quantity": "数量", "unit": "单位", "bar_length_m": "每根米数", "meters": "米数", "weight_kg": "重量（公斤）",
                           "warehouse": "仓库", "zone": "库区", "last_inbound": "最近入库"}),
+    "find_reports": ("报工", {"employee": "员工", "date": "日期", **_TASK, "operation": "工序", "part": "部位", "submitted": "已提交", "waiting": "等着核实", "unit": "单位"}),
     "purchase_arrivals": ("采购到货", {"purchase_order": "采购单号", **_TASK, "product": "产品", "material": "材料", "specification": "规格", "supplier": "供应商",
                                    "unit": "单位", "ordered": "订购", "received": "已到", "not_received": "未到", "waiting_quality_check": "待质检",
                                    "due_date": "约定到货", "overdue_days": "超期天数", "notes": "说明"}),

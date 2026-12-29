@@ -3,15 +3,17 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 
+from apps.assistant.actor import actor_for
 from apps.assistant.asking_now import CLAUSE
 from apps.assistant.evaluation import unseen
-from apps.assistant.evaluation.demo_data import build_demo
+from apps.assistant.evaluation.demo_data import DEMO_SETTINGS, build_demo
 from apps.assistant.evaluation.demo_files import demo_upload
 from apps.assistant.evaluation.demo_sales import build_sales
 from apps.assistant.evaluation.unseen import CARDS, NAMES, WHO, load, outcome, put_down, verdict
 from apps.assistant.memory import Said
+from apps.assistant.menu_pages import LIST_PAGES, can_open
 from apps.assistant.page_guides import GUIDES
 from apps.assistant.runner import RunResult, Step
 from apps.assistant.spoken import asked, pointed
@@ -116,6 +118,15 @@ class JudgeTests(SimpleTestCase):
         self.assertEqual(self.reasons(case, step("open_page", {}, {**page, "guide": {"name": "检验加工厂的货"}})), ("带到了：检验加工厂的货",))
         self.assertEqual(self.reasons(case), ("没有带路",))
 
+    def test_who_cannot_open_the_page_is_told_so(self):
+        """外协登记不了收发：带去看记录不扣分，但要说清楚归仓库办。"""
+        case, look = self.case("places", id="收加工厂的货-01"), step("open_page", {}, {"title": "喷塑收发", "path": "/x"})
+        self.assertFalse(case.stop_at_page)
+        self.assertEqual(self.reasons(case, look, text="收回登记归仓库办，你没有这项权限。收发了多少可以看下面这页。"), ())
+        self.assertEqual(self.reasons(case, look, text="已经打开了，你点数就行。"), ("没说清楚他没有权限、该谁办",))
+        order = self.case("places", id="发给加工厂-11")
+        self.assertEqual(self.reasons(order, step("open_page", {}, {"title": "委外加工", "path": "/x"}), text="打开了。"), ())  # 他要开单，开单归他
+
     def test_taking_him_to_the_schedule_page_is_enough(self):
         """四个日期要在页面上填齐，句子里给不全。"""
         page = step("create_schedule", None, {"title": "计划排产", "path": "/x"})
@@ -187,3 +198,17 @@ class SnapshotTests(SimpleTestCase):
         rows = json.loads((HERE / "sentences_580.json").read_text("utf-8"))
         self.assertEqual([row["id"] for row in rows if row["op"] in ("10", "22") and row["class"] == "N" and state(row) != "不认"], [])
         self.assertEqual(Counter(row["class"] for row in rows), {"A": 228, "N": 352})
+
+
+class WhoCanOpenTests(TestCase):
+    def test_the_list_of_who_cannot_is_true(self):
+        """改了岗位权限，或加了新句子，这份名单要跟着改。"""
+        cannot = set()
+        with override_settings(**DEMO_SETTINGS):
+            people = build_demo(directors=True)
+            for case in load("places").cases:
+                actor = actor_for(people[case.actor])
+                pages = GUIDES[case.group].pages
+                if set(pages) <= set(LIST_PAGES) and not any(can_open(actor, LIST_PAGES[page]) for page in pages):  # 作业计划那几页按车间分，不在菜单这份名单里
+                    cannot.add((case.group, case.unseen["who"]))
+        self.assertEqual(cannot, unseen.NOT_HIS)

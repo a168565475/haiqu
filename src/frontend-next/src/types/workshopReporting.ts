@@ -329,6 +329,8 @@ export interface PendingWorkReport {
   can_confirm: boolean
   report_id: string | null
 }
+/** 改完一条的回话：还超出剩余可报时带一句提示 */
+export type AdjustedWorkReport = PendingWorkReport & { notice: string }
 export interface PendingWorkReportOrder {
   task_id: string
   task_number: string

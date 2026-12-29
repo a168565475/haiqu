@@ -110,7 +110,8 @@ class RunnerTests(DemoCase):
                            ("单子还没开的话要先开，我已经带你到了「委外加工」页面。", "委外加工"), ("「报工记录」里能改。我已为你打开该页面。", "报工记录"),
                            ("我这就带你去「工价方案」。", "工价方案"), ("要你自己在“生产配置”里加。已经帮你把那一页打开了。", "生产配置"),
                            ("成品出库在「成品汇总」里登记，我带你到那一页。", "成品汇总"), ("我在下面给你调出了「车间领料」页面。", "车间领料"),
-                           ("“计划排产”的按钮已经放在回答下面了。", "计划排产"), ("工价方案那一页我已经带你过去了。", "工价方案")):
+                           ("“计划排产”的按钮已经放在回答下面了。", "计划排产"), ("工价方案那一页我已经带你过去了。", "工价方案"),
+                           ("我已经帮你打开 HT90001 的“确认半成品入库”页面。", "车间入库")):
             with self.subTest(text):
                 self.assertEqual(page_claims.claimed_page(text), page)
 
@@ -182,7 +183,7 @@ class RunnerTests(DemoCase):
         self.ask("有几张单？", say("没有权限"), who="nobody")
         self.assertEqual({tool.name for tool in self.client_.calls[0].tools}, {"open_page", "search_history", "remember", "read_file", "export_excel", "my_todos", "my_work"})
         self.assertIn("周示例", self.client_.calls[0].system)
-        self.assertIn("他不能让你查的只有这几类：生产任务和进度、缺料、外发加工、出勤和报工、库存、采购、还没下单的料、BOM 用料、公司资料库。", self.client_.calls[0].system)
+        self.assertIn("他不能让你查的只有这几类：生产任务和进度、缺料、外发加工、出勤和报工、每个人报了多少工、库存、采购、还没下单的料、BOM 用料、公司资料库。", self.client_.calls[0].system)
         self.assertIn("他没有权限办的只有这几件：开采购单、领料单。", self.client_.calls[0].system)
         self.ask("有几张单？", say("3 张"))
         self.assertNotIn("他不能让你查的", self.client_.calls[0].system)

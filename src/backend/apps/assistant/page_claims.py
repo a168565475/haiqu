@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterable
 
 from .menu_pages import LIST_PAGES
+from .page_guides import GUIDES
 
 _GAP = r"[^，。；！？\n]"
 _SAYS = re.compile("|".join((rf"已(?:经|用|通过|为|替|给|帮|直接|打开|带){_GAP}{{0,20}}?(?:打开|带[你您](?:到|去|过去))", r"已(?:打开|带[你您](?:到|去))", rf"我(?:直接|先|就|这就|现在就)?(?:给|替|帮|为)[你您]{_GAP}{{0,16}}打开",
@@ -16,7 +17,9 @@ _THIS_PAGE = re.compile("(?:这|那|该)(?:一|个)?页面?")  # 只说“已打
 _NOT_THIS = re.compile("没|未|无法|不能|不会|别|要不要|如果|要是|的话|再(?:给|替|帮|为|带)?[你您]?打开|之后|以后|告诉我|说一声|可以|就能|才能|要求|刚才|之前|上一|前面|吗")
 _IF = re.compile("如果|要是|的话|等你|等您")  # 说“已经”的不看这个：“要审的话，我已经带你到……”还是说已经开了
 _SENTENCE = re.compile(r"[。；！？\n]")
-_NAMES = re.compile("|".join(sorted(map(re.escape, LIST_PAGES), key=len, reverse=True)))
+# 说的是引导的名字也算，例如“已经打开‘确认半成品入库’页面”：要带引号或跟着“页面”，免得把“已经打开，收货时点清数”认成说这一页
+_GUIDES = {name: guide.pages[0] for name, guide in GUIDES.items() if name not in LIST_PAGES}
+_NAMES = re.compile("|".join((*sorted(map(re.escape, LIST_PAGES), key=len, reverse=True), rf"[“「『‘\"](?:{'|'.join(sorted(map(re.escape, _GUIDES), key=len, reverse=True))})[”」』’\"]的?(?:这一?)?(?:页|引导|操作)")))
 OPENS = frozenset({"open_page", "prepare_form"})
 ASK_AGAIN = "\n\n（程序核对：你刚才说已经打开了页面，可是这一问没有调用 open_page，什么都没打开。要带他去就现在调用，这件事在 guide 里有的一起填；不用带他去，就不要说打开了。）"
 NOTE = "（程序核对：页面没有打开，要去的话跟我说“打开{}”。）"
@@ -31,7 +34,8 @@ def claimed_page(text: str) -> str:
         name = _NAMES.search(part) or (_THIS_PAGE.search(part) and next(iter(reversed(list(_NAMES.finditer(text, 0, end)))), None))
         waits = not found[0].startswith("已") and _IF.search(text[start:found.start()])
         if name and not _NOT_THIS.search(part) and not waits and text[end:end + 1] != "？":
-            return name[0]
+            said = next((guide for guide in _GUIDES if guide in name[0]), "") if name[0] not in LIST_PAGES else ""
+            return _GUIDES.get(said, name[0])
     return ""
 
 

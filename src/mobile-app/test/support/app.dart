@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'fake_adapter.dart';
@@ -67,15 +68,18 @@ FakeAdapter signedOutServer() => FakeAdapter()
   ..on(config, configReply())
   ..on(me, signedOutReply);
 
+/// 这一次测试里手机上存着的 cookie。
+CookieJar _phoneCookies = CookieJar();
+
 extension AppTester on WidgetTester {
   /// 从头打开 App，接口都由 [server] 假扮。
   Future<void> openApp(
     FakeAdapter server, {
     String version = '1.0.0',
-    CookieJar? cookies,
     List<Override> overrides = const [],
   }) async {
     usePhone();
+    _phoneCookies = CookieJar();
     FlutterSecureStorage.setMockInitialValues({});
     PackageInfo.setMockInitialValues(
       appName: '嗨趣',
@@ -84,6 +88,19 @@ extension AppTester on WidgetTester {
       buildNumber: '1',
       buildSignature: '',
     );
+    await _start(server, overrides);
+  }
+
+  /// 杀掉 App 再打开：手机上存的会话还在。
+  Future<void> reopenApp(
+    FakeAdapter server, {
+    List<Override> overrides = const [],
+  }) async {
+    await pumpWidget(const SizedBox());
+    await _start(server, overrides);
+  }
+
+  Future<void> _start(FakeAdapter server, List<Override> overrides) async {
     await pumpWidget(
       ProviderScope(
         overrides: [
@@ -91,7 +108,7 @@ extension AppTester on WidgetTester {
           apiClientProvider.overrideWithValue(
             ApiClient(
               baseUrl: 'http://127.0.0.1:8080',
-              cookieJar: cookies ?? CookieJar(),
+              cookieJar: _phoneCookies,
               adapter: server,
             ),
           ),

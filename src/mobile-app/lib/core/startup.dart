@@ -35,12 +35,18 @@ final startupProvider = NotifierProvider<StartupController, StartupState>(
 class StartupController extends Notifier<StartupState> {
   @override
   StartupState build() {
+    // 一直开着没关的 App，回到前台重取配置时也要能拦住。
+    ref.listen(appConfigProvider, (_, next) {
+      final config = next.value;
+      if (state is Started && config != null) unawaited(_blockIfOld(config));
+    });
     unawaited(_run());
     return Starting();
   }
 
   Future<void> _run() async {
-    if (await _tooOld()) return;
+    final config = await _config();
+    if (config != null && await _blockIfOld(config)) return;
     final session = ref.read(sessionProvider.notifier);
     try {
       await session.restore();
@@ -53,13 +59,15 @@ class StartupController extends Notifier<StartupState> {
   }
 
   /// 配置取不到不拦人。
-  Future<bool> _tooOld() async {
-    final AppConfig config;
+  Future<AppConfig?> _config() async {
     try {
-      config = await ref.read(appConfigProvider.future);
+      return await ref.read(appConfigProvider.future);
     } catch (_) {
-      return false;
+      return null;
     }
+  }
+
+  Future<bool> _blockIfOld(AppConfig config) async {
     final current = (await PackageInfo.fromPlatform()).version;
     if (!ref.mounted || !mustUpdate(current, config.minVersion)) return false;
     state = UpdateRequired(

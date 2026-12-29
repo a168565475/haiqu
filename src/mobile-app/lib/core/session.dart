@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -49,6 +51,13 @@ class SessionController extends Notifier<SessionState> {
 
   /// 打开 App 时问一次服务器还认不认。连不上时抛错，状态不变，可以再试。
   Future<void> restore() async => _apply(await _api.get('/api/auth/me/'));
+
+  /// 打开时没连上，后来又有网了：先补问一次，再取别的。
+  Future<void> ensureKnown() async {
+    if (state is! SessionUnknown) return;
+    await restore();
+    unawaited(keepAlive());
+  }
 
   Future<void> login(String username, String password) async {
     await _api.get('/api/auth/me/'); // 先拿 CSRF 令牌

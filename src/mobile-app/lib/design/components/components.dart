@@ -1,6 +1,7 @@
 /// 页面只引这一个文件。每个组件对应设计稿 app.css 的一段。
 library;
 
+export 'app_page.dart';
 export 'board.dart';
 export 'bottom_bar.dart';
 export 'brand_scaffold.dart';

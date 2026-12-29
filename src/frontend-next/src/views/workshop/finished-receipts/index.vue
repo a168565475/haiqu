@@ -41,7 +41,9 @@ const openedReceipts = computed(() => {
 /** 点了引导才加载 */
 const RemoveGuide = defineAsyncComponent(() => import('../receipt-removal/remove-guide.vue'));
 const removeGuiding = ref(false);
-const extraGuides = computed(() => (canDeleteFinished.value ? [{ key: 'remove', title: '教我删填错的入库' }] : []));
+const extraGuides = computed(() =>
+  canDeleteFinished.value ? [{ key: 'finished-remove', title: '教我删填错的入库' }] : []
+);
 
 const batchProducts = (row: FinishedRecord) => (row.batch_items ?? []).map(batchProduct);
 

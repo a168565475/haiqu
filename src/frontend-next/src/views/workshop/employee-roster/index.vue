@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
 import { Guide, Plus, Search } from '@element-plus/icons-vue';
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
+import { onGuideRequest } from '@/components/guide/guide-request';
 import type { WorkshopEmployee } from '@/types/workshopConfig';
 import { useEmployeeRoster } from './use-employee-roster';
 import type { RosterView } from './use-employee-roster';
@@ -16,6 +17,12 @@ const roster = useEmployeeRoster(props.lockedWorkshop);
 const { canView, canChange, canAdd, view, keyword, workshop, workshops, editableWorkshops } = roster;
 const { rows, groups, work, loading, error, busy, addForm, addNames, editForm } = roster;
 const guiding = ref(false);
+onGuideRequest(
+  () => (canAdd.value && !props.lockedWorkshop ? ['roster'] : []),
+  () => {
+    guiding.value = true;
+  }
+);
 
 const nameOf = (row: WorkshopEmployee) => row.employee_name || row.name;
 const canOpen = (row: WorkshopEmployee) => canChange.value && row.can_edit;

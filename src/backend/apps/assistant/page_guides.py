@@ -11,6 +11,8 @@ from apps.access_control.module_policy import has_permission
 from .menu_pages import PLANS, QUALITY, RECEIVE
 
 CONSUMABLE = "inventory.add_consumablemovement"
+REPORT_FIX = ("workshop_reporting.add_workreport", "workshop_reporting.view_workreport")
+WAGE_FIX = ("workshop_reporting.view_wagescheme", "workshop_reporting.change_wagescheme", "workshop_reporting.submit_wagescheme")
 SEMI_PLANS = tuple(PLANS[category] for category in ("METAL", "CUTTING", "SEWING"))
 
 
@@ -46,6 +48,17 @@ GUIDES = {
                  ("workshop_reporting.add_wagescheme", "workshop_reporting.view_wagescheme", "workshop_reporting.submit_wagescheme")),
     "车间交半成品": Guide("semi", (*SEMI_PLANS, "半成品入库记录"), ("inventory.add_internalsemifinishedreceipt", "inventory.view_internalsemifinishedreceipt")),
     "车间交成品": Guide("finished", (PLANS["ASSEMBLY"], "车间成品入库记录"), ("inventory.add_finishedgoodsreceipt",)),
+    # 车间：派工、名单，和填错了怎么改
+    "派工": Guide("assign", tuple(PLANS.values()), ("workshop_reporting.view_workreport",), picks=False, also="把工序分给车间里的人做"),
+    "加车间员工": Guide("roster", ("生产配置",), ("workshop_config.view_workshopemployee", "workshop_config.change_workshopemployee"), picks=False, also="给车间里的人设岗位"),
+    "核实打卡报工": Guide("pending", ("报工记录",), ("workshop_reporting.add_workreport", "workshop_reporting.view_workreport"), picks=False, also="员工自己打卡报的数，主管核对后提交"),
+    "改报工": Guide("edit", ("报工记录",), REPORT_FIX + ("workshop_reporting.change_workreport",), picks=False),
+    "删报工": Guide("delete", ("报工记录",), REPORT_FIX + ("workshop_reporting.delete_workreport",), picks=False),
+    "改退回的工价": Guide("wage-returned", ("工价方案",), WAGE_FIX),
+    "改已批准的工价": Guide("wage-change", ("工价方案",), WAGE_FIX, also="改完要重新审批"),
+    "改领料单": Guide("issue-fix", ("车间领料",), ("material_issues.view_materialissue", "material_issues.change_materialissue"), also="仓库还没发料的"),
+    "删填错的半成品入库": Guide("semi-remove", ("半成品入库记录",), ("inventory.view_internalsemifinishedreceipt", "inventory.delete_internalsemifinishedreceipt"), picks=False),
+    "删填错的成品入库": Guide("finished-remove", ("车间成品入库记录",), ("inventory.delete_finishedgoodsreceipt",), picks=False),
     # 外发
     "新建车缝外发单": Guide("sewing-order", ("委外加工",), ("outsourcing.add_outsourcingorder", "outsourcing.view_outsourcingorder"), also="裁片送去外面车缝，开单"),
     "新建丝印外发单": Guide("printing-order", ("委外加工",), ("outsourcing.manage_cutpieceprinting",), also="裁片送去外面印花、印标，开单"),

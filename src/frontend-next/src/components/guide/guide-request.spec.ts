@@ -5,6 +5,7 @@ import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pageActiveKey } from '@/composables/usePageActive';
 import { page } from '@/test/guide';
+import GuideEntry from '@/views/workshop/guide/guide-entry.vue';
 import type { DocGuide } from './doc-guide';
 import DocGuideEntry from './doc-guide-entry.vue';
 import { EXPIRES_AFTER, guideRequested, requestGuide } from './guide-request';
@@ -63,6 +64,21 @@ describe('智能体要求的引导', () => {
     await vi.waitFor(() => expect(load).toHaveBeenCalledWith(''));
     requestGuide({ ...request, keyword: 'HT2' });
     await vi.waitFor(() => expect(load).toHaveBeenLastCalledWith('HT2'));
+  });
+
+  it('不用先选任务单的，直接交给页面开始', async () => {
+    requestGuide({ path: '/purchase-inbound', key: 'assign', keyword: '' });
+    wrapper = mount(GuideEntry, {
+      props: { topics: ['report'], extras: [{ key: 'assign', title: '教我派工' }] },
+      attachTo: document.body,
+      global: {
+        plugins: [ElementPlus],
+        provide: { [routeLocationKey as symbol]: route, [pageActiveKey as symbol]: active }
+      }
+    }) as never;
+    await flushPromises();
+    expect(wrapper.emitted('extra')).toEqual([['assign']]);
+    expect(picker()).toBe(false);
   });
 
   it('别的页面、没有这项引导的，不弹', async () => {

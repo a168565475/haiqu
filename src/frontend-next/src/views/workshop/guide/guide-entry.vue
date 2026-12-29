@@ -26,7 +26,6 @@ function start(topic: string, search = '') {
   opened.value += 1;
   picked.value = topic as GuideTopic;
 }
-onGuideRequest(() => props.topics, start);
 const visible = computed({
   get: () => Boolean(picked.value),
   set: open => {
@@ -39,10 +38,12 @@ const items = computed(() => [
 ]);
 const single = computed(() => (items.value.length === 1 ? items.value[0] : undefined));
 
-function choose(key: string) {
+/** 不用先选任务单的交给页面，别的弹窗口选 */
+function choose(key: string, search = '') {
   if (props.extras?.some(item => item.key === key)) emit('extra', key);
-  else start(key);
+  else start(key, search);
 }
+onGuideRequest(() => items.value.map(({ key }) => key), choose);
 </script>
 
 <template>

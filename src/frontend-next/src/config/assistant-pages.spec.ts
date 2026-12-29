@@ -12,7 +12,8 @@ import { semiConfirmGuide } from '@/views/inventory/semi-records/confirm-docs';
 import { createGuides } from '@/views/outsourcing/order-list/create-docs';
 import { outsourcingGuides } from '@/views/outsourcing/order-list/outsourcing-docs';
 import { guideTopics } from '@/views/workshop/guide/guide-topics';
-import { reviewGuide } from '@/views/workshop/issue-list/review-guide';
+import { fixGuide, reviewGuide } from '@/views/workshop/issue-list/review-guide';
+import { changeGuide, returnedGuide } from '@/views/workshop/wage-list/returned-docs';
 import type { MenuItem } from './sidebarMenu';
 import { sidebarMenuItems } from './sidebarMenu';
 
@@ -42,7 +43,16 @@ const ENTRIES: Record<string, string[]> = {
   教我半成品入库: ['semi'],
   教我成品入库: ['finished'],
   教我开车缝外发单: ['sewing-order'],
-  教我开丝印外发单: ['printing-order']
+  教我开丝印外发单: ['printing-order'],
+  教我派工: ['assign'],
+  '教我加人、设岗位': ['roster'],
+  教我核实打卡报工: ['pending'],
+  教我改报工: ['edit'],
+  教我删报工: ['delete'],
+  教我改退回的工价: ['wage-returned'],
+  教我改已批准的工价: ['wage-change'],
+  教我改领料单: ['issue-fix'],
+  教我删填错的入库: ['semi-remove', 'finished-remove']
 };
 
 interface Page {
@@ -171,14 +181,21 @@ describe.skipIf(!existsSync(backend))('智能体带路清单和菜单', () => {
       outboundGuide,
       ...outsourcingGuides,
       ...Object.values(createGuides),
-      reviewGuide
+      reviewGuide,
+      fixGuide,
+      returnedGuide,
+      changeGuide
     ];
+    // 不用先选单的，和“教我……”按钮写在一起
+    const extras = sources
+      .flatMap(text => [...text.matchAll(/\{ key: '([a-z-]+)', title: '教我/g)])
+      .map(([, key]) => key);
     // 不用先选单、直接开始填的，由页面自己接
     const direct = [...new Set(sources.flatMap(text => [...text.matchAll(/onGuideRequest\(([^;]+)/g)]))]
       .flatMap(([, call]) => [...call.matchAll(/'([a-z-]+)'/g)])
       .map(([, key]) => key);
-    expect([...new Set([...picked.map(({ key }) => key), ...Object.keys(guideTopics), ...direct])].sort()).toEqual(
-      keys
-    );
+    expect(
+      [...new Set([...picked.map(({ key }) => key), ...Object.keys(guideTopics), ...direct, ...extras])].sort()
+    ).toEqual(keys);
   });
 });

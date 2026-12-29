@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import ElementPlus, { ElMessage, ElMessageBox, ElNotification } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { requestGuide } from '@/components/guide/guide-request';
 import { bubble, guideAction, sayGuide } from '@/test/guide';
 import EmployeeRoster from './index.vue';
 
@@ -189,6 +190,18 @@ describe('车间员工名单', () => {
       '员工甲金工HT1 冲孔',
       '员工丙岗位没设置没派工'
     ]);
+  });
+
+  it('智能体带过来的直接开始；报工页里打开的名单不接', async () => {
+    const request = { path: '/workshop/configuration', key: 'roster', keyword: '' };
+    requestGuide(request);
+    await open();
+    await sayGuide('点「添加员工」');
+    wrapper.unmount();
+    requestGuide(request);
+    await open({ lockedWorkshop: 'metal' });
+    expect(bubble().exists()).toBe(false);
+    requestGuide();
   });
 
   it('教我加人、设岗位：加完接着带去设岗位', async () => {

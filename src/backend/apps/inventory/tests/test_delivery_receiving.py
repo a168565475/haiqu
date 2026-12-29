@@ -10,12 +10,14 @@ from rest_framework.test import APITestCase
 from apps.access_control.models import MaterialSectionGrant
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
 from apps.audit.models import AuditLog
+from apps.boms.models import BomSectionType
 from apps.material_catalog.models import MaterialCatalog
+from apps.material_catalog.snapshots import build_material_snapshot
 from apps.organizations.models import Employee
 from apps.procurement.models import PurchaseOrder
 from apps.procurement.tests.test_multi_product_purchase import MultiProductPurchaseFixture
 
-from ..models import MaterialInbound, MaterialInboundLine, PublicStockBalance, PublicStockMovement, WarehouseZone
+from ..models import MaterialInbound, MaterialInboundLine, PublicStockBalance, PublicStockMovement, Warehouse, WarehouseZone
 
 ROOT = "/api/v1/material-inventory/"
 
@@ -244,6 +246,97 @@ class DeliveryReceivingTests(MultiProductPurchaseFixture, ScopedActorMixin, APIT
         other = self.second_floor()
         self.receive_screws(other)
         self.assertEqual(self.suggested(), str(other.pk))
+
+    def add_plastic(self, name="圆角方皮", **placed):
+        """两款各一行塑料件，收货时合成一行。"""
+        self.supplier.supplier_categories = [*self.supplier.supplier_categories, "PLASTIC_PART"]
+        self.supplier.save(update_fields=["supplier_categories"])
+        catalog = MaterialCatalog.objects.create(category_key="PLASTIC", template_key="PLASTIC", name=name, **placed)
+        unit = self.inventory_material.unit
+        catalog.allowed_units.create(scope="BASE", unit=unit)
+        catalog.attribute_values.create(scope="BASE", field_key="specification", value="20")
+        selected = build_material_snapshot(catalog=catalog, scope="BASE", processing_state="RAW",
+            attributes={"specification": "20"}, unit_id=unit.pk, required_fields=["specification"])
+        for bom in (self.red_bom, self.blue_bom):
+            section = bom.sections.create(line_number=2, section_type=BomSectionType.ACCESSORY, title="塑料件类")
+            section.lines.create(line_number=1, material_catalog=catalog, part_name=name,
+                                 material_selection_snapshot=selected, unit=unit.unit_name, budget_quantity="100")
+        return catalog
+
+    def two_floors(self):
+        other = Warehouse.objects.create(warehouse_number="FLOOR-3", warehouse_name="另一个仓", warehouse_type="MATERIAL")
+        third = WarehouseZone.objects.create(warehouse=other, zone_name="三楼")
+        fourth = WarehouseZone.objects.create(warehouse=self.zone.warehouse, zone_name="四楼")
+        return third, fourth
+
+    def move(self, line, zone, expected=200):
+        response = self.client.post(ROOT + "delivery-place/", {
+            "production_task_id": str(self.task.pk), "line_key": line["id"], "zone_id": str(zone.pk)}, format="json")
+        self.assertEqual(response.status_code, expected, response.data)
+        return response
+
+    def test_floors_come_from_where_each_kind_is_kept_and_skip_undivided_kinds(self):
+        third, fourth = self.two_floors()
+        self.add_plastic(base_warehouse=third.warehouse, base_zone=third)
+        MaterialCatalog.objects.create(category_key="PLASTIC", template_key="PLASTIC", name="管塞",
+                                       base_warehouse=fourth.warehouse, base_zone=fourth)
+        floors = self.page().data["data"]["floors"]
+        self.assertEqual(floors, [
+            {"material_section": "PLASTIC", "floor": "三楼", "zone_id": str(third.pk)},
+            {"material_section": "PLASTIC", "floor": "四楼", "zone_id": str(fourth.pk)}])
+
+    def test_moving_a_material_to_another_floor_shows_there_at_once(self):
+        third, fourth = self.two_floors()
+        catalog = self.add_plastic(base_warehouse=fourth.warehouse, base_zone=fourth)
+        page = self.page()
+        plastic, = self.rows(page, "PLASTIC")
+        self.assertEqual(plastic["suggested_zone_id"], str(fourth.pk))
+        result = self.move(plastic, third).data["data"]
+        self.assertEqual(result, {"line_keys": [plastic["id"]], "zone_id": str(third.pk), "warehouse_id": str(third.warehouse_id)})
+        catalog.refresh_from_db()
+        # 换了仓库的不限定默认仓库，原来仓里还有的货照样能发
+        self.assertEqual((catalog.base_zone, catalog.base_warehouse_id), (third, None))
+        moved, = self.rows(self.page(), "PLASTIC")
+        self.assertEqual((moved["suggested_zone_id"], moved["suggested_warehouse_id"]), (str(third.pk), str(third.warehouse_id)))
+        log = AuditLog.objects.get(object_id=catalog.pk, action="PLACE_MOVED")
+        self.assertEqual(log.after_data["place"], "另一个仓 / 三楼")
+        # 改楼层不动数量，别人正在填的那张不用重来
+        self.post(page, self.body([{"line_key": plastic["id"], "received_quantity": "10", "zone_id": str(third.pk)}]))
+        self.move(plastic, third)
+        self.assertEqual(AuditLog.objects.filter(object_id=catalog.pk, action="PLACE_MOVED").count(), 1)
+
+    def test_moving_an_old_name_changes_the_name_now_used(self):
+        third, fourth = self.two_floors()
+        old = self.add_plastic()
+        new = MaterialCatalog.objects.create(category_key="PLASTIC", template_key="PLASTIC", name="改名后的方皮",
+                                             base_warehouse=fourth.warehouse, base_zone=fourth)
+        self.retire(old, new)
+        plastic, = self.rows(self.page(), "PLASTIC")
+        self.move(plastic, third)
+        new.refresh_from_db()
+        self.assertEqual(new.base_zone, third)
+
+    def test_undivided_kinds_and_closed_floors_cannot_be_moved(self):
+        third, fourth = self.two_floors()
+        self.add_plastic(base_warehouse=fourth.warehouse, base_zone=fourth)
+        page = self.page()
+        self.move(self.rows(page, "HARDWARE")[0], third, 400)
+        WarehouseZone.objects.filter(pk=third.pk).update(status="DISABLED")
+        self.move(self.rows(page, "PLASTIC")[0], third, 400)
+        self.assertFalse(AuditLog.objects.filter(action="PLACE_MOVED").exists())
+
+    @override_settings(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)
+    def test_only_people_who_receive_that_kind_can_move_it(self):
+        third, fourth = self.two_floors()
+        self.add_plastic(base_warehouse=fourth.warehouse, base_zone=fourth)
+        plastic, = self.rows(self.page(), "PLASTIC")
+        self.scoped_actor()
+        self.move(plastic, third, 403)
+        grant = self.grant("inventory.receive_material", "MATERIAL")
+        sections = MaterialSectionGrant.objects.create(grant=grant, sections=["HARDWARE"])
+        self.move(plastic, third, 400)
+        MaterialSectionGrant.objects.filter(pk=sections.pk).update(sections=["PLASTIC"])
+        self.move(plastic, third)
 
     def test_suppliers_who_supplied_the_material_before_come_with_the_line(self):
         page = self.page()

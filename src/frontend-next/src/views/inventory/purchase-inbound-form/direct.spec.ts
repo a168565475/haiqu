@@ -1,5 +1,5 @@
 import { flushPromises } from '@vue/test-utils';
-import { ElCheckbox, ElInput, ElMessage } from 'element-plus';
+import { ElCheckbox, ElInput, ElMessage, ElMessageBox } from 'element-plus';
 import { AxiosError } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/inventory';
@@ -26,6 +26,7 @@ vi.mock('@/stores/auth', () => ({
 vi.mock('@/api/inventory', () => ({
   fetchDeliveryLines: vi.fn(),
   createDelivery: vi.fn(),
+  moveDeliveryPlace: vi.fn(),
   fetchMaterialReceivingOptions: vi.fn(),
   fetchEligibleMaterialPurchaseOrders: vi.fn(),
   fetchEligibleMaterialLinesWithVersion: vi.fn(),
@@ -498,5 +499,212 @@ describe('按任务收货', () => {
       { line_key: 'screw', supplier_id: 'supplier', zone_id: 'zone', received_weight_kg: '1.25', remark: '' }
     ]);
     wrapper.unmount();
+  });
+
+  describe('包材、塑料件、辅料分楼层', () => {
+    const part = (id: string, section: string, zone: string | null, extra: object = {}): DirectReceivingLine => ({
+      ...screw,
+      id,
+      part_name: id,
+      material_section: section as DirectReceivingLine['material_section'],
+      material_section_display: { PACKAGING: '包材', PLASTIC: '塑料件', TUBE: '管材' }[section]!,
+      suggested_warehouse_id: null,
+      suggested_zone_id: zone,
+      material_catalog_id: `${id}-catalog`,
+      ...extra
+    });
+    const pole = part('钢管', 'TUBE', 'tube-1');
+    const label = part('水洗标', 'PACKAGING', 'pack-3');
+    const carton = part('纸箱', 'PACKAGING', 'pack-4');
+    const bag = part('塑料袋', 'PACKAGING', null);
+    const cap = part('管塞', 'PLASTIC', 'metal-4');
+
+    function floorDetails(lines: DirectReceivingLine[], etag = '"v1"') {
+      details(lines, etag);
+      const loaded = vi.mocked(api.fetchDeliveryLines).getMockImplementation()!;
+      vi.mocked(api.fetchDeliveryLines).mockImplementation(async id => {
+        const response = await loaded(id);
+        const floors = [
+          { material_section: 'PACKAGING', floor: '三楼', zone_id: 'pack-3' },
+          { material_section: 'PACKAGING', floor: '四楼', zone_id: 'pack-4' },
+          { material_section: 'PLASTIC', floor: '三楼', zone_id: 'aux-3' },
+          { material_section: 'PLASTIC', floor: '四楼', zone_id: 'metal-4' }
+        ];
+        return { ...response, data: { ...response.data, floors } };
+      });
+    }
+    async function openFloors() {
+      const opened = await openForm();
+      const pickFloor = async (name: string) => {
+        await opened
+          .panel()
+          .findAll('[aria-label="楼层"] button')
+          .find(item => item.text().startsWith(name))!
+          .trigger('click');
+      };
+      const reopen = () => opened.wrapper.get('[data-testid="pick-material"]').trigger('click');
+      const names = () => opened.vm.rows.map(row => row.line.id);
+      return { ...opened, pickFloor, reopen, names };
+    }
+
+    beforeEach(() => {
+      vi.mocked(api.fetchMaterialReceivingOptions).mockResolvedValue({
+        warehouses: [
+          { id: 'tube', warehouse_number: 'T', warehouse_name: '管材仓' },
+          { id: 'pack', warehouse_number: 'P', warehouse_name: '包材仓' },
+          { id: 'aux', warehouse_number: 'A', warehouse_name: '辅料仓' },
+          { id: 'metal', warehouse_number: 'M', warehouse_name: '五金仓' }
+        ],
+        zones: [
+          { id: 'tube-1', warehouse: 'tube', zone_name: '一楼' },
+          { id: 'pack-3', warehouse: 'pack', zone_name: '三楼' },
+          { id: 'pack-4', warehouse: 'pack', zone_name: '四楼' },
+          { id: 'aux-3', warehouse: 'aux', zone_name: '三楼' },
+          { id: 'metal-4', warehouse: 'metal', zone_name: '四楼' }
+        ]
+      });
+      const placed = [pole, label, carton, bag, cap].map(line => ({
+        ...line,
+        suggested_warehouse_id: { 'tube-1': 'tube', 'pack-3': 'pack', 'pack-4': 'pack', 'metal-4': 'metal' }[
+          line.suggested_zone_id ?? ''
+        ]
+      }));
+      floorDetails(placed as DirectReceivingLine[]);
+    });
+
+    it('只选管材没有楼层；选了包材才有，不点就是都列出来', async () => {
+      const { wrapper, options, panel, choose, names } = await openFloors();
+      const click = (index: number) => options()[index]!.trigger('click');
+      await click(0);
+      expect(panel().find('[aria-label="楼层"]').exists()).toBe(false);
+      await click(0);
+      await choose('包材');
+      expect(names()).toEqual(['水洗标', '纸箱', '塑料袋']);
+      expect(wrapper.text()).not.toContain('只看');
+      wrapper.unmount();
+    });
+
+    it('点了三楼只列三楼的，管材照常；没选过位置的也列着但不勾，勾上就放三楼', async () => {
+      const { wrapper, vm, options, choose, pickFloor, names, submitted } = await openFloors();
+      await options()[0]!.trigger('click');
+      await options()[1]!.trigger('click');
+      await pickFloor('三楼');
+      expect(wrapper.get('[aria-label="楼层"]').text()).toContain('没选过位置的 1 样也会列出来');
+      await choose();
+      expect(names()).toEqual(['钢管', '水洗标', '塑料袋']);
+      expect(vm.rows.map(row => [row.included, row.zoneId])).toEqual([
+        [true, 'tube-1'],
+        [true, 'pack-3'],
+        [false, '']
+      ]);
+      expect(wrapper.text()).toContain('只看三楼，共 3 项，四楼还有 1 样待收');
+      expect(wrapper.findAll('tbody tr')[2]!.text()).toContain('没选位置');
+      expect(vm.readyToSubmit).toBe(true);
+      // 全选不替人认领没选过位置的
+      vm.allSelected = false;
+      vm.allSelected = true;
+      expect(vm.rows.map(row => row.included)).toEqual([true, true, false]);
+      vm.setIncluded(vm.rows[2]!, true);
+      expect(vm.rows[2]).toMatchObject({ warehouseId: 'pack', zoneId: 'pack-3' });
+      await vm.submitReceiving();
+      expect(submitted()?.items.map(item => [item.line_key, item.zone_id])).toEqual([
+        ['钢管', 'tube-1'],
+        ['水洗标', 'pack-3'],
+        ['塑料袋', 'pack-3']
+      ]);
+      wrapper.unmount();
+    });
+
+    it('换到四楼，没选过位置的重新勾，不带三楼的位置；再点一次楼层就都看', async () => {
+      const { wrapper, vm, choose, pickFloor, reopen, names, options } = await openFloors();
+      await options()[1]!.trigger('click');
+      await pickFloor('三楼');
+      await choose();
+      vm.setIncluded(vm.rows[1]!, true);
+      await reopen();
+      await pickFloor('四楼');
+      await choose();
+      expect(names()).toEqual(['纸箱', '塑料袋']);
+      expect(vm.rows[1]).toMatchObject({ included: false, zoneId: '' });
+      await reopen();
+      await pickFloor('四楼');
+      await choose();
+      expect(names()).toEqual(['水洗标', '纸箱', '塑料袋']);
+      wrapper.unmount();
+    });
+
+    it('只有一类材料但分在两层，也弹出来选楼层；都在一层就不弹', async () => {
+      floorDetails([label, carton]);
+      const both = await openFloors();
+      expect(both.panel().find('[aria-label="楼层"]').exists()).toBe(true);
+      await both.pickFloor('四楼');
+      await both.choose();
+      expect(both.names()).toEqual(['纸箱']);
+      both.wrapper.unmount();
+      floorDetails([carton]);
+      const one = await openFloors();
+      expect(one.panel().exists()).toBe(false);
+      expect(one.names()).toEqual(['纸箱']);
+      one.wrapper.unmount();
+    });
+
+    it('改楼层：以后都放四楼就从三楼这边消失，只这次就留着，关掉就不变', async () => {
+      const { wrapper, vm, choose, pickFloor, names, options } = await openFloors();
+      await options()[1]!.trigger('click');
+      await pickFloor('三楼');
+      await choose();
+      const ask = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('close');
+      await vm.changeRowPlace(vm.rows[0]!, 'pack-4');
+      expect(ask.mock.calls[0]![0]).toContain('平时放包材仓 / 三楼');
+      expect(vm.rows[0]!.zoneId).toBe('pack-3');
+      ask.mockRejectedValueOnce('cancel');
+      await vm.changeRowPlace(vm.rows[0]!, 'pack-4');
+      expect(vm.rows[0]!.zoneId).toBe('pack-4');
+      expect(names()).toContain('水洗标');
+      expect(api.moveDeliveryPlace).not.toHaveBeenCalled();
+      ask.mockResolvedValueOnce('confirm' as never);
+      vi.mocked(api.moveDeliveryPlace).mockResolvedValue({
+        line_keys: ['水洗标'],
+        zone_id: 'pack-4',
+        warehouse_id: 'pack'
+      });
+      await vm.changeRowPlace(vm.rows[0]!, 'pack-4');
+      expect(api.moveDeliveryPlace).toHaveBeenCalledWith({
+        production_task_id: 'task',
+        line_key: '水洗标',
+        zone_id: 'pack-4'
+      });
+      expect(names()).toEqual(['塑料袋']);
+      expect(wrapper.text()).toContain('四楼还有 2 样待收');
+      wrapper.unmount();
+    });
+
+    it('没改成就还是原来的；没选过位置的和管材直接改，不问', async () => {
+      const { wrapper, vm, choose, options } = await openFloors();
+      await options()[0]!.trigger('click');
+      await choose('包材');
+      const failed = vi.spyOn(ElMessage, 'error').mockImplementation(() => ({ close: vi.fn() }));
+      const ask = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce('confirm' as never);
+      vi.mocked(api.moveDeliveryPlace).mockRejectedValueOnce(new Error('x'));
+      await vm.changeRowPlace(vm.rows[1]!, 'pack-4');
+      expect(failed).toHaveBeenCalled();
+      expect(vm.rows[1]!.zoneId).toBe('pack-3');
+      expect(vm.locked).toBe(false);
+      await vm.changeRowPlace(vm.rows[0]!, 'pack-4');
+      await vm.changeRowPlace(vm.rows[3]!, 'pack-4');
+      expect(ask).toHaveBeenCalledTimes(1);
+      expect([vm.rows[0]!.zoneId, vm.rows[3]!.zoneId]).toEqual(['pack-4', 'pack-4']);
+      wrapper.unmount();
+    });
+
+    it('别人把品名改到四楼后刷新：自动带出的位置跟着换，填的数量留着', async () => {
+      const { wrapper, vm, enter, choose } = await openFloors();
+      await choose('包材');
+      enter('7');
+      floorDetails([{ ...label, suggested_zone_id: 'pack-4', suggested_warehouse_id: 'pack' }, carton], '"v2"');
+      await vm.loadBase();
+      expect(vm.rows[0]).toMatchObject({ receivedQuantity: '7', zoneId: 'pack-4' });
+      wrapper.unmount();
+    });
   });
 });

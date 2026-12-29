@@ -1,7 +1,8 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { CanceledError, isCancel } from 'axios';
+import { moveDeliveryPlace } from '@/api/inventory';
 import { useIdentityOwnedStorage } from '@/composables/useIdentityOwnedStorage';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { receiptMaterialTables } from '@/utils/receiptMaterialTables';
@@ -11,6 +12,7 @@ import { localToday, validDate } from './receiving-date';
 import { hasArrivalQuantity, missingOverReceiptRemark, validQuantity } from './receiving-line';
 import type { ReceivingLine, ReceivingRow } from './receiving-line';
 import { asRecord, remarkOf, restoreRow } from './receiving-restore';
+import { materialTitle } from './receiving-text';
 import { receivingErrorMessage } from './request-error';
 import { remainingOf, useReceivingPick } from './use-receiving-pick';
 import type { PickBy } from './use-receiving-pick';
@@ -20,6 +22,7 @@ import { useReceivingSubmit } from './use-receiving-submit';
 import { useReceivingZones } from './use-receiving-zones';
 
 const MAX_LINES = 100;
+const noPlace = { warehouseId: '', zoneId: '' };
 
 /** 一车货一张表：各类材料收了几样，一句话说完 */
 function deliverySummary(result: DeliveryReceivingResult | undefined): string {
@@ -47,7 +50,7 @@ export function useInboundForm() {
   const materialSectionLabel = ref('');
   const receivingVersion = ref('');
   const rows = ref<ReceivingRow[]>([]);
-  const pick = useReceivingPick(directDetails);
+  const pick = useReceivingPick(directDetails, options);
   const form = reactive({ inboundDate: localToday(), remark: '' });
 
   const owned = useIdentityOwnedStorage({
@@ -130,24 +133,33 @@ export function useInboundForm() {
   });
 
   const canPickRows = computed(() => !locked.value && !isSample.value);
-  /** 全选只管填了数量或还有货没到的；已到齐、没下单的要收，在那一行单独勾 */
+  /** 全选只管填了数量或还有货没到的；已到齐、没下单的，和不知道是不是这一层的，要收就在那一行单独勾 */
   function selectable(targets: ReceivingRow[]) {
     if (!isDirect) return targets;
-    const waiting = targets.filter(row => hasArrivalQuantity(row) || remainingOf(row.line, row.supplierId));
-    return waiting.length ? waiting : targets;
+    const own = targets.filter(row => !pick.unplacedHere(row.line));
+    const waiting = own.filter(row => hasArrivalQuantity(row) || remainingOf(row.line, row.supplierId));
+    return waiting.length ? waiting : own;
+  }
+  /** 只看一层时，没设过位置的料勾上了，就是放在这一层 */
+  function include(row: ReceivingRow, included: boolean) {
+    row.included = included;
+    if (included && pick.unplacedHere(row.line) && !zones.validRowZone(row)) {
+      zones.setRowPlace(row, pick.floorZone(row.line));
+    }
   }
   /** 去掉勾时填过的都留着；勾上时没填数量的，带出还没到的 */
   function setIncluded(row: ReceivingRow, included: boolean) {
     if (!canPickRows.value) return;
-    row.included = included;
+    include(row, included);
     if (isDirect && included && !hasArrivalQuantity(row)) row.receivedQuantity = remainingOf(row.line, row.supplierId);
   }
   function setSelected(targets: ReceivingRow[], selected: boolean) {
     (selected ? selectable(targets) : targets).forEach(row => setIncluded(row, selected));
   }
   function selection(targets: ReceivingRow[]) {
-    const all = targets.length > 0 && (isSample.value || selectable(targets).every(row => row.included));
-    return { all, some: !all && targets.some(row => row.included) };
+    const own = selectable(targets);
+    const all = own.length > 0 && (isSample.value || own.every(row => row.included));
+    return { all, some: !all && targets.some(row => row.included), none: !own.length };
   }
   const allSelected = computed({
     get: () => selection(rows.value).all,
@@ -156,7 +168,7 @@ export function useInboundForm() {
   /** 按任务收货：填了数量就是到了，清掉就是没到 */
   function enterQuantity(row: ReceivingRow, value: string) {
     row.receivedQuantity = value;
-    if (isDirect) row.included = hasArrivalQuantity(row);
+    if (isDirect) include(row, hasArrivalQuantity(row));
   }
 
   /** 刷新前已经填的内容，刷新后按行带回 */
@@ -175,10 +187,13 @@ export function useInboundForm() {
     rows.value = lines.map(line => {
       const saved = asRecord(savedRows[line.id]);
       const row = restoreRow(line, saved, mode.value);
+      // 位置是当时自动带出的，后来品名改放别处了，就跟着换
+      const place = saved.place ?? asRecord(saved.line).suggested_zone_id;
+      if (place && place === row.zoneId && place !== line.suggested_zone_id) Object.assign(row, noPlace);
       if (isDirect) {
         if (!saved.supplierId || !pick.canSupply(line, row.supplierId)) row.supplierId = pick.defaultSupplier(line);
         if (saved.receivedQuantity === undefined) row.receivedQuantity = remainingOf(line, row.supplierId);
-        row.included ??= hasArrivalQuantity(row);
+        row.included ??= hasArrivalQuantity(row) && !pick.unplacedHere(line);
       }
       zones.settleRowZone(row);
       return row;
@@ -187,12 +202,76 @@ export function useInboundForm() {
   }
 
   /** 选好材料或供应商：两次都选中的物料，填过的内容留着 */
-  function applyPick(by: PickBy, keys: string[]) {
+  function applyPick(by: PickBy, keys: string[], floor = '') {
     if (!isDirect || locked.value) return;
     // 按供应商选时，供应商以这次选的为准
     const kept = by === pick.by.value && by === 'MATERIAL' ? asRecord(currentInput()?.rows) : {};
-    pick.choose(by, keys);
+    if (floor !== pick.floor.value) {
+      // 没设过位置的在哪层都列着，换了楼层就重新勾，不把上一层的位置带过来
+      rows.value
+        .filter(({ line }) => pick.hasFloors(line) && !pick.floorOf(line))
+        .forEach(({ line }) => Reflect.deleteProperty(kept, line.id));
+    }
+    pick.choose(by, keys, floor);
     buildRows(pick.pickedLines.value, kept);
+  }
+
+  /** 品名改放别处：这张单上同一个品名的几行一起换 */
+  async function movePlace(row: ReceivingRow, zoneId: string, label: string) {
+    loading.value = true;
+    try {
+      const moved = await moveDeliveryPlace({
+        production_task_id: sourceId.value,
+        line_key: row.line.id,
+        zone_id: zoneId
+      });
+      assertCurrent();
+      const keys = new Set(moved.line_keys);
+      zones.setRowPlace(row, zoneId);
+      directDetails.value = {
+        ...directDetails.value!,
+        lines: directDetails.value!.lines.map(line =>
+          keys.has(line.id)
+            ? { ...line, suggested_zone_id: moved.zone_id, suggested_warehouse_id: moved.warehouse_id }
+            : line
+        )
+      };
+      buildRows(pick.pickedLines.value, asRecord(currentInput()?.rows));
+      ElMessage.success(`以后都放${label}。`);
+    } catch (error) {
+      if (isCancel(error) || !owned.isCurrent() || disposed) return;
+      ElMessage.error(receivingErrorMessage(error, '没有改成，请刷新后重试。'));
+    } finally {
+      if (owned.isCurrent()) loading.value = false;
+    }
+  }
+
+  /** 分楼层的料改放别处：问清楚是以后都放那里，还是只有这次 */
+  async function changeRowPlace(row: ReceivingRow, zoneId: string) {
+    const { line } = row;
+    const target = options.value.zones.find(zone => zone.id === zoneId);
+    const places = zones.rowPlaces(line);
+    const label = places.find(item => item.zoneId === zoneId)?.label ?? '';
+    const usual = places.find(item => item.zoneId === line.suggested_zone_id)?.label;
+    if (!usual || zoneId === line.suggested_zone_id || !line.material_catalog_id || !pick.hasFloors(line)) {
+      zones.setRowPlace(row, zoneId);
+      return;
+    }
+    const always = await ElMessageBox.confirm(
+      `「${materialTitle(line)}」平时放${usual}，现在改到${label}。以后都放那里的话，别的任务单也一起改。`,
+      '改放别处',
+      {
+        confirmButtonText: `以后都放${target?.zone_name}`,
+        cancelButtonText: '只这次',
+        distinguishCancelAndClose: true
+      }
+    ).then(
+      () => true,
+      (action: unknown) => (action === 'cancel' ? false : undefined)
+    );
+    if (always === undefined || locked.value) return;
+    if (always) await movePlace(row, zoneId, label);
+    else zones.setRowPlace(row, zoneId);
   }
 
   /** 换了供应商：数量还是带出来的那个数，就换成这一家还没到的；自己填过的不动 */
@@ -201,7 +280,7 @@ export function useInboundForm() {
     const untouched = !had || row.receivedQuantity === remainingOf(row.line, row.supplierId);
     row.supplierId = supplierId;
     if (untouched) row.receivedQuantity = remainingOf(row.line, supplierId);
-    if (had !== hasArrivalQuantity(row)) row.included = !had;
+    if (had !== hasArrivalQuantity(row)) include(row, !had);
   }
 
   /** 没下单的几样是同一家送的，一次选好 */
@@ -284,7 +363,7 @@ export function useInboundForm() {
           row.line.id,
           {
             included: row.included,
-            ...(isDirect ? { supplierId: row.supplierId } : {}),
+            ...(isDirect ? { supplierId: row.supplierId, place: row.line.suggested_zone_id } : {}),
             receivedQuantity: row.receivedQuantity,
             quantityInputUnit: row.quantityInputUnit,
             warehouseId: row.warehouseId,
@@ -372,6 +451,7 @@ export function useInboundForm() {
     selectedRows,
     pick,
     applyPick,
+    changeRowPlace,
     setRowSupplier,
     setUnorderedSupplier,
     overOrdered,

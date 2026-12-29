@@ -47,7 +47,7 @@ function pickSteps({ pick, rows }: InboundForm): GuideStep[] {
       key: 'pick',
       phase: 1,
       text: panelOpen.value ? '这次到的是什么材料？点一下选上，再点「确定」。' : '先点「选择材料」。',
-      tip: '可以多选。想按送货的那家来找，点「按供应商」。',
+      tip: '可以多选。想按送货的那家来找，点「按供应商」。选了包材、塑料件、辅料，下面还能只看三楼或四楼。',
       target: panelOpen.value ? find('.source-picker') : find('[data-testid="pick-material"]'),
       done: !panelOpen.value && rows.value.length > 0,
       hold: 'choosing'

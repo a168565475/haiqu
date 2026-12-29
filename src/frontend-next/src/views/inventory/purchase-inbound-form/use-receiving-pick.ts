@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue';
-import type { ShallowRef } from 'vue';
-import type { DeliveryDetails } from '@/types/inventory';
+import type { Ref, ShallowRef } from 'vue';
+import type { DeliveryDetails, MaterialReceivingOptions } from '@/types/inventory';
 import { hasArrivalQuantity } from './receiving-line';
 import type { ReceivingLine, ReceivingRow } from './receiving-line';
 import { asRecord } from './receiving-restore';
@@ -11,6 +11,11 @@ export interface PickChoice {
   key: string;
   label: string;
   note: string;
+}
+export interface FloorChoice {
+  name: string;
+  /** 这一层还有几样货没到 */
+  waiting: number;
 }
 export interface SupplierOption {
   id: string;
@@ -52,11 +57,16 @@ function materialNote(lines: ReceivingLine[]): string {
   return parts.join(' · ') || '已到齐';
 }
 
-/** 这次到的是什么材料，或是哪几家送的货；选了才列物料 */
-export function useReceivingPick(details: Readonly<ShallowRef<DeliveryDetails | undefined>>) {
+/** 这次到的是什么材料，或是哪几家送的货；选了才列物料。包材、塑料件、辅料还能只看一层 */
+export function useReceivingPick(
+  details: Readonly<ShallowRef<DeliveryDetails | undefined>>,
+  options: Readonly<Ref<MaterialReceivingOptions>>
+) {
   const by = ref<PickBy>('MATERIAL');
   const picked = ref<string[]>([]);
   const panelOpen = ref(false);
+  /** 只看哪一层；空的是都看 */
+  const floor = ref('');
 
   const lines = computed<ReceivingLine[]>(() => details.value?.lines ?? []);
   const suppliers = computed(() => details.value?.suppliers ?? []);
@@ -74,15 +84,49 @@ export function useReceivingPick(details: Readonly<ShallowRef<DeliveryDetails | 
     }))
   }));
 
+  const floors = computed(() => details.value?.floors ?? []);
+  const floorNames = computed(() => [...new Set(floors.value.map(item => item.floor))].sort());
+  /** 这类料分不分楼层 */
+  const hasFloors = (line: ReceivingLine) => floors.value.some(item => item.material_section === sectionOf(line));
+  /** 品名设在几楼；没设过的是空的 */
+  const floorOf = (line: ReceivingLine) =>
+    options.value.zones.find(zone => zone.id === line.suggested_zone_id)?.zone_name ?? '';
+  /** 只看一层时，还没设过位置的也列着，免得没人收 */
+  const unplacedHere = (line: ReceivingLine) => Boolean(floor.value) && hasFloors(line) && !floorOf(line);
+  /** 这样料放在正看着的这一层，是哪个库区 */
+  const floorZone = (line: ReceivingLine) =>
+    floors.value.find(item => item.material_section === sectionOf(line) && item.floor === floor.value)?.zone_id ?? '';
+
+  function linesOf(kind: PickBy, chosen: string[]) {
+    const keys = new Set(chosen);
+    return kind === 'MATERIAL'
+      ? lines.value.filter(line => keys.has(sectionOf(line)))
+      : lines.value.filter(line => waitingSuppliers(line).some(item => keys.has(item.supplier_id)));
+  }
+  /** 选了分楼层的料，才有楼层可选 */
+  function floorChoices(kind: PickBy, chosen: string[]): { kinds: string; floors: FloorChoice[]; unplaced: number } {
+    const divided = linesOf(kind, chosen).filter(hasFloors);
+    if (!divided.length) return { kinds: '', floors: [], unplaced: 0 };
+    const waiting = divided.filter(line => waitingSuppliers(line).length);
+    return {
+      kinds: [...new Set(divided.map(line => line.material_section_display))].join('、'),
+      floors: floorNames.value.map(name => ({ name, waiting: waiting.filter(line => floorOf(line) === name).length })),
+      unplaced: divided.filter(line => !floorOf(line)).length
+    };
+  }
+
   /** 选中的那些，按还没到、没下单、已到齐排好 */
-  const pickedLines = computed(() => {
-    const keys = new Set(picked.value);
-    const chosen =
-      by.value === 'MATERIAL'
-        ? lines.value.filter(line => keys.has(sectionOf(line)))
-        : lines.value.filter(line => waitingSuppliers(line).some(item => keys.has(item.supplier_id)));
-    return [...chosen].sort((left, right) => arrivalOrder(left) - arrivalOrder(right));
-  });
+  const pickedLines = computed(() =>
+    linesOf(by.value, picked.value)
+      .filter(line => !floor.value || !hasFloors(line) || [floor.value, ''].includes(floorOf(line)))
+      .sort((left, right) => arrivalOrder(left) - arrivalOrder(right))
+  );
+  /** 只看一层时，别的楼层还有货没到的 */
+  const otherFloors = computed(() =>
+    floor.value
+      ? floorChoices(by.value, picked.value).floors.filter(item => item.name !== floor.value && item.waiting)
+      : []
+  );
 
   /** 一行能选的供应商：下过单的、以前供过这样料的、同一类的其他家 */
   function supplierGroups(line: ReceivingLine): { label: string; options: SupplierOption[] }[] {
@@ -121,9 +165,10 @@ export function useReceivingPick(details: Readonly<ShallowRef<DeliveryDetails | 
     return from.length === 1 ? from[0]!.supplier_id : '';
   }
 
-  function choose(nextBy: PickBy, keys: string[]) {
+  function choose(nextBy: PickBy, keys: string[], nextFloor = '') {
     by.value = nextBy;
     picked.value = keys;
+    floor.value = nextFloor;
     panelOpen.value = false;
   }
 
@@ -131,6 +176,7 @@ export function useReceivingPick(details: Readonly<ShallowRef<DeliveryDetails | 
   function restore(draft: Record<string, unknown>) {
     const saved = asRecord(draft.rows);
     by.value = draft.pickBy === 'SUPPLIER' ? 'SUPPLIER' : 'MATERIAL';
+    floor.value = typeof draft.floor === 'string' ? draft.floor : '';
     picked.value = Array.isArray(draft.picked)
       ? draft.picked.map(String)
       : lines.value
@@ -140,25 +186,34 @@ export function useReceivingPick(details: Readonly<ShallowRef<DeliveryDetails | 
           .map(sectionOf);
   }
 
-  /** 明细读回来后核对：选过的已经没有了就去掉；一样都没选时打开面板，只有一类材料就不用选 */
+  /** 明细读回来后核对：选过的已经没有了就去掉；一样都没选时打开面板；只有一类材料、又都在一层，就不用选 */
   function settle() {
     const available = new Set(choices.value[by.value].map(item => item.key));
     picked.value = [...new Set(picked.value)].filter(key => available.has(key));
+    if (!floorChoices(by.value, picked.value).floors.some(item => item.name === floor.value)) floor.value = '';
     if (picked.value.length) return;
     const materials = choices.value.MATERIAL;
-    if (materials.length === 1) choose('MATERIAL', [materials[0]!.key]);
+    const placed = new Set(lines.value.filter(hasFloors).map(floorOf).filter(Boolean));
+    if (materials.length === 1 && placed.size < 2) choose('MATERIAL', [materials[0]!.key]);
     else panelOpen.value = materials.length > 0;
   }
 
   /** 没下单的那几行，用来一次选好供应商 */
   const unorderedRows = (rows: ReceivingRow[]) => rows.filter(row => isUnordered(row.line));
 
-  const draft = () => ({ pickBy: by.value, picked: picked.value });
+  const draft = () => ({ pickBy: by.value, picked: picked.value, floor: floor.value });
 
   return {
     by,
     picked,
     panelOpen,
+    floor,
+    hasFloors,
+    floorOf,
+    unplacedHere,
+    floorZone,
+    floorChoices,
+    otherFloors,
     choices,
     pickedLines,
     supplierGroups,

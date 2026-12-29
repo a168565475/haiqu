@@ -88,7 +88,7 @@ function moveDown(event: KeyboardEvent) {
                     :model-value="group.checks.all"
                     :aria-label="severalGroups ? `全选${group.label}` : '全选物料'"
                     :indeterminate="group.checks.some"
-                    :disabled="locked || isSample || !group.rows.length"
+                    :disabled="locked || isSample || group.checks.none"
                     @update:model-value="
                       setSelected(
                         group.rows.map(item => item.row),

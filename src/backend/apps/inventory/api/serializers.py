@@ -372,6 +372,11 @@ class DeliveryQuerySerializer(serializers.Serializer):
     production_task_id = serializers.UUIDField()
 
 
+class DeliveryPlaceSerializer(DeliveryQuerySerializer):
+    line_key = serializers.RegexField(r"^[0-9a-f]{64}$")
+    zone_id = serializers.UUIDField()
+
+
 class DeliveryReceivingInputSerializer(DeliveryQuerySerializer):
     """一车货一张表：不分类别提交，后端按材料各自归到所属类别。"""
     client_request_id = serializers.UUIDField()

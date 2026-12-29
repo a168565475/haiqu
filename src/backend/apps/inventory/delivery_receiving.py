@@ -7,7 +7,8 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 
 from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired
 from apps.core.api.exceptions import Conflict
-from apps.material_catalog.places import places_in_documents, raw_zones
+from apps.material_catalog.places import floor_zones, move_place, places_in_documents, raw_zones
+from apps.material_catalog.snapshots import renamed_catalogs
 from apps.procurement.models import PurchaseOrderLine, PurchaseOrderStatus
 from apps.reference_data.pinyin_search import build_pinyin_search
 
@@ -18,6 +19,10 @@ from .direct_receiving import (
 from .models import MaterialInbound, MaterialInboundLine, PURCHASE_RECEIVING_SECTION_NAMES
 from .public_stock_cutover import stock_write_transaction
 from .purchase_receiving_sections import assigned_receiving_sections, with_receiving_section
+
+
+# 分楼层收的几类；管材、五金、布面都只在一层
+FLOOR_SECTIONS = ("PACKAGING", "PLASTIC", "AUXILIARY")
 
 
 def _sections(request):
@@ -116,7 +121,34 @@ def delivery_details(request, production_task_id):
     tags = {section: page["etag"] for section, page in pages.items() if page["has_sources"]}
     return {"task_number": task.task_number, "order_number": task.order_number, "warnings": warnings,
             "lines": lines, "suppliers": suppliers, "pending_suppliers": _pending_suppliers(lines),
+            "floors": floor_zones([section for section in FLOOR_SECTIONS if section in pages]),
             "inbounds": _history(task, list(pages), list(purchase_lines.values()))}, _etag(tags)
+
+
+def move_delivery_place(request, *, production_task_id, line_key, zone_id):
+    """收货的人发现这样料放错层，改成以后都放这里。返回这张单上一起改了的行。"""
+    task = _task(request, production_task_id)
+    rows = {}
+    for section in _sections(request):
+        if section in FLOOR_SECTIONS:
+            rows.update(_sources(task, section)[0])
+    source = rows.get(line_key)
+    if source is None:
+        raise ValidationError({"line_key": "这样料不分楼层，或当前账号无权收，请刷新后重试。"})
+
+    def raw_catalog(row):
+        selected = row.get("material_selection_snapshot") or {}
+        catalog_id = row.get("material_catalog_id")
+        return str(catalog_id) if catalog_id and selected.get("processing_state") == "RAW" else ""
+
+    if not raw_catalog(source):
+        raise ValidationError({"line_key": "这样料没有挂品名，只能选这次放哪。"})
+    catalog = move_place(catalog_id=raw_catalog(source), zone_id=zone_id, request=request)
+    ids = {raw_catalog(row) for row in rows.values()} - {""}
+    renamed = renamed_catalogs(ids)
+    moved = {pk for pk in ids if renamed.get(pk, pk) == str(catalog.pk)}
+    return {"line_keys": [key for key, row in rows.items() if raw_catalog(row) in moved],
+            "zone_id": str(catalog.base_zone_id), "warehouse_id": str(catalog.base_zone.warehouse_id)}
 
 
 def _summary(plans, receipts):

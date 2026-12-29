@@ -45,7 +45,14 @@ const {
   saveDraft,
   submitReceiving
 } = inbound;
-const { panelOpen } = pick;
+const { panelOpen, floor, otherFloors } = pick;
+/** 只看一层时说清楚，免得以为别的料没了 */
+const lineNote = computed(() => {
+  const total = `共 ${rows.value.length} 项`;
+  if (!floor.value) return total;
+  const rest = otherFloors.value.map(item => `${item.name}还有 ${item.waiting} 样待收`);
+  return [`只看${floor.value}，${total}`, ...rest].join('，');
+});
 
 const texts = {
   DIRECT: {
@@ -124,7 +131,7 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
         <div v-for="(warning, index) in directDetails.warnings" :key="index">{{ warning }}</div>
       </details>
 
-      <PagePanel class="shrink-0" :title="isDirect ? '入库明细' : '采购明细'" :note="`共 ${rows.length} 项`" flush>
+      <PagePanel class="shrink-0" :title="isDirect ? '入库明细' : '采购明细'" :note="lineNote" flush>
         <template #actions>
           <ElButton
             v-if="isDirect"

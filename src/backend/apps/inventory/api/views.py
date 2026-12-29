@@ -129,7 +129,7 @@ from .serializers import (
     MaterialInboundInputSerializer,
     DirectTaskSearchSerializer, DirectReceivingQuerySerializer, DirectReceivingInputSerializer,
     DirectReceivingDetailsResponseSerializer, DirectReceivingTasksResponseSerializer,
-    DeliveryQuerySerializer, DeliveryReceivingInputSerializer, DeliveryReceivingResponseSerializer,
+    DeliveryPlaceSerializer, DeliveryQuerySerializer, DeliveryReceivingInputSerializer, DeliveryReceivingResponseSerializer,
     MaterialInventorySectionQuerySerializer,
     SampleMaterialInboundInputSerializer,
     SampleMaterialInboundResponseSerializer,
@@ -597,6 +597,7 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         "direct_receivings": "inventory.receive_material",
         "delivery_lines": "inventory.receive_material",
         "deliveries": "inventory.receive_material",
+        "delivery_place": "inventory.receive_material",
         "print_file": "inventory.receive_material",
         "manual_material_options": "inventory.receive_material",
         "manual_receipts": "inventory.receive_material",
@@ -1398,6 +1399,16 @@ class MaterialInventoryViewSet(viewsets.ViewSet):
         query.is_valid(raise_exception=True)
         data, etag = delivery_details(request, **query.validated_data)
         return Response({"data": data}, headers={"ETag": etag})
+
+    @extend_schema(request=DeliveryPlaceSerializer, responses={
+        200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT})
+    @action(detail=False, methods=["post"], url_path="delivery-place")
+    def delivery_place(self, request):
+        """收货时把一样料改成以后都放别的楼层。"""
+        from ..delivery_receiving import move_delivery_place
+        serializer = DeliveryPlaceSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response({"data": move_delivery_place(request, **serializer.validated_data)})
 
     @extend_schema(request=DeliveryReceivingInputSerializer,
                    parameters=[OpenApiParameter("If-Match", str, OpenApiParameter.HEADER, required=True)],

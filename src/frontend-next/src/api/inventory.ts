@@ -3,7 +3,7 @@ import type { FinishedStockScope } from '@/types/inventory'
 import { apiClient } from './request'
 import type { DataResponse } from '@/types/referenceData'
 import type { DirectMaterialReceivingPayload, DirectReceivingDetails, DirectReceivingTask } from '@/types/inventory'
-import type { DeliveryDetails, DeliveryReceivingPayload, DeliveryReceivingResult } from '@/types/inventory'
+import type { DeliveryDetails, DeliveryPlaceResult, DeliveryReceivingPayload, DeliveryReceivingResult } from '@/types/inventory'
 import type { PurchaseReceiptRecordsPage, PurchaseReceiptStatus, ReceiptRecordDetail, ReceiptRecordSource } from '@/types/inventory'
 import type { EligibleMaterialLinesResponse, MaterialInventorySummary, MaterialOrderIssue, MaterialOrderPurchase, MaterialReceivingOptions, MaterialFilterOptions } from '@/types/inventory'
 import type { ManualMaterialReceivingPayload, MaterialTransferPayload, MaterialTransferRecord, SampleMaterialReceivingPayload } from '@/types/inventory'
@@ -75,6 +75,11 @@ export async function fetchDeliveryLines(taskId: string) {
   return versioned(await apiClient.get<DataResponse<DeliveryDetails>>(`${root}material-inventory/delivery-lines/`, {
     params: { production_task_id: taskId },
   }))
+}
+/** 收货时把一样料改成以后都放别的楼层 */
+export async function moveDeliveryPlace(payload: { production_task_id: string; line_key: string; zone_id: string }) {
+  const { data } = await apiClient.post<DataResponse<DeliveryPlaceResult>>(`${root}material-inventory/delivery-place/`, payload)
+  return data.data
 }
 /** 一车货一次提交：几类材料要么都入库，要么都不入库 */
 export async function createDelivery(payload: DeliveryReceivingPayload, etag: string) {

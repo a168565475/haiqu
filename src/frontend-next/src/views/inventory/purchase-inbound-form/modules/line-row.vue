@@ -55,7 +55,7 @@ const {
   warehouseZones,
   rowWarehouseChanged,
   rowPlaces,
-  setRowPlace,
+  changeRowPlace,
   validRowWarehouse,
   validRowZone,
   readyRow
@@ -65,9 +65,10 @@ const line = computed(() => row.value.line);
 /** 按任务收货选了订过货的供应商时，采购、已收、未到都只看这一家的数 */
 const ordered = computed(() => (isDirect ? supplierTotalsOf(line.value, row.value.supplierId) : undefined));
 const supplierGroups = computed(() => (isDirect ? pick.supplierGroups(line.value) : []));
-const emptyLabel = computed(() =>
-  ordered.value && !remainingOf(line.value, row.value.supplierId) ? '已到齐' : '不入库'
-);
+const emptyLabel = computed(() => {
+  if (ordered.value && !remainingOf(line.value, row.value.supplierId)) return '已到齐';
+  return pick.unplacedHere(line.value) ? '没选位置' : '不入库';
+});
 const purchaseText = computed(() => {
   if (isDirect && isUnordered(line.value)) return '没下单';
   return ordered.value
@@ -186,7 +187,7 @@ function focusQuantity(event: FocusEvent) {
         :disabled="locked"
         :class="{ 'invalid-field': invalid.place }"
         :aria-invalid="invalid.place"
-        @update:model-value="setRowPlace(row, $event)"
+        @update:model-value="changeRowPlace(row, $event)"
       >
         <ElOption v-for="item in rowPlaces(line)" :key="item.zoneId" :label="item.label" :value="item.zoneId" />
       </ElSelect>

@@ -1,4 +1,6 @@
 """品名放在哪个仓、几楼（库区）。收货按品名带出；没设过的，第一次收货选了就记住。"""
+from collections import Counter
+
 from django.db import transaction
 from rest_framework.exceptions import NotFound, ValidationError
 
@@ -48,6 +50,29 @@ def places_in_documents(catalog_ids):
     return {pk: places[now] for pk, now in current.items() if now in places}
 
 
+def floor_zones(category_keys):
+    """这几类料各有哪几层、每层是哪个库区，照品名上设的算；同一层有几个库区时取品名最多的那个。
+
+    只设了仓库的，这个仓的每一层都算上。
+    """
+    zones = {zone.pk: zone for zone in raw_zones()}
+    counts = {key: Counter() for key in category_keys}
+    for key, zone_id, warehouse_id in MaterialCatalog.objects.filter(
+        category_key__in=category_keys, archived_at__isnull=True,
+    ).order_by().values_list("category_key", "base_zone_id", "base_warehouse_id"):
+        if zone_id in zones:
+            counts[key][zone_id] += 1
+        elif warehouse_id:
+            counts[key].update(pk for pk, zone in zones.items() if zone.warehouse_id == warehouse_id)
+    floors = []
+    for key in category_keys:
+        best = {}
+        for pk, _ in sorted(counts[key].items(), key=lambda item: (-item[1], str(item[0]))):
+            best.setdefault(zones[pk].zone_name, pk)
+        floors.extend({"material_section": key, "floor": name, "zone_id": str(best[name])} for name in sorted(best))
+    return floors
+
+
 def resolve_place(catalog, data):
     """保存时把楼层和仓库对上：选了楼层，仓库跟着走；只换了仓库，原来的楼层作废。"""
     if "base_zone_id" not in data:
@@ -75,15 +100,33 @@ def set_places(*, catalog_ids, zone_id, request):
     if any(catalog.category_key == "FABRIC_SEMI" for catalog in catalogs):
         raise ValidationError({"catalog_ids": "委外布面放在半成品仓，不在这里设。"})
     for catalog in catalogs:
-        _save_place(catalog, zone, "PLACE_SET", request)
+        _save_place(catalog, zone, "PLACE_SET", request, warehouse_id=zone.warehouse_id)
     return len(catalogs)
 
 
-def _save_place(catalog, zone, action, request, *, keep_warehouse=False):
+@transaction.atomic
+def move_place(*, catalog_id, zone_id, request):
+    """收货时发现放错层，改成以后都放这里；返回真正改了的品名。
+
+    换了仓库的，默认仓库留空：原来那个仓里还有的货，照样能发出去。
+    """
+    zone = raw_zones().select_related("warehouse").filter(pk=zone_id).first()
+    if zone is None:
+        raise ValidationError({"zone_id": "请选择启用的材料仓库区。"})
+    current = renamed_catalogs([catalog_id]).get(str(catalog_id), str(catalog_id))
+    catalog = MaterialCatalog.objects.select_for_update().filter(pk=current).first()
+    if catalog is None:
+        raise NotFound("这个品名已经不在了，请刷新后重新选择。")
+    if catalog.base_zone_id != zone.pk:
+        same = catalog.base_warehouse_id == zone.warehouse_id
+        _save_place(catalog, zone, "PLACE_MOVED", request, warehouse_id=zone.warehouse_id if same else None)
+    return catalog
+
+
+def _save_place(catalog, zone, action, request, *, warehouse_id):
     before = {"base_warehouse_id": catalog.base_warehouse_id, "base_zone_id": catalog.base_zone_id}
     catalog.base_zone = zone
-    if not keep_warehouse:
-        catalog.base_warehouse_id = zone.warehouse_id
+    catalog.base_warehouse_id = warehouse_id
     catalog.save(update_fields=["base_zone", "base_warehouse", "updated_at"])
     write_audit_log(object_type="MATERIAL_CATALOG", object_id=catalog.pk, action=action,
                     actor_employee=getattr(request, "employee", None), before_data=before,
@@ -115,4 +158,4 @@ def learn_places(lines, request):
         if catalog.pk in known or zone.warehouse.warehouse_type != "MATERIAL":
             continue
         if catalog.base_warehouse_id in (None, zone.warehouse_id):
-            _save_place(catalog, zone, "PLACE_LEARNED", request, keep_warehouse=True)
+            _save_place(catalog, zone, "PLACE_LEARNED", request, warehouse_id=catalog.base_warehouse_id)

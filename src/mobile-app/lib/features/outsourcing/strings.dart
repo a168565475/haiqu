@@ -16,6 +16,17 @@ abstract final class OutsourcingStrings {
   static const dispatched = '已发';
   static const planned = '计划';
   static const missing = '还差';
+  static const toSend = '应发';
+
+  static const printingOrder = '丝印单';
+  static const sewingOrder = '车缝单';
+  static const part = '部位';
+  static const pieces = '裁片';
+  static const sentPieces = '发出的裁片';
+  static const pickups = '拉货记录';
+  static const receipts = '回货记录';
+  static const dispatches = '发料记录';
+  static const pickup = '登记拉货';
 
   static const separator = '、';
 

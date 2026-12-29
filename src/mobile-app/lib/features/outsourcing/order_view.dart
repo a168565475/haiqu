@@ -21,6 +21,25 @@ extension OrderView on OrderRow {
 
   String get factories => factoryNames.join(OutsourcingStrings.separator);
 
+  OrderHero hero({
+    required String doneLabel,
+    required String outOfLabel,
+    required int missing,
+  }) => OrderHero(
+    name: productName,
+    soft: colorName,
+    number: taskNumber,
+    factories: factories,
+    done: done,
+    doneLabel: doneLabel,
+    outOf: outOf,
+    outOfLabel: outOfLabel,
+    missing: missing,
+    missingLabel: OutsourcingStrings.missing,
+    side: side,
+    tone: tone,
+  );
+
   OrderTicket ticket({required VoidCallback onTap}) => OrderTicket(
     name: productName,
     soft: colorName,

@@ -23,7 +23,7 @@ export function receivingColumns({ mode, attributes, allRowsByRoots }: ColumnCon
   const sample = mode === 'SAMPLE';
   const when = (shown: boolean, column: ReceivingColumn) => (shown ? [column] : []);
   return [
-    ...when(!direct, { key: 'select', label: '', width: 44 }),
+    { key: 'select', label: '', width: 44 },
     { key: 'number', label: '序号', width: 48 },
     { key: 'material', label: '物料信息', width: 152 },
     ...when(sample, { key: 'specification', label: '规格', width: 200 }),

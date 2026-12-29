@@ -7,6 +7,8 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 
 from apps.core.api.concurrency import PreconditionFailed, PreconditionRequired
 from apps.core.api.exceptions import Conflict
+from apps.material_catalog.models import MaterialCatalog
+from apps.material_catalog.places import catalog_places, raw_zones
 from apps.procurement.models import PurchaseOrderLine, PurchaseOrderStatus
 from apps.reference_data.pinyin_search import build_pinyin_search
 
@@ -43,15 +45,31 @@ def _etag(tags):
     return f'"{_digest(sorted(tags.items()))}"'
 
 
-def _last_placements(employee):
-    """每类材料放哪：先看这个人上次放的，他没收过这一类就看别人上次放的。"""
-    placed = with_receiving_section(MaterialInboundLine.objects.filter(zone__isnull=False)).order_by(
-        "-inbound__created_at", "-pk").values_list("receiving_section", "zone__warehouse_id", "zone_id")
-    warehouses, zones = {}, {}
-    for section, warehouse_id, zone_id in [*placed.filter(inbound__received_by_employee=employee)[:300], *placed[:300]]:
-        warehouses.setdefault(section, str(warehouse_id))
-        zones.setdefault((section, str(warehouse_id)), str(zone_id))
-    return warehouses, zones
+def _places(lines):
+    """每样料放哪，只看品名上设的，不看是谁在收。品名没说清的留空让人选，不猜。
+
+    没有品名档案的老 BOM 行记不住，这一类只放过一个地方时才带那个地方。
+    """
+    catalogs = MaterialCatalog.objects.filter(pk__in={row["material_catalog_id"] for row in lines if row["material_catalog_id"]},
+                                              archived_at__isnull=True)
+    named = catalog_places(catalogs)
+    used = defaultdict(dict)
+    if any(not row["material_catalog_id"] for row in lines):
+        placed = with_receiving_section(MaterialInboundLine.objects.filter(zone__in=raw_zones()))
+        zones = {zone.pk: zone for zone in raw_zones()}
+        for section, zone_id in placed.order_by().values_list("receiving_section", "zone_id").distinct():
+            used[section][zone_id] = zones[zone_id]
+    places = {}
+    for row in lines:
+        if row["material_catalog_id"]:
+            selected = row["material_selection_snapshot"] or {}
+            zone = named.get(row["material_catalog_id"]) if selected.get("processing_state") != "PROCESSED" else None
+        else:
+            zones = list(used[row["material_section"]].values())
+            zone = zones[0] if len(zones) == 1 else None
+        if zone:
+            places[row["id"]] = zone
+    return places
 
 
 def _known_suppliers(lines):
@@ -83,20 +101,19 @@ def delivery_details(request, production_task_id):
     pages = {section: page for section, page in pages.items() if page["has_sources"] or page["warnings"]}
     if not pages:
         raise NotFound("这张任务单没有可以收货的材料。")
-    warehouses, zones = _last_placements(request.employee)
     lines, suppliers, warnings, purchase_lines = [], {}, [], {}
     for section, page in pages.items():
         name = PURCHASE_RECEIVING_SECTION_NAMES[section]
-        for row in page["rows"]:
-            # 档案上设了原料仓的用档案的，没设就用这类材料上次放的仓库；库区也用上次的。
-            warehouse = row["suggested_warehouse_id"] or warehouses.get(section)
-            lines.append({**row, "material_section": section, "material_section_display": name,
-                          "suggested_warehouse_id": warehouse, "suggested_zone_id": zones.get((section, warehouse))})
+        lines.extend({**row, "material_section": section, "material_section_display": name} for row in page["rows"])
         suppliers.update(page["suppliers"])
         warnings.extend(page["warnings"])
         purchase_lines.update({line.pk: line for line in page["purchase_lines"]})
-    known = _known_suppliers(lines)
+    known, places = _known_suppliers(lines), _places(lines)
     for line in lines:
+        zone = places.get(line["id"])
+        line["suggested_zone_id"] = str(zone.pk) if zone else None
+        if zone:
+            line["suggested_warehouse_id"] = str(zone.warehouse_id)
         line["known_supplier_ids"] = known.get(line["material_catalog_id"], [])
     suppliers = [{**row, "pinyin_search": build_pinyin_search(row["supplier_name"])} for row in suppliers.values()]
     tags = {section: page["etag"] for section, page in pages.items() if page["has_sources"]}

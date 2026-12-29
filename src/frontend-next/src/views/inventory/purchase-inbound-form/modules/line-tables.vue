@@ -22,6 +22,7 @@ const {
   materialTables,
   allRowsByRoots,
   pick,
+  selection,
   setSelected
 } = useInboundFormContext();
 const { panelOpen, picked } = pick;
@@ -33,7 +34,8 @@ const groups = computed(() =>
       attributes: table.columns,
       allRowsByRoots: allRowsByRoots.value
     });
-    return { ...table, headers: columns, width: columns.reduce((total, column) => total + column.width, 0) };
+    const checks = selection(table.rows.map(item => item.row));
+    return { ...table, checks, headers: columns, width: columns.reduce((total, column) => total + column.width, 0) };
   })
 );
 const stickyColumns = ['number', 'material'];
@@ -71,8 +73,7 @@ function moveDown(event: KeyboardEvent) {
       >
         <h3 v-if="severalGroups || !['ALL', 'TUBE', 'OTHER'].includes(group.key)">{{ group.label }}</h3>
         <table
-          class="receiving-table"
-          :class="{ 'has-select': !isDirect }"
+          class="receiving-table has-select"
           :aria-label="group.label || '采购明细'"
           :style="{ minWidth: `${group.width}px` }"
         >
@@ -84,9 +85,9 @@ function moveDown(event: KeyboardEvent) {
               <template v-for="column in group.headers" :key="column.key">
                 <th v-if="column.key === 'select'" class="select-cell">
                   <ElCheckbox
-                    :model-value="group.rows.length > 0 && group.selected === group.rows.length"
+                    :model-value="group.checks.all"
                     :aria-label="severalGroups ? `全选${group.label}` : '全选物料'"
-                    :indeterminate="group.selected > 0 && group.selected < group.rows.length"
+                    :indeterminate="group.checks.some"
                     :disabled="locked || isSample || !group.rows.length"
                     @update:model-value="
                       setSelected(

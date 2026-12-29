@@ -53,7 +53,8 @@ function restoredQuantity(
 }
 
 function restoredIncluded(saved: Record<string, unknown>, mode: ReceivingMode): boolean | undefined {
-  if (mode === 'DIRECT') return undefined;
+  // 没勾过的，由页面按带没带出数量来定
+  if (mode === 'DIRECT') return typeof saved.included === 'boolean' ? saved.included : undefined;
   return mode === 'SAMPLE' || saved.included !== false;
 }
 

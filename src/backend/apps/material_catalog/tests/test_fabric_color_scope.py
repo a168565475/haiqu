@@ -86,7 +86,7 @@ class FabricColorScopeTests(SimpleTestCase):
                 attributes, units = MagicMock(), MagicMock()
                 attributes.filter.return_value.select_related.return_value = [row]
                 units.filter.return_value.select_related.return_value = []
-                catalog = SimpleNamespace(category_key=category, base_warehouse_id=None, semi_warehouse_id=None,
+                catalog = SimpleNamespace(category_key=category, base_warehouse_id=None, base_zone_id=None, semi_warehouse_id=None,
                                           attribute_values=attributes, allowed_units=units)
                 with patch("apps.material_catalog.selectors.catalog_summary", return_value={}):
                     detail = catalog_detail(catalog)["values"][0]

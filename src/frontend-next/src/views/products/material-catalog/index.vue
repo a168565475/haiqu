@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { Plus } from '@element-plus/icons-vue';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import UnderlineTabs from '@/components/common/UnderlineTabs.vue';
@@ -8,6 +8,7 @@ import MaterialCatalogSelect from '@/components/products/MaterialCatalogSelect.v
 import CatalogLayout from '../shared/catalog-layout.vue';
 import NameList from '../shared/name-list.vue';
 import AttributeEditor from './modules/attribute-editor.vue';
+import PlaceDialog from './modules/place-dialog.vue';
 import { useCatalogDetail } from './use-catalog-detail';
 import { useCatalogList } from './use-catalog-list';
 import { useCatalogOptions } from './use-catalog-options';
@@ -35,7 +36,8 @@ const {
   navigationLocked,
   editingDisabled,
   hasUnsavedChanges,
-  canLeave
+  canLeave,
+  definitions
 } = detail;
 const list = useCatalogList(props, detail);
 const {
@@ -66,6 +68,17 @@ const emptyText = computed(() => {
   if (optionsLoading.value || listError.value) return '';
   return search.value ? '没有匹配的品名' : '暂无品名';
 });
+
+const placeDialog = ref<InstanceType<typeof PlaceDialog>>();
+/** 委外布面放在半成品仓，不在这里设 */
+const canSetPlaces = computed(() => canChange.value && category.value !== 'FABRIC_SEMI');
+async function openPlaces() {
+  if (await canLeave()) placeDialog.value?.open(category.value);
+}
+/** 正开着的品名也设过，要重新读，不然保存时版本对不上 */
+function placesChanged(ids: Set<string>) {
+  if (ids.has(selectedId.value)) selectCatalog(selectedId.value, true);
+}
 
 // 切品名时已经单独确认过，这里只登记“现在有没有没存的”
 useUnsavedChanges(() => hasUnsavedChanges.value || navigationLocked.value);
@@ -109,7 +122,17 @@ defineExpose({ canLeave });
           @search="applyCatalogFilters"
         />
         <div class="flex-y-center justify-between">
-          <strong class="font-600">品名</strong>
+          <strong class="mr-auto font-600">品名</strong>
+          <ElButton
+            v-if="canSetPlaces"
+            link
+            type="primary"
+            data-testid="set-places"
+            :disabled="!category || sideDisabled"
+            @click="openPlaces"
+          >
+            设几楼
+          </ElButton>
           <ElButton
             v-if="canAdd"
             link
@@ -227,6 +250,7 @@ defineExpose({ canLeave });
         </div>
       </div>
     </CatalogLayout>
+    <PlaceDialog ref="placeDialog" :places="definitions?.places ?? []" @closed="placesChanged" />
   </div>
 </template>
 

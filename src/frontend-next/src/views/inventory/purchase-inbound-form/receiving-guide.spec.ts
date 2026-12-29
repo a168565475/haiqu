@@ -158,8 +158,8 @@ describe('教我收货', () => {
     await open();
     expect(bubble().text()).toContain('这次到的是什么材料？');
     await pick('五金');
-    await sayGuide('下过单的，数量已经带出来了');
-    expect(bubble().text()).toContain('现在填了 2 样');
+    await sayGuide('这次没到的，把前面的勾去掉');
+    expect(bubble().text()).toContain('现在勾了 2 样');
     await fill('第 2 项到货数量', '40');
     await guideAction('数目都对了');
     await sayGuide('有 2 样还没说放哪');
@@ -183,7 +183,7 @@ describe('教我收货', () => {
     await open();
     expect(bubble().text()).toContain('这次到了哪几样？到了的，把数量填上');
     await fill('第 1 项到货数量', '100');
-    expect(bubble().text()).toContain('现在填了 1 样');
+    expect(bubble().text()).toContain('现在勾了 1 样');
     await guideAction('数目都对了');
     await sayGuide('「螺丝」是哪家供应商送的？');
     await choose('第 1 项供应商', 's');

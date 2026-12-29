@@ -53,7 +53,10 @@ export interface MaterialCatalogOptions {
   spray_fields: MaterialFieldDefinition[]
   units: { id: string; unit_name: string }[]
   warehouses: { id: string; warehouse_number: string; warehouse_name: string; warehouse_type: string }[]
+  places?: MaterialPlace[]
 }
+/** 原料能放的地方，如“包材仓 / 三楼”；id 是库区 */
+export interface MaterialPlace { id: string; warehouse_id: string; label: string }
 export interface PublicMaterialFieldDefinition extends MaterialFieldDefinition {
   source: string
   manage_url: string
@@ -80,6 +83,8 @@ export interface MaterialCatalogSummary {
   name: string
   spray_enabled: boolean
   updated_at: string
+  /** 放在哪，如“包材仓 / 三楼”；没设清楚时为空 */
+  place?: string
 }
 export interface MaterialAttributeValue extends MaterialColorSelection {
   selectable?: boolean
@@ -98,6 +103,7 @@ export interface MaterialAllowedUnit {
 }
 export interface MaterialCatalog extends MaterialCatalogSummary {
   base_warehouse_id: string | null
+  base_zone_id?: string | null
   semi_warehouse_id: string | null
   values: MaterialAttributeValue[]
   units: MaterialAllowedUnit[]
@@ -112,6 +118,7 @@ export interface MaterialCatalogDraft {
   name: string
   spray_enabled: boolean
   base_warehouse_id: string | null
+  base_zone_id?: string | null
   semi_warehouse_id: string | null
   values: Omit<MaterialAttributeValue, 'selectable'>[]
   units: { id: string; scope: MaterialScope; unit_name: string }[]

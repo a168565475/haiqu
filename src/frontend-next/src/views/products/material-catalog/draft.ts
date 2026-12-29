@@ -6,6 +6,7 @@ export function draftPayload(item: MaterialCatalog): MaterialCatalogDraft {
     name: item.name,
     spray_enabled: item.spray_enabled,
     base_warehouse_id: item.base_warehouse_id || null,
+    base_zone_id: item.base_zone_id || null,
     semi_warehouse_id: item.semi_warehouse_id || null,
     values: item.values.map(({ selectable: _selectable, ...value }) => value),
     units: item.units.map(({ id, scope, unit_name }) => ({ id, scope, unit_name }))

@@ -8,13 +8,14 @@ from rest_framework.response import Response
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 
-from .. import editing, selectors, services
+from .. import editing, places, selectors, services
 from ..models import MaterialCatalog
 from .serializers import (
     AllowedUnitCreateSerializer, AllowedUnitPatchSerializer, AttributeValueCreateSerializer,
     AttributeValuePatchSerializer, CatalogArchiveSerializer, CatalogCreateSerializer,
     CatalogDetailResponseSerializer, CatalogErrorResponseSerializer, CatalogListQuerySerializer,
-    CatalogListResponseSerializer, CatalogOptionsQuerySerializer, CatalogOptionsResponseSerializer, CatalogPatchSerializer, CatalogSaveSerializer,
+    CatalogListResponseSerializer, CatalogOptionsQuerySerializer, CatalogOptionsResponseSerializer, CatalogPatchSerializer,
+    CatalogPlacesSerializer, CatalogSaveSerializer,
     CatalogSummarySerializer,
 )
 
@@ -67,7 +68,7 @@ class MaterialCatalogActionPermission(BusinessActionPermission):
         # 兼容旧原料维护入口，仅放行本页已明确的维护操作。
         if view.action not in {
             "create", "save", "destroy", "partial_update", "add_value", "update_value", "remove_value",
-            "add_unit", "update_unit", "remove_unit",
+            "add_unit", "update_unit", "remove_unit", "set_places",
         }:
             return False
         if (view.action == "partial_update" and (
@@ -92,6 +93,7 @@ class MaterialCatalogViewSet(viewsets.GenericViewSet):
         "metadata": "material_catalog.view_materialcatalog",
         "create": "material_catalog.add_materialcatalog",
         "save": "material_catalog.change_materialcatalog",
+        "set_places": "material_catalog.change_materialcatalog",
         "archive": "material_catalog.change_materialcatalog",
         "destroy": "material_catalog.change_materialcatalog",
         "partial_update": "material_catalog.change_materialcatalog",
@@ -143,7 +145,13 @@ class MaterialCatalogViewSet(viewsets.GenericViewSet):
             category=query.validated_data.get("category", ""), query=query.validated_data.get("q", "")
         )
         page = self.paginate_queryset(queryset)
-        return self.get_paginated_response([selectors.catalog_summary(catalog) for catalog in page])
+        return self.get_paginated_response(selectors.catalog_list_rows(page))
+
+    @extend_schema(request=CatalogPlacesSerializer, responses={200: {"type": "object"}, **{
+        code: CatalogErrorResponseSerializer for code in (400, 401, 403, 404)
+    }}, description="一批品名一起设放在哪个仓、几楼。")
+    def set_places(self, request):
+        return Response({"data": {"count": places.set_places(request=request, **self._validated(CatalogPlacesSerializer))}})
 
     @extend_schema(request=CatalogCreateSerializer, parameters=[ETAG], responses={201: CatalogDetailResponseSerializer, **{
         code: CatalogErrorResponseSerializer for code in (400, 401, 403)

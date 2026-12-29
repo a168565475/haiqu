@@ -56,6 +56,15 @@
     background: var(--erp-table-hover);
   }
 
+  // 没勾的行变灰，仍能直接填数量
+  :deep(.is-off td:not(.select-cell)) {
+    color: var(--erp-color-text-secondary);
+
+    > * {
+      opacity: 0.5;
+    }
+  }
+
   :deep(.num) {
     text-align: right;
     font-variant-numeric: tabular-nums;

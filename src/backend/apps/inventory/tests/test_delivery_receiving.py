@@ -9,11 +9,13 @@ from rest_framework.test import APITestCase
 
 from apps.access_control.models import MaterialSectionGrant
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
+from apps.audit.models import AuditLog
+from apps.material_catalog.models import MaterialCatalog
 from apps.organizations.models import Employee
 from apps.procurement.models import PurchaseOrder
 from apps.procurement.tests.test_multi_product_purchase import MultiProductPurchaseFixture
 
-from ..models import MaterialInbound, MaterialInboundLine, PublicStockBalance, PublicStockMovement
+from ..models import MaterialInbound, MaterialInboundLine, PublicStockBalance, PublicStockMovement, WarehouseZone
 
 ROOT = "/api/v1/material-inventory/"
 
@@ -175,24 +177,50 @@ class DeliveryReceivingTests(MultiProductPurchaseFixture, ScopedActorMixin, APIT
         self.assertFalse(MaterialInbound.objects.exists())
         self.assertFalse(PublicStockMovement.objects.exists())
 
-    def test_last_used_zone_is_suggested_next_time(self):
-        page = self.page()
-        screw, = page.data["data"]["lines"]
-        self.assertIsNone(screw["suggested_zone_id"])
-        self.post(page, self.body([{"line_key": screw["id"], "received_quantity": "10"}]))
-        screw, = self.page().data["data"]["lines"]
-        self.assertEqual((str(screw["suggested_warehouse_id"]), str(screw["suggested_zone_id"])),
-                         (str(self.zone.warehouse_id), str(self.zone.pk)))
+    def screw_catalog(self):
+        return MaterialCatalog.objects.get(pk=self.page().data["data"]["lines"][0]["material_catalog_id"])
 
-    def test_zone_used_by_a_colleague_is_suggested_when_this_person_never_received_it(self):
+    def suggested(self):
+        screw, = self.page().data["data"]["lines"]
+        return screw["suggested_zone_id"]
+
+    def receive_screws(self, zone=None):
         page = self.page()
         screw, = page.data["data"]["lines"]
-        self.post(page, self.body([{"line_key": screw["id"], "received_quantity": "10"}]))
-        user = get_user_model().objects.create_user(username="other-keeper", password="unused-in-test")
-        colleague = Employee.objects.create(user=user, employee_code="OTHER_KEEPER", display_name="别的仓管")
-        MaterialInbound.objects.update(received_by_employee=colleague)
-        screw, = self.page().data["data"]["lines"]
-        self.assertEqual(str(screw["suggested_zone_id"]), str(self.zone.pk))
+        return self.post(page, self.body([{"line_key": screw["id"], "received_quantity": "10",
+                                           "zone_id": str((zone or self.zone).pk)}]))
+
+    def second_floor(self):
+        return WarehouseZone.objects.create(warehouse=self.zone.warehouse, zone_name="另一层")
+
+    def test_first_receipt_teaches_the_material_its_place_for_everyone(self):
+        other = self.second_floor()
+        self.assertIsNone(self.suggested())
+        self.receive_screws(other)
+        catalog = self.screw_catalog()
+        self.assertEqual(catalog.base_zone, other)
+        # 只记楼层，不替人限定默认仓库；换谁来收都一样带出。
+        self.assertIsNone(catalog.base_warehouse_id)
+        user = get_user_model().objects.create_superuser(username="other-keeper", password="unused-in-test", email="")
+        Employee.objects.create(user=user, employee_code="OTHER_KEEPER", display_name="别的仓管")
+        self.client.force_authenticate(user)
+        self.assertEqual(self.suggested(), str(other.pk))
+        self.assertTrue(AuditLog.objects.filter(object_id=catalog.pk, action="PLACE_LEARNED").exists())
+
+    def test_receiving_elsewhere_once_does_not_change_the_material(self):
+        other = self.second_floor()
+        MaterialCatalog.objects.filter(pk=self.screw_catalog().pk).update(base_warehouse=self.zone.warehouse, base_zone=other)
+        self.receive_screws(self.zone)
+        self.assertEqual(self.screw_catalog().base_zone, other)
+        self.assertEqual(self.suggested(), str(other.pk))
+
+    def test_warehouse_without_floor_is_only_clear_when_it_has_one_floor(self):
+        MaterialCatalog.objects.filter(pk=self.screw_catalog().pk).update(base_warehouse=self.zone.warehouse)
+        self.assertEqual(self.suggested(), str(self.zone.pk))
+        other = self.second_floor()
+        self.assertIsNone(self.suggested())
+        self.receive_screws(other)
+        self.assertEqual(self.suggested(), str(other.pk))
 
     def test_suppliers_who_supplied_the_material_before_come_with_the_line(self):
         page = self.page()

@@ -50,6 +50,7 @@ export function useCatalogSave(detail: CatalogDetail, list: CatalogList) {
       name: '',
       spray_enabled: false,
       base_warehouse_id: null,
+      base_zone_id: null,
       semi_warehouse_id: null,
       values: [],
       units: initialUnits(),

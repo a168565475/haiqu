@@ -901,6 +901,10 @@ def create_material_inbound(*, inbound_date, remark, items, actor_employee, requ
             credit_confirmed_inbound_line(line=line, actor_employee=actor_employee, on_receipt=True)
         create_payables_for_inbound(inbound_id=inbound.pk, actor_employee=actor_employee, request=request, on_receipt=True)
 
+    if not sample_direct:
+        from apps.material_catalog.places import learn_places
+        learn_places(created, request)
+
     write_audit_log(
         object_type="MATERIAL_INBOUND",
         object_id=inbound.pk,

@@ -907,6 +907,7 @@ class SupplierPurchaseSheetSealImage(TimeStampedModel):
         return f"{self.sheet} - 甲方盖章"
 
 
+from .packaging_kind_models import PackagingKind, PackagingKindSkip  # noqa: E402,F401
 from .tracking_models import PurchaseTrackingContent, PurchaseTrackingDigest, PurchaseTrackingIssue, PurchaseTrackingNotice, PurchaseTrackingPolicy  # noqa: E402,F401
 
 

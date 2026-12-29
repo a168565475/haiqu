@@ -79,9 +79,9 @@ function countSteps(form: InboundForm, views: RowView[], guide: GuideContext): G
         key: COUNTED,
         phase: 1,
         text: ordered
-          ? '下过单的，数量已经带出来了。一样一样点数，对不上的改成实际收到的数。'
+          ? '这次没到的，把前面的勾去掉。到了的点一下数，对不上就改成实际收到的数。'
           : '这次到了哪几样？到了的，把数量填上。',
-        tip: `没到的那样，把数量清掉就不入库。没下单的，到了才填。现在填了 ${views.length} 样。`,
+        tip: `没勾的不入库。没下单的，到了就填数量，会自己勾上。现在勾了 ${views.length} 样。`,
         target: views[0] && ordered ? quantityField(views[0]) : table,
         reveal: firstInput('到货数量', receivingArea),
         done: guide.settled.has(COUNTED) && views.length > 0,
@@ -161,7 +161,7 @@ function zoneSteps(form: InboundForm, views: RowView[]): GuideStep[] {
       target: selectBox(label),
       done: false
     });
-    if (form.rows.value.filter(row => !validRowZone(row)).length > 1) {
+    if (missing.length > 1) {
       return [place('没选位置的放在', `有 ${missing.length} 样还没说放哪，在这里一次选好。`)];
     }
     return missing.map(({ name, number }) => place(`第 ${number} 项存放位置`, `「${name}」放在哪？`));

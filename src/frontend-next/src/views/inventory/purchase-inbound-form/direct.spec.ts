@@ -181,7 +181,8 @@ describe('按任务收货', () => {
     expect(headers.slice(-7, -3)).toEqual(['需求数量', '采购数量', '累计已收', '本次到货数量']);
     const cells = tables[0]!.findAll('tbody td').map(td => td.text());
     expect(cells.slice(-7, -4)).toEqual(['200 个', '200 个', '4 个']);
-    expect(wrapper.findComponent(ElCheckbox).exists()).toBe(false);
+    // 每行和表头都能勾，选进来的默认勾上
+    expect(wrapper.findAllComponents(ElCheckbox).every(item => item.props('modelValue'))).toBe(true);
     for (const table of tables) {
       expect(table.findAll('col')).toHaveLength(table.findAll('th').length);
       expect(table.findAll('td')).toHaveLength(table.findAll('th').length);
@@ -190,7 +191,7 @@ describe('按任务收货', () => {
       ['196', 'supplier', 'zone'],
       ['50', 'supplier', 'zone']
     ]);
-    expect(wrapper.get('footer').text()).toContain('已填 2 项');
+    expect(wrapper.get('footer').text()).toContain('已勾选 2 项');
     expect(vm.readyToSubmit).toBe(true);
     vi.mocked(api.createDelivery).mockRejectedValueOnce(new AxiosError('timeout', 'ECONNABORTED'));
     await Promise.all([vm.submitReceiving(), vm.submitReceiving()]);
@@ -216,34 +217,61 @@ describe('按任务收货', () => {
     wrapper.unmount();
   });
 
-  it('只到一部分：清空后填到了的那几样，没填的不入库；全部到齐一键填回；比订单多也能收', async () => {
+  it('没到的去掉勾就不入库、不催，点回来数量还在；比订单多也能收', async () => {
     const { wrapper, vm, enter, choose, submitted } = await openForm();
     await choose('五金', '布面');
-    const buttons = () => wrapper.findAll('button').filter(button => ['全部到齐', '清空'].includes(button.text()));
-    expect(buttons()).toHaveLength(2);
-    await buttons()[1]!.trigger('click');
-    expect(vm.selectedRows).toHaveLength(0);
-    expect(vm.readyToSubmit).toBe(false);
-    expect(wrapper.get('tbody tr').text()).toContain('未填写');
-    enter('0', 1);
-    expect(vm.readyToSubmit).toBe(false);
-    enter('8', 1);
+    expect(wrapper.text()).not.toMatch(/全部到齐|清空/);
+    const check = async (label: string, value: boolean) => {
+      const box = wrapper.findAllComponents(ElCheckbox).find(item => item.props('ariaLabel') === label)!;
+      box.vm.$emit('update:modelValue', value);
+      await flushPromises();
+    };
+    const line = (index: number) => wrapper.findAll('tbody tr')[index]!;
+    // 没到的那样连位置都没选，去掉勾就不再催
+    vm.rows[1]!.zoneId = '';
     await flushPromises();
-    expect(wrapper.get('footer').text()).toContain('已填 1 项');
+    expect(vm.unfinishedCount).toBe(1);
+    await check('勾选第 2 项', false);
+    expect(vm.unfinishedCount).toBe(0);
+    expect(line(1).classes()).toContain('is-off');
+    expect(line(1).text()).toContain('不入库');
+    expect(vm.rows[1]!.receivedQuantity).toBe('50');
+    expect(wrapper.get('footer').text()).toContain('已勾选 1 项');
     expect(vm.readyToSubmit).toBe(true);
-    await buttons()[0]!.trigger('click');
-    expect(vm.rows.map(row => row.receivedQuantity)).toEqual(['196', '50']);
-    enter('', 1);
+    await check('勾选第 2 项', true);
+    expect(vm.rows[1]!.receivedQuantity).toBe('50');
+    await check('勾选第 2 项', false);
     enter('250');
     await flushPromises();
     expect(vm.overOrdered(vm.rows[0]!)).toBe('54 个');
-    expect(wrapper.get('tbody tr').text()).toContain('多收');
+    expect(line(0).text()).toContain('多收');
     expect(wrapper.find('.over-receipt-hint').exists()).toBe(false);
-    expect(vm.readyToSubmit).toBe(true);
     await vm.submitReceiving();
     expect(submitted()?.items).toEqual([
       { line_key: 'screw', supplier_id: 'supplier', zone_id: 'zone', received_quantity: '250', remark: '' }
     ]);
+    wrapper.unmount();
+  });
+
+  it('在没勾的行填数量就勾上，清掉就去掉勾；全选只勾还有货没到的', async () => {
+    const plain = { ...screw, purchased_quantity: '', supplier_totals: [] };
+    details([screw, { ...plain, id: 'nut', part_name: '螺母' }]);
+    const { wrapper, vm, enter } = await openForm();
+    const included = () => vm.rows.map(row => row.included);
+    expect(included()).toEqual([true, false]);
+    vm.setSelected(vm.rows, false);
+    expect(included()).toEqual([false, false]);
+    expect(vm.readyToSubmit).toBe(false);
+    vm.allSelected = true;
+    expect(included()).toEqual([true, false]);
+    expect(vm.allSelected).toBe(true);
+    enter('30', 1);
+    expect(included()).toEqual([true, true]);
+    enter('', 1);
+    expect(included()).toEqual([true, false]);
+    // 到了但没下单的，自己勾上后要把供应商和数量补全
+    vm.setIncluded(vm.rows[1]!, true);
+    expect(vm.unfinishedCount).toBe(1);
     wrapper.unmount();
   });
 
@@ -352,7 +380,7 @@ describe('按任务收货', () => {
     const original = await openForm();
     await original.choose('五金', '布面');
     original.enter('10');
-    original.enter('', 1);
+    original.vm.setIncluded(original.vm.rows[1]!, false);
     original.vm.saveDraft();
     original.wrapper.unmount();
     route.params.taskId = 'task2';
@@ -364,12 +392,19 @@ describe('按任务收货', () => {
     const restored = await openForm();
     expect(restored.vm.pick.picked).toEqual(['HARDWARE', 'FABRIC']);
     expect(restored.panel().exists()).toBe(false);
-    // 特意清空的那一行不会被重新带出数量
-    expect(restored.vm.rows.map(row => row.receivedQuantity)).toEqual(['10', '']);
+    // 去掉勾的还是没勾，数量留着
+    const kept = () => restored.vm.rows.map(row => [row.included, row.receivedQuantity]);
+    expect(kept()).toEqual([
+      [true, '10'],
+      [false, '50']
+    ]);
     restored.enter('11');
     details([{ ...screw, supplier_totals: [ordered('supplier', '200', '100')] }, fabric], '"v2"');
     await restored.vm.loadBase();
-    expect(restored.vm.rows.map(row => row.receivedQuantity)).toEqual(['11', '']);
+    expect(kept()).toEqual([
+      [true, '11'],
+      [false, '50']
+    ]);
     expect(restored.wrapper.get('tbody tr').text()).toContain('100 个');
     await restored.vm.submitReceiving();
     expect(api.createDelivery).toHaveBeenCalledWith(expect.anything(), '"v2"');
@@ -418,7 +453,7 @@ describe('按任务收货', () => {
     wrapper.unmount();
   });
 
-  it('计重五金按公斤提交；上次放的位置优先带出，可以改到别的位置', async () => {
+  it('计重五金按公斤提交；品名上设的位置优先带出，可以改到别的位置', async () => {
     vi.mocked(api.fetchMaterialReceivingOptions).mockResolvedValue({
       warehouses: [{ id: 'wh', warehouse_number: 'WH', warehouse_name: '材料仓' }],
       zones: [

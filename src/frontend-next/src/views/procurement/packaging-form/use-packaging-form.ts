@@ -3,6 +3,7 @@ import type { Ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { isAxiosError } from 'axios';
+import type { PackagingKind } from '@/api/packagingKinds';
 import { writePackagingPurchasePage } from '@/api/purchaseGroups';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { apiErrorMessage } from '@/utils/api-error';
@@ -17,6 +18,8 @@ import type {
 } from '@/types/purchaseGroup';
 import { combinedSource } from '../packagingPurchaseRows';
 import type { PackagingLine } from '../packagingPurchaseRows';
+import { usePackagingKinds } from './use-packaging-kinds';
+import type { KindRow } from './use-packaging-kinds';
 import { usePackagingPage } from './use-packaging-page';
 import type { PackagingPage } from './use-packaging-page';
 import { newPrintFiles, newQuantityDrafts, usePackagingRows } from './use-packaging-rows';
@@ -42,6 +45,9 @@ interface PurchaseRequirement {
   group?: PurchaseGroup;
   line?: PurchaseGroupProgressLine;
   lines?: PurchaseGroupProgressLine[];
+  /** 从“BOM 里没录”点进来的：只加这张单的这一类 */
+  taskId?: string;
+  kind?: PackagingKind;
 }
 
 /** 选任务带出的默认数量不算填写 */
@@ -78,6 +84,7 @@ export function usePackagingForm() {
     onMerge: () => quantityDrafts.clear()
   });
   const rows = usePackagingRows(page, quantityDrafts, printFiles);
+  const kinds = usePackagingKinds(page);
   const { groups, groupIds, options, sessionId, etag, batchType, busy, error, canEdit } = page;
   const { markSaved } = useUnsavedChanges(() =>
     [...page.inputs.values()].filter(edited).map(({ source: _source, ...filled }) => filled)
@@ -94,6 +101,16 @@ export function usePackagingForm() {
       })
     };
   }
+
+  function addKind(row: KindRow) {
+    requirement.value = {
+      operation: 'add',
+      taskId: row.taskId,
+      kind: kinds.kinds.value.find(kind => kind.name === row.name)
+    };
+  }
+  const canAddKind = (taskId: string) =>
+    rows.requirementGroups.value.some(group => group.production_task_id === taskId);
 
   function applyRequirement(result: PackagingPage) {
     mergePage(result);
@@ -231,6 +248,9 @@ export function usePackagingForm() {
     review,
     requirement,
     openRequirement,
+    kinds,
+    addKind,
+    canAddKind,
     applyRequirement,
     openReview,
     closeReview,

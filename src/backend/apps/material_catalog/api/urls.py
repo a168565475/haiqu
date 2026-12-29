@@ -10,6 +10,7 @@ urlpatterns = [
     path("material-catalog/public-tube-options/", PublicTubeOptionsView.as_view(), name="material-public-tube-options"),
     path("material-catalog/options/", MaterialCatalogViewSet.as_view({"get": "options_list"}), name="material-catalog-options"),
     path("material-catalog/", MaterialCatalogViewSet.as_view({"get": "list", "post": "create"}), name="material-catalog-list"),
+    path("material-catalog/places/", MaterialCatalogViewSet.as_view({"post": "set_places"}), name="material-catalog-places"),
     path("material-catalog/<uuid:pk>/", MaterialCatalogViewSet.as_view({"get": "retrieve", "put": "save", "patch": "partial_update", "delete": "destroy"}), name="material-catalog-detail"),
     path("material-catalog/<uuid:pk>/archive/", MaterialCatalogViewSet.as_view({"post": "archive"}), name="material-catalog-archive"),
     path("material-catalog/<uuid:pk>/values/", MaterialCatalogViewSet.as_view({"post": "add_value"}), name="material-catalog-add-value"),

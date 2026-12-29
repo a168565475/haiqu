@@ -87,6 +87,7 @@ def catalog_detail(catalog, *, values=None, units=None):
     return {
         **catalog_summary(catalog),
         "base_warehouse_id": str(catalog.base_warehouse_id) if catalog.base_warehouse_id else None,
+        "base_zone_id": str(catalog.base_zone_id) if catalog.base_zone_id else None,
         "semi_warehouse_id": str(catalog.semi_warehouse_id) if catalog.semi_warehouse_id else None,
         "values": [
             {"id": str(row.pk), "scope": row.scope, "field_key": row.field_key,
@@ -148,8 +149,21 @@ def require_catalog_unit(catalog, scope, *, unit_id=None, unit_name=None):
     return option.unit
 
 
+def catalog_list_rows(catalogs):
+    """维护列表多带一项放在哪；选料的地方用不到。"""
+    from .places import catalog_places, zone_label
+
+    catalogs = list(catalogs)
+    places = catalog_places(catalogs)
+    return [{**catalog_summary(catalog), "place": zone_label(places[catalog.pk]) if catalog.pk in places else ""}
+            for catalog in catalogs]
+
+
 def catalog_options(*, include_units=False):
+    from .places import place_options
+
     return {
+        "places": place_options(),
         "categories": CATEGORIES, "spray_fields": SPRAY_FIELDS,
         "units": [{"id": str(unit.pk), "unit_name": unit.unit_name} for unit in
                   ProductionUnit.objects.filter(status="ACTIVE", archived_at__isnull=True).order_by("unit_name", "pk")] if include_units else [],

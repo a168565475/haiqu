@@ -4,6 +4,7 @@ import { RouterView, createMemoryHistory, createRouter } from 'vue-router';
 import { createPinia } from 'pinia';
 import ElementPlus, { ElOption, ElSelect } from 'element-plus';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import * as kindApi from '@/api/packagingKinds';
 import * as api from '@/api/purchaseGroups';
 import { pageInstanceKey } from '@/utils/pageInstanceKey';
 import { createPageTab } from '@/utils/pageTabs';
@@ -22,6 +23,11 @@ vi.mock('@/api/purchaseGroups', () => ({
   fetchPackagingMaterials: vi.fn(),
   fetchPackagingMaterial: vi.fn(),
   fetchPackagingMaterialOptions: vi.fn()
+}));
+vi.mock('@/api/packagingKinds', () => ({
+  fetchPackagingKinds: vi.fn(),
+  skipPackagingKind: vi.fn(),
+  savePackagingKinds: vi.fn()
 }));
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
@@ -180,6 +186,7 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(kindApi.fetchPackagingKinds).mockResolvedValue({ kinds: [], tasks: [] });
   vi.mocked(api.fetchPackagingPurchaseSourcePage).mockResolvedValue({ data: sources, unavailable_products: [] });
   vi.mocked(api.fetchPackagingPurchaseOptions).mockResolvedValue({
     suppliers: suppliers.map(supplier => ({ ...supplier, supplier_categories: [...supplier.supplier_categories] })),
@@ -1080,4 +1087,93 @@ it('整单价填错时说明原因，不能提交；换回按数量还能照常�
   await flushPromises();
   expect(row.get<HTMLInputElement>('input[aria-label="采购单价"]').element.value).toBe('2');
   expect(row.get('.line-amount').text()).toBe('40.00');
+});
+
+const kinds = [
+  { name: '说明书', keywords: ['说明书'], excluded: [] },
+  { name: '水洗标', keywords: ['水洗标'], excluded: ['外袋'] }
+];
+/** 只找表体里的按钮，表格还有一份量列宽用的 */
+const kindButton = (page: VueWrapper, label: string) =>
+  page.findAll('tbody button').find(node => node.text() === label)!;
+const kindTask = (missing: string[], skipped: { name: string; by: string }[] = []) => ({
+  production_task_id: 'one',
+  task_number: 'HT-one',
+  missing,
+  skipped
+});
+
+it('BOM 里没录的常用包材列出来：不要的记下是谁点的，能改回来，不拦采购', async () => {
+  vi.mocked(kindApi.fetchPackagingKinds).mockResolvedValue({ kinds, tasks: [kindTask(['说明书', '水洗标'])] });
+  vi.mocked(api.fetchPackagingPurchasePage).mockResolvedValue({ groups: [group('one')], etag: '"v1"' });
+  const { page } = await open(`/packaging-purchases/batch?group_ids=group-one&batch_session_id=${session}`);
+  expect(kindApi.fetchPackagingKinds).toHaveBeenLastCalledWith(['one']);
+  expect(page.text()).toContain('BOM 里没录的包材');
+  vi.mocked(kindApi.skipPackagingKind).mockResolvedValueOnce({
+    kinds,
+    tasks: [kindTask(['水洗标'], [{ name: '说明书', by: '示例跟单' }])]
+  });
+  await kindButton(page, '这单不要').trigger('click');
+  await flushPromises();
+  expect(kindApi.skipPackagingKind).toHaveBeenCalledWith('one', '说明书', true);
+  expect(page.text()).toContain('不要（示例跟单）');
+  vi.mocked(kindApi.skipPackagingKind).mockResolvedValueOnce({ kinds, tasks: [kindTask(['说明书', '水洗标'])] });
+  await kindButton(page, '改回来').trigger('click');
+  await flushPromises();
+  expect(kindApi.skipPackagingKind).toHaveBeenLastCalledWith('one', '说明书', false);
+  expect(page.text()).not.toContain('示例跟单');
+});
+
+it('点“加进来”只给这张单加这一类：品名只有一个就选好，存完就关，清单跟着更新', async () => {
+  prepareCatalogOptions();
+  const [first] = await api.fetchPackagingMaterials();
+  vi.mocked(api.fetchPackagingMaterials).mockResolvedValue([
+    first,
+    { ...first, id: 'outer', name: '外袋水洗标' },
+    { ...first, id: 'label', name: '水洗标' }
+  ]);
+  vi.mocked(kindApi.fetchPackagingKinds).mockResolvedValue({ kinds, tasks: [kindTask(['水洗标'])] });
+  const groups = [group('one'), group('two')];
+  vi.mocked(api.fetchPackagingPurchasePage).mockResolvedValue({ groups, etag: '"v1"' });
+  vi.mocked(api.writePackagingRequirement).mockResolvedValue({ groups, etag: '"v2"' });
+  const { page } = await open(
+    `/packaging-purchases/batch?group_ids=group-one&group_ids=group-two&batch_session_id=${session}`
+  );
+  await kindButton(page, '加进来').trigger('click');
+  await flushPromises();
+  expect(page.get('.requirement-form label').getComponent(ElSelect).props()).toMatchObject({
+    modelValue: 'one',
+    disabled: true
+  });
+  const material = selectNamed(page, '实际包材');
+  expect(material.props('modelValue')).toBe('label');
+  expect(material.findAllComponents(ElOption)[0].props('label')).toBe('水洗标');
+  await chooseActualCarton(page);
+  await page.get('input[aria-label="包材需求量"]').setValue('4');
+  vi.mocked(kindApi.fetchPackagingKinds).mockResolvedValue({ kinds, tasks: [kindTask([])] });
+  await button(page, '保存需求').trigger('click');
+  await flushPromises();
+  expect(api.writePackagingRequirement).toHaveBeenCalledTimes(1);
+  expect(page.find('.requirement-form').exists()).toBe(false);
+  expect(page.text()).not.toContain('BOM 里没录的包材');
+});
+
+it('常用包材的种类能在页面上改，没写认哪些字就按名称认', async () => {
+  vi.mocked(kindApi.fetchPackagingKinds).mockResolvedValue({ kinds, tasks: [kindTask(['说明书'])] });
+  vi.mocked(api.fetchPackagingPurchasePage).mockResolvedValue({ groups: [group('one')], etag: '"v1"' });
+  const { page } = await open(`/packaging-purchases/batch?group_ids=group-one&batch_session_id=${session}`);
+  await button(page, '设置常用包材').trigger('click');
+  await button(page, '加一类').trigger('click');
+  await page.get('input[aria-label="第 1 行认哪些字"]').setValue('说明书、安装图');
+  await page.get('input[aria-label="第 3 行名称"]').setValue('吊卡');
+  vi.mocked(kindApi.savePackagingKinds).mockResolvedValue(kinds);
+  await page.get('[data-testid="save-kinds"]').trigger('click');
+  await flushPromises();
+  expect(kindApi.savePackagingKinds).toHaveBeenCalledWith([
+    { ...kinds[0], keywords: ['说明书', '安装图'] },
+    kinds[1],
+    { name: '吊卡', keywords: ['吊卡'], excluded: [] }
+  ]);
+  expect(kindApi.fetchPackagingKinds).toHaveBeenCalledTimes(2);
+  expect(page.find('[data-testid="save-kinds"]').exists()).toBe(false);
 });

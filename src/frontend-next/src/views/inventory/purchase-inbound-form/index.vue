@@ -39,10 +39,8 @@ const {
   unfinishedCount,
   readyToSubmit,
   allSelected,
+  selection,
   pick,
-  canFillAll,
-  fillAll,
-  clearAll,
   loadBase,
   saveDraft,
   submitReceiving
@@ -51,8 +49,8 @@ const { panelOpen } = pick;
 
 const texts = {
   DIRECT: {
-    selected: '已填',
-    quantity: '到货数量留空的物料不入库',
+    selected: '已勾选',
+    quantity: '没勾的不入库',
     waiting: '待收货',
     done: '已入库 · 待质检',
     submit: '提交收货'
@@ -139,21 +137,13 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
             选择材料
           </ElButton>
           <ElCheckbox
-            v-if="!isDirect && materialTables.length > 1"
+            v-if="materialTables.length > 1"
             v-model="allSelected"
-            :indeterminate="selectedRows.length > 0 && !allSelected"
+            :indeterminate="selection(rows).some"
             :disabled="locked || isSample"
           >
             全选物料
           </ElCheckbox>
-          <template v-if="canFillAll">
-            <ElButton class="ml-0!" :disabled="locked" title="每一样都按还没到的数量填上" @click="fillAll">
-              全部到齐
-            </ElButton>
-            <ElButton class="ml-0!" :disabled="locked" title="把到货数量都清掉，再填到了的那几样" @click="clearAll">
-              清空
-            </ElButton>
-          </template>
         </template>
         <BatchSettings />
         <LineTables />
@@ -167,7 +157,9 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
             :class="zoneReadyCount === selectedRows.length && selectedRows.length ? 'text-success' : 'text-warning'"
           >
             {{
-              selectedRows.length > 100 ? '每批最多提交 100 项' : `${isDirect ? '存放位置' : '库区'}完成 ${zoneReadyCount}/${selectedRows.length}`
+              selectedRows.length > 100
+                ? '每批最多提交 100 项'
+                : `${isDirect ? '存放位置' : '库区'}完成 ${zoneReadyCount}/${selectedRows.length}`
             }}
           </strong>
           <span v-if="unfinishedCount" class="text-warning">还有 {{ unfinishedCount }} 项待完善</span>

@@ -39,6 +39,11 @@ export async function updateMaterialCatalog(id: string, payload: MaterialCatalog
 export async function saveMaterialCatalog(id: string, payload: MaterialCatalogDraft, etag: string): Promise<VersionedMaterialCatalog> {
   return versioned(await apiClient.put<DataResponse<MaterialCatalog>>(path(id), payload, headers(etag)))
 }
+/** 一批品名一起设放在哪 */
+export async function setMaterialPlaces(catalogIds: string[], zoneId: string): Promise<number> {
+  const response = await apiClient.post<DataResponse<{ count: number }>>(`${basePath}places/`, { catalog_ids: catalogIds, zone_id: zoneId })
+  return response.data.data.count
+}
 export async function deleteMaterialCatalog(id: string, etag: string): Promise<void> {
   await apiClient.delete(path(id), headers(etag))
 }

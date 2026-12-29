@@ -15,6 +15,7 @@ from apps.inventory.models import Warehouse
 from .definitions import CATEGORY_TEMPLATES, SPRAY_FIELDS, TEMPLATES
 from .colors import color_identity, unchanged_color, uses_product_color_identity
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
+from .places import resolve_place
 from .public_configuration import SOURCES, _resolve_product_color, _validate_color_source, source_for
 from .selectors import catalog_detail
 from .writing import compare_key, display_value, same_keys
@@ -42,7 +43,7 @@ def _snapshot_response(catalog):
 
 def _finish_change(catalog, before, action, request):
     # 子项变更也刷新主档版本；前端始终以整份档案的 ETag 串行写入。
-    catalog.save(update_fields=["name", "spray_enabled", "base_warehouse", "semi_warehouse", "updated_at"])
+    catalog.save(update_fields=["name", "spray_enabled", "base_warehouse", "base_zone", "semi_warehouse", "updated_at"])
     after, etag = _snapshot_response(catalog)
     audit_before, audit_after = before, after
     if before and action in {"VALUE_REMOVED", "UNIT_REMOVED", "CATALOG_SAVED"}:
@@ -102,6 +103,8 @@ def update_catalog(*, catalog_id, data, request):
         if field == "semi_warehouse_id" and warehouse_id and catalog.category_key not in {"TUBE", "HARDWARE", "FABRIC_SEMI"}:
             raise ValidationError({field: "该类别没有现有半成品入口。"})
         warehouses[field] = warehouse_id
+    if "base_warehouse_id" in warehouses:
+        warehouses = resolve_place(catalog, warehouses)
     before = catalog_detail(catalog)
     catalog.spray_enabled = enabled
     for field, warehouse_id in warehouses.items():

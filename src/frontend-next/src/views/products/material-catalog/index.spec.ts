@@ -1,9 +1,11 @@
 import { type VueWrapper, flushPromises, mount } from '@vue/test-utils';
-import { ElMessageBox } from 'element-plus';
+import { ElCheckbox, ElMessageBox } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MaterialCatalogDraft } from '@/types/materialCatalog';
+import ListSearch from '@/components/list/list-search.vue';
 import MaterialCatalogSelect from '@/components/products/MaterialCatalogSelect.vue';
 import MaterialCatalogPage from './index.vue';
+import PlaceDialog from './modules/place-dialog.vue';
 
 const auth = vi.hoisted(() => ({ permissions: new Set<string>() }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/material-catalog', meta: {}, query: {} }) }));
@@ -16,7 +18,8 @@ const api = vi.hoisted(() => ({
   fetchMaterialCatalog: vi.fn(),
   fetchPublicMaterialOptions: vi.fn(),
   createMaterialCatalog: vi.fn(),
-  saveMaterialCatalog: vi.fn()
+  saveMaterialCatalog: vi.fn(),
+  setMaterialPlaces: vi.fn()
 }));
 vi.mock('@/api/materialCatalog', async original => ({ ...(await original<object>()), ...api }));
 
@@ -70,6 +73,11 @@ const definitions = {
   warehouses: [
     { id: 'wh-base', warehouse_number: 'RAW', warehouse_name: '原料仓', warehouse_type: 'MATERIAL' },
     { id: 'wh-semi', warehouse_number: 'SEMI', warehouse_name: '半成品仓', warehouse_type: 'SEMI_FINISHED' }
+  ],
+  places: [
+    { id: 'zone-only', warehouse_id: 'wh-base', label: '原料仓 / 一楼' },
+    { id: 'zone-3', warehouse_id: 'wh-pack', label: '包材仓 / 三楼' },
+    { id: 'zone-4', warehouse_id: 'wh-pack', label: '包材仓 / 四楼' }
   ],
   units: [
     { id: 'unit-root', unit_name: '根' },
@@ -547,12 +555,13 @@ describe('独立原料管理', () => {
 
   it('未启用喷塑也能设置半成品仓，两种仓库分别保留', async () => {
     await open();
-    await choose('原料仓库', 'wh-base');
+    await choose('原料放在', 'zone-only');
     await choose('半成品仓库', 'wh-semi');
     expect(api.saveMaterialCatalog).not.toHaveBeenCalled();
     await save();
     expect(lastDraft()).toMatchObject({
       base_warehouse_id: 'wh-base',
+      base_zone_id: 'zone-only',
       semi_warehouse_id: 'wh-semi',
       spray_enabled: false
     });
@@ -592,7 +601,7 @@ describe('独立原料管理', () => {
     api.fetchMaterialCatalog.mockResolvedValue({ data: cutting, etag: '"a-1"' });
     respondToSave(cutting);
     await open();
-    expect(wrapper.findAllComponents(MaterialCatalogSelect).some(item => item.props('ariaLabel') === '原料仓库')).toBe(
+    expect(wrapper.findAllComponents(MaterialCatalogSelect).some(item => item.props('ariaLabel') === '原料放在')).toBe(
       false
     );
     await choose('半成品仓库', 'wh-semi');
@@ -602,7 +611,7 @@ describe('独立原料管理', () => {
 
   it('仓库写入失败保留两个选择，重试使用原版本', async () => {
     await open();
-    await choose('原料仓库', 'wh-base');
+    await choose('原料放在', 'zone-only');
     await choose('半成品仓库', 'wh-semi');
     api.saveMaterialCatalog.mockRejectedValueOnce(new Error('仓库保存失败'));
     await save();
@@ -610,11 +619,71 @@ describe('独立原料管理', () => {
     expect(
       wrapper
         .findAllComponents(MaterialCatalogSelect)
-        .find(item => item.props('ariaLabel') === '原料仓库')!
+        .find(item => item.props('ariaLabel') === '原料放在')!
         .props('modelValue')
-    ).toBe('wh-base');
+    ).toBe('zone-only');
     await save();
     expect(lastDraft()).toMatchObject({ base_warehouse_id: 'wh-base', semi_warehouse_id: 'wh-semi' });
     expect(api.saveMaterialCatalog.mock.lastCall![2]).toBe('"a-1"');
+  });
+
+  it('仓库有几层时显示“没选几楼”，不改就原样保存；选了楼层仓库跟着走', async () => {
+    api.fetchMaterialCatalog.mockResolvedValue({
+      data: { ...detail(), base_warehouse_id: 'wh-pack', base_zone_id: null },
+      etag: '"a-1"'
+    });
+    api.fetchMaterialCatalogOptions.mockResolvedValue({
+      ...definitions,
+      warehouses: [
+        ...definitions.warehouses,
+        { id: 'wh-pack', warehouse_number: 'PACK', warehouse_name: '包材仓', warehouse_type: 'MATERIAL' }
+      ]
+    });
+    await open();
+    const place = () =>
+      wrapper.findAllComponents(MaterialCatalogSelect).find(item => item.props('ariaLabel') === '原料放在')!;
+    expect(place().props('options')[0]).toEqual({ value: 'wh-pack', label: '包材仓（没选几楼）' });
+    await choose('原料放在', 'zone-3');
+    expect(place().props('modelValue')).toBe('zone-3');
+    await save();
+    expect(lastDraft()).toMatchObject({ base_warehouse_id: 'wh-pack', base_zone_id: 'zone-3' });
+  });
+
+  it('勾一批品名一起设几楼，设完接着设下一批；正开着的品名关窗后重新读', async () => {
+    const names = [
+      { ...detail('a', '水洗标'), place: '' },
+      { ...detail('b', '外袋水洗标'), place: '' },
+      { ...detail('c', '说明书'), place: '包材仓 / 四楼' }
+    ];
+    api.fetchMaterialCatalogs.mockResolvedValue({
+      data: names,
+      meta: { page: 1, page_size: 100, total: 3, total_pages: 1 }
+    });
+    api.setMaterialPlaces.mockResolvedValue(2);
+    await open();
+    await wrapper.get('[data-testid="set-places"]').trigger('click');
+    await flushPromises();
+    const dialog = wrapper.getComponent(PlaceDialog);
+    const table = dialog.getComponent({ name: 'ElTable' });
+    expect(table.props('data')).toHaveLength(3);
+    expect(dialog.getComponent(ElCheckbox).props('modelValue')).toBe(false);
+    dialog.getComponent(ListSearch).vm.$emit('update:modelValue', '水洗标');
+    await flushPromises();
+    expect(table.props('data')).toHaveLength(2);
+    const { toggleRowSelection } = table.vm as unknown as { toggleRowSelection: (row: unknown) => void };
+    table.props('data').forEach((name: unknown) => toggleRowSelection(name));
+    await flushPromises();
+    expect(document.body.textContent).toContain('已选 2 样');
+    dialog.getComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', 'zone-3');
+    await flushPromises();
+    document.querySelector<HTMLElement>('[data-testid="save-places"]')!.click();
+    await flushPromises();
+    expect(api.setMaterialPlaces).toHaveBeenCalledWith(['a', 'b'], 'zone-3');
+    expect(document.body.textContent).toContain('包材仓 / 三楼');
+    expect(document.body.textContent).toContain('已选 0 样');
+    const reads = api.fetchMaterialCatalog.mock.calls.length;
+    dialog.vm.$emit('closed', new Set(['a', 'b']));
+    await flushPromises();
+    expect(api.fetchMaterialCatalog.mock.calls.length).toBe(reads + 1);
   });
 });

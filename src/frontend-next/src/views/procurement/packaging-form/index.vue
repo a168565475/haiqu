@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ArrowDown } from '@element-plus/icons-vue';
 import DetailHeader from '@/components/page/detail-header.vue';
@@ -9,6 +9,8 @@ import PackagingPrintFiles from '../PackagingPrintFiles.vue';
 import PackagingRequirementDialog from '../PackagingRequirementDialog.vue';
 import BatchSettings from './modules/batch-settings.vue';
 import BatchSummary from './modules/batch-summary.vue';
+import KindSettings from './modules/kind-settings.vue';
+import KindTable from './modules/kind-table.vue';
 import MaterialTable from './modules/material-table.vue';
 import PageAlerts from './modules/page-alerts.vue';
 import ReviewDialog from './modules/review-dialog.vue';
@@ -64,6 +66,9 @@ const {
   review,
   requirement,
   openRequirement,
+  kinds,
+  addKind,
+  canAddKind,
   applyRequirement,
   openReview,
   closeReview,
@@ -71,6 +76,9 @@ const {
   submitReview,
   back
 } = usePackagingForm();
+
+const { rows: kindRows, missingCount, error: kindError, saving: kindSaving } = kinds;
+const kindSettings = ref<InstanceType<typeof KindSettings>>();
 
 const missingProducts = computed(() =>
   unavailableProducts.value.filter(product => selectedTasks.value.includes(product.production_task_id))
@@ -143,6 +151,27 @@ const canConfirm = computed(() => canSubmit.value && savedDrafts.value.length + 
           @requirement="openRequirement"
         />
       </PagePanel>
+      <PagePanel
+        v-if="kindRows.length || kindError"
+        title="BOM 里没录的包材"
+        :note="missingCount ? `${missingCount} 项` : ''"
+        flush
+      >
+        <template #actions>
+          <ElButton :disabled="busy || !kinds.kinds.value.length" @click="kindSettings?.open(kinds.kinds.value)">
+            设置常用包材
+          </ElButton>
+        </template>
+        <KindTable
+          :rows="kindRows"
+          :error="kindError"
+          :editable="canEdit && !kindSaving"
+          :can-add="canAddKind"
+          @add="addKind"
+          @skip="kinds.skip"
+          @retry="kinds.load"
+        />
+      </PagePanel>
       <PagePanel v-if="savedPrintFiles.length" title="本批已上传的唛头 / 印刷附件">
         <ul class="flex-col gap-8px">
           <li v-for="item in savedPrintFiles" :key="item.id">
@@ -196,6 +225,7 @@ const canConfirm = computed(() => canSubmit.value && savedDrafts.value.length + 
       @close="requirement = null"
       @saved="applyRequirement"
     />
+    <KindSettings ref="kindSettings" @saved="kinds.load" />
     <ReviewDialog
       v-if="review"
       v-model="review"

@@ -35,7 +35,8 @@ class MaterialCatalogSchemaTests(SimpleTestCase):
             for method, operation in operations.items():
                 if method not in {"get", "post", "put", "patch", "delete"}:
                     continue
-                detail_response = method != "get" or url == f"{ROOT}{{id}}/"
+                # 一批一起设位置不改单个档案的内容，不带版本号
+                detail_response = url != f"{ROOT}places/" and (method != "get" or url == f"{ROOT}{{id}}/")
                 if not detail_response:
                     continue
                 with self.subTest(url=url, method=method):

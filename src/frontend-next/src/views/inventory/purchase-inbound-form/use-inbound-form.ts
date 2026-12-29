@@ -65,11 +65,8 @@ export function useInboundForm() {
     if (disposed) throw new CanceledError('页面已关闭');
   }
 
-  /** 按任务收货填了数量就算选中；打样单必须整单收；采购单看勾选 */
-  const selectedRows = computed(() => {
-    if (mode.value === 'SAMPLE') return rows.value;
-    return rows.value.filter(row => (isDirect ? hasArrivalQuantity(row) : row.included));
-  });
+  /** 勾上的才入库；打样单必须整单收 */
+  const selectedRows = computed(() => (isSample.value ? rows.value : rows.value.filter(row => row.included)));
 
   const submission = useReceivingSubmit({
     mode,
@@ -132,17 +129,35 @@ export function useInboundForm() {
     return validDate(form.inboundDate) && count > 0 && count <= MAX_LINES && unfinishedCount.value === 0;
   });
 
-  const canPickRows = computed(() => !locked.value && mode.value === 'ORDER');
-  function setSelected(targets: ReceivingRow[], selected: boolean) {
+  const canPickRows = computed(() => !locked.value && !isSample.value);
+  /** 全选只管填了数量或还有货没到的；已到齐、没下单的要收，在那一行单独勾 */
+  function selectable(targets: ReceivingRow[]) {
+    if (!isDirect) return targets;
+    const waiting = targets.filter(row => hasArrivalQuantity(row) || remainingOf(row.line, row.supplierId));
+    return waiting.length ? waiting : targets;
+  }
+  /** 去掉勾时填过的都留着；勾上时没填数量的，带出还没到的 */
+  function setIncluded(row: ReceivingRow, included: boolean) {
     if (!canPickRows.value) return;
-    targets.forEach(row => {
-      row.included = selected;
-    });
+    row.included = included;
+    if (isDirect && included && !hasArrivalQuantity(row)) row.receivedQuantity = remainingOf(row.line, row.supplierId);
+  }
+  function setSelected(targets: ReceivingRow[], selected: boolean) {
+    (selected ? selectable(targets) : targets).forEach(row => setIncluded(row, selected));
+  }
+  function selection(targets: ReceivingRow[]) {
+    const all = targets.length > 0 && (isSample.value || selectable(targets).every(row => row.included));
+    return { all, some: !all && targets.some(row => row.included) };
   }
   const allSelected = computed({
-    get: () => rows.value.length > 0 && selectedRows.value.length === rows.value.length,
+    get: () => selection(rows.value).all,
     set: (value: boolean) => setSelected(rows.value, value)
   });
+  /** 按任务收货：填了数量就是到了，清掉就是没到 */
+  function enterQuantity(row: ReceivingRow, value: string) {
+    row.receivedQuantity = value;
+    if (isDirect) row.included = hasArrivalQuantity(row);
+  }
 
   /** 刷新前已经填的内容，刷新后按行带回 */
   function currentInput(): Record<string, unknown> | null {
@@ -163,6 +178,7 @@ export function useInboundForm() {
       if (isDirect) {
         if (!saved.supplierId || !pick.canSupply(line, row.supplierId)) row.supplierId = pick.defaultSupplier(line);
         if (saved.receivedQuantity === undefined) row.receivedQuantity = remainingOf(line, row.supplierId);
+        row.included ??= hasArrivalQuantity(row);
       }
       zones.settleRowZone(row);
       return row;
@@ -181,9 +197,11 @@ export function useInboundForm() {
 
   /** 换了供应商：数量还是带出来的那个数，就换成这一家还没到的；自己填过的不动 */
   function setRowSupplier(row: ReceivingRow, supplierId: string) {
-    const untouched = !hasArrivalQuantity(row) || row.receivedQuantity === remainingOf(row.line, row.supplierId);
+    const had = hasArrivalQuantity(row);
+    const untouched = !had || row.receivedQuantity === remainingOf(row.line, row.supplierId);
     row.supplierId = supplierId;
     if (untouched) row.receivedQuantity = remainingOf(row.line, supplierId);
+    if (had !== hasArrivalQuantity(row)) row.included = !had;
   }
 
   /** 没下单的几样是同一家送的，一次选好 */
@@ -193,21 +211,6 @@ export function useInboundForm() {
       .unorderedRows(rows.value)
       .filter(row => pick.canSupply(row.line, supplierId))
       .forEach(row => setRowSupplier(row, supplierId));
-  }
-
-  /** 全部到齐：每一样都按还没到的数量填上；清空：一样都不填 */
-  const canFillAll = computed(() => isDirect && rows.value.some(row => remainingOf(row.line, row.supplierId)));
-  function fillAll() {
-    if (locked.value || !canFillAll.value) return;
-    rows.value.forEach(row => {
-      row.receivedQuantity = remainingOf(row.line, row.supplierId) || row.receivedQuantity;
-    });
-  }
-  function clearAll() {
-    if (locked.value || !isDirect) return;
-    rows.value.forEach(row => {
-      row.receivedQuantity = '';
-    });
   }
 
   function readDraft(): Record<string, unknown> {
@@ -371,9 +374,6 @@ export function useInboundForm() {
     applyPick,
     setRowSupplier,
     setUnorderedSupplier,
-    canFillAll,
-    fillAll,
-    clearAll,
     overOrdered,
     validSupplier,
     readyRow,
@@ -383,7 +383,10 @@ export function useInboundForm() {
     unfinishedCount,
     readyToSubmit,
     allSelected,
+    selection,
+    setIncluded,
     setSelected,
+    enterQuantity,
     loadBase,
     saveDraft,
     submitReceiving

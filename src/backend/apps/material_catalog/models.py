@@ -22,6 +22,10 @@ class MaterialCatalog(ArchivableModel):
     base_warehouse = models.ForeignKey(
         "inventory.Warehouse", null=True, blank=True, on_delete=models.PROTECT, related_name="base_material_catalogs",
     )
+    # 放在这个仓的几楼（库区）。收货按它带出位置。
+    base_zone = models.ForeignKey(
+        "inventory.WarehouseZone", null=True, blank=True, on_delete=models.PROTECT, related_name="base_material_catalogs",
+    )
     semi_warehouse = models.ForeignKey(
         "inventory.Warehouse", null=True, blank=True, on_delete=models.PROTECT, related_name="semi_material_catalogs",
     )

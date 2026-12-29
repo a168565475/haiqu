@@ -6,7 +6,6 @@ import StatusTag from '@/components/list/status-tag.vue';
 import PackagingPrintFiles from '@/views/procurement/PackagingPrintFiles.vue';
 import { useInboundFormContext } from '../form-context';
 import {
-  hasArrivalQuantity,
   isHardware,
   isWeightPipe,
   missingOverReceiptRemark,
@@ -47,6 +46,8 @@ const {
   locked,
   allRowsByRoots,
   pick,
+  setIncluded,
+  enterQuantity,
   setRowSupplier,
   overOrdered,
   validSupplier,
@@ -65,7 +66,7 @@ const line = computed(() => row.value.line);
 const ordered = computed(() => (isDirect ? supplierTotalsOf(line.value, row.value.supplierId) : undefined));
 const supplierGroups = computed(() => (isDirect ? pick.supplierGroups(line.value) : []));
 const emptyLabel = computed(() =>
-  ordered.value && !remainingOf(line.value, row.value.supplierId) ? '已到齐' : '未填写'
+  ordered.value && !remainingOf(line.value, row.value.supplierId) ? '已到齐' : '不入库'
 );
 const purchaseText = computed(() => {
   if (isDirect && isUnordered(line.value)) return '没下单';
@@ -79,8 +80,8 @@ const receivedText = computed(() =>
     : receivedQuantityText(line.value, mode.value)
 );
 const over = computed(() => overOrdered(row.value));
-/** 按任务收货没填数量的行不收货，不必标红 */
-const checked = computed(() => !isDirect || hasArrivalQuantity(row.value));
+/** 没勾的行不入库，不必标红 */
+const checked = computed(() => isSample.value || Boolean(row.value.included));
 const invalid = computed(() => ({
   supplier: checked.value && !validSupplier(row.value),
   quantity: checked.value && !validQuantity(row.value, mode.value),
@@ -108,9 +109,14 @@ function focusQuantity(event: FocusEvent) {
 </script>
 
 <template>
-  <tr :data-row-id="line.id" @mouseenter="hovered = true" @mouseleave="hovered = false">
-    <td v-if="!isDirect" class="select-cell">
-      <ElCheckbox v-model="row.included" :aria-label="`勾选第 ${number} 项`" :disabled="locked || isSample" />
+  <tr :data-row-id="line.id" :class="{ 'is-off': !checked }" @mouseenter="hovered = true" @mouseleave="hovered = false">
+    <td class="select-cell">
+      <ElCheckbox
+        :model-value="checked"
+        :aria-label="`勾选第 ${number} 项`"
+        :disabled="locked || isSample"
+        @update:model-value="setIncluded(row, $event === true)"
+      />
     </td>
     <td class="number-cell">{{ number }}</td>
     <td class="material-cell">
@@ -155,7 +161,7 @@ function focusQuantity(event: FocusEvent) {
     <td v-if="isSample" class="num" data-testid="sample-receiving-quantity">{{ remainingQuantityText(line) }}</td>
     <td v-else>
       <ElInput
-        v-model="row.receivedQuantity"
+        :model-value="row.receivedQuantity"
         class="quantity-input"
         :aria-label="`第 ${number} 项到货${quantityName}`"
         inputmode="decimal"
@@ -164,6 +170,7 @@ function focusQuantity(event: FocusEvent) {
         :class="{ 'invalid-field': invalid.quantity }"
         :aria-invalid="invalid.quantity"
         :title="quantityTitle"
+        @update:model-value="enterQuantity(row, $event)"
         @focus="focusQuantity"
         @blur="emit('blurQuantity')"
       >

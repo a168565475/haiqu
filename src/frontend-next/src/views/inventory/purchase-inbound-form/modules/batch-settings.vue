@@ -16,6 +16,7 @@ const {
   form,
   locked,
   rows,
+  selectedRows,
   bulk,
   bulkCategories,
   bulkWarehouses,
@@ -52,7 +53,7 @@ const sharedGroups = computed(() => {
 });
 
 /** 位置大多自动带出，剩下没带出来的有两样以上，就一次选好 */
-const unplaced = computed(() => (isDirect ? rows.value.filter(row => !validRowZone(row)) : []));
+const unplaced = computed(() => (isDirect ? selectedRows.value.filter(row => !validRowZone(row)) : []));
 const sharedPlaces = computed(() => {
   const places = new Map(unplaced.value.flatMap(row => rowPlaces(row.line)).map(item => [item.zoneId, item]));
   return [...places.values()];

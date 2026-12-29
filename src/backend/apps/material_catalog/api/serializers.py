@@ -56,6 +56,7 @@ class CatalogSaveSerializer(StrictSerializer):
     name = serializers.CharField(max_length=200, trim_whitespace=True)
     spray_enabled = SprayEnabledField()
     base_warehouse_id = serializers.UUIDField(allow_null=True)
+    base_zone_id = serializers.UUIDField(required=False, allow_null=True, help_text="放在几楼。填了就按它所在的仓库保存；不传时，仓库没换就保留原来的。")
     semi_warehouse_id = serializers.UUIDField(allow_null=True)
     values = CatalogDraftValueSerializer(many=True)
     units = CatalogDraftUnitSerializer(many=True)
@@ -119,6 +120,11 @@ class CatalogOptionsQuerySerializer(serializers.Serializer):
     include_units = serializers.BooleanField(required=False, default=False, help_text="品名维护时附带已有启用生产单位。")
 
 
+class CatalogPlacesSerializer(StrictSerializer):
+    catalog_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, max_length=500)
+    zone_id = serializers.UUIDField()
+
+
 class CatalogListQuerySerializer(serializers.Serializer):
     category = serializers.ChoiceField(choices=CATEGORY_CHOICES, required=False, allow_blank=True)
     q = serializers.CharField(max_length=200, required=False, allow_blank=True, trim_whitespace=True)
@@ -131,6 +137,7 @@ class CatalogSummarySerializer(serializers.Serializer):
     name = serializers.CharField()
     spray_enabled = serializers.BooleanField()
     updated_at = serializers.DateTimeField()
+    place = serializers.CharField(required=False, allow_blank=True, help_text="放在哪，如“包材仓 / 三楼”；没说清时为空。")
     via_archived_name = serializers.BooleanField(required=False, help_text="由已归档品名查到，须人工核对规格后选档。")
 
 
@@ -181,6 +188,7 @@ class AllowedUnitResponseSerializer(serializers.Serializer):
 
 class CatalogDetailSerializer(CatalogSummarySerializer):
     base_warehouse_id = serializers.UUIDField(allow_null=True)
+    base_zone_id = serializers.UUIDField(allow_null=True)
     semi_warehouse_id = serializers.UUIDField(allow_null=True)
     values = AttributeValueResponseSerializer(many=True)
     units = AllowedUnitResponseSerializer(many=True)
@@ -221,7 +229,14 @@ class CatalogWarehouseOptionSerializer(serializers.Serializer):
     warehouse_type = serializers.CharField()
 
 
+class CatalogPlaceOptionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    warehouse_id = serializers.UUIDField()
+    label = serializers.CharField(help_text="如“包材仓 / 三楼”。")
+
+
 class CatalogOptionsSerializer(serializers.Serializer):
+    places = CatalogPlaceOptionSerializer(many=True)
     warehouses = CatalogWarehouseOptionSerializer(many=True)
     categories = CategoryDefinitionSerializer(many=True)
     spray_fields = FieldDefinitionSerializer(many=True)

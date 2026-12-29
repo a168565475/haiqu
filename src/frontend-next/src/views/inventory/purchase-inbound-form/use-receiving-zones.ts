@@ -19,16 +19,9 @@ type Placement = Pick<ReceivingRow, 'warehouseId' | 'zoneId'>;
 const categoryOf = (row: ReceivingRow) => row.line.category?.trim() || '未分类';
 
 const messages = {
-  DIRECT: {
-    nothing: '请先填写到货数量。',
-    category: '当前分类尚未填写到货数量。',
-    mismatch: '所选仓库与已填物料的原料或半成品状态不匹配。'
-  },
-  ORDER: {
-    nothing: '请先勾选物料。',
-    category: '当前分类没有已勾选物料。',
-    mismatch: '所选仓库与勾选材料的原料或半成品状态不匹配。'
-  }
+  nothing: '请先勾选物料。',
+  category: '当前分类没有已勾选物料。',
+  mismatch: '所选仓库与勾选材料的原料或半成品状态不匹配。'
 };
 
 /** 每行的材料仓、库区，以及「批量设置」 */
@@ -88,9 +81,9 @@ export function useReceivingZones(context: ZoneContext) {
       if (allowed && warehouseZones(suggested).length) row.warehouseId = suggested;
     }
     if (row.zoneId || !validRowWarehouse(row)) return;
-    // 这个人上次在这个仓库用的库区优先；没有记录时，仓库只有一个库区就自动带出
-    const last = row.line.suggested_zone_id;
-    if (last && warehouseZones(row.warehouseId).some(zone => zone.id === last)) row.zoneId = last;
+    // 品名上设了几楼的用品名的；没设的，仓库只有一个库区就自动带出
+    const place = row.line.suggested_zone_id;
+    if (place && warehouseZones(row.warehouseId).some(zone => zone.id === place)) row.zoneId = place;
     else rowWarehouseChanged(row);
   }
 
@@ -99,8 +92,7 @@ export function useReceivingZones(context: ZoneContext) {
     selectedRows.value.filter(row => !bulk.category || categoryOf(row) === bulk.category)
   );
   const bulkApplyLabel = computed(() => {
-    if (mode.value === 'DIRECT') return '应用到已填行';
-    if (mode.value === 'ORDER') return '应用到已勾选';
+    if (mode.value !== 'SAMPLE') return '应用到已勾选';
     return bulk.category ? '应用到当前分类' : '应用到全部';
   });
   /** 只列所选物料都能进的仓库 */
@@ -112,7 +104,7 @@ export function useReceivingZones(context: ZoneContext) {
   });
   const bulkWarehouseHint = computed(() => {
     if (!bulkSelectedRows.value.length || bulkWarehouses.value.length) return '';
-    return `${mode.value === 'DIRECT' ? '已填' : '勾选'}物料没有共同可用仓库，请逐行分配仓库和库区。`;
+    return '勾选物料没有共同可用仓库，请逐行分配仓库和库区。';
   });
   const bulkZones = computed(() => warehouseZones(bulk.warehouseId));
   const bulkReadyToApply = computed(
@@ -148,14 +140,13 @@ export function useReceivingZones(context: ZoneContext) {
   });
 
   function bulkProblem(): string {
-    const text = mode.value === 'DIRECT' ? messages.DIRECT : messages.ORDER;
     if (!hasZone(bulk)) return '请先完整选择材料仓和库区。';
-    if (!selectedRows.value.length) return text.nothing;
-    if (!bulkSelectedRows.value.length) return text.category;
+    if (!selectedRows.value.length) return messages.nothing;
+    if (!bulkSelectedRows.value.length) return messages.category;
     const mismatched = bulkSelectedRows.value.some(
       row => !rowWarehouses(row.line).some(warehouse => warehouse.id === bulk.warehouseId)
     );
-    return mismatched ? text.mismatch : '';
+    return mismatched ? messages.mismatch : '';
   }
 
   function applyBulkZone() {

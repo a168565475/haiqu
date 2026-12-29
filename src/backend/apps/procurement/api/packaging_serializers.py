@@ -19,6 +19,31 @@ class PackagingMaterialOptionSerializer(StrictSerializer):
         return attrs
 
 
+class PackagingKindSerializer(StrictSerializer):
+    name = serializers.CharField(max_length=50)
+    keywords = serializers.ListField(child=serializers.CharField(max_length=50), allow_empty=False, max_length=20)
+    excluded = serializers.ListField(child=serializers.CharField(max_length=50), required=False, default=list, max_length=20)
+
+
+class PackagingKindsSerializer(StrictSerializer):
+    kinds = PackagingKindSerializer(many=True, allow_empty=False, max_length=50)
+
+    def validate_kinds(self, kinds):
+        if len({kind["name"] for kind in kinds}) != len(kinds):
+            raise serializers.ValidationError("名称不能重复。")
+        return kinds
+
+
+class PackagingKindSkipSerializer(StrictSerializer):
+    production_task_id = serializers.UUIDField()
+    name = serializers.CharField(max_length=50)
+    skipped = serializers.BooleanField()
+
+
+class PackagingKindQuerySerializer(serializers.Serializer):
+    production_task_ids = serializers.ListField(child=serializers.UUIDField(), required=False, default=list, max_length=100)
+
+
 class PackagingSourceSerializer(PurchaseGroupBomInputSerializer):
     production_task_id = serializers.UUIDField()
     task_number = serializers.CharField(read_only=True)

@@ -14,10 +14,12 @@ import { canKeepQuantity, defaultPackagingUnits, taskPackagingSuggestion } from 
 const props = defineProps<{
   operation: Exclude<PackagingRequirementInput['operation'], 'separate'>; groups: PurchaseGroup[]; sourceGroups?: PurchaseGroup[]; pageGroupIds: string[]; sessionId: string; etag: string
   group?: PurchaseGroup; line?: PurchaseGroupProgressLine; lines?: PurchaseGroupProgressLine[]
+  /** 只给这张任务单加这一类包材，存完就关 */
+  taskId?: string; kind?: { name: string; keywords: string[]; excluded: string[] }
 }>()
 const emit = defineEmits<{ close: []; saved: [page: { groups: PurchaseGroup[]; sourceGroups?: PurchaseGroup[]; etag: string }] }>()
 const isSkip = props.operation === 'skip'
-const title = { add: '新增包材', adjust: '调整包材', skip: '无需采购' }[props.operation]
+const title = { add: props.kind ? `新增包材 · ${props.kind.name}` : '新增包材', adjust: '调整包材', skip: '无需采购' }[props.operation]
 const source = props.line?.source_snapshot
 const originalRows = props.lines ?? (props.line ? [props.line] : [])
 const bomSuggestion = computed(() => {
@@ -33,10 +35,10 @@ const originalSelection = savedSelection?.schema_version === 1 ? savedSelection 
 const finishedTasks = ref(new Set<string>())
 const tasks = computed(() => [...new Map(props.groups.map(g => [g.production_task_id, g.production_task_number_snapshot]))]
   .filter(([id]) => !finishedTasks.value.has(id)))
-const selectedTask = ref(props.group?.production_task_id || tasks.value[0]?.[0] || '')
+const selectedTask = ref(props.group?.production_task_id || props.taskId || tasks.value[0]?.[0] || '')
 const saveLabel = computed(() => {
   if (isSkip) return '确认无需采购'
-  return props.operation === 'add' && tasks.value.length > 1 ? '保存并新增下一个' : '保存需求'
+  return props.operation === 'add' && !props.taskId && tasks.value.length > 1 ? '保存并新增下一个' : '保存需求'
 })
 const taskGroups = computed(() => props.groups.filter(group => group.production_task_id === selectedTask.value))
 const selectedGroup = computed(() => props.group ?? taskGroups.value[0])
@@ -45,6 +47,9 @@ const productQuantities = computed(() => new Map((props.sourceGroups ?? props.gr
   (group.products ?? (group.product ? [group.product] : [])).map(product =>
     [product.product_line_id, product.order_quantity] as const))))
 const summaries = ref<MaterialCatalogSummary[]>([])
+const ofKind = (name: string) => !!props.kind?.keywords.some(word => name.includes(word)) && !props.kind.excluded.some(word => name.includes(word))
+/** 这一类的品名排前面 */
+const materialChoices = computed(() => !props.kind ? summaries.value : [...summaries.value].sort((a, b) => Number(ofKind(b.name)) - Number(ofKind(a.name))))
 const definitions = ref<MaterialCatalogOptions>()
 const catalog = ref<VersionedMaterialCatalog>()
 const materialId = ref('')
@@ -109,6 +114,10 @@ async function loadOptions() {
     definitions.value = options
     const initial = originalSelection?.catalog_id || source?.material_catalog_id
     if (initial && materials.some(m => m.id === initial)) await chooseMaterial(initial, true)
+    if (props.kind) {
+      const sameKind = materials.filter(m => ofKind(m.name))
+      if (sameKind.length === 1) await chooseMaterial(sameKind[0]!.id)
+    }
   } catch (cause) { error.value = materialCatalogError(cause) }
   finally { loading.value = false }
 }
@@ -154,7 +163,7 @@ async function submit() {
     const page = await writePackagingRequirement(props.pageGroupIds, props.sessionId, props.etag, payload)
     const index = tasks.value.findIndex(([id]) => id === selectedTask.value)
     emit('saved', page)
-    if (props.operation === 'add') {
+    if (props.operation === 'add' && !props.taskId) {
       finishedTasks.value.add(selectedTask.value)
       await nextTick()
       const next = tasks.value[index] ?? tasks.value[0]
@@ -184,7 +193,7 @@ async function submit() {
     :min-width="300" :minimizable="false"
     :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @update:model-value="v => { if (!v && !saving) emit('close') }">
     <div class="requirement-form">
-      <label>生产任务单<ElSelect v-model="selectedTask" filterable aria-label="包材所属任务" :disabled="!!line || saving" placeholder="选择任务">
+      <label>生产任务单<ElSelect v-model="selectedTask" filterable aria-label="包材所属任务" :disabled="!!line || !!taskId || saving" placeholder="选择任务">
         <ElOption v-for="[id, number] in tasks" :key="id" :value="id" :label="number" />
       </ElSelect></label>
       <div v-if="bomSuggestion" class="reference wide"><strong>BOM 原建议 · {{ bomSuggestion.part_name_snapshot }}</strong>
@@ -199,7 +208,7 @@ async function submit() {
       <template v-else>
         <label class="wide">实际包材<ElSelect :model-value="materialId" aria-label="实际包材" filterable placeholder="选择包材品名"
           :loading="loading" :disabled="saving" @change="chooseMaterial($event)">
-          <ElOption v-for="m in summaries" :key="m.id" :value="m.id" :label="m.name" />
+          <ElOption v-for="m in materialChoices" :key="m.id" :value="m.id" :label="m.name" />
         </ElSelect></label>
         <label v-for="field in fields" :key="field.key">{{ field.label }}
           <ElSelect :model-value="attributes[field.key]" :aria-label="field.label" filterable clearable allow-create default-first-option

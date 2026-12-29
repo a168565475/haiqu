@@ -18,6 +18,7 @@ from apps.boms.models import Bom, BomStatus
 from ..group_selectors import purchase_group_progress, purchase_groups_with_context, unstarted_purchase_groups
 from ..packaging_print_files import bind_print_files, packaging_payload, print_file_response
 from ..models import PackagingPrintAttachment, PurchaseGroup, PurchaseOrder, PurchaseScope, SupplierCategory
+from ..packaging_kinds import packaging_kind_status, save_packaging_kinds, skip_packaging_kind
 from ..packaging_requirements import change_packaging_requirement
 from ..packaging_purchase import (
     get_packaging_page, packaging_page_etag, prepare_packaging_groups, prepare_packaging_page, process_packaging_page,
@@ -28,6 +29,7 @@ from ..services import evaluate_purchase_source, purchasable_task_statuses
 from .group_serializers import PurchaseGroupSerializer
 from .group_views import PurchaseGroupRecordViewSet
 from .packaging_serializers import (
+    PackagingKindQuerySerializer, PackagingKindSkipSerializer, PackagingKindsSerializer,
     PackagingMaterialOptionSerializer, PackagingPageConfirmSerializer, PackagingPageReadSerializer, PackagingPageSaveSerializer,
     PackagingPrepareSerializer, PackagingRequirementSerializer, PackagingSourceSerializer, UnavailablePackagingProductSerializer,
 )
@@ -38,6 +40,7 @@ PACKAGING_ACTIONS = dict.fromkeys((
     "list", "retrieve", "filter_options", "complete", "destroy",
     "materials", "material_options", "material_detail", "add_material_option",
     "print_file", "sources", "options", "prepare", "batch_page", "save_page", "confirm_page", "requirements",
+    "kinds", "save_kinds", "skip_kind",
 ), PACKAGING_PERMISSION)
 
 group_response = inline_serializer(
@@ -192,6 +195,36 @@ class PackagingPurchaseGroupViewSet(PurchaseGroupRecordViewSet):
             return self._page_response(groups, data)
         groups = prepare_packaging_groups(data["sources"], self._tasks(), request)
         return Response({"data": PurchaseGroupSerializer(groups, many=True).data})
+
+    def _kind_status(self, task_ids):
+        tasks = self._tasks().filter(pk__in=task_ids).order_by("task_number", "pk")
+        return Response({"data": packaging_kind_status(tasks)})
+
+    @extend_schema(parameters=[PackagingKindQuerySerializer], responses=OpenApiTypes.OBJECT)
+    @action(detail=False, methods=["get"])
+    def kinds(self, request):
+        """所选任务单的 BOM 里缺哪几类常用包材。"""
+        serializer = PackagingKindQuerySerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        return self._kind_status(serializer.validated_data["production_task_ids"])
+
+    @extend_schema(request=PackagingKindsSerializer, responses=OpenApiTypes.OBJECT)
+    @kinds.mapping.put
+    def save_kinds(self, request):
+        serializer = PackagingKindsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        save_packaging_kinds(kinds=[dict(kind) for kind in serializer.validated_data["kinds"]], request=request)
+        return self._kind_status([])
+
+    @extend_schema(request=PackagingKindSkipSerializer, responses=OpenApiTypes.OBJECT)
+    @action(detail=False, methods=["post"], url_path="kinds/skip")
+    def skip_kind(self, request):
+        serializer = PackagingKindSkipSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        task = get_object_or_404(self._tasks(), pk=data["production_task_id"])
+        skip_packaging_kind(task=task, name=data["name"], skipped=data["skipped"], request=request)
+        return self._kind_status([task.pk])
 
     @extend_schema(parameters=[PackagingPageReadSerializer], responses=group_response)
     @action(detail=False, methods=["get"], url_path="batch-page")

@@ -23,10 +23,12 @@ const sprayTitle = computed(() => (catalog.value?.category_key === 'TUBE' ? '半
     <section :key="`${catalog.id}:${editorGeneration}`" class="attributes px-20px py-12px" aria-label="品名属性">
       <WarehouseRow
         v-model:base="catalog.base_warehouse_id"
+        v-model:zone="catalog.base_zone_id"
         v-model:semi="catalog.semi_warehouse_id"
         :has-base="hasBaseWarehouse"
         :has-semi="hasSemiWarehouse"
         :options="warehouseOptions"
+        :places="definitions?.places ?? []"
         :disabled="!canEdit || editingDisabled"
       />
       <template v-for="field in baseFields" :key="field.key">

@@ -12,6 +12,7 @@ from apps.core.audit import write_audit_log
 from apps.inventory.models import Warehouse
 
 from .definitions import packaging_box_colors, CATEGORY_TEMPLATES, SPRAY_FIELDS, TEMPLATES
+from .places import resolve_place
 from .models import MaterialAllowedUnit, MaterialAttributeValue, MaterialCatalog, MaterialScope
 from .selectors import catalog_detail
 from .writing import display_value
@@ -195,7 +196,7 @@ def _apply_draft(catalog, data, request):
             option.unit = unit
             option.save(update_fields=["unit", "updated_at"])
     delete_unused_private_units(catalog, detached_unit_ids)
-    for field in ("name", "spray_enabled", "base_warehouse_id", "semi_warehouse_id"):
+    for field in ("name", "spray_enabled", "base_warehouse_id", "base_zone_id", "semi_warehouse_id"):
         setattr(catalog, field, data[field])
 
 
@@ -220,6 +221,7 @@ def create_catalog(*, data, request):
             draft["values"].append({"id": uuid4(), "scope": "BASE", "field_key": "color", "value": color, "parent_id": None})
     try:
         with transaction.atomic():
+            draft = resolve_place(catalog, draft)
             _validate_settings(catalog, draft)
             catalog.save(force_insert=True)
             _apply_draft(catalog, draft, request)
@@ -234,6 +236,7 @@ def save_catalog(*, catalog_id, data, request):
             catalog = _locked_catalog(catalog_id, request)
             if data["name"] != catalog.name:
                 data = {**data, "name": display_value(data["name"])}
+            data = resolve_place(catalog, data)
             _validate_settings(catalog, data)
             before = catalog_detail(catalog)
             _apply_draft(catalog, data, request)

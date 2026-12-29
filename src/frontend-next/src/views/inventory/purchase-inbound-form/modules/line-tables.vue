@@ -25,7 +25,7 @@ const {
   pick,
   selection,
   setSelected,
-  sharedSizes
+  supplierSizes
 } = useInboundFormContext();
 const { panelOpen, picked } = pick;
 
@@ -40,8 +40,7 @@ const tables = computed(() =>
       category: table.key,
       columns,
       lines: own.map(row => row.line),
-      suppliers: sharedSizes('supplierId', own),
-      places: sharedSizes('zoneId', own)
+      suppliers: supplierSizes(own)
     });
     return {
       ...table,

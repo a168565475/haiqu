@@ -27,7 +27,6 @@ import {
   remainingQuantityText
 } from '../receiving-text';
 import { isUnordered, remainingOf, supplierTotalsOf } from '../use-receiving-pick';
-import type { SharedField } from '../use-shared-cells';
 import SupplierSelect from './supplier-select.vue';
 
 /** 收货明细的一行；列的条件和顺序与 receiving-columns.ts 一致 */
@@ -58,8 +57,8 @@ const {
   setIncluded,
   enterQuantity,
   setRowSupplier,
-  sharedRows,
-  separateRows,
+  supplierRows,
+  separateSuppliers,
   overOrdered,
   validSupplier,
   rowWarehouses,
@@ -75,15 +74,9 @@ const {
 const line = computed(() => row.value.line);
 /** 按任务收货选了订过货的供应商时，采购、已收、未到都只看这一家的数 */
 const ordered = computed(() => (isDirect ? supplierTotalsOf(line.value, row.value.supplierId) : undefined));
-/** 供应商、位置合成一格时，改一次几行都改，只列几行都能选的 */
-const rowsIn = (field: SharedField, { size }: CellSpan) =>
-  size > 1 ? sharedRows(field, props.siblings, props.siblings.indexOf(row.value)) : [row.value];
-const together = computed(() => rowsIn('supplierId', props.spans.supplier));
-const placedTogether = computed(() => rowsIn('zoneId', props.spans.place));
-const places = computed(() =>
-  rowPlaces(line.value).filter(item =>
-    placedTogether.value.every(one => rowPlaces(one.line).some(({ zoneId }) => zoneId === item.zoneId))
-  )
+/** 供应商合成一格时，改一次几行都改，只列几行都能选的 */
+const together = computed(() =>
+  props.spans.supplier.size > 1 ? supplierRows(props.siblings, props.siblings.indexOf(row.value)) : [row.value]
 );
 const supplierGroups = computed(() => {
   if (!isDirect) return [];
@@ -201,7 +194,7 @@ function focusQuantity(event: FocusEvent) {
         type="button"
         class="separate"
         :aria-label="`这 ${together.length} 行分开选供应商`"
-        @click="separateRows('supplierId', together)"
+        @click="separateSuppliers(together)"
       >
         分开选
       </button>
@@ -239,29 +232,19 @@ function focusQuantity(event: FocusEvent) {
         <template #suffix>{{ quantityUnit }}</template>
       </ElInput>
     </td>
-    <td v-if="isDirect && spans.place.size" v-bind="cell(spans.place)">
-      <RightBrace v-if="spans.place.brace" />
+    <td v-if="isDirect">
       <ElSelect
         :model-value="validRowZone(row) ? row.zoneId : ''"
         :aria-label="`第 ${number} 项存放位置`"
         placeholder="选择位置"
         filterable
         :disabled="locked"
-        :class="{ 'invalid-field': invalid.place, 'ml-8px w-[calc(100%-8px)]!': spans.place.brace }"
+        :class="{ 'invalid-field': invalid.place }"
         :aria-invalid="invalid.place"
-        @update:model-value="changePlace(placedTogether, $event)"
+        @update:model-value="changePlace(row, $event)"
       >
-        <ElOption v-for="item in places" :key="item.zoneId" :label="item.label" :value="item.zoneId" />
+        <ElOption v-for="item in rowPlaces(line)" :key="item.zoneId" :label="item.label" :value="item.zoneId" />
       </ElSelect>
-      <button
-        v-if="placedTogether.length > 1 && !locked"
-        type="button"
-        class="separate"
-        :aria-label="`这 ${placedTogether.length} 行分开选位置`"
-        @click="separateRows('zoneId', placedTogether)"
-      >
-        分开选
-      </button>
     </td>
     <td v-if="!isDirect">
       <ElSelect

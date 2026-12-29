@@ -41,6 +41,8 @@ const {
   allSelected,
   selection,
   pick,
+  movedPlaces,
+  undoMove,
   loadBase,
   saveDraft,
   submitReceiving
@@ -153,6 +155,10 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
           </ElCheckbox>
         </template>
         <BatchSettings />
+        <div v-for="moved in movedPlaces" :key="moved.line.id" class="moved-place" role="status">
+          <span>「{{ moved.name }}」已转到{{ moved.label }}，以后在那边收。</span>
+          <ElButton link type="primary" :disabled="locked" @click="undoMove(moved)">改回来</ElButton>
+        </div>
         <LineTables />
         <footer
           class="flex flex-wrap items-center gap-x-24px gap-y-4px border-t-1 border-line border-solid px-16px py-10px"
@@ -211,6 +217,16 @@ const backToList = () => router.push({ name: 'purchase-inbounds' });
     flex: 1;
     flex-direction: column;
   }
+}
+
+.moved-place {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--erp-color-warning-border);
+  color: var(--erp-color-text-primary);
+  background: var(--erp-color-warning-soft);
 }
 
 .bom-warnings {

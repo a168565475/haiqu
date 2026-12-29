@@ -157,9 +157,9 @@ describe('收货表一样的内容合成一格', () => {
     expect(spans('材质')).toEqual([2, 0, 1, 1]);
     expect(spans('规格')).toEqual([1, 1, 1, 1]);
     expect(spans('颜色')).toEqual([4, 0, 0, 0]);
-    expect(spans('存放位置')).toEqual([4, 0, 0, 0]);
+    expect(spans('存放位置')).toEqual([1, 1, 1, 1]);
     expect(spans('本次到货数量')).toEqual([1, 1, 1, 1]);
-    expect(wrapper.findAll('.right-brace')).toHaveLength(3);
+    expect(wrapper.findAll('.right-brace')).toHaveLength(2);
     wrapper.unmount();
   });
 
@@ -218,7 +218,7 @@ describe('收货表一样的内容合成一格', () => {
       part('三', 'PLASTIC', { material: 'PP' }, { supplier: 's2' })
     ]);
     expect(spans('供应商')).toEqual([1, 1, 1]);
-    expect(wrapper.find('[aria-label$="分开选供应商"]').exists()).toBe(false);
+    expect(wrapper.find('.separate').exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -228,30 +228,6 @@ describe('收货表一样的内容合成一格', () => {
     const { wrapper, spans } = await open([cloth('一', '3'), cloth('二', '5'), cloth('三', '3')]);
     expect(spans('材质')).toEqual([3, 0, 0]);
     expect(spans('规格')).toEqual([2, 0, 1]);
-    wrapper.unmount();
-  });
-
-  it('存放位置都一样就合成一格，改一次都改；没选位置的自己占一格，分开选以后各改各的', async () => {
-    vi.mocked(api.fetchMaterialReceivingOptions).mockResolvedValue({
-      warehouses: [{ id: 'wh', warehouse_number: 'WH', warehouse_name: '材料仓' }],
-      zones: ['三楼', '四楼'].map(name => ({ id: name, warehouse: 'wh', zone_name: name }))
-    });
-    const placed = { suggested_zone_id: '三楼' };
-    const { wrapper, vm, spans } = await open([
-      part('一', 'PLASTIC', { material: 'PP' }, placed),
-      part('二', 'PLASTIC', { material: 'PE' }, placed),
-      part('三', 'PLASTIC', { material: 'PVC' })
-    ]);
-    expect(spans('存放位置')).toEqual([2, 0, 1]);
-    await vm.changePlace(vm.rows.slice(0, 2), '四楼');
-    await flushPromises();
-    expect(vm.rows.map(row => row.zoneId)).toEqual(['四楼', '四楼', '']);
-    await wrapper.get('[aria-label="这 2 行分开选位置"]').trigger('click');
-    expect(spans('存放位置')).toEqual([1, 1, 1]);
-    await vm.changePlace([vm.rows[1]!], '三楼');
-    await flushPromises();
-    expect(vm.rows.map(row => row.zoneId)).toEqual(['四楼', '三楼', '']);
-    expect(spans('存放位置')).toEqual([1, 1, 1]);
     wrapper.unmount();
   });
 });

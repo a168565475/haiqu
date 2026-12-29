@@ -22,7 +22,6 @@ export interface CellSpan {
 export interface RowSpans {
   name: CellSpan;
   supplier: CellSpan;
-  place: CellSpan;
   attributes: Record<string, CellSpan>;
 }
 
@@ -34,7 +33,7 @@ const NONE = '—';
 
 const single: CellSpan = { size: 1, brace: false, fan: false };
 /** 不合并的表，每格都占一行 */
-export const singleSpans: RowSpans = { name: single, supplier: single, place: single, attributes: {} };
+export const singleSpans: RowSpans = { name: single, supplier: single, attributes: {} };
 
 /** 收货表里的列，对应合并规则里的哪一项；单根长度每样各写各的 */
 const columnFields: [label: string, field: MaterialField | undefined][] = [
@@ -102,13 +101,12 @@ interface MergedTable {
   category: string;
   columns: string[];
   lines: ReceivingLine[];
-  /** 供应商、存放位置这两列各占几行 */
+  /** 供应商这一列占几行 */
   suppliers: CellSizes;
-  places: CellSizes;
 }
 
-/** 一张表里每一行的品名、属性、供应商、位置各占几行，要不要画括号 */
-export function rowSpans({ category, columns, lines, suppliers, places }: MergedTable): RowSpans[] {
+/** 一张表里每一行的品名、属性、供应商各占几行，要不要画括号 */
+export function rowSpans({ category, columns, lines, suppliers }: MergedTable): RowSpans[] {
   const { merged } = mergeRuleOf(category);
   /** 面料连品名都合并，由左往右越分越细，左边分开了右边写的一样也不合 */
   const fansOut = merged.includes('name');
@@ -126,7 +124,6 @@ export function rowSpans({ category, columns, lines, suppliers, places }: Merged
         isKnown(shown[above]!.get(label)!) && keys.every(key => compared[above]!.get(key) === compared[below]!.get(key))
     );
   });
-  const alone = lines.map(() => 1);
   const all = [...sizes, suppliers];
   const span = (column: number, row: number): CellSpan => {
     const beside = (other: number) => Boolean(all[other]) && needsBrace(all[column]!, all[other]!, row);
@@ -139,8 +136,6 @@ export function rowSpans({ category, columns, lines, suppliers, places }: Merged
   return lines.map((_, row) => ({
     name: span(0, row),
     supplier: span(sizes.length, row),
-    // 位置左边是每行一个的到货数量
-    place: { size: places[row]!, brace: needsBrace(places, alone, row), fan: false },
     attributes: Object.fromEntries(columns.map((label, index) => [label, span(index + 1, row)]))
   }));
 }

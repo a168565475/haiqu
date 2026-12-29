@@ -654,11 +654,11 @@ describe('按任务收货', () => {
       await pickFloor('三楼');
       await choose();
       const ask = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('close');
-      await vm.changePlace([vm.rows[0]!], 'pack-4');
+      await vm.changePlace(vm.rows[0]!, 'pack-4');
       expect(ask.mock.calls[0]![0]).toContain('平时放包材仓 / 三楼');
       expect(vm.rows[0]!.zoneId).toBe('pack-3');
       ask.mockRejectedValueOnce('cancel');
-      await vm.changePlace([vm.rows[0]!], 'pack-4');
+      await vm.changePlace(vm.rows[0]!, 'pack-4');
       expect(vm.rows[0]!.zoneId).toBe('pack-4');
       expect(names()).toContain('水洗标');
       expect(api.moveDeliveryPlace).not.toHaveBeenCalled();
@@ -668,7 +668,7 @@ describe('按任务收货', () => {
         zone_id: 'pack-4',
         warehouse_id: 'pack'
       });
-      await vm.changePlace([vm.rows[0]!], 'pack-4');
+      await vm.changePlace(vm.rows[0]!, 'pack-4');
       expect(api.moveDeliveryPlace).toHaveBeenCalledWith({
         production_task_id: 'task',
         line_keys: ['水洗标'],
@@ -679,24 +679,26 @@ describe('按任务收货', () => {
       wrapper.unmount();
     });
 
-    it('合成一格的几样一起改：只问一次，一起交', async () => {
-      const { wrapper, vm, choose } = await openFloors();
-      await choose('包材', '塑料件');
-      const ask = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce('confirm' as never);
-      vi.mocked(api.moveDeliveryPlace).mockResolvedValue({
-        line_keys: ['纸箱', '管塞'],
-        zone_id: 'pack-3',
+    it('转走的料在页面上留着提示，点“改回来”就回到这一层', async () => {
+      const { wrapper, vm, choose, pickFloor, names, options } = await openFloors();
+      await options()[1]!.trigger('click');
+      await pickFloor('三楼');
+      await choose();
+      vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never);
+      vi.mocked(api.moveDeliveryPlace).mockImplementation(async ({ line_keys: keys, zone_id: zone }) => ({
+        line_keys: keys,
+        zone_id: zone,
         warehouse_id: 'pack'
-      });
-      const both = vm.rows.filter(row => ['纸箱', '管塞'].includes(row.line.id));
-      await vm.changePlace(both, 'pack-3');
-      expect(ask).toHaveBeenCalledTimes(1);
-      expect(ask.mock.calls[0]![0]).toContain('这 2 样平时放包材仓 / 四楼、五金仓 / 四楼');
-      expect(vi.mocked(api.moveDeliveryPlace).mock.calls[0]![0].line_keys).toEqual(both.map(row => row.line.id));
-      expect(vm.rows.filter(row => ['纸箱', '管塞'].includes(row.line.id)).map(row => row.zoneId)).toEqual([
-        'pack-3',
-        'pack-3'
-      ]);
+      }));
+      await vm.changePlace(vm.rows[0]!, 'pack-4');
+      await flushPromises();
+      expect(names()).toEqual(['塑料袋']);
+      expect(wrapper.get('.moved-place').text()).toContain('「水洗标」已转到包材仓 / 四楼，以后在那边收。');
+      await wrapper.get('.moved-place button').trigger('click');
+      await flushPromises();
+      expect(vi.mocked(api.moveDeliveryPlace).mock.calls[1]![0]).toMatchObject({ zone_id: 'pack-3' });
+      expect(names()).toContain('水洗标');
+      expect(wrapper.find('.moved-place').exists()).toBe(false);
       wrapper.unmount();
     });
 
@@ -707,12 +709,12 @@ describe('按任务收货', () => {
       const failed = vi.spyOn(ElMessage, 'error').mockImplementation(() => ({ close: vi.fn() }));
       const ask = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce('confirm' as never);
       vi.mocked(api.moveDeliveryPlace).mockRejectedValueOnce(new Error('x'));
-      await vm.changePlace([vm.rows[1]!], 'pack-4');
+      await vm.changePlace(vm.rows[1]!, 'pack-4');
       expect(failed).toHaveBeenCalled();
       expect(vm.rows[1]!.zoneId).toBe('pack-3');
       expect(vm.locked).toBe(false);
-      await vm.changePlace([vm.rows[0]!], 'pack-4');
-      await vm.changePlace([vm.rows[3]!], 'pack-4');
+      await vm.changePlace(vm.rows[0]!, 'pack-4');
+      await vm.changePlace(vm.rows[3]!, 'pack-4');
       expect(ask).toHaveBeenCalledTimes(1);
       expect([vm.rows[0]!.zoneId, vm.rows[3]!.zoneId]).toEqual(['pack-4', 'pack-4']);
       wrapper.unmount();

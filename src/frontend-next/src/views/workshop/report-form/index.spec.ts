@@ -576,7 +576,7 @@ describe('报工直接编辑', () => {
     );
   });
 
-  it('金工的名称下面写明切割长度，查不到长度的不写', async () => {
+  it('金工的切割长度单独一列，查不到长度的显示横线', async () => {
     route.params = {};
     route.query = { schedule_product_id: 'product-1', workshop_id: 'workshop-1', craft_id: 'craft-1' };
     const [line] = scheme.lines;
@@ -591,7 +591,7 @@ describe('报工直接编辑', () => {
     wrappers.push(wrapper);
     await flushPromises();
     expect(wrapper.findAll('.wr-work-report-table .el-table__row')).toHaveLength(2);
-    expect(wrapper.findAll('[data-testid="cutting-length"]').map(item => item.text())).toEqual(['切割长度 500 mm']);
+    expect(wrapper.findAll('[data-testid="cutting-length"]').map(item => item.text())).toEqual(['500 mm', '—']);
   });
 
   it('从计划带入产品和车间时自动匹配工价方案并生成工序行', async () => {

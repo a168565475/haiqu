@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { focusTableInputBelow } from '@/utils/tableInputFocus';
 import { formatWageMoney } from '@/utils/wageMoney';
 import FabricPlanColors from '@/components/outsourcing/FabricPlanColors.vue';
@@ -26,6 +27,8 @@ const {
   progressPercent,
   rowAmount
 } = injectReportForm();
+/** 只有金工管件有切割长度，别的车间不占位置 */
+const hasCuttingLength = computed(() => reportRows.value.some(row => row.line?.cutting_length_mm));
 </script>
 
 <template>
@@ -45,8 +48,12 @@ const {
           single-line
           :components="row.line?.cutting_summary ?? row.line?.cutting_components"
         />
-        <span v-if="row.line?.cutting_length_mm" class="block text-12px text-secondary" data-testid="cutting-length">
-          切割长度 {{ row.line.cutting_length_mm }} mm
+      </template>
+    </ElTableColumn>
+    <ElTableColumn v-if="hasCuttingLength" label="切割长度" width="88" align="right">
+      <template #default="{ row }">
+        <span data-testid="cutting-length">
+          {{ row.line?.cutting_length_mm ? `${row.line.cutting_length_mm} mm` : '—' }}
         </span>
       </template>
     </ElTableColumn>

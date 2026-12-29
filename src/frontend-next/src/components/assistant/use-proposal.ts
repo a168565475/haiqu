@@ -3,17 +3,15 @@ import { ElMessage } from 'element-plus';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
 import type { AssistantProposal, AssistantProposalState } from '@/types/assistant';
-import { useReport } from './use-report';
 
 interface ProposalCard {
   proposal: AssistantProposal;
   turnId: string;
 }
 
-/** 确认卡和审核卡共用：到点算过期，一次只办一件，“备得不对” */
+/** 确认卡和审核卡共用：到点算过期，一次只办一件 */
 export function useProposal(props: Readonly<ProposalCard>) {
   const assistant = useAssistantStore();
-  const openReport = useReport();
   const now = ref(Date.now());
   const timer = setInterval(() => (now.value = Date.now()), 5000);
   onBeforeUnmount(() => clearInterval(timer));
@@ -39,13 +37,5 @@ export function useProposal(props: Readonly<ProposalCard>) {
     }
   }
 
-  /** 整问已经标过“答得不对”的，卡上不再给一个 */
-  const canReport = computed(() => !assistant.turns.find(turn => turn.id === props.turnId)?.reported);
-  const report = () =>
-    openReport(
-      { id: props.turnId, reported: false },
-      `${props.proposal.label} ${props.proposal.items[0]?.title ?? ''}`
-    );
-
-  return { state, working, run, canReport, report };
+  return { state, working, run };
 }

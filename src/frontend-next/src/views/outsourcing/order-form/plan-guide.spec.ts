@@ -172,6 +172,31 @@ describe('教我开外发单', () => {
     expect(guideList()).toEqual(['前腿管：2,000 支，测试加工厂，6.5 元/㎡', '后腿管：2,000 支，测试加工厂，0.8 元/支']);
   });
 
+  it('喷塑：几款一起送，同一种管材只问一次', async () => {
+    const config = threeColorOptions();
+    config.tasks[0]!.products.length = 2;
+    vi.mocked(api.fetchTubeOptions).mockResolvedValue(config);
+    vi.mocked(api.fetchTubeSource).mockImplementation(async params => ({
+      ...structuredClone(context),
+      source_kind: 'METAL',
+      zone_id: null,
+      schedule_product_id: params.schedule_product_id!,
+      rows: [{ ...row, order_required: '200', powder_stock_key: 'front' }]
+    }));
+    await open({ schedule_product_id: 'schedule-product' });
+    await sayGuide('这张单有 2 款能开，选了 1 款。');
+    await choose('产品', ['product', 'navy']);
+    await sayGuide('哪几个部位送去喷塑？');
+    await guideAction('对的');
+    await sayGuide('送去哪家加工厂？');
+    await choose('统一加工厂', 'factory');
+    await pickDate('2099-10-14');
+    await sayGuide('「前腿管」加工费多少钱一㎡？');
+    await type('.powder-grid .line-price input', '6.5');
+    await sayGuide('核对一下，对了就点「保存委外加工单」。');
+    expect(guideList()).toEqual(['前腿管：400 支，测试加工厂，6.5 元/㎡']);
+  });
+
   it('平时进来没有引导，点“教我填”才有', async () => {
     vi.mocked(api.fetchTubeOptions).mockResolvedValue(threeColorOptions());
     vi.mocked(api.fetchTubeSource).mockImplementation(async params => sewingContext(params.schedule_product_id!));

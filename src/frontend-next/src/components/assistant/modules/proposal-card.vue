@@ -14,6 +14,7 @@ import type {
 } from '@/types/assistant';
 import { useProposal } from '../use-proposal';
 import { useRecordRefresh } from '../use-record-refresh';
+import { useReport } from '../use-report';
 
 /** 确认卡：写清会改什么，本人点了才执行 */
 const props = defineProps<{ proposal: AssistantProposal; turnId: string }>();
@@ -29,7 +30,10 @@ const states: Record<AssistantProposalState, { label: string; tone: StatusTone }
   CANCELLED: { label: '已取消', tone: 'neutral' }
 };
 const isOpen = (value: AssistantProposalState) => value === 'WAITING';
-const { state, working, run, canReport, report } = useProposal(props);
+const { state, working, run } = useProposal(props);
+const report = useReport();
+/** 整问已经标过“答得不对”的，卡上不再给一个 */
+const canReport = computed(() => !assistant.turns.find(turn => turn.id === props.turnId)?.reported);
 
 /** 几条的卡：逐条勾选，共同的内容只写一次 */
 const batch = computed(() => props.proposal.items.length > 1);
@@ -93,7 +97,14 @@ const press = (action: AssistantProposalPress) =>
     <header class="flex flex-wrap items-center gap-8px">
       <strong class="font-600">{{ proposal.label }}</strong>
       <StatusTag :tone="states[state].tone" :label="headline" />
-      <ElButton v-if="canReport" text class="ml-auto" @click="report">备得不对</ElButton>
+      <ElButton
+        v-if="canReport"
+        text
+        class="ml-auto"
+        @click="report({ id: turnId, reported: false }, `${proposal.label} ${proposal.items[0]?.title ?? ''}`)"
+      >
+        备得不对
+      </ElButton>
     </header>
     <ElCheckbox v-if="batch && isOpen(state)" v-model="allChosen" class="h-auto!" :disabled="Boolean(working)">
       全选（{{ ready.length }} 项）

@@ -19,7 +19,7 @@ const props = defineProps<{ proposal: AssistantProposal; turnId: string }>();
 const assistant = useAssistantStore();
 const router = useRouter();
 const refreshRecords = useRecordRefresh();
-const { state, working, run, canReport, report } = useProposal(props);
+const { state, working, run } = useProposal(props);
 
 const item = computed(() => props.proposal.items[0]!);
 const waiting = computed(() => state.value === 'WAITING');
@@ -97,7 +97,6 @@ const prepareAgain = () =>
       <strong class="font-600">{{ proposal.label }}</strong>
       <ElButton link type="primary" @click="router.push(item.record.path)">{{ item.title }}</ElButton>
       <StatusTag v-if="waiting" tone="waiting" label="等你审批" />
-      <ElButton v-if="canReport" text class="ml-auto" @click="report">备得不对</ElButton>
     </header>
     <dl class="facts">
       <template v-for="row in item.changes" :key="row.name">

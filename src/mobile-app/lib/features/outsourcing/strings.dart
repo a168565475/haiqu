@@ -1,0 +1,27 @@
+/// 外发各屏上的字，照设计稿。
+abstract final class OutsourcingStrings {
+  static const returned = '已回';
+  static const dispatched = '已发';
+  static const planned = '计划';
+  static const missing = '还差';
+
+  static const separator = '、';
+
+  static String pickedUp(int quantity, String unit) => '拉走 $quantity $unit';
+  static String received(int quantity, String unit) => '回货 $quantity $unit';
+  static String sent(int quantity, String unit) => '发出 $quantity $unit';
+
+  static String pickedUpBy(String who, String factories) => '$who　送到$factories';
+  static String receivedParts(Iterable<(String, int)> parts) =>
+      [for (final (name, quantity) in parts) '$name $quantity'].join('　');
+  static String sentBy(String who, String source) => '$who　$source';
+
+  static String fromPrinter(String factory) => '从$factory拉来';
+  static const fromWorkshop = '车间直发';
+  static const fromWarehouse = '仓库发出';
+
+  /// `12-29`
+  static String day(DateTime date) =>
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
+}

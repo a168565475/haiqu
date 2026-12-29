@@ -1,0 +1,620 @@
+import '../../core/api_client.dart';
+import 'strings.dart';
+
+const printingCode = 'SCREEN_PRINTING', sewingCode = 'SEWING';
+
+const _orders = '/api/v1/unified-outsourcing-orders/';
+const _printing = '/api/v1/cut-piece-printing-orders/';
+const _sewing = '/api/v1/tube-outsourcing-orders/';
+const _printingAccess = 'CUT_PIECE_PRINTING';
+
+typedef Json = Map<String, dynamic>;
+
+class Craft {
+  const Craft({required this.id, required this.name, required this.code});
+
+  final String id;
+  final String name;
+  final String code;
+}
+
+/// 一张外发单：列表里的一行，也是详情的头。
+class OrderRow {
+  OrderRow({
+    required this.id,
+    required this.access,
+    required this.craftCode,
+    required this.craftName,
+    required this.taskNumber,
+    required this.productName,
+    required this.colorName,
+    required this.status,
+    required this.factoryNames,
+    required this.dueDate,
+    required this.overdueDays,
+    required this.done,
+    required this.outOf,
+  });
+
+  factory OrderRow.fromJson(Json json) {
+    final craft = json['craft'] as Json;
+    final product = json['product'] as Json;
+    final summary = json['plan_summary'] as Json;
+    final code = craft['outsourcing_code'] as String;
+    return OrderRow(
+      id: json['id'] as String,
+      access: json['detail_access'] as String,
+      craftCode: code,
+      craftName: craft['name'] as String,
+      taskNumber: json['production_task_number'] as String,
+      productName: product['product_name'] as String? ?? '',
+      colorName: product['color_name'] as String? ?? '',
+      status: json['status'] as String,
+      factoryNames: (json['factory_names'] as List).cast<String>(),
+      dueDate: _date(json['delivery_date']),
+      overdueDays: json['overdue_days'] as int,
+      done:
+          _total(summary, 'received_quantity') +
+          _total(summary, 'transferred_quantity'),
+      outOf: _total(
+        summary,
+        code == printingCode ? 'dispatched_quantity' : 'bom_quantity',
+      ),
+    );
+  }
+
+  /// 详情的头在最外层，数是下面各行加起来的。
+  factory OrderRow._ofDetail(
+    Json json, {
+    required String access,
+    required String code,
+    required int done,
+    required int outOf,
+  }) => OrderRow(
+    id: json['id'] as String,
+    access: access,
+    craftCode: code,
+    craftName: json['craft_name'] as String? ?? '',
+    taskNumber: json['task_number'] as String,
+    productName: json['product_name'] as String? ?? '',
+    colorName: json['color'] as String? ?? '',
+    status: json['status'] as String,
+    factoryNames: _factories(json['lines'] as List),
+    dueDate: _date(json['expected_return_date']),
+    overdueDays: json['overdue_days'] as int,
+    done: done,
+    outOf: outOf,
+  );
+
+  final String id;
+
+  /// 看哪种详情：`TUBE` 或 `CUT_PIECE_PRINTING`。
+  final String access;
+  final String craftCode;
+  final String craftName;
+  final String taskNumber;
+  final String productName;
+  final String colorName;
+  final String status;
+  final List<String> factoryNames;
+  final DateTime? dueDate;
+
+  /// 超期几天，服务器算的；没超期是 0。
+  final int overdueDays;
+
+  /// 丝印：已回，含拉走送车缝的；车缝：已回。
+  final int done;
+
+  /// 丝印：已发；车缝：计划。
+  final int outOf;
+
+  bool get printing => access == _printingAccess;
+
+  bool get cancelled => status == 'CANCELLED';
+
+  bool get ended => cancelled || status == 'COMPLETED';
+}
+
+class OrderPage {
+  OrderPage({required this.rows, required this.total, required this.hasMore});
+
+  final List<OrderRow> rows;
+  final int total;
+  final bool hasMore;
+}
+
+/// 明细表的一行：丝印单的裁片、车缝单的部位和发出的裁片都用它，没有的数是 0。
+class PartLine {
+  PartLine({
+    required this.name,
+    this.sub = '',
+    this.planned = 0,
+    this.sent = 0,
+    this.returned = 0,
+    this.missing = 0,
+  });
+
+  final String name;
+  final String sub;
+  final int planned;
+  final int sent;
+  final int returned;
+  final int missing;
+}
+
+/// 拉货、回货、发料的一笔。
+class RecordRow {
+  RecordRow({
+    required this.title,
+    required this.sub,
+    this.number = '',
+    required this.date,
+  });
+
+  final String title;
+  final String sub;
+
+  /// 小字最后面的单号。
+  final String number;
+  final DateTime date;
+}
+
+class PrintingOrder {
+  PrintingOrder({
+    required this.head,
+    required this.pieces,
+    required this.pickups,
+    required this.canPickup,
+  });
+
+  factory PrintingOrder.fromJson(Json json) {
+    final pieces = [
+      for (final line in _list(json['lines']))
+        PartLine(
+          name: line['part_name'] as String,
+          sent: _whole(line['dispatched_quantity']),
+          returned:
+              _whole(line['received_quantity']) +
+              _whole(line['transferred_quantity']),
+          missing: _whole(line['receivable_quantity']),
+        ),
+    ];
+    return PrintingOrder(
+      head: OrderRow._ofDetail(
+        json,
+        access: _printingAccess,
+        code: printingCode,
+        done: _sum(pieces, (piece) => piece.returned),
+        outOf: _sum(pieces, (piece) => piece.sent),
+      ),
+      pieces: pieces,
+      pickups: _newestFirst([
+        for (final record in _list(json['transferred_records']))
+          _pickup(record),
+      ]),
+      canPickup: (json['permissions'] as Json)['can_pickup'] == true,
+    );
+  }
+
+  final OrderRow head;
+  final List<PartLine> pieces;
+  final List<RecordRow> pickups;
+  final bool canPickup;
+
+  int get missing => _sum(pieces, (piece) => piece.missing);
+
+  static RecordRow _pickup(Json record) {
+    final lines = _list(record['lines']);
+    return RecordRow(
+      title: OutsourcingStrings.pickedUp(
+        _sum(lines, (line) => _whole(line['quantity'])),
+        _unit(lines),
+      ),
+      sub: OutsourcingStrings.pickedUpBy(
+        record['actor_name'] as String,
+        _factories(lines).join(OutsourcingStrings.separator),
+      ),
+      number: record['sewing_plan_number'] as String,
+      date: _date(record['actual_dispatch_date'])!,
+    );
+  }
+}
+
+class SewingOrder {
+  SewingOrder({
+    required this.head,
+    required this.parts,
+    required this.pieces,
+    required this.receipts,
+    required this.dispatches,
+  });
+
+  factory SewingOrder.fromJson(Json json) {
+    final lines = _list(json['lines']);
+    final several = _factories(lines).length > 1;
+    final parts = [for (final line in lines) _part(line, factory: several)];
+    return SewingOrder(
+      head: OrderRow._ofDetail(
+        json,
+        access: 'TUBE',
+        code: sewingCode,
+        done: _sum(parts, (part) => part.returned),
+        outOf: _sum(parts, (part) => part.planned),
+      ),
+      parts: parts,
+      pieces: [
+        for (final input in _list(json['inputs']))
+          PartLine(
+            name: input['part_name'] as String,
+            sub: input['parent_name'] as String? ?? '',
+            planned: _whole(input['target_quantity']),
+            sent: _whole(input['dispatched_quantity']),
+          ),
+      ],
+      receipts: _newestFirst([
+        // 接口给的是旧的在前，倒过来，同一天的才是后登记的在前。
+        for (final record in _list(json['receipt_records']).reversed)
+          _receipt(record),
+      ]),
+      dispatches: _newestFirst([
+        for (final record in _list(json['dispatch_records'])) _dispatch(record),
+      ]),
+    );
+  }
+
+  final OrderRow head;
+  final List<PartLine> parts;
+  final List<PartLine> pieces;
+  final List<RecordRow> receipts;
+  final List<RecordRow> dispatches;
+
+  int get missing => _sum(parts, (part) => part.missing);
+
+  static PartLine _part(Json line, {required bool factory}) {
+    final planned = _whole(line['bom_quantity']);
+    final returned = _whole(line['received_quantity']);
+    return PartLine(
+      name: line['part_name'] as String,
+      sub: factory ? line['factory_name'] as String : '',
+      planned: planned,
+      returned: returned,
+      missing: planned > returned ? planned - returned : 0,
+    );
+  }
+
+  static RecordRow _receipt(Json record) {
+    final lines = _list(record['lines']);
+    return RecordRow(
+      title: OutsourcingStrings.received(
+        _whole(record['total_received_quantity']),
+        _unit(lines),
+      ),
+      sub: OutsourcingStrings.receivedParts([
+        for (final line in lines)
+          (
+            line['part_name'] as String? ?? '',
+            _whole(line['received_quantity']),
+          ),
+      ]),
+      date: _date(record['receipt_date'])!,
+    );
+  }
+
+  static RecordRow _dispatch(Json record) {
+    final lines = _list(record['lines']);
+    final printer = lines.firstOrNull?['processor_source'] as Json?;
+    return RecordRow(
+      title: OutsourcingStrings.sent(
+        _whole(record['total_quantity']),
+        _unit(lines),
+      ),
+      sub: OutsourcingStrings.sentBy(
+        record['actor_name'] as String,
+        switch (record['source_kind']) {
+          'PROCESSOR' => OutsourcingStrings.fromPrinter(
+            printer?['factory_name'] as String? ?? '',
+          ),
+          'CUTTING' || 'SEWING' => OutsourcingStrings.fromWorkshop,
+          _ => OutsourcingStrings.fromWarehouse,
+        },
+      ),
+      date: _date(record['actual_dispatch_date'])!,
+    );
+  }
+}
+
+/// 能拉的一种裁片。
+class PickupLine {
+  PickupLine({
+    required this.componentId,
+    required this.printLineId,
+    required this.name,
+    required this.parentName,
+    required this.unit,
+    required this.sourceFactoryId,
+    required this.sourceFactoryName,
+    required this.pickable,
+  });
+
+  factory PickupLine.fromJson(Json json) => PickupLine(
+    componentId: json['component_identity'] as String,
+    printLineId: json['print_order_line_id'] as String,
+    name: json['part_name'] as String,
+    parentName: json['parent_name'] as String? ?? '',
+    unit: json['unit'] as String,
+    sourceFactoryId: json['source_factory_id'] as String,
+    sourceFactoryName: json['source_factory_name'] as String,
+    pickable: json['pickable'] as int,
+  );
+
+  final String componentId;
+  final String printLineId;
+  final String name;
+  final String parentName;
+  final String unit;
+  final String sourceFactoryId;
+  final String sourceFactoryName;
+  final int pickable;
+}
+
+/// 可以送去的一张车缝单；不能送的也在，[reason] 写着为什么。
+class PickupTarget {
+  PickupTarget({
+    required this.planId,
+    required this.orderNumber,
+    required this.etag,
+    required this.taskNumber,
+    required this.productName,
+    required this.colorName,
+    required this.reason,
+    required this.merged,
+    required this.available,
+    required this.factoryNames,
+    required this.total,
+    required this.lines,
+  });
+
+  factory PickupTarget.fromJson(Json json) => PickupTarget(
+    planId: json['plan_id'] as String?,
+    orderNumber: json['order_number'] as String,
+    etag: json['etag'] as String,
+    taskNumber: json['task_number'] as String,
+    productName: json['product_name'] as String,
+    colorName: json['color_name'] as String,
+    reason: json['reason'] as String,
+    merged: json['merged'] as bool,
+    available: json['available'] as bool,
+    factoryNames: (json['factory_names'] as List).cast<String>(),
+    total: json['total'] as int,
+    lines: [for (final line in _list(json['lines'])) PickupLine.fromJson(line)],
+  );
+
+  final String? planId;
+  final String orderNumber;
+  final String etag;
+  final String taskNumber;
+  final String productName;
+  final String colorName;
+  final String reason;
+
+  /// 多颜色合单，提交要用合单的写法。
+  final bool merged;
+  final bool available;
+  final List<String> factoryNames;
+  final int total;
+  final List<PickupLine> lines;
+
+  /// 有两种裁片重名时，前面加上它属于哪个部位。
+  String nameOf(PickupLine line) {
+    final twins = lines.where(
+      (other) =>
+          other.name == line.name && other.componentId != line.componentId,
+    );
+    return twins.isEmpty || line.parentName.isEmpty
+        ? line.name
+        : '${line.parentName} ${line.name}';
+  }
+}
+
+class PickupTargets {
+  PickupTargets({required this.today, required this.targets});
+
+  factory PickupTargets.fromJson(Json json) => PickupTargets(
+    today: _date(json['today'])!,
+    targets: [
+      for (final target in _list(json['targets']))
+        PickupTarget.fromJson(target),
+    ],
+  );
+
+  /// 服务器的今天。
+  final DateTime today;
+  final List<PickupTarget> targets;
+}
+
+/// 要登记的一笔。没收到结果时原样再发，所以能存下来。
+class PickupDraft {
+  PickupDraft({
+    required this.requestId,
+    required this.planId,
+    required this.etag,
+    required this.merged,
+    required this.date,
+    required this.remark,
+    required this.quantities,
+    required this.printLineIds,
+  });
+
+  factory PickupDraft.fromJson(Json json) => PickupDraft(
+    requestId: json['request_id'] as String,
+    planId: json['plan_id'] as String,
+    etag: json['etag'] as String,
+    merged: json['merged'] as bool,
+    date: _date(json['date'])!,
+    remark: json['remark'] as String,
+    quantities: (json['quantities'] as Json).cast<String, int>(),
+    printLineIds: (json['print_line_ids'] as Json).cast<String, String>(),
+  );
+
+  final String requestId;
+  final String planId;
+  final String etag;
+  final bool merged;
+  final DateTime date;
+  final String remark;
+
+  /// 裁片 → 数量，只有大于 0 的。
+  final Map<String, int> quantities;
+
+  /// 裁片 → 丝印单里的哪一行。
+  final Map<String, String> printLineIds;
+
+  Map<String, dynamic> toBody() {
+    final batch = {
+      'source_kind': 'PROCESSOR',
+      'inputs': [
+        for (final MapEntry(:key, :value) in quantities.entries)
+          {
+            'component_identity': key,
+            'quantity': value,
+            'print_order_line_id': printLineIds[key],
+          },
+      ],
+    };
+    return {
+      'client_request_id': requestId,
+      'actual_dispatch_date': isoDate(date),
+      'remark': remark,
+      if (merged)
+        'products': [
+          {
+            'plan_id': planId,
+            'batches': [batch],
+          },
+        ]
+      else
+        ...batch,
+    };
+  }
+
+  Map<String, dynamic> toJson() => {
+    'request_id': requestId,
+    'plan_id': planId,
+    'etag': etag,
+    'merged': merged,
+    'date': isoDate(date),
+    'remark': remark,
+    'quantities': quantities,
+    'print_line_ids': printLineIds,
+  };
+}
+
+/// 只留丝印、车缝，丝印在前。
+Future<List<Craft>> fetchCrafts(ApiClient api) async {
+  final data = (await api.get('${_orders}options/'))['data'] as Json;
+  final crafts = _list(data['crafts']);
+  return [
+    for (final code in [printingCode, sewingCode])
+      for (final craft in crafts)
+        if (craft['outsourcing_code'] == code)
+          Craft(
+            id: craft['id'] as String,
+            name: craft['name'] as String,
+            code: code,
+          ),
+  ];
+}
+
+/// 没有 [search] 时列没结束的；有就在全部单子里搜，不管工艺和超没超期。
+Future<OrderPage> fetchOrders(
+  ApiClient api, {
+  String? craftId,
+  String? search,
+  bool overdue = false,
+  int page = 1,
+}) async {
+  final answer = await api.get(
+    _orders,
+    query: {
+      if (search != null)
+        'search': search
+      else ...{
+        'open_only': true,
+        'craft_id': ?craftId,
+        if (overdue) 'overdue': true,
+      },
+      'ordering': 'delivery_date',
+      'page': page,
+    },
+  );
+  final meta = answer['meta'] as Json;
+  return OrderPage(
+    rows: [for (final row in _list(answer['data'])) OrderRow.fromJson(row)],
+    total: meta['total'] as int,
+    hasMore: (meta['page'] as int) < (meta['total_pages'] as int),
+  );
+}
+
+Future<PrintingOrder> fetchPrintingOrder(ApiClient api, String id) async =>
+    PrintingOrder.fromJson((await api.get('$_printing$id/'))['data'] as Json);
+
+Future<SewingOrder> fetchSewingOrder(ApiClient api, String id) async =>
+    SewingOrder.fromJson((await api.get('$_sewing$id/'))['data'] as Json);
+
+Future<PickupTargets> fetchPickupTargets(
+  ApiClient api,
+  String printingOrderId,
+) async => PickupTargets.fromJson(
+  (await api.get('$_printing$printingOrderId/pickup-targets/'))['data']
+      as Json,
+);
+
+Future<void> submitPickup(ApiClient api, PickupDraft draft) => api.post(
+  '$_sewing${draft.planId}/plan-dispatch/',
+  body: draft.toBody(),
+  headers: {'If-Match': draft.etag},
+);
+
+/// 这个人用这个编号登记的那一笔，服务器上有没有。
+Future<bool> fetchPickupResult(ApiClient api, String requestId) async {
+  final answer = await api.get('${_printing}pickup-result/$requestId/');
+  return (answer['data'] as Json)['registered'] as bool;
+}
+
+/// `2026-12-29`
+String isoDate(DateTime date) => '${date.year}-${OutsourcingStrings.day(date)}';
+
+DateTime? _date(Object? value) =>
+    value == null ? null : DateTime.parse(value as String);
+
+List<Json> _list(Object? value) => (value as List).cast<Json>();
+
+/// 接口里的数量是字符串，没有的是空。
+int _whole(Object? value) => value == null ? 0 : num.parse('$value').round();
+
+/// 合单里单位不一样时没有总数，把各单位的加起来。
+int _total(Json summary, String key) => summary[key] == null
+    ? _sum(_list(summary['quantity_totals']), (row) => _whole(row[key]))
+    : _whole(summary[key]);
+
+int _sum<T>(Iterable<T> rows, int Function(T row) of) =>
+    rows.fold(0, (sum, row) => sum + of(row));
+
+String _unit(List<Json> lines) => lines.firstOrNull?['unit'] as String? ?? '';
+
+/// 各行的加工厂，一家只留一个。
+List<String> _factories(List<dynamic> lines) => {
+  for (final line in lines.cast<Json>())
+    if ((line['factory_name'] as String? ?? '').isNotEmpty)
+      line['factory_name'] as String,
+}.toList();
+
+/// 按日期，新的在前；同一天的照原来的先后。
+List<RecordRow> _newestFirst(List<RecordRow> records) {
+  final numbered = records.indexed.toList()
+    ..sort((a, b) {
+      final byDate = b.$2.date.compareTo(a.$2.date);
+      return byDate != 0 ? byDate : a.$1.compareTo(b.$1);
+    });
+  return [for (final (_, record) in numbered) record];
+}

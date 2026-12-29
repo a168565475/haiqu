@@ -15,12 +15,16 @@ class FakeReply {
   final List<String> cookies;
 }
 
+/// 同一个地址按带的参数给不同回应时用。
+typedef ReplyTo = Object Function(SentRequest request);
+
 /// 记下来的一次请求。
 class SentRequest {
-  SentRequest(this.method, this.path, this.headers, this.body);
+  SentRequest(this.method, this.path, this.query, this.headers, this.body);
 
   final String method;
   final String path;
+  final Map<String, String> query;
   final Map<String, dynamic> headers;
   final Object? body;
 
@@ -40,7 +44,8 @@ class FakeAdapter implements HttpClientAdapter {
   /// 没有预设回应的请求。接口层会把任何异常当成没连上，所以单独记下来核对。
   final unexpected = <String>[];
 
-  /// [reply] 是 [FakeReply]，或者它的 Future（可以一直不回），或者要抛出的异常。
+  /// [reply] 是 [FakeReply]，或者它的 Future（可以一直不回），或者要抛出的异常，
+  /// 或者看请求给回应的 [ReplyTo]。
   void on(String request, Object reply) =>
       _replies.putIfAbsent(request, () => []).add(reply);
 
@@ -52,6 +57,11 @@ class FakeAdapter implements HttpClientAdapter {
   SentRequest last(String request) =>
       sent.lastWhere((candidate) => '$candidate' == request);
 
+  List<SentRequest> all(String request) => [
+    for (final candidate in sent)
+      if ('$candidate' == request) candidate,
+  ];
+
   int count(String request) => log.where((entry) => entry == request).length;
 
   @override
@@ -60,9 +70,13 @@ class FakeAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
-    final request = SentRequest(options.method, options.uri.path, {
-      ...options.headers,
-    }, options.data);
+    final request = SentRequest(
+      options.method,
+      options.uri.path,
+      options.uri.queryParameters,
+      {...options.headers},
+      options.data,
+    );
     sent.add(request);
 
     final queue = _replies['$request'];
@@ -71,6 +85,7 @@ class FakeAdapter implements HttpClientAdapter {
       throw StateError('没有给 $request 预设回应');
     }
     var reply = queue.length > 1 ? queue.removeAt(0) : queue.single;
+    if (reply is ReplyTo) reply = reply(request);
     if (reply is Future<Object>) reply = await reply;
     if (reply is! FakeReply) throw reply;
 

@@ -1,6 +1,7 @@
 """登记拉货要看的：这张丝印单的裁片能送到哪张车缝单、各能拉多少；上一笔登记上没有。"""
 from decimal import Decimal
 
+from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.http import Http404
 from django.utils import timezone
@@ -10,6 +11,7 @@ from apps.access_control.module_operations import CUT_PIECE_PRINTING
 from apps.access_control.module_policy import has_permission
 from apps.core.api.concurrency import etag_for_instance
 
+from .material_flow import lock_request
 from .models import TubeOutsourcingOrder
 from .part_flow_sources import input_dispatched, part_source_context
 from .plan_models import SewingGroupRecord
@@ -95,8 +97,12 @@ def pickup_targets(order, request, permission):
             'targets': [_target(printing, sewing.get(printing.product_line_id), request, permission) for printing in printings]}
 
 
+@transaction.atomic
 def pickup_result(request, request_id):
     """他自己用这个编号登记的拉货在不在。合单那一笔的编号记在合单记录上。"""
+    # 那一笔可能还在保存（手机等不及先断了）：和保存用同一把锁，等它办完再看；等太久返回 503，手机当作还不知道。
+    for kind in ('plan-dispatch', 'sewing-group-action'):
+        lock_request(kind, request_id)
     return (TubeOutsourcingOrder.objects.filter(client_request_id=request_id, source_kind='PROCESSOR', is_plan=False,
                                                 created_by_employee=request.employee).exists()
             or SewingGroupRecord.objects.filter(client_request_id=request_id, kind='DISPATCH', voided_at__isnull=True,

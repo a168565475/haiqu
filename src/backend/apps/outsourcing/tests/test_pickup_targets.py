@@ -1,5 +1,6 @@
 """登记拉货前看的“送到哪、能拉多少”，和登记完问的“上一笔登记上没有”。"""
 import uuid
+from unittest.mock import patch
 
 from django.db import connection
 from django.test import override_settings
@@ -8,6 +9,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
+from apps.outsourcing.material_flow import lock_request
 from apps.outsourcing.models import TubeOutsourcingLine, TubeOutsourcingOrder
 from apps.outsourcing.plan_models import SewingGroupRecord
 
@@ -128,6 +130,21 @@ class PickupTargetsTests(TargetsFixture, APITestCase):
         self.assertFalse(self.result(body['client_request_id']))
         self.assertEqual(self.post(body).status_code, 200)
         self.assertTrue(self.result(body['client_request_id']))
+
+    def test_pickup_result_waits_for_a_save_that_is_still_running(self):
+        """手机等不及先断了，那一笔服务器上可能还在存：不能抢先答没登记上，外协会再登一笔。"""
+        for kind in ('plan-dispatch', 'sewing-group-action'):  # 单产品、合单各用各的锁
+            with self.subTest(kind=kind):
+                request_id, saving = str(uuid.uuid4()), connection.copy()
+                self.addCleanup(saving.close)
+                saving.set_autocommit(False)
+                with patch('apps.outsourcing.material_flow.connection', saving):
+                    lock_request(kind, request_id)
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout = '300ms'")
+                self.assertEqual(self.client.get(f'{PRINT}pickup-result/{request_id}/').status_code, 503)
+                saving.rollback()
+                self.assertFalse(self.result(request_id))
 
     def test_pickup_result_is_false_for_someone_elses_id(self):
         body = self.body(5)

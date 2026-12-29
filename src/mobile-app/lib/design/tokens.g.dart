@@ -1,0 +1,241 @@
+// 由 tool/gen_tokens.dart 从 design/tokens.json 生成，不要手改。
+// dart format off
+
+import 'package:material_ui/material_ui.dart';
+
+class AppTokens extends ThemeExtension<AppTokens> {
+  const AppTokens({
+    this.brand = const Color(0xFF16263A),
+    this.accent = const Color(0xFF2A6CB8),
+    this.tint = const Color(0xFFE6EFF9),
+    this.ink = const Color(0xFF1B2430),
+    this.paper = const Color(0xFFFFFFFF),
+    this.floor = const Color(0xFFF3F5F7),
+    this.line = const Color(0xFFDDE2E8),
+    this.t2 = const Color(0xFF5B6778),
+    this.t3 = const Color(0xFF9AA5B3),
+    this.red = const Color(0xFFD7352E),
+    this.green = const Color(0xFF12824A),
+    this.tabIdle = const Color(0xFF8A94A2),
+    this.chevron = const Color(0xFFB0B8C3),
+    this.accentOff = const Color(0xFFC5D2E2),
+    this.onBrand = const Color(0xFFFFFFFF),
+    this.onBrandSoft = const Color(0x99FFFFFF),
+    this.onBrandGo = const Color(0x80FFFFFF),
+    this.onBrandZero = const Color(0x52FFFFFF),
+    this.onBrandLine = const Color(0x24FFFFFF),
+    this.radius = const AppRadius(),
+    this.space = const AppSpace(),
+    this.size = const AppSize(),
+    this.text = const AppText(),
+  });
+
+  final Color brand;
+  final Color accent;
+  final Color tint;
+  final Color ink;
+  final Color paper;
+  final Color floor;
+  final Color line;
+  final Color t2;
+  final Color t3;
+  final Color red;
+  final Color green;
+  final Color tabIdle;
+  final Color chevron;
+  final Color accentOff;
+  final Color onBrand;
+  final Color onBrandSoft;
+  final Color onBrandGo;
+  final Color onBrandZero;
+  final Color onBrandLine;
+  final AppRadius radius;
+  final AppSpace space;
+  final AppSize size;
+  final AppText text;
+
+  @override
+  AppTokens copyWith({
+    Color? brand,
+    Color? accent,
+    Color? tint,
+    Color? ink,
+    Color? paper,
+    Color? floor,
+    Color? line,
+    Color? t2,
+    Color? t3,
+    Color? red,
+    Color? green,
+    Color? tabIdle,
+    Color? chevron,
+    Color? accentOff,
+    Color? onBrand,
+    Color? onBrandSoft,
+    Color? onBrandGo,
+    Color? onBrandZero,
+    Color? onBrandLine,
+    AppRadius? radius,
+    AppSpace? space,
+    AppSize? size,
+    AppText? text,
+  }) => AppTokens(
+    brand: brand ?? this.brand,
+    accent: accent ?? this.accent,
+    tint: tint ?? this.tint,
+    ink: ink ?? this.ink,
+    paper: paper ?? this.paper,
+    floor: floor ?? this.floor,
+    line: line ?? this.line,
+    t2: t2 ?? this.t2,
+    t3: t3 ?? this.t3,
+    red: red ?? this.red,
+    green: green ?? this.green,
+    tabIdle: tabIdle ?? this.tabIdle,
+    chevron: chevron ?? this.chevron,
+    accentOff: accentOff ?? this.accentOff,
+    onBrand: onBrand ?? this.onBrand,
+    onBrandSoft: onBrandSoft ?? this.onBrandSoft,
+    onBrandGo: onBrandGo ?? this.onBrandGo,
+    onBrandZero: onBrandZero ?? this.onBrandZero,
+    onBrandLine: onBrandLine ?? this.onBrandLine,
+    radius: radius ?? this.radius,
+    space: space ?? this.space,
+    size: size ?? this.size,
+    text: text ?? this.text,
+  );
+
+  /// 只有一套样式，不做两套之间的渐变。
+  @override
+  AppTokens lerp(AppTokens? other, double t) => t < 0.5 ? this : other ?? this;
+}
+
+class AppRadius {
+  const AppRadius();
+
+  double get plate => 4;
+  double get badge => 6;
+  double get key => 10;
+  double get card => 14;
+  double get pill => 15;
+  double get sheet => 24;
+}
+
+class AppSpace {
+  const AppSpace();
+
+  double get page => 16;
+  double get header => 20;
+  double get section => 8;
+  double get headerIcon => 14;
+  double get headerPlain => 18;
+  double get headerWho => 22;
+  double get boardTop => 10;
+  double get boardBottom => 4;
+  double get boardGo => 4;
+  double get goInset => 5;
+  double get sectionTop => 15;
+  double get sectionBottom => 5;
+  double get sectionCount => 6;
+  double get row => 11;
+  double get rowGap => 12;
+  double get rowSub => 2;
+  double get rowNumber => 8;
+  double get sideNumber => 2;
+  double get plateX => 6;
+  double get plateY => 2;
+  double get tabTop => 6;
+  double get tabText => 2;
+  double get groupTab => 22;
+  double get groupTabTop => 6;
+  double get groupTop => 16;
+  double get groupBottom => 8;
+  double get keyLeft => 12;
+  double get keyRight => 8;
+  double get keyGap => 8;
+  double get badgeX => 5;
+  double get navLeft => 10;
+  double get navGap => 4;
+  double get kv => 13;
+  double get kvGo => 2;
+  double get action => 10;
+  double get actionGap => 16;
+  double get field => 16;
+  double get fieldGap => 12;
+  double get error => 2;
+  double get sheetTop => 32;
+  double get sheetX => 20;
+  double get sheetTitle => 8;
+  double get sheetButton => 20;
+  double get brandLeft => 28;
+  double get emptyTop => 76;
+  double get emptyX => 24;
+  double get emptyTitle => 18;
+  double get buttonX => 26;
+}
+
+class AppSize {
+  const AppSize();
+
+  double get hairline => 0.5;
+  double get boardLine => 1;
+  double get badLine => 1.5;
+  double get tabMark => 3;
+  double get icon => 24;
+  double get iconBack => 28;
+  double get iconGo => 18;
+  double get bar => 46;
+  double get tabBar => 59;
+  double get tabPillWidth => 58;
+  double get tabPillHeight => 30;
+  double get board => 58;
+  double get groupTabs => 40;
+  double get key => 54;
+  double get keyColumns => 3;
+  double get badge => 22;
+  double get field => 54;
+  double get fieldLabel => 66;
+  double get button => 52;
+  double get sheetButton => 54;
+  double get smallButton => 46;
+  double get sheet => 392;
+  double get brandTop => 214;
+}
+
+class AppText {
+  const AppText();
+
+  TextStyle get title => const TextStyle(fontSize: 26, height: 37 / 26, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0.5);
+  TextStyle get who => const TextStyle(fontSize: 26, height: 46 / 26, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get navTitle => const TextStyle(fontSize: 20, height: 28 / 20, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get sub => const TextStyle(fontSize: 14, height: 20 / 14, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get board => const TextStyle(fontSize: 17, height: 24 / 17, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get boardNumber => const TextStyle(fontSize: 42, height: 42 / 42, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get section => const TextStyle(fontSize: 15, height: 21 / 15, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get sectionNumber => const TextStyle(fontSize: 16, height: 19 / 16, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get row => const TextStyle(fontSize: 17, height: 24 / 17, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get rowSub => const TextStyle(fontSize: 13, height: 19 / 13, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get rowNumber => const TextStyle(fontSize: 14.5, height: 19 / 14.5, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0.3, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get side => const TextStyle(fontSize: 14, height: 20 / 14, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get sideNumber => const TextStyle(fontSize: 15.5, height: 20 / 15.5, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get plate => const TextStyle(fontSize: 12, height: 16 / 12, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get tab => const TextStyle(fontSize: 11, height: 15 / 11, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get tabOn => const TextStyle(fontSize: 11, height: 15 / 11, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get groupTab => const TextStyle(fontSize: 16, height: 22 / 16, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get groupTabOn => const TextStyle(fontSize: 16, height: 22 / 16, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get key => const TextStyle(fontSize: 15, height: 21 / 15, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get badge => const TextStyle(fontSize: 15, height: 22 / 15, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get kv => const TextStyle(fontSize: 17, height: 24 / 17, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get kvStrong => const TextStyle(fontSize: 17, height: 24 / 17, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get kvNumber => const TextStyle(fontSize: 19, height: 24 / 19, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0.3, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get secret => const TextStyle(fontSize: 20, height: 24 / 20, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 3);
+  TextStyle get fieldLabel => const TextStyle(fontSize: 16, height: 22 / 16, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get fieldNumber => const TextStyle(fontSize: 21, height: 26 / 21, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0.6, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get error => const TextStyle(fontSize: 14, height: 20 / 14, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get button => const TextStyle(fontSize: 17, height: 24 / 17, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get smallButton => const TextStyle(fontSize: 16, height: 22 / 16, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get empty => const TextStyle(fontSize: 16, height: 22 / 16, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get emptyTitle => const TextStyle(fontSize: 18, height: 25 / 18, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even);
+  TextStyle get brand => const TextStyle(fontSize: 54, height: 76 / 54, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 6);
+  TextStyle get sheetTitle => const TextStyle(fontSize: 22, height: 31 / 22, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even);
+}

@@ -9,6 +9,8 @@ import 'config.dart';
 import 'cookie_storage.dart';
 import 'device.dart';
 
+const _logoutPatience = Duration(seconds: 5);
+
 sealed class SessionState {}
 
 /// 还没问过服务器，或者没问到。
@@ -81,14 +83,18 @@ class SessionController extends Notifier<SessionState> {
     }
   }
 
-  /// 没网时服务器那边作废不了，但这台手机照样退出。
+  /// 没网时服务器那边作废不了，但这台手机照样退出，也不让人一直等。
   Future<void> logout() async {
+    await _tellServer().timeout(_logoutPatience, onTimeout: () {});
+    await _api.clearCookies();
+    state = SignedOut();
+  }
+
+  Future<void> _tellServer() async {
     await _ignoringErrors(
       () async => _api.delete('/api/v1/app/devices/${await deviceId()}/'),
     );
     await _ignoringErrors(() => _api.post('/api/auth/logout/'));
-    await _api.clearCookies();
-    state = SignedOut();
   }
 
   /// 任何请求收到 401 时由 [ApiClient] 调。

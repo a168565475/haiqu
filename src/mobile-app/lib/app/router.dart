@@ -7,6 +7,7 @@ import '../core/startup.dart';
 import '../core/strings.dart';
 import '../design/components/components.dart';
 import '../features/auth/login_page.dart';
+import '../features/me/change_password_page.dart';
 import '../features/me/me_page.dart';
 import '../features/todo/todo_page.dart';
 import '../features/update/update_page.dart';
@@ -48,6 +49,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           _branch(Routes.me, (_) => const MePage()),
         ],
       ),
+      _page(Routes.password, (_, _) => const ChangePasswordPage()),
       _page(
         '${Routes.entry}/:key',
         (context, state) =>

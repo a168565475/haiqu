@@ -21,12 +21,14 @@ Future<String> _loadOrCreate() async {
   return created;
 }
 
+Future<String> appVersion() async => (await PackageInfo.fromPlatform()).version;
+
 /// 登记设备时报给服务器的几项。
 Future<Map<String, dynamic>> deviceRegistration() async => {
   'device_id': await deviceId(),
   'platform': Platform.isIOS ? 'IOS' : 'ANDROID',
   'model': '',
-  'app_version': (await PackageInfo.fromPlatform()).version,
+  'app_version': await appVersion(),
   'push_token': '',
 };
 

@@ -37,7 +37,7 @@ class FakeAdapter implements HttpClientAdapter {
   final _replies = <String, List<Object>>{};
   final sent = <SentRequest>[];
 
-  /// [reply] 是 [FakeReply]，或者要抛出的异常。
+  /// [reply] 是 [FakeReply]，或者它的 Future（可以一直不回），或者要抛出的异常。
   void on(String request, Object reply) =>
       _replies.putIfAbsent(request, () => []).add(reply);
 
@@ -64,7 +64,8 @@ class FakeAdapter implements HttpClientAdapter {
 
     final queue = _replies['$request'];
     if (queue == null) throw StateError('没有给 $request 预设回应');
-    final reply = queue.length > 1 ? queue.removeAt(0) : queue.single;
+    var reply = queue.length > 1 ? queue.removeAt(0) : queue.single;
+    if (reply is Future<FakeReply>) reply = await reply;
     if (reply is! FakeReply) throw reply;
 
     final isHtml = reply.html != null;

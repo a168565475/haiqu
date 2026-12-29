@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 
 import 'api_error.dart';
 import 'app_config.dart';
+import 'device.dart';
 import 'session.dart';
 
 sealed class StartupState {}
@@ -68,7 +68,7 @@ class StartupController extends Notifier<StartupState> {
   }
 
   Future<bool> _blockIfOld(AppConfig config) async {
-    final current = (await PackageInfo.fromPlatform()).version;
+    final current = await appVersion();
     if (!ref.mounted || !mustUpdate(current, config.minVersion)) return false;
     state = UpdateRequired(
       current: current,

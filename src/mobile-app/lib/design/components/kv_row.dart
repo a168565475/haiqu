@@ -63,6 +63,7 @@ class SecretRow extends StatelessWidget {
     required this.hint,
     this.error,
     this.onChanged,
+    this.onSubmitted,
   });
 
   final String label;
@@ -70,6 +71,7 @@ class SecretRow extends StatelessWidget {
   final String hint;
   final String? error;
   final ValueChanged<String>? onChanged;
+  final VoidCallback? onSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -84,6 +86,7 @@ class SecretRow extends StatelessWidget {
         secret: true,
         alignEnd: true,
         onChanged: onChanged,
+        onSubmitted: onSubmitted,
       ),
     );
   }

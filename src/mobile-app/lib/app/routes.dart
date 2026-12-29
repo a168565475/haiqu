@@ -9,6 +9,7 @@ abstract final class Routes {
   static const todo = '/todo';
   static const workbench = '/workbench';
   static const me = '/me';
+  static const password = '/password';
   static const entry = '/entry';
   static const target = '/target';
 
@@ -17,6 +18,8 @@ abstract final class Routes {
 
 /// 页面里要打开别的页面时用。打开的都盖在标签上面，带返回。
 extension OpenPages on BuildContext {
+  void openPassword() => push(Routes.password);
+
   void openEntry(String key) => push('${Routes.entry}/$key');
 
   void openTarget(Map<String, dynamic> target) =>

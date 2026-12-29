@@ -1,0 +1,31 @@
+name: erp
+description: 嗨趣 ERP 手机 App
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.4
+
+# 版本都固定，升级时一个个改。
+dependencies:
+  flutter:
+    sdk: flutter
+  cookie_jar: 4.0.9
+  dio: 5.12.0
+  dio_cookie_manager: 3.5.0
+  flutter_riverpod: 3.5.0
+  flutter_secure_storage: 11.2.0
+  flutter_svg: 2.6.0
+  go_router: 18.2.1
+  # Flutter 3.47 起界面库从 SDK 里拆出来的官方包，新工程模板自带。
+  material_ui: 1.14.0
+  package_info_plus: 10.2.2
+  url_launcher: 6.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: 6.0.0
+
+flutter:
+  uses-material-design: true

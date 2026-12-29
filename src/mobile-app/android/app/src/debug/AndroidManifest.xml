@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 明文 HTTP 只在调试包里放开，用来连本机 8080。 -->
+    <application android:usesCleartextTraffic="true"/>
+</manifest>

@@ -1,0 +1,51 @@
+# 嗨趣 手机 App
+
+Flutter 工程，第一版只出安卓包。方案在 `docs/superpowers/specs/2026-12-29-mobile-app-design.md`，设计稿在 `docs/designs/mobile_app_202612/`。
+
+## 环境
+
+| 工具 | 版本 |
+| --- | --- |
+| Flutter | 3.50.4（Dart 3.14.4） |
+| JDK | Temurin 17.0.21 |
+| 安卓 SDK | 平台 36 和 35、build-tools 36.0.0、NDK 28.2.13676358、CMake 3.22.1（平台 35 和 CMake 是 `path_provider` 带的 `jni` 要的） |
+| 安卓模拟器 | `haiqu_a36`（安卓 16，arm64） |
+
+全部装在 `~/development`，每个终端先跑：
+
+```sh
+source ~/development/env.sh
+```
+
+## 跑起来
+
+```sh
+emulator -avd haiqu_a36 -no-snapshot -no-boot-anim -no-audio
+adb reverse tcp:8080 tcp:8080
+flutter run
+```
+
+App 默认连 `http://127.0.0.1:8080`，`adb reverse` 把它接到电脑上的 8080。不要用 `10.0.2.2`，后端会拒。模拟器重启以后 `adb reverse` 要再跑一次。用完 `adb emu kill`。
+
+## 检查
+
+```sh
+flutter analyze
+flutter test
+```
+
+## 出包
+
+调试包（连本机，不给人用）：
+
+```sh
+flutter build apk --debug
+```
+
+正式包要带正式站地址，只许 HTTPS：
+
+```sh
+flutter build apk --release --dart-define=API_BASE=https://正式站地址
+```
+
+正式包的签名还没配，签名文件和密码不进仓库。

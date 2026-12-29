@@ -16,6 +16,7 @@ abstract final class AppIcons {
   static const plus = 'assets/icons/plus.svg';
   static const history = 'assets/icons/history.svg';
   static const up = 'assets/icons/up.svg';
+  static const clear = 'assets/icons/x.svg';
 }
 
 class AppIcon extends StatelessWidget {

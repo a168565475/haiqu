@@ -24,6 +24,14 @@ class AppTokens extends ThemeExtension<AppTokens> {
     this.onBrandGo = const Color(0x80FFFFFF),
     this.onBrandZero = const Color(0x52FFFFFF),
     this.onBrandLine = const Color(0x24FFFFFF),
+    this.track = const Color(0xFFE4E8ED),
+    this.boxLine = const Color(0xFFCDD4DE),
+    this.boxFocus = const Color(0xFFF2F7FD),
+    this.boxBlank = const Color(0xFFB8C0CB),
+    this.radio = const Color(0xFFC3CBD6),
+    this.radioOff = const Color(0xFFE1E5EA),
+    this.reject = const Color(0xFFEDF0F3),
+    this.shade = const Color(0x750E1621),
     this.radius = const AppRadius(),
     this.space = const AppSpace(),
     this.size = const AppSize(),
@@ -49,6 +57,14 @@ class AppTokens extends ThemeExtension<AppTokens> {
   final Color onBrandGo;
   final Color onBrandZero;
   final Color onBrandLine;
+  final Color track;
+  final Color boxLine;
+  final Color boxFocus;
+  final Color boxBlank;
+  final Color radio;
+  final Color radioOff;
+  final Color reject;
+  final Color shade;
   final AppRadius radius;
   final AppSpace space;
   final AppSize size;
@@ -75,6 +91,14 @@ class AppTokens extends ThemeExtension<AppTokens> {
     Color? onBrandGo,
     Color? onBrandZero,
     Color? onBrandLine,
+    Color? track,
+    Color? boxLine,
+    Color? boxFocus,
+    Color? boxBlank,
+    Color? radio,
+    Color? radioOff,
+    Color? reject,
+    Color? shade,
     AppRadius? radius,
     AppSpace? space,
     AppSize? size,
@@ -99,6 +123,14 @@ class AppTokens extends ThemeExtension<AppTokens> {
     onBrandGo: onBrandGo ?? this.onBrandGo,
     onBrandZero: onBrandZero ?? this.onBrandZero,
     onBrandLine: onBrandLine ?? this.onBrandLine,
+    track: track ?? this.track,
+    boxLine: boxLine ?? this.boxLine,
+    boxFocus: boxFocus ?? this.boxFocus,
+    boxBlank: boxBlank ?? this.boxBlank,
+    radio: radio ?? this.radio,
+    radioOff: radioOff ?? this.radioOff,
+    reject: reject ?? this.reject,
+    shade: shade ?? this.shade,
     radius: radius ?? this.radius,
     space: space ?? this.space,
     size: size ?? this.size,
@@ -118,6 +150,9 @@ class AppRadius {
   double get key => 10;
   double get card => 14;
   double get pill => 15;
+  double get chip => 16;
+  double get dialog => 16;
+  double get pickSheet => 18;
   double get sheet => 24;
 }
 
@@ -171,6 +206,60 @@ class AppSpace {
   double get emptyX => 24;
   double get emptyTitle => 18;
   double get buttonX => 26;
+  double get craftTab => 26;
+  double get craftTabTop => 7;
+  double get craftTabCount => 5;
+  double get chipBarTop => 10;
+  double get chipBarBottom => 2;
+  double get chipX => 14;
+  double get chipGap => 8;
+  double get nameSoft => 6;
+  double get ticketTop => 13;
+  double get ticketBottom => 14;
+  double get ticketGap => 12;
+  double get ticketMeta => 5;
+  double get ticketMetaGap => 8;
+  double get ticketBar => 11;
+  double get craftTop => 14;
+  double get craftBottom => 6;
+  double get heroTop => 4;
+  double get heroBottom => 16;
+  double get heroSoft => 8;
+  double get heroMeta => 4;
+  double get heroEnds => 18;
+  double get heroBar => 10;
+  double get heroShort => 8;
+  double get heroShortNumber => 4;
+  double get rowSubNumber => 6;
+  double get titleTop => 14;
+  double get titleBottom => 12;
+  double get titleNumber => 2;
+  double get quantity => 9;
+  double get quantityGap => 10;
+  double get quantityNote => 1;
+  double get quantityNoteNumber => 3;
+  double get quantityX => 12;
+  double get sum => 16;
+  double get note => 8;
+  double get searchLeft => 12;
+  double get searchRight => 10;
+  double get pickTop => 20;
+  double get pickTitle => 6;
+  double get pickBottom => 6;
+  double get pickNumber => 8;
+  double get doneTop => 24;
+  double get doneBottom => 18;
+  double get doneNumber => 8;
+  double get doneUnit => 6;
+  double get doneName => 28;
+  double get dialogEdge => 28;
+  double get dialogTop => 22;
+  double get dialogX => 20;
+  double get dialogBottom => 16;
+  double get dialogText => 8;
+  double get dialogNumber => 2;
+  double get dialogButtons => 18;
+  double get dialogButtonGap => 10;
 }
 
 class AppSize {
@@ -199,6 +288,25 @@ class AppSize {
   double get sheet => 392;
   double get brandTop => 214;
   double get brandArea => 452;
+  double get craftTabs => 42;
+  double get chip => 32;
+  double get ticketMeta => 20;
+  double get ticketBar => 4;
+  double get heroBar => 8;
+  double get tableHead => 30;
+  double get tableLine => 48;
+  double get tableLineTwo => 58;
+  double get tableNumber => 68;
+  double get quantityWidth => 108;
+  double get quantityHeight => 46;
+  double get focusLine => 2;
+  double get quantityCursor => 26;
+  double get search => 38;
+  double get searchCursor => 21;
+  double get iconClear => 20;
+  double get radio => 22;
+  double get radioLine => 2;
+  double get radioOn => 7;
 }
 
 class AppText {
@@ -238,4 +346,32 @@ class AppText {
   TextStyle get emptyTitle => const TextStyle(fontSize: 18, height: 25 / 18, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
   TextStyle get brand => const TextStyle(fontSize: 54, height: 76 / 54, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 6);
   TextStyle get sheetTitle => const TextStyle(fontSize: 22, height: 31 / 22, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get caption => const TextStyle(fontSize: 13, height: 18 / 13, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get chip => const TextStyle(fontSize: 14, height: 20 / 14, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get chipOn => const TextStyle(fontSize: 14, height: 20 / 14, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get ticket => const TextStyle(fontSize: 18, height: 25 / 18, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get ticketNumber => const TextStyle(fontSize: 32, height: 27 / 32, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get taskNumber => const TextStyle(fontSize: 15.5, height: 19 / 15.5, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0.3, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get hero => const TextStyle(fontSize: 24, height: 34 / 24, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get heroNumber => const TextStyle(fontSize: 42, height: 40 / 42, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get short => const TextStyle(fontSize: 15, height: 21 / 15, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get tableNumber => const TextStyle(fontSize: 21, height: 26 / 21, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get tableSub => const TextStyle(fontSize: 13, height: 17 / 13, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get name => const TextStyle(fontSize: 20, height: 28 / 20, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get link => const TextStyle(fontSize: 15, height: 21 / 15, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get limitNumber => const TextStyle(fontSize: 14.5, height: 19 / 14.5, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get quantity => const TextStyle(fontSize: 27, height: 32 / 27, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get sum => const TextStyle(fontSize: 13, height: 16 / 13, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get sumNumber => const TextStyle(fontSize: 32, height: 30 / 32, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get note => const TextStyle(fontSize: 14, height: 20 / 14, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get search => const TextStyle(fontSize: 20, height: 24 / 20, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0.4, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get pickTitle => const TextStyle(fontSize: 18, height: 25 / 18, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get pick => const TextStyle(fontSize: 17, height: 24 / 17, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get pickNumber => const TextStyle(fontSize: 26, height: 26 / 26, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get pickUnit => const TextStyle(fontSize: 13, height: 15 / 13, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get done => const TextStyle(fontSize: 17, height: 24 / 17, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get doneNumber => const TextStyle(fontSize: 80, height: 72 / 80, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get dialogTitle => const TextStyle(fontSize: 19, height: 27 / 19, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get dialogText => const TextStyle(fontSize: 16, height: 24 / 16, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
+  TextStyle get dialogNumber => const TextStyle(fontSize: 18, height: 24 / 18, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
 }

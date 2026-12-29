@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'tokens.g.dart';
 
+export 'tokens.g.dart';
+
 ThemeData buildTheme() {
   const tokens = AppTokens();
   return ThemeData(

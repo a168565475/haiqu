@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../icons.dart';
 import '../theme.dart';
+import 'go_arrow.dart';
 import 'label.dart';
 import 'num.dart';
 import 'tap.dart';
@@ -77,21 +77,7 @@ class BoardRow extends StatelessWidget {
             ),
             SizedBox(width: tokens.space.boardGo),
             // 没有箭头时照样留出它的位置，数字才上下对齐。
-            SizedBox(
-              width: tokens.size.iconGo - tokens.space.goInset,
-              height: tokens.size.iconGo,
-              child: opens
-                  ? OverflowBox(
-                      alignment: Alignment.centerLeft,
-                      maxWidth: tokens.size.iconGo,
-                      child: AppIcon(
-                        AppIcons.go,
-                        size: tokens.size.iconGo,
-                        color: tokens.onBrandGo,
-                      ),
-                    )
-                  : null,
-            ),
+            GoArrow(color: opens ? tokens.onBrandGo : null),
           ],
         ),
       ),

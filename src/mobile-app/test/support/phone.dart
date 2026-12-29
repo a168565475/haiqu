@@ -27,8 +27,11 @@ extension Phone on WidgetTester {
   }
 
   /// 把几个组件从上往下排开，高度刚好包住。
-  Future<void> pumpComponents(List<Widget> children) async {
-    usePhone();
+  Future<void> pumpComponents(
+    List<Widget> children, {
+    double height = 844,
+  }) async {
+    usePhone(height: height);
     await pumpWidget(
       MaterialApp(
         debugShowCheckedModeBanner: false,

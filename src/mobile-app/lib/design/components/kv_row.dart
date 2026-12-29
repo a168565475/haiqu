@@ -1,25 +1,58 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../icons.dart';
 import '../theme.dart';
-import 'label.dart';
 import 'field.dart';
+import 'go_arrow.dart';
+import 'label.dart';
 import 'num.dart';
 import 'tap.dart';
+
+/// 一行里右边的内容：字，或者用数字字体的单号、日期。
+sealed class KvPart {
+  const KvPart(this.text);
+
+  final String text;
+}
+
+class KvText extends KvPart {
+  const KvText(super.text);
+}
+
+class KvNumber extends KvPart {
+  const KvNumber(super.text);
+}
 
 /// `.kv`：左边名字，右边是数字、箭头，或者都没有。
 class KvRow extends StatelessWidget {
   const KvRow({super.key, required this.label, this.number, this.onTap})
-    : inSheet = false;
+    : inSheet = false,
+      value = null,
+      arrow = onTap != null;
 
   /// 登录面板里的一行：左右不再留边，名字灰、数字黑。
   const KvRow.sheet({super.key, required this.label, this.number})
     : inSheet = true,
+      value = null,
+      arrow = false,
       onTap = null;
+
+  /// `.val`：右边是填好的内容，名字灰、内容黑，几样之间空一个字。
+  /// 眼下不能点、但本来能点的，用 [arrow] 留住箭头。
+  const KvRow.value({
+    super.key,
+    required this.label,
+    required List<KvPart> this.value,
+    this.onTap,
+    bool arrow = false,
+  }) : inSheet = false,
+       number = null,
+       arrow = arrow || onTap != null;
 
   final String label;
   final String? number;
+  final List<KvPart>? value;
   final VoidCallback? onTap;
+  final bool arrow;
   final bool inSheet;
 
   @override
@@ -30,25 +63,75 @@ class KvRow extends StatelessWidget {
       child: _KvFrame(
         flush: inSheet,
         label: label,
-        labelColor: inSheet ? tokens.t2 : tokens.ink,
+        labelColor: inSheet || value != null ? tokens.t2 : tokens.ink,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.end,
           spacing: tokens.space.kvGo,
           children: [
             if (number != null)
               Num(number!, color: inSheet ? tokens.ink : tokens.t2),
-            if (onTap != null)
-              // 箭头图形右边有空，往外挪一点才和别的行对齐。
-              Transform.translate(
-                offset: Offset(tokens.space.goInset, 0),
-                child: AppIcon(
-                  AppIcons.go,
-                  size: tokens.size.iconGo,
-                  color: tokens.chevron,
-                ),
-              ),
+            if (value != null) Flexible(child: _value(context)),
+            if (arrow) GoArrow(color: tokens.chevron),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _value(BuildContext context) {
+    final tokens = context.tokens;
+    return Label.rich(
+      TextSpan(
+        children: [
+          for (final (index, part) in value!.indexed) ...[
+            if (index > 0) const TextSpan(text: '　'),
+            TextSpan(
+              text: part.text,
+              style: part is KvNumber ? tokens.text.kvNumber : null,
+            ),
+          ],
+        ],
+      ),
+      maxLines: 1,
+      style: tokens.text.kvStrong.copyWith(color: tokens.ink),
+    );
+  }
+}
+
+/// `.kv` 里直接打字的一行，如备注。
+class InputRow extends StatelessWidget {
+  const InputRow({
+    super.key,
+    required this.label,
+    required this.controller,
+    required this.hint,
+    this.locked = false,
+    this.onChanged,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final String hint;
+
+  /// 样子不变，只是不能改。
+  final bool locked;
+  final ValueChanged<String>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return _KvFrame(
+      label: label,
+      labelColor: tokens.t2,
+      child: PlainInput(
+        controller: controller,
+        hint: hint,
+        style: tokens.text.kvStrong,
+        alignEnd: true,
+        hangCursor: true,
+        enabled: !locked,
+        onChanged: onChanged,
+        onSubmitted: () {},
       ),
     );
   }

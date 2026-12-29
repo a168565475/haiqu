@@ -116,6 +116,9 @@ class FieldError extends StatelessWidget {
   }
 }
 
+/// 光标宽 2，加上它和字之间的 1。
+const _cursorRoom = 3.0;
+
 /// 没有边框的输入，[AppField] 和密码行共用。
 class PlainInput extends StatelessWidget {
   const PlainInput({
@@ -123,9 +126,16 @@ class PlainInput extends StatelessWidget {
     required this.controller,
     required this.hint,
     this.focusNode,
+    this.style,
+    this.hintStyle,
     this.number = false,
     this.secret = false,
     this.alignEnd = false,
+    this.hangCursor = false,
+    this.enabled = true,
+    this.autofocus = false,
+    this.digits = false,
+    this.cursorHeight,
     this.onChanged,
     this.onSubmitted,
     this.formatters,
@@ -134,9 +144,24 @@ class PlainInput extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode? focusNode;
   final String hint;
+
+  /// 不给就看 [number] 和 [secret]。颜色没写时是黑的。
+  final TextStyle? style;
+
+  /// 不给就是 `.ph` 的灰字。
+  final TextStyle? hintStyle;
   final bool number;
   final bool secret;
   final bool alignEnd;
+
+  /// 字贴着右边，光标伸到外面去。不写的话字的右边总留着光标的位置。
+  final bool hangCursor;
+  final bool enabled;
+  final bool autofocus;
+
+  /// 弹数字键盘。
+  final bool digits;
+  final double? cursorHeight;
   final ValueChanged<String>? onChanged;
   final VoidCallback? onSubmitted;
   final List<TextInputFormatter>? formatters;
@@ -144,14 +169,19 @@ class PlainInput extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final style = number
-        ? tokens.text.fieldNumber
-        : secret
-        ? tokens.text.secret
-        : tokens.text.kv;
+    final style =
+        this.style ??
+        (number
+            ? tokens.text.fieldNumber
+            : secret
+            ? tokens.text.secret
+            : tokens.text.kv);
     final input = TextField(
       controller: controller,
       focusNode: focusNode,
+      enabled: enabled,
+      autofocus: autofocus,
+      cursorHeight: cursorHeight,
       onChanged: onChanged,
       onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
       textInputAction: onSubmitted == null
@@ -161,9 +191,9 @@ class PlainInput extends StatelessWidget {
       obscureText: secret,
       autocorrect: false,
       enableSuggestions: false,
-      keyboardType: TextInputType.text,
+      keyboardType: digits ? TextInputType.number : TextInputType.text,
       textAlign: alignEnd ? TextAlign.end : TextAlign.start,
-      style: style.copyWith(color: tokens.ink),
+      style: style.copyWith(color: style.color ?? tokens.ink),
       strutStyle: fixedLine(context, style),
       decoration: const InputDecoration.collapsed(hintText: null),
     );
@@ -174,10 +204,17 @@ class PlainInput extends StatelessWidget {
         ValueListenableBuilder(
           valueListenable: controller,
           builder: (_, value, _) => value.text.isEmpty
-              ? Label(hint, style: tokens.text.kv.copyWith(color: tokens.t3))
+              ? Label(
+                  hint,
+                  style: hintStyle ?? tokens.text.kv.copyWith(color: tokens.t3),
+                )
               : const SizedBox.shrink(),
         ),
-        input,
+        // 一直套着它：套上又去掉，正在打字的框会丢掉光标。
+        Transform.translate(
+          offset: Offset(hangCursor ? _cursorRoom : 0, 0),
+          child: input,
+        ),
       ],
     );
   }

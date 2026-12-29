@@ -22,3 +22,20 @@ class Num extends StatelessWidget {
     );
   }
 }
+
+/// 把一句话里的数字、日期、单号挑出来，好用数字字体显示。
+List<({String text, bool isNumber})> splitNumbers(String text) {
+  final parts = <({String text, bool isNumber})>[];
+  text.splitMapJoin(
+    RegExp(r'(?:[A-Z]{2,}-)?\d+(?:[-./:]\d+)*'),
+    onMatch: (match) {
+      parts.add((text: match[0]!, isNumber: true));
+      return '';
+    },
+    onNonMatch: (rest) {
+      if (rest.isNotEmpty) parts.add((text: rest, isNumber: false));
+      return '';
+    },
+  );
+  return parts;
+}

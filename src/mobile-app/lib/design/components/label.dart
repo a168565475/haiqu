@@ -40,6 +40,44 @@ class Label extends StatelessWidget {
   }
 }
 
+/// `.nm`：名字后面跟着颜色，颜色细一号，两样之间空 [gap]。
+class NameLabel extends StatelessWidget {
+  const NameLabel(
+    this.name, {
+    super.key,
+    required this.soft,
+    required this.style,
+    required this.gap,
+    this.maxLines,
+  });
+
+  final String name;
+  final String soft;
+  final TextStyle style;
+  final double gap;
+  final int? maxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    return Label.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: name),
+          if (soft.isNotEmpty) ...[
+            WidgetSpan(child: SizedBox(width: gap)),
+            TextSpan(text: soft, style: thin),
+          ],
+        ],
+      ),
+      style: style,
+      maxLines: maxLines,
+    );
+  }
+}
+
+/// 一行里要细一号的那几个字。
+const thin = TextStyle(fontWeight: FontWeight.w400);
+
 StrutStyle fixedLine(BuildContext context, TextStyle style) =>
     StrutStyle.fromTextStyle(
       DefaultTextStyle.of(context).style.merge(style),

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme.dart';
 import 'label.dart';
+import 'num.dart';
 import 'plate.dart';
 import 'tap.dart';
 
@@ -10,16 +11,28 @@ class ListRow extends StatelessWidget {
   const ListRow({
     super.key,
     required this.title,
+    this.soft = '',
+    this.tail = '',
     this.number = '',
     this.sub = '',
+    this.subNumber = '',
     this.side = '',
     this.tone = '',
     this.onTap,
   });
 
   final String title;
+
+  /// 标题后面细一号的字，如颜色。
+  final String soft;
+
+  /// 再后面的话，如“丝印还差 320”。
+  final String tail;
   final String number;
   final String sub;
+
+  /// 小字最后面的单号，如“送到顺发车缝 CF-2612-0093”。
+  final String subNumber;
   final String side;
 
   /// `danger` 红牌子，`action` 蓝牌子，空的是灰字。
@@ -43,8 +56,15 @@ class ListRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Label(
-                    title,
+                  Label.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(text: title),
+                        if (soft.isNotEmpty)
+                          TextSpan(text: ' $soft', style: thin),
+                        if (tail.isNotEmpty) TextSpan(text: '　$tail'),
+                      ],
+                    ),
                     maxLines: 1,
                     style: tokens.text.row.copyWith(color: tokens.ink),
                   ),
@@ -73,6 +93,10 @@ class ListRow extends StatelessWidget {
             WidgetSpan(child: SizedBox(width: tokens.space.rowNumber)),
           ],
           TextSpan(text: sub),
+          if (subNumber.isNotEmpty) ...[
+            WidgetSpan(child: SizedBox(width: tokens.space.rowSubNumber)),
+            TextSpan(text: subNumber, style: tokens.text.rowNumber),
+          ],
         ],
       ),
       maxLines: 1,
@@ -83,25 +107,14 @@ class ListRow extends StatelessWidget {
   /// 右边的灰字里，日期和数字用数字字体：“12-31 交”。
   Widget _side(BuildContext context) {
     final tokens = context.tokens;
-    final spans = <InlineSpan>[];
-    side.splitMapJoin(
-      RegExp(r'\d[\d\-./:]*\s*'),
-      onMatch: (match) {
-        spans
-          ..add(
-            TextSpan(
-              text: match[0]!.trimRight(),
-              style: tokens.text.sideNumber,
-            ),
-          )
-          ..add(WidgetSpan(child: SizedBox(width: tokens.space.sideNumber)));
-        return '';
-      },
-      onNonMatch: (text) {
-        if (text.isNotEmpty) spans.add(TextSpan(text: text));
-        return '';
-      },
-    );
+    final spans = [
+      for (final part in splitNumbers(side))
+        if (part.isNumber) ...[
+          TextSpan(text: part.text, style: tokens.text.sideNumber),
+          WidgetSpan(child: SizedBox(width: tokens.space.sideNumber)),
+        ] else
+          TextSpan(text: part.text.trimLeft()),
+    ];
     return Label.rich(
       TextSpan(children: spans),
       maxLines: 1,

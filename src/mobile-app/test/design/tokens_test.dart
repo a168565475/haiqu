@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:erp/design/theme.dart';
-import 'package:erp/design/tokens.g.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 

@@ -316,7 +316,8 @@
     "src/config/sidebarMenu.ts",
     "src/router/pageAccess.ts",
     "src/types/auth.ts",
-    "src/utils/accessMenuGroups.ts"
+    "src/utils/accessMenuGroups.ts",
+    "src/utils/notificationTarget.ts"
   ],
   "files": [
     "src/api/access.ts",

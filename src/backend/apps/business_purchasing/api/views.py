@@ -1,4 +1,5 @@
 from django.http import FileResponse, HttpResponse
+from django.utils import timezone
 from django.utils.http import content_disposition_header
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -13,7 +14,7 @@ from apps.core.api.pagination import StandardPageNumberPagination
 from apps.core.api.permissions import HasActiveEmployee
 from apps.organizations.models import Employee
 
-from .. import deletion, files, orders, payments, phrases, records, samples, selectors, settings_services, suppliers
+from .. import deletion, files, orders, payments, phrases, records, reminders, samples, selectors, settings_services, suppliers
 from ..contract_pdf import build_contract_pdf
 from ..contract_xlsx import build_contract_xlsx
 from ..contracts import contract_filename, contract_snapshot, generate_contract, save_original, snapshot_images
@@ -33,7 +34,7 @@ from . import output
 from .serializers import (
     RECORD_SERIALIZERS, AliasesWriteSerializer, ApplyPaymentSerializer, ApplySampleFeeSerializer, ApproversSerializer, BuyerWriteSerializer,
     LastPriceQuerySerializer, OrderQuerySerializer, OrderWriteSerializer, OriginalSerializer, PaymentQuerySerializer, PaySerializer, PhraseSerializer,
-    ReasonSerializer, SampleQuerySerializer, SampleWriteSerializer, SupplierQuerySerializer, SupplierWriteSerializer, TemplateWriteSerializer,
+    ReasonSerializer, ReminderRuleSerializer, SampleQuerySerializer, SampleWriteSerializer, SupplierQuerySerializer, SupplierWriteSerializer, TemplateWriteSerializer,
     UploadSerializer,
 )
 
@@ -99,7 +100,7 @@ class SupplierViewSet(BaseViewSet):
 class SettingsViewSet(BaseViewSet):
     queryset = BuyerCompany.objects.none()
     serializer_class = BuyerWriteSerializer
-    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "approvers", "add_phrase", "phrase"), MANAGE_SETTINGS),
+    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "approvers", "reminders", "send_reminders", "add_phrase", "phrase"), MANAGE_SETTINGS),
                       "options": ANY}
 
     @action(detail=False, methods=["get"], url_path="settings")
@@ -149,6 +150,25 @@ class SettingsViewSet(BaseViewSet):
     def approvers(self, request):
         settings_services.save_approvers(self.checked(ApproversSerializer, request.data)["employee_ids"], request.employee, request)
         return self.reply({"saved": True})
+
+    @extend_schema(request=ReminderRuleSerializer)
+    @action(detail=False, methods=["get", "put"])
+    def reminders(self, request):
+        """设置，和按这个设置今天会发给谁。"""
+        if request.method == "PUT":
+            settings_services.save_reminder_rule(self.checked(ReminderRuleSerializer, request.data), request.employee, request)
+        rule, today = reminders.rule(), timezone.localdate()
+        missed = []
+        found = reminders.digests(today, rule, missed=missed)
+        return self.reply({
+            "enabled": rule.enabled, "delivery_days": rule.delivery_days, "invoice_days": rule.invoice_days, "last_run_on": rule.last_run_on,
+            "missed": sorted(missed),
+            "today": [{"name": person.display_name, "title": title.partition("：")[2], "body": body} for person, title, body in found]})
+
+    @extend_schema(request=None)
+    @action(detail=False, methods=["post"], url_path="reminders/send")
+    def send_reminders(self, request):
+        return self.reply({"sent": reminders.send_today()})
 
     @extend_schema(request=PhraseSerializer)
     @action(detail=False, methods=["post"], url_path="phrases")

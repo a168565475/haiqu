@@ -11,7 +11,7 @@ from apps.organizations.models import Employee
 
 from .files import claim_file
 from .lookup import find_or_404
-from .models import BizApprover, BuyerCompany, ContractTemplate, ContractTemplateVersion, StaffAlias
+from .models import BizApprover, BizReminderRule, BuyerCompany, ContractTemplate, ContractTemplateVersion, StaffAlias
 from .payment_terms import TERMS
 from .suppliers import clean_name
 
@@ -168,3 +168,17 @@ def save_approvers(employee_ids, employee, request=None):
         BizApprover.objects.get_or_create(employee=person)
     write_audit_log(object_type="BIZ_APPROVER", object_id=employee.pk, action="UPDATE", actor_employee=employee, request=request,
                     after_data={"employees": sorted(person.display_name for person in people)})
+
+
+@transaction.atomic
+def save_reminder_rule(data, employee, request=None):
+    rule = BizReminderRule.objects.select_for_update().first() or BizReminderRule()
+    turned_on = data["enabled"] and not rule.enabled
+    rule.enabled, rule.invoice_days = data["enabled"], data["invoice_days"]
+    rule.delivery_days = sorted(set(data["delivery_days"]), reverse=True)
+    if turned_on:  # 关了一阵再打开，从今天算起，不补关着那几天的
+        rule.last_run_on = rule.previous_run_on = None
+    rule.save()
+    write_audit_log(object_type="BIZ_REMINDER_RULE", object_id=rule.pk, action="UPDATE", actor_employee=employee, request=request,
+                    after_data={"enabled": rule.enabled, "delivery_days": rule.delivery_days, "invoice_days": rule.invoice_days})
+    return rule

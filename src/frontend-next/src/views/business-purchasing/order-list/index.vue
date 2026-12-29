@@ -233,7 +233,8 @@ onMounted(async () => {
       </ElTableColumn>
       <ElTableColumn label="状态" width="90">
         <template #default="{ row }">
-          <StatusTag :label="row.status_label" :tone="orderTone[(row as OrderRow).status]" />
+          <StatusTag v-if="row.historic" label="旧合同" tone="neutral" />
+          <StatusTag v-else :label="row.status_label" :tone="orderTone[(row as OrderRow).status]" />
         </template>
       </ElTableColumn>
       <ElTableColumn label="备注" prop="internal_note" min-width="160" show-overflow-tooltip />

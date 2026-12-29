@@ -19,6 +19,9 @@ FACTORY_WORK_NAME = "厂长工作安排"
 # 企业智能体的后台任务做完了，只发给交代的人。
 ASSISTANT_TASK = "ASSISTANT_TASK"
 ASSISTANT_TASK_NAME = "企业智能体"
+# 业务采购每天早上的提醒
+BIZ_PURCHASING = "BIZ_PURCHASING"
+BIZ_PURCHASING_NAME = "采购提醒"
 # 厂长批准后的工价只发给指定的那一位总经理，不按岗位规则配置。
 WAGE_FORWARDED = "WAGE_SCHEME_FORWARDED"
 WAGE_FINAL_SCOPE = "WAGE_FINAL"

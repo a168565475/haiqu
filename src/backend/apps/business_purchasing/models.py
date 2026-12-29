@@ -206,6 +206,8 @@ class BizOrder(TimeStampedModel):
     original_received_on = models.DateField(null=True, blank=True)
     original_version_number = models.PositiveIntegerField(null=True, blank=True)
     status_reason = models.CharField(max_length=500, blank=True)
+    # 从哪份旧 Excel 合同导进来的；自己录的是空的
+    imported_from = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         db_table = "biz_order"
@@ -381,6 +383,24 @@ class BizApprover(TimeStampedModel):
         default_permissions = ()
 
 
+def default_delivery_days():
+    return [7, 3, 0]
+
+
+class BizReminderRule(TimeStampedModel):
+    """提醒设置，只有一条。默认关着，在采购设置里打开。"""
+
+    enabled = models.BooleanField(default=False)
+    delivery_days = models.JSONField("交期前几天提醒", default=default_delivery_days)
+    invoice_days = models.PositiveSmallIntegerField("出货后几天开始催发票", default=3)
+    last_run_on = models.DateField(null=True, blank=True)
+    previous_run_on = models.DateField(null=True, blank=True)
+
+    class Meta:
+        db_table = "biz_reminder_rule"
+        default_permissions = ()
+
+
 class BizSample(TimeStampedModel):
     """一条是一家供应商的一个样品。编号会重复：同一个样品单能找好几家打样。"""
 
@@ -397,6 +417,8 @@ class BizSample(TimeStampedModel):
     # 是否下单：空是还没定
     is_ordered = models.BooleanField(null=True, blank=True)
     refund = models.CharField(max_length=20, choices=SampleRefund.choices, blank=True, default="")
+    # 哪天变成“待退”，提醒从这天算
+    refund_due_on = models.DateField(null=True, blank=True)
     refunded_on = models.DateField(null=True, blank=True)
     remark = models.TextField("异常情况说明", blank=True)
     # 下面几项只印在给工厂的样品生产任务单上

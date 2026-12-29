@@ -180,7 +180,7 @@ onPageReturn(load);
     <section v-if="order" class="h-full flex-col gap-12px overflow-auto" aria-label="订单详情">
       <DetailHeader
         :title="order.order_no || '未填订单号'"
-        :status="{ label: order.status_label, tone: orderTone[order.status] }"
+        :status="{ label: order.row.historic ? '旧合同' : order.status_label, tone: orderTone[order.status] }"
         :facts="[
           { label: '总金额', value: formatAmount(order.totals.amount, '¥') },
           { label: '数量', value: formatQuantity(order.totals.quantity) },
@@ -212,9 +212,14 @@ onPageReturn(load);
         </template>
       </DetailHeader>
 
-      <OrderProgress v-if="order.status !== 'DRAFT'" :order="order" @changed="show" @original="openOriginal" />
+      <OrderProgress
+        v-if="order.status !== 'DRAFT' && !order.row.historic"
+        :order="order"
+        @changed="show"
+        @original="openOriginal"
+      />
 
-      <PagePanel title="合同" flush>
+      <PagePanel v-if="!order.row.historic" title="合同" flush>
         <template #actions>
           <span v-if="latest && order.contract_outdated" class="text-danger" data-testid="outdated">
             订单已改，合同还是第 {{ latest.version_number }} 版

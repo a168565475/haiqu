@@ -17,6 +17,7 @@ import type {
   PaymentPage,
   Phrase,
   RecordKind,
+  ReminderRule,
   Sample,
   TemplateContent,
   TemplateVersion,
@@ -129,6 +130,11 @@ export const fetchBizPayments = async (params: object) =>
 export const actOnPayment = async (payment: Payment, action: PaymentAction, body: Body = {}) =>
   (await apiClient.post<Data<Payment>>(`${root}payments/${payment.id}/${action}/`, body, match(payment.etag))).data
     .data;
+export const fetchReminderRule = () => read<ReminderRule>('reminders/');
+export const saveReminderRule = async (body: Pick<ReminderRule, 'enabled' | 'delivery_days' | 'invoice_days'>) =>
+  (await apiClient.put<Data<ReminderRule>>(`${root}reminders/`, body)).data.data;
+export const sendReminders = async () =>
+  (await apiClient.post<Data<{ sent: number }>>(`${root}reminders/send/`)).data.data.sent;
 export const saveApprovers = (employee_ids: string[]) => apiClient.put(`${root}approvers/`, { employee_ids });
 
 export const fetchBizSamples = async (params: object) =>

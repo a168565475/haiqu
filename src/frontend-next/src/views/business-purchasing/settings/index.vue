@@ -18,13 +18,14 @@ import BuyersPanel from './modules/buyers-panel.vue';
 import ClausesPanel from './modules/clauses-panel.vue';
 import PaymentPanel from './modules/payment-panel.vue';
 import PhrasesPanel from './modules/phrases-panel.vue';
+import RemindersPanel from './modules/reminders-panel.vue';
 import { newTemplate } from './new-template';
 import { useSaving } from './use-saving';
 
 const loading = ref(true);
 const loadError = ref('');
 const { saving, run } = useSaving();
-const tab = ref<'phrases' | 'clauses' | 'payment' | 'buyers' | 'aliases' | 'approvers'>('phrases');
+const tab = ref<'phrases' | 'clauses' | 'payment' | 'buyers' | 'aliases' | 'approvers' | 'reminders'>('phrases');
 const buyers = ref<BuyerCompany[]>([]);
 const phrases = ref<Phrase[]>([]);
 const aliases = ref<StaffAlias[]>([]);
@@ -106,6 +107,7 @@ onMounted(load);
             <ElTabPane label="购货单位" name="buyers" />
             <ElTabPane label="负责人代号" name="aliases" />
             <ElTabPane label="付款审批人" name="approvers" />
+            <ElTabPane label="提醒" name="reminders" />
           </ElTabs>
           <ElButton v-if="tab === 'phrases'" type="primary" @click="phrasesPanel?.open()">添加</ElButton>
           <ElButton v-else-if="tab === 'buyers'" type="primary" @click="buyersPanel?.open()">添加</ElButton>
@@ -127,7 +129,13 @@ onMounted(load);
           >
             保存
           </ElButton>
-          <ElButton v-else type="primary" :disabled="!unsaved.content" :loading="saving" @click="saveContent">
+          <ElButton
+            v-else-if="tab !== 'reminders'"
+            type="primary"
+            :disabled="!unsaved.content"
+            :loading="saving"
+            @click="saveContent"
+          >
             保存
           </ElButton>
         </header>
@@ -136,6 +144,7 @@ onMounted(load);
           <ClausesPanel v-else-if="tab === 'clauses'" v-model="content" />
           <PaymentPanel v-else-if="tab === 'payment'" v-model="content" :terms="options?.payment_terms ?? []" />
           <BuyersPanel v-else-if="tab === 'buyers'" ref="buyersPanel" v-model="buyers" />
+          <RemindersPanel v-else-if="tab === 'reminders'" />
           <ApproversPanel v-else-if="tab === 'approvers'" v-model="approvers" :everyone="everyone" />
           <AliasesPanel v-else v-model="aliases" :employees="options?.employees ?? []" />
         </div>

@@ -6,7 +6,7 @@ from django.db.models.functions import TruncMonth
 from django.utils import timezone
 
 from .contracts import contract_outdated
-from .ledger import ledger
+from .ledger import HISTORIC, ledger
 from .models import BizContractVersion, BizOrderLine, DeliveryKind, OrderStatus, PaymentStatus, SampleRefund
 from .orders import loaded
 from .payments import visible_payments
@@ -80,7 +80,7 @@ def workbench(request):
     # 生成合同以后又动过的才去比内容，不逐张比
     changed = [order for order in active if order.contract_at and order.updated_at > order.contract_at + timedelta(seconds=1)
                and contract_outdated(order)]
-    waiting = loaded(rows.filter(status__in=SIGNED, original_received_on__isnull=True)).annotate(
+    waiting = loaded(rows.filter(status__in=SIGNED, original_received_on__isnull=True).exclude(HISTORIC)).annotate(
         contract_at=CONTRACT_AT).order_by("contract_at", "order_no")
     # 出了货、票还没收齐的，等得久的在前
     uninvoiced = sorted((order for order in active if order.sum_shipped and ledger(order).invoice in ("MISSING", "PART")),

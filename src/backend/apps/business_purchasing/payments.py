@@ -181,7 +181,7 @@ def pay(request, pk, *, paid_on, file_ids):
     payment.receipts.set(receipts)
     if payment.sample_id:
         BizSample.objects.filter(pk=payment.sample_id, is_ordered=True, refund=SampleRefund.NONE).update(
-            refund=SampleRefund.WAITING, updated_at=timezone.now())
+            refund=SampleRefund.WAITING, refund_due_on=timezone.localdate(), updated_at=timezone.now())
     _audit(request, payment, "PAY", paid_on=str(paid_on))
 
 
@@ -196,7 +196,8 @@ def undo_payment(request, pk):
     if payment.sample_id:
         if payment.sample.refund in (SampleRefund.REFUNDED, SampleRefund.OFFSET):
             raise Conflict("这笔样品费已经退过或抵过货款，请先在样品单里改回来。")
-        BizSample.objects.filter(pk=payment.sample_id, refund=SampleRefund.WAITING).update(refund=SampleRefund.NONE, updated_at=timezone.now())
+        BizSample.objects.filter(pk=payment.sample_id, refund=SampleRefund.WAITING).update(
+            refund=SampleRefund.NONE, refund_due_on=None, updated_at=timezone.now())
     _audit(request, payment, "UNDO_PAY", paid_on=str(payment.paid_on))
     # 订单取消以后作废的，不能再回到等付款
     cancelled = payment.order_id and payment.order.status == OrderStatus.CANCELLED

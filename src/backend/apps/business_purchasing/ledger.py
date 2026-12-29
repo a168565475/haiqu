@@ -50,7 +50,9 @@ def with_ledger(orders):
 
 
 # 列表筛选用；和下面 Ledger 里的说法一致。草稿和取消的不算
-_LIVE = Q(status__in=[OrderStatus.ACTIVE, OrderStatus.COMPLETED])
+# 导进来的旧合同没有付款和出货记录，也不算；重新打开以后按正常的算
+HISTORIC = Q(status=OrderStatus.COMPLETED) & ~Q(imported_from="")
+_LIVE = Q(status__in=[OrderStatus.ACTIVE, OrderStatus.COMPLETED]) & ~HISTORIC
 PAY_FILTERS = {
     "DEPOSIT_DUE": _LIVE & Q(deposit_amount__gt=0, sum_deposit=0, sum_balance=0),
     "OWING": _LIVE & Q(sum_owing__gt=0),
@@ -77,6 +79,7 @@ class Ledger:
     taxed: bool
     planned_deposit: Decimal
     cancelled: bool
+    historic: bool
     deposit_paid_on: date | None
     balance_paid_on: date | None
     shipped_on: date | None
@@ -92,7 +95,7 @@ class Ledger:
     @property
     def owing(self):
         """还欠多少；付多了是负数。取消的不再欠。"""
-        return ZERO if self.cancelled else self.payable - self.paid + self.refunded
+        return ZERO if self.cancelled or self.historic else self.payable - self.paid + self.refunded
 
     @property
     def available(self):
@@ -122,13 +125,17 @@ class Ledger:
         return "RECEIVED" if self.invoiced >= self.payable else "PART"
 
 
+def is_historic(order):
+    return bool(order.imported_from) and order.status == OrderStatus.COMPLETED
+
+
 def ledger(order):
     """order 必须是 with_ledger 查出来的。"""
     return Ledger(
         goods=order.sum_goods, adjusted=order.sum_adjusted, refunded=order.sum_refunded, deposit_paid=order.sum_deposit,
         balance_paid=order.sum_balance, in_flight=order.sum_in_flight, quantity=order.sum_quantity, shipped=order.sum_shipped,
         invoiced=order.sum_invoiced, taxed=order.taxed, planned_deposit=order.deposit_amount or ZERO,
-        cancelled=order.status == OrderStatus.CANCELLED, deposit_paid_on=order.deposit_paid_on,
+        cancelled=order.status == OrderStatus.CANCELLED, historic=is_historic(order), deposit_paid_on=order.deposit_paid_on,
         balance_paid_on=order.balance_paid_on, shipped_on=order.last_shipped_on)
 
 

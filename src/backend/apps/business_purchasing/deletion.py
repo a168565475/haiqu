@@ -51,7 +51,7 @@ def delete_order(request, pk):
     for rows in (order.payments, order.shipments, order.invoices, order.adjustments, order.contracts):
         rows.all().delete()
     # 抵在这张订单上的样品费没处抵了，回到待退
-    BizSample.objects.filter(pk__in=offsets).update(refund=SampleRefund.WAITING, refunded_on=None, updated_at=timezone.now())
+    BizSample.objects.filter(pk__in=offsets).update(refund=SampleRefund.WAITING, refund_due_on=timezone.localdate(), refunded_on=None, updated_at=timezone.now())
     order.delete()
 
 

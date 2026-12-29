@@ -104,6 +104,10 @@ def save_sample(request, data, pk=None):
         sample.refund = SampleRefund.WAITING
     if sample.refund in NEEDS_PAID and not paid:
         raise ValidationError({"refund": "样品费还没付过，不用退。"})
+    if sample.refund != SampleRefund.WAITING:
+        sample.refund_due_on = None
+    elif sample.refund_due_on is None:
+        sample.refund_due_on = timezone.localdate()
     if sample.refund not in (SampleRefund.REFUNDED, SampleRefund.OFFSET):
         sample.refunded_on = None
     elif sample.refunded_on is None:

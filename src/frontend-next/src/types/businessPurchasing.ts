@@ -80,6 +80,17 @@ export interface StaffAlias {
   alias: string;
 }
 
+/** 提醒设置，和按现在的设置今天会发给谁 */
+export interface ReminderRule {
+  enabled: boolean;
+  delivery_days: number[];
+  invoice_days: number;
+  last_run_on: string | null;
+  today: { name: string; title: string; body: string }[];
+  /** 今天该收到、但没有查看权限的人 */
+  missed: string[];
+}
+
 export type PhraseKind = 'PRODUCT' | 'SPEC' | 'NOTE' | 'PACKING';
 
 /** 录单时能直接挑的常用内容 */
@@ -151,6 +162,8 @@ export interface OrderRow extends Record<OrderRole, string> {
   balance_paid_on: string | null;
   owing: string;
   invoice: InvoiceState;
+  /** 导进来的旧合同，没有付款和出货记录 */
+  historic: boolean;
   shipped_on: string | null;
   shipped: number;
   /** 出货减数量；还没出货是 null */

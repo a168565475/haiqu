@@ -300,3 +300,9 @@ class SampleQuerySerializer(serializers.Serializer):
     ordered = serializers.ChoiceField(choices=["YES", "NO", "OPEN"], required=False)
     refund = serializers.ChoiceField(choices=[value for value in SampleRefund.values if value], required=False)
     fee = serializers.ChoiceField(choices=["UNPAID", "PAID"], required=False)
+
+
+class ReminderRuleSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    delivery_days = serializers.ListField(child=serializers.IntegerField(min_value=0, max_value=90), min_length=1, max_length=10)
+    invoice_days = serializers.IntegerField(min_value=0, max_value=60)

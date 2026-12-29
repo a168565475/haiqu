@@ -5,6 +5,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const routes: Record<string, [string, string?]> = {
   FACTORY_WORK: ['factory-work-detail', 'id'],
   ASSISTANT_TASK: ['assistant-mine'],
+  BIZ_PURCHASING: ['biz-workbench'],
   OUTREACH_CUSTOMER_REPLIED: ['outreach-inbound'],
   PRODUCTION_TASK_CONFIRMED: ['production-task-detail', 'taskId'],
   BOM_CONFIRMED: ['bom-preview', 'bomId'],

@@ -4,7 +4,7 @@ from apps.core.api.concurrency import etag_for_instance
 from ..contracts import contract_outdated
 from ..deletion import may_delete
 from ..files import file_payload
-from ..ledger import ledger
+from ..ledger import is_historic, ledger
 from ..models import AdjustmentKind, AttachmentUse, BizOrder, OrderStatus, PaymentStatus
 from ..order_checks import contract_problems
 from ..order_text import delivery_sentence
@@ -65,7 +65,7 @@ def order_row(order):
         "signed_on": order.signed_on, "delivery_on": order.delivery_on, "original_received_on": order.original_received_on,
         "internal_note": order.internal_note, "deposit_paid_on": book.deposit_paid_on, "balance": str(book.balance),
         "balance_paid_on": book.balance_paid_on, "owing": str(book.owing), "invoice": book.invoice,
-        "shipped_on": book.shipped_on, "shipped": book.shipped, "difference": book.difference,
+        "historic": is_historic(order), "shipped_on": book.shipped_on, "shipped": book.shipped, "difference": book.difference,
     }
 
 

@@ -46,6 +46,15 @@ def require(request, code):
         raise PermissionDenied("当前账号没有执行此操作的权限。")
 
 
+def employee_can(employee, code):
+    """后台程序里没有请求，按这个人现在的授权重新判断。"""
+    from types import SimpleNamespace
+    user = employee.user
+    if user is None or not user.is_active or employee.status != "ACTIVE" or employee.archived_at:
+        return False
+    return can(SimpleNamespace(user=user, employee=employee, method="GET", query_params={}), code)
+
+
 def sees_all(request, code):
     from apps.access_control import module_policy, sales_policy
     if not module_policy.enabled():

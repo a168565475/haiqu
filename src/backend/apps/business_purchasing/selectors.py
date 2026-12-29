@@ -1,7 +1,7 @@
 """订单列表和上次价。"""
 from django.db.models import Case, F, Max, Q, When, Window
 
-from .ledger import INVOICE_FILTERS, PAY_FILTERS, with_ledger
+from .ledger import HISTORIC, INVOICE_FILTERS, PAY_FILTERS, with_ledger
 from .models import BizOrder, BizOrderLine, OrderStatus, PaymentStatus
 from .payments import loaded as loaded_payments
 from .permissions import ORDER_ROLES, visible_orders
@@ -19,7 +19,7 @@ def order_list(request, filters):
     if filters.get("original") == "RECEIVED":
         rows = rows.filter(original_received_on__isnull=False)
     elif filters.get("original") == "MISSING":
-        rows = rows.filter(original_received_on__isnull=True).exclude(status__in=[OrderStatus.DRAFT, OrderStatus.CANCELLED])
+        rows = rows.filter(original_received_on__isnull=True).exclude(HISTORIC).exclude(status__in=[OrderStatus.DRAFT, OrderStatus.CANCELLED])
     if filters.get("payment") or filters.get("invoice"):
         rows = with_ledger(rows)
         for name, choices in (("payment", PAY_FILTERS), ("invoice", INVOICE_FILTERS)):

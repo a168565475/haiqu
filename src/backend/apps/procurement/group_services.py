@@ -70,7 +70,7 @@ def complete_purchase_group(*, group_id, remark, allowed_task_ids, actor_employe
         raise NotFound("采购单不存在、已删除或生产订单已归档。")
     require_matching_etag(request, group)
     # 入库先锁采购单；锁完当前所有批次后重新读取流程，不能依赖页面预取或总单版本代替重核。
-    list(PurchaseOrder.objects.select_for_update().filter(
+    orders = list(PurchaseOrder.objects.select_for_update().filter(
         purchase_group=group, archived_at__isnull=True,
     ).order_by("id"))
     current = purchase_groups_with_context().get(pk=group.pk)
@@ -84,6 +84,16 @@ def complete_purchase_group(*, group_id, remark, allowed_task_ids, actor_employe
     group.manual_completed_by_employee = actor_employee
     group.manual_completion_remark = remark
     group.save(update_fields=["manual_completed_at", "manual_completed_by_employee", "manual_completion_remark", "updated_at"])
+    if group.purchase_scope == PurchaseScope.PACKAGING:
+        # 按整单计价的包材没送齐就不补了，应付要改成按谈好的金额结。
+        from apps.finance.purchase_payable_services import refresh_package_payables
+        whole = set(PurchaseOrderLine.objects.filter(
+            purchase_order__in=orders, calculation_snapshot__set_pricing__whole_order=True,
+        ).values_list("purchase_order_id", flat=True))
+        for order in orders:
+            if order.pk in whole:
+                order.purchase_group = group
+                refresh_package_payables(order, actor=actor_employee, request=request)
     write_audit_log(
         object_type="PURCHASE_GROUP", object_id=group.pk, action="MANUALLY_COMPLETED",
         context_type="PRODUCTION_TASK", context_id=group.production_task_id, actor_employee=actor_employee,

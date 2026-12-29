@@ -313,6 +313,8 @@ def _package_source(order, payable):
 
 def _package_selection(line, package, full, short, item, signature):
     count = Decimal(package.data["order_quantity"]) if package.data["order_quantity"] else None
+    if package.data.get("whole_order"):
+        return _whole_order_selection(line, full, short, item, signature, count)
     submitted = item is not None and "settlement_basis" in item
     basis = item["settlement_basis"] if submitted else line.settlement_basis
     quantity = item.get("selection_quantity") if submitted else line.settlement_quantity
@@ -332,6 +334,24 @@ def _package_selection(line, package, full, short, item, signature):
         return basis, quantity
     if (full or short) and basis == PurchaseSettlementBasis.AGREED and line.quantity_snapshot.get("package_basis") == signature:
         return basis, quantity
+    return "", None
+
+
+def _whole_order_selection(line, full, short, item, signature, count):
+    """整单一口价：到齐就是一笔，多送不加钱；没到齐又完成采购的，按谈好的金额结一笔。"""
+    if full:
+        return PurchaseSettlementBasis.ORDER, count
+    if item is not None and "settlement_basis" in item:
+        basis, quantity = item["settlement_basis"], item.get("selection_quantity")
+        if not basis:
+            return "", None
+        if not short:
+            raise FinanceConflict("PACKAGE_NOT_READY", "包材还没到齐，或缺少终交依据。")
+        if basis != PurchaseSettlementBasis.AGREED or quantity != count:
+            raise FinanceConflict("PACKAGE_SETTLEMENT_BASIS", "整单计价没到齐的，请直接填谈好的金额。")
+        return basis, quantity
+    if short and line.settlement_basis == PurchaseSettlementBasis.AGREED and line.quantity_snapshot.get("package_basis") == signature:
+        return line.settlement_basis, line.settlement_quantity
     return "", None
 
 
@@ -372,8 +392,8 @@ def _reprice_package(payable, line, package, *, item=None, reference=None):
         "accepted_quantity": count if full else None, "accepted_option": count if full else None,
         "previously_settled_quantity": None, "order_limit": count if full else None, "difference_quantity": None,
         "selection_quantity": str(quantity) if quantity is not None else None,
-        "receipt_unit": "套", "by_roots": False, "multiple_batches": False, "quantity_known": count is not None,
-        "selection_required": (full and details["has_difference"]) or details["can_close_short"],
+        "receipt_unit": "整单" if details.get("whole_order") else "套", "by_roots": False, "multiple_batches": False, "quantity_known": count is not None,
+        "selection_required": (full and details["has_difference"] and not details.get("whole_order")) or details["can_close_short"],
         "package_basis": signature if quantity is not None else None,
     }
     line.amount = line_amount(quantity, line.unit_price) if quantity is not None and line.unit_price is not None else None
@@ -429,10 +449,12 @@ def _refresh_package_payable(package, *, actor, request):
     if payable.status not in EDITABLE:
         return payable
     if created:
+        whole_order = package.data.get("whole_order")
+        name = package.anchor.part_name_snapshot or package.anchor.material_snapshot
         PurchasePayableLine.objects.create(
             payable=payable, purchase_order_line=package.anchor, accepted_quantity=ZERO,
-            part_name_snapshot=f"{package.anchor.part_name_snapshot or package.anchor.material_snapshot}套餐"[:300],
-            source_unit_text_snapshot="套", currency_code_snapshot=payable.currency_code_snapshot,
+            part_name_snapshot=name if whole_order else f"{name}套餐"[:300],
+            source_unit_text_snapshot="整单" if whole_order else "套", currency_code_snapshot=payable.currency_code_snapshot,
         )
     before = _audit_snapshot(payable)
     _reprice_package(payable, payable.lines.get(), package)

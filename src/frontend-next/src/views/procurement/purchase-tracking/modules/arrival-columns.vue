@@ -58,7 +58,8 @@ const quantities: Array<{ label: string; width?: number; value: (row: Arrival) =
   </ElTableColumn>
   <ElTableColumn prop="unit_price" label="采购单价" width="96" align="right">
     <template #default="{ row }">
-      <template v-if="row.set_pricing">
+      <template v-if="row.set_pricing?.whole_order">整单</template>
+      <template v-else-if="row.set_pricing">
         <RightBrace v-if="row.setRows > 1" />
         <span :title="`按套买，共 ${formatQuantity(row.set_pricing.quantity, '套')}`">
           {{ formatUnitPrice(row.set_pricing.unit_price) }} 元/套

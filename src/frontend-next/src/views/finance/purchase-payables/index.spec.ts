@@ -481,6 +481,113 @@ describe('采购应付物料明细列表', () => {
     }
   });
 
+  it('包材整单一口价：列表写整单总价，没到齐显示待到齐；少送了只填谈好的金额', async () => {
+    const part = {
+      id: 'part-0',
+      name: '说明书',
+      specification: '',
+      color: '',
+      unit: '张',
+      order_quantity: '4000',
+      received_quantity: '3900',
+      return_quantity: '0',
+      accepted_quantity: '3900',
+      missing_quantity: '100',
+      batches: [],
+      purchase_material: null
+    };
+    const whole: PurchasePayableListLine = {
+      ...line,
+      status: 'WAITING_PRICE',
+      status_display: '待到齐',
+      amount: null,
+      unit_price: null,
+      accepted_unit: '整单',
+      price_unit_text: '',
+      source_unit_text_snapshot: '整单',
+      settlement_quantity: null,
+      package_summary: {
+        name: '说明书',
+        whole_order: true,
+        anchor_component_id: 'part-0',
+        order_quantity: '1',
+        reference_unit_price: '180.0000',
+        reference_amount: '180.00',
+        components: [part]
+      },
+      package: {
+        whole_order: true,
+        state: 'WAITING_COMPONENTS',
+        order_quantity: '1',
+        reference_unit_price: '180.0000',
+        completed_receipt_date: null,
+        settlement_month: null,
+        can_close_short: true,
+        full_order_received: false,
+        short_delivery_reference: '',
+        purchase_completion: null,
+        historical_payable: false,
+        components: [part]
+      },
+      quantity_review: {
+        ...line.quantity_review!,
+        settlement_basis: '',
+        selection_quantity: null,
+        receipt_unit: '整单',
+        quantity_known: true,
+        selection_required: true
+      }
+    };
+    vi.mocked(fetchPurchasePayableLines).mockResolvedValue({
+      data: [whole],
+      meta: { page: 1, page_size: 20, total: 1, total_pages: 1 }
+    });
+    vi.mocked(fetchPurchasePayable).mockResolvedValue({ ...detail, status: 'WAITING_PRICE', lines: [whole] });
+    vi.mocked(updatePurchasePayablePricing).mockResolvedValue({ ...detail, lines: [whole] });
+    const w = await setup();
+    try {
+      await flushPromises();
+      const list = w.get('.payable-table').text();
+      expect(list).toContain('整单 180.00 元');
+      expect(list).toContain('待到齐');
+      expect(list).toContain('3900 张');
+      await openRows(w, 0);
+      const basis = w
+        .findAllComponents({ name: 'ElSelect' })
+        .find(
+          item => item.attributes('aria-label')?.includes('结算依据') || item.props('ariaLabel')?.includes('结算依据')
+        )!;
+      basis.vm.$emit('update:modelValue', 'AGREED');
+      basis.vm.$emit('change', 'AGREED');
+      await flushPromises();
+      expect(w.find('input[aria-label="第1行本次结算数量"]').exists()).toBe(false);
+      await w.get('input[aria-label="第1行供应商终交依据"]').setValue('对方确认不补');
+      await w.get('input[aria-label="第1行核定单价"]').setValue('150');
+      await w
+        .findAll('button')
+        .find(item => item.text() === '核对完成')!
+        .trigger('click');
+      await flushPromises();
+      expect(vi.mocked(updatePurchasePayablePricing).mock.lastCall).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            short_delivery_reference: '对方确认不补',
+            lines: [
+              expect.objectContaining({
+                unit_price: '150',
+                settlement_basis: 'AGREED',
+                selection_quantity: '1',
+                price_unit_text: '整单'
+              })
+            ]
+          })
+        ])
+      );
+    } finally {
+      w.unmount();
+    }
+  });
+
   it('单价保留实际的第三、第四位小数', async () => {
     vi.mocked(fetchPurchasePayableLines).mockResolvedValue({
       data: [

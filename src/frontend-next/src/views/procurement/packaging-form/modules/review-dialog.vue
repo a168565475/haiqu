@@ -72,7 +72,11 @@ const submitText = computed(() => {
       <ElTableColumn label="采购数量" width="116" align="right">
         <template #default="{ row }">{{ row.actual_purchase_quantity }} {{ row.source.source_unit_text }}</template>
       </ElTableColumn>
-      <ElTableColumn label="采购单价" prop="unit_price" width="100" align="right" />
+      <ElTableColumn label="采购单价" width="124" align="right">
+        <template #default="{ row }">
+          {{ row.whole_order ? `整单 ${review.wholeShares.get(row.purchase_group_line_id)}` : row.unit_price }}
+        </template>
+      </ElTableColumn>
       <ElTableColumn label="采购交期" prop="delivery_date" width="112" />
     </ElTable>
     <template v-if="!saving && savedDrafts.length">

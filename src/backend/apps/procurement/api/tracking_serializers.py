@@ -68,6 +68,7 @@ class TrackingSetPricingSerializer(serializers.Serializer):
     quantity = serializers.CharField()
     unit_price = serializers.CharField()
     amount = serializers.CharField()
+    whole_order = serializers.BooleanField()
 
 
 class ArrivalTrackingRowSerializer(TrackingRowSerializer):

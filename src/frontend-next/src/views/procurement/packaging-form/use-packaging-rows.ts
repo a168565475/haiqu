@@ -3,7 +3,7 @@ import { allocateTaskQuantity, groupPackagingRows, sumQuantities } from '../pack
 import type { PackagingLine } from '../packagingPurchaseRows';
 import { formatScaled, scaledProduct } from '../purchaseAmounts';
 import { purchaseMaterialName } from '../purchaseMaterialDisplay';
-import { availableLines, commonValue, positive, updateTerms } from './packaging-lines';
+import { availableLines, commonValue, lineAmount, positive, updateTerms, wholePriceShares } from './packaging-lines';
 import type { usePackagingPage } from './use-packaging-page';
 
 type PageState = Pick<
@@ -96,9 +96,18 @@ export function usePackagingRows(
     )
   );
 
-  /** 数量和单价都大于零的明细才算本批采购 */
+  const wholePrices = computed(() =>
+    tableRows.value.filter(row => row.whole_order).map(row => wholePriceShares(row.members))
+  );
+  /** 按整单计价的明细各自分到多少钱 */
+  const wholeShares = computed(() => new Map(wholePrices.value.flatMap(item => [...item.shares])));
+  const priceError = computed(() => wholePrices.value.find(item => item.error)?.error ?? '');
+  const priced = (row: PackagingLine) =>
+    row.whole_order ? wholeShares.value.has(row.purchase_group_line_id) : positive(row.unit_price);
+
+  /** 有数量、有价格的明细才算本批采购 */
   const readyRows = computed(() =>
-    editableRows.value.filter(row => positive(row.actual_purchase_quantity) && positive(row.unit_price))
+    editableRows.value.filter(row => positive(row.actual_purchase_quantity) && priced(row))
   );
   const pricedMaterials = computed(() => {
     const ready = new Set(readyRows.value);
@@ -109,8 +118,7 @@ export function usePackagingRows(
       pricedMaterials.value.filter(row =>
         row.members.every(
           member =>
-            !positive(member.actual_purchase_quantity) ||
-            (member.supplier_id && member.delivery_date && positive(member.unit_price))
+            !positive(member.actual_purchase_quantity) || (member.supplier_id && member.delivery_date && priced(member))
         )
       ).length
   );
@@ -125,7 +133,7 @@ export function usePackagingRows(
   );
   const totalAmount = computed(() => {
     const amounts = [
-      ...readyRows.value.map(row => scaledProduct(row.actual_purchase_quantity, row.unit_price)),
+      ...readyRows.value.map(row => lineAmount(row, wholeShares.value)),
       ...savedDrafts.value.map(order => scaledProduct('1', order.total_amount ?? ''))
     ];
     if (!amounts.length || amounts.includes(null)) return '待计算';
@@ -154,6 +162,8 @@ export function usePackagingRows(
     selectedPrintFiles,
     changePrintFiles,
     savedPrintFiles,
+    wholeShares,
+    priceError,
     readyRows,
     pricedMaterials,
     completeLineCount,

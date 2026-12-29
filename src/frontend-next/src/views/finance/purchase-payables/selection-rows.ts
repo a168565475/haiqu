@@ -52,6 +52,11 @@ function basisText(row: PurchasePayableLine) {
   const review = row.quantity_review;
   if (!review) return '—';
   if (row.package?.state === 'NEEDS_REVIEW') return '待核实';
+  if (row.package?.whole_order && !review.settlement_basis) {
+    if (review.selection_required) return '待选择';
+    return row.package.state === 'WAITING_QUALITY' ? '待质检' : '待到齐';
+  }
+  if (row.package?.whole_order) return row.package.full_order_received ? '按整单' : '按谈好的金额';
   if (review.settlement_basis) {
     return `${basisLabel[review.settlement_basis]} ${quantityText(review.selection_quantity, review.receipt_unit)}`;
   }
@@ -75,6 +80,8 @@ export type SettlementOptions = QuantityOptions & {
   canChooseOrder: boolean;
   canChooseAccepted: boolean;
   needsReference: boolean;
+  /** 整单一口价没到齐就完成采购：只填谈好的金额，没有数量 */
+  wholeOrder?: boolean;
 };
 
 function legacyOptions(row: SelectionRow): SettlementOptions | undefined {
@@ -103,20 +110,27 @@ export function settlementOptions(row: SelectionRow, line?: PurchasePayableLine)
     receipt_unit: review.receipt_unit,
     canChooseOrder: !bundle || bundle.full_order_received,
     canChooseAccepted: !bundle,
-    needsReference: Boolean(bundle?.can_close_short)
+    needsReference: Boolean(bundle?.can_close_short),
+    wholeOrder: bundle?.whole_order
   };
 }
 
-export function basisQuantity(options: QuantityOptions, basis: PayableSettlementChoice) {
+export function basisQuantity(options: QuantityOptions & { wholeOrder?: boolean }, basis: PayableSettlementChoice) {
   if (basis === 'ORDER') return options.order_limit;
-  return basis === 'ACCEPTED' ? options.accepted_option : '';
+  if (basis === 'ACCEPTED') return options.accepted_option;
+  return options.wholeOrder ? '1' : '';
 }
 
 export const selectionReferenceUnitPrice = (row: SelectionRow, line: PurchasePayableLine) =>
   row.package_summary ? row.package_summary.reference_unit_price : line.reference_unit_price;
 
+function packageUnit(row: SelectionRow) {
+  if (!row.package_summary) return undefined;
+  return row.package_summary.whole_order ? '整单' : '套';
+}
+
 export const selectionReferencePrice = (row: SelectionRow, line: PurchasePayableLine) =>
-  formatUnitPrice(selectionReferenceUnitPrice(row, line), line, row.package_summary ? '套' : undefined);
+  formatUnitPrice(selectionReferenceUnitPrice(row, line), line, packageUnit(row));
 
 /** 已核价的用应付金额；没核价的按结算数量乘单价给参考金额 */
 export function selectionAmount(row: SelectionRow, line: PurchasePayableLine): SelectionAmount | null {

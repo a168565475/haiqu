@@ -60,6 +60,7 @@ export interface PayablePackageComponent {
 }
 
 export interface PayablePackage {
+  whole_order?: boolean
   state: 'NEEDS_REVIEW' | 'WAITING_COMPONENTS' | 'WAITING_QUALITY' | 'READY'
   order_quantity: string | null
   reference_unit_price: string | null
@@ -214,6 +215,8 @@ export interface PayableListPackageComponent extends PayablePackageComponent {
 export interface PurchasePayableListLine extends PurchasePayableLine {
   purchase_material?: PayablePurchaseMaterial
   package_summary: {
+    /** 包材按整单一口价：只有一样料，到齐才付，只付一次 */
+    whole_order?: boolean
     name: string
     anchor_component_id: string
     order_quantity: string | null

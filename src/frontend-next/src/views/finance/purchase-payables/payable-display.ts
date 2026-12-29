@@ -112,6 +112,7 @@ export function listReferencePrice(row: PayableTableRow) {
   if (!summary) return formatAmount(row.reference_unit_price, lineCurrency(row));
   if (summary.reference_unit_price === null) return '待核实';
   if (!row.showsPackagePrice) return '已含套价';
+  if (summary.whole_order) return `整单 ${formatPackageAmount(summary.reference_unit_price, row)}`;
   const price = formatPackageAmount(summary.reference_unit_price, row, true);
   return summary.order_quantity === null ? price : `${quantityText(summary.order_quantity, '套')} × ${price}`;
 }
@@ -157,6 +158,10 @@ export const inboundDates = (row: PayableTableRow) =>
 /** 切账日及以前收的货已算进期初余额，不再走核价和确认 */
 export function payableTag(row: PurchasePayableListLine, status = row.payment_status || row.status) {
   if (row.covered_by_opening) return { label: '计入期初', tone: 'neutral' as const };
+  // 整单一口价的包材没到齐，还不能核价
+  if (row.package_summary?.whole_order && row.status_display === '待到齐') {
+    return { label: '待到齐', tone: 'waiting' as const };
+  }
   return { label: statusLabels[status], tone: statusTones[status] };
 }
 

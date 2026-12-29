@@ -253,6 +253,7 @@ class PurchaseSetPricingSerializer(serializers.Serializer):
     anchor_id = serializers.UUIDField()
     quantity = serializers.IntegerField(min_value=1, max_value=99999999999999)
     unit_price = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal("0.0001"))
+    whole_order = serializers.BooleanField(required=False, help_text="包材整单一口价：anchor_id 填自己，quantity 为 1，unit_price 是总价。")
 
 
 class PurchaseOrderUpdateLineSerializer(serializers.Serializer):

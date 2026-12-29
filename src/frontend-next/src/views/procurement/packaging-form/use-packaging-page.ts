@@ -147,7 +147,9 @@ export function usePackagingPage({ canPurchase, onReset, onMerge }: PageHooks) {
       supplier_id: previous?.supplier_id ?? null,
       delivery_date: previous?.delivery_date ?? '',
       actual_purchase_quantity: compactDecimal(source.remaining_purchase_quantity, ''),
-      unit_price: ''
+      unit_price: '',
+      whole_order: previous?.whole_order ?? false,
+      whole_total: ''
     };
   }
 

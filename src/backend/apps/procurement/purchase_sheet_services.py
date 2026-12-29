@@ -25,7 +25,7 @@ from .models import (
     SupplierPurchaseSheetStatus,
 )
 from .services import MAX_MONEY_VALUE, MONEY_QUANT, next_purchase_order_number
-from .set_pricing import line_set_pricing, set_sheet_fields
+from .set_pricing import line_set_pricing, set_sheet_fields, sheet_whole_order
 
 
 DEFAULT_BUYER = {
@@ -327,9 +327,12 @@ def normalize_sheet_content(sheet, raw_content, *, for_publish=False):
                 item = {**item, **{key: hardware_source[key] for key in ('quantity', 'unit', 'unit_price')}}
             measurement_fields = {**pipe_fields, **hardware_fields}
         quantity = _decimal(item.get("quantity"), field_name=f"lines.{index}.quantity", allow_null=not for_publish, positive=True)
-        included = bool(set_pricing) and not source_line["is_set_anchor"]
+        whole_order = sheet_whole_order(source_line)
+        included = bool(set_pricing) and (whole_order or not source_line["is_set_anchor"])
         unit_price = _decimal(item.get("unit_price"), field_name=f"lines.{index}.unit_price", allow_null=not for_publish or included)
         amount = Decimal("0.0000") if included else None
+        if whole_order:
+            amount = Decimal(source_line["amount"])
         if settlement_mode != "ACTUAL_WEIGHT" and quantity is not None and unit_price is not None:
             try:
                 amount = (quantity * unit_price).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)

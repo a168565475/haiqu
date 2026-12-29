@@ -17,6 +17,7 @@ from .fabric_purchase_sheet_template import FabricPurchaseSheetTemplateError, bu
 from .original_purchase_sheet_templates import build_original_purchase_contract_xlsx, uses_original_purchase_contract_template
 from .purchase_sheet_pdf import _contract_date, _structured_sections
 from .purchase_sheet_line_display import purchase_sheet_line_display
+from .set_pricing import sheet_whole_order
 from .services import MONEY_QUANT
 
 
@@ -150,7 +151,7 @@ def _line_values(layout, line, index, order_number, actual_weight, sample_source
     amount = _number(line.get("amount"))
     return [
         _text(line.get("part_name")), specification or "—", attributes or "—", color or "—",
-        quantity if quantity is not None else "—", price if price is not None else ("已含套价" if line.get("set_pricing") else "—"),
+        quantity if quantity is not None else "—", price if price is not None else ("整单" if sheet_whole_order(line) else "已含套价" if line.get("set_pricing") else "—"),
         "—" if line.get("set_pricing") and not line["is_set_anchor"] else ("待结算" if actual_weight or amount is None else amount),
     ]
 

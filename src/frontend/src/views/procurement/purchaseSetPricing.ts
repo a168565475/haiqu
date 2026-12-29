@@ -53,6 +53,7 @@ export function syncSetTerm(lines: SetPricingLine[], source: SetPricingLine, fie
 export function setPriceText(line: Pick<SetPricingLine, 'set_pricing' | 'purchase_group_line_id'>) {
   const pricing = line.set_pricing
   if (!pricing) return ''
+  if (pricing.whole_order) return '整单'
   return pricing.anchor_id === line.purchase_group_line_id
     ? `${pricing.quantity} 套 × ${compactDecimal(pricing.unit_price)} 元/套`
     : '已含套价'

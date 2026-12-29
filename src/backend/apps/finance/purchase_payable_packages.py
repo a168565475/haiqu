@@ -8,7 +8,7 @@ from django.db.models import F, Q
 from apps.inventory.models import MaterialInbound, MaterialInboundLine, MaterialInboundStatus
 from apps.procurement.models import PurchaseOrderLine, PurchaseOrderStatus
 from apps.procurement.purchase_sheet_line_display import COLOR_KEYS
-from apps.procurement.set_pricing import line_set_pricing
+from apps.procurement.set_pricing import line_set_pricing, whole_order_pricing
 
 from .purchase_payable_models import PurchasePayableLine, PurchasePayableStatus
 from .purchase_payable_quantities import ReceiptBatch, ZERO
@@ -27,6 +27,8 @@ PACKAGE_STATUS_LABELS = {
 
 def payable_status_display(payable):
     if payable.set_anchor_line_id and payable.status == PurchasePayableStatus.WAITING_PRICE:
+        if payable.set_snapshot.get("whole_order") and payable.set_snapshot.get("state") == WAITING_COMPONENTS:
+            return "待到齐"
         return PACKAGE_STATUS_LABELS.get(payable.set_snapshot.get("state"), payable.get_status_display())
     return payable.get_status_display()
 
@@ -139,6 +141,20 @@ def _inbound_key(inbound):
     return inbound.inbound_date, inbound.created_at, inbound.pk
 
 
+def _group_completion(order, latest_quality):
+    """包材没有单张订单的“完成”，由跟单在采购单上手动完成采购。"""
+    group = order.purchase_group
+    if (group is None or not group.manual_completed_at or not group.manual_completed_by_employee_id
+            or (latest_quality and group.manual_completed_at < latest_quality)):
+        return None
+    return {
+        "order_number": order.order_number,
+        "confirmed_by": group.manual_completed_by_employee.display_name,
+        "confirmed_at": group.manual_completed_at.isoformat(),
+        "remark": group.manual_completion_remark,
+    }
+
+
 def _completion(order, latest_quality):
     if (order.status != PurchaseOrderStatus.COMPLETED or not order.completed_at or not order.completed_by_employee_id
             or (latest_quality and order.completed_at < latest_quality)):
@@ -210,7 +226,9 @@ def _package_receipts(order, members, by_member):
             required[member.pk] = ordered
             forecasts[member.pk] = forecast
             events.extend(arrivals)
-        verified = bool(len(group) >= 2 and len(anchors) == 1 and len(suppliers[key]) == 1
+        # 整单一口价只有这一样料，到齐的判断和套餐相同。
+        whole_order = whole_order_pricing(pricing) and len(group) == 1
+        verified = bool((len(group) >= 2 or whole_order) and len(anchors) == 1 and len(suppliers[key]) == 1
                         and count is not None and None not in required.values()
                         and all(line_set_pricing(member) == pricing for member in group))
         pending = any(source.inbound.status != MaterialInboundStatus.CONFIRMED for source in sources)
@@ -226,7 +244,9 @@ def _package_receipts(order, members, by_member):
         last_qualified = events[-1][0] if events else None
         latest_quality = max((source.inbound.quality_confirmed_at for source in sources
                               if source.inbound.quality_confirmed_at), default=None)
-        completion = _completion(order, latest_quality) if verified and not pending and not complete and last_qualified else None
+        completion = None
+        if verified and not pending and not complete and last_qualified:
+            completion = _completion(order, latest_quality) or (_group_completion(order, latest_quality) if whole_order else None)
         state = NEEDS_REVIEW
         if verified:
             if complete and not pending:
@@ -239,6 +259,7 @@ def _package_receipts(order, members, by_member):
             min((source.inbound for source in sources), key=_inbound_key), complete if state == READY else None,
             last_qualified, {
                 "state": state,
+                **({"whole_order": True} if whole_order else {}),
                 "order_quantity": _decimal_text(count),
                 "reference_unit_price": _decimal_text(price),
                 "purchase_completion": completion,

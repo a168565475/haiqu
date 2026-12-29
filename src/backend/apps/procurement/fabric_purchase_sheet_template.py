@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZipFile
 
 from apps.material_catalog.mesh_yards import YARD
 
-from .set_pricing import sheet_set_description
+from .set_pricing import sheet_set_description, sheet_whole_order
 
 TEMPLATE_PATH = Path(__file__).with_name("resources") / "fabric_purchase_contract.xlsx"
 SHEET_PATH = "xl/worksheets/sheet1.xml"
@@ -284,10 +284,12 @@ def build_fabric_purchase_sheet_xlsx(sheet):
         if not line.get("set_pricing") and _text(line.get("unit")).casefold() not in {"米", "m", "meter", "metre", YARD}:
             raise FabricPurchaseSheetTemplateError(f"第 {index} 行单位不是米或码，不能套用布面采购原版。")
         quantity = _decimal(line.get("quantity"), f"第 {index} 行数量")
-        included = line.get("set_pricing") and not line["is_set_anchor"]
+        whole_order = sheet_whole_order(line)
+        included = whole_order or (line.get("set_pricing") and not line["is_set_anchor"])
         price = None if included else _decimal(line.get("unit_price"), f"第 {index} 行单价")
         try:
-            amount = (quantity * (price or Decimal(0))).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+            amount = (_decimal(line.get("amount"), f"第 {index} 行金额") if whole_order
+                      else (quantity * (price or Decimal(0))).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP))
         except InvalidOperation as exc:
             raise FabricPurchaseSheetTemplateError(f"第 {index} 行金额超出有效计算范围。") from exc
         prepared.append((_line_fields(line), quantity, price, amount))
@@ -333,10 +335,14 @@ def build_fabric_purchase_sheet_xlsx(sheet):
                 _set_value(cell(f"{column}{row}"), value)
             for column, value in (("D", quantity), ("E", price), ("F", amount)):
                 target = cell(f"{column}{row}")
-                if price is None and column in {"E", "F"}:
+                whole_order = sheet_whole_order(lines[index])
+                if whole_order and column == "E":
+                    _set_value(target, "整单")
+                    continue
+                if price is None and not whole_order and column in {"E", "F"}:
                     _set_value(target, "已含套价" if column == "E" else "—")
                     continue
-                _set_value(target, value, formula=f"ROUND(D{row}*E{row},4)" if column == "F" else None)
+                _set_value(target, value, formula=f"ROUND(D{row}*E{row},4)" if column == "F" and not whole_order else None)
                 suffix = _text(lines[index].get("unit")) if mixed_units and column == "D" else ""
                 _numeric_style(styles, target, value, cache, suffix=suffix)
             _set_value(cell(f"G{row}"), task_number if index == 0 else None)

@@ -13,7 +13,7 @@ import {
   purchaseMaterialName,
   purchaseMaterialSpecification
 } from '../../purchaseMaterialDisplay';
-import { amountText, commonValue, extraAttributes, updateTerms } from '../packaging-lines';
+import { amountText, changePriceMode, commonValue, extraAttributes, updateTerms } from '../packaging-lines';
 import type { CommercialField, PackagingRow } from '../packaging-lines';
 import type { RequirementOperation } from '../use-packaging-form';
 import QuantityCell from './quantity-cell.vue';
@@ -24,6 +24,8 @@ const props = defineProps<{
   emptyText: string;
   canEditRow: (row: PackagingLine) => boolean;
   taskQuantity: (members: PackagingLine[]) => string;
+  /** 按整单计价的明细各自分到的钱 */
+  wholeShares: Map<string, string>;
   selectedPrintFiles: (members: PackagingLine[]) => File[];
 }>();
 const emit = defineEmits<{
@@ -153,22 +155,45 @@ function selectRequirement(row: PackagingRow, key: ActionKey) {
         />
       </template>
     </ElTableColumn>
-    <ElTableColumn label="采购单价" width="108">
+    <ElTableColumn label="采购单价" width="212">
       <template #default="{ row }">
-        <ElInput
-          :model-value="commonValue(asRow(row).members, 'unit_price') || ''"
-          inputmode="decimal"
-          maxlength="24"
-          aria-label="采购单价"
-          :placeholder="termPlaceholder(asRow(row), 'unit_price', '请输入')"
-          :disabled="!canEditRow(asRow(row))"
-          @update:model-value="updateTerms(asRow(row).members, 'unit_price', $event)"
-        />
+        <div class="flex gap-6px">
+          <ElSelect
+            class="shrink-0 w-88px!"
+            :model-value="row.whole_order ? 'whole' : 'unit'"
+            aria-label="计价方式"
+            :disabled="!canEditRow(asRow(row))"
+            @update:model-value="changePriceMode(asRow(row).members, $event === 'whole')"
+          >
+            <ElOption label="按数量" value="unit" />
+            <ElOption label="按整单" value="whole" />
+          </ElSelect>
+          <ElInput
+            v-if="row.whole_order"
+            :model-value="commonValue(asRow(row).members, 'whole_total') || ''"
+            inputmode="decimal"
+            maxlength="24"
+            aria-label="整单价"
+            placeholder="整单总价"
+            :disabled="!canEditRow(asRow(row))"
+            @update:model-value="updateTerms(asRow(row).members, 'whole_total', $event)"
+          />
+          <ElInput
+            v-else
+            :model-value="commonValue(asRow(row).members, 'unit_price') || ''"
+            inputmode="decimal"
+            maxlength="24"
+            aria-label="采购单价"
+            :placeholder="termPlaceholder(asRow(row), 'unit_price', '请输入')"
+            :disabled="!canEditRow(asRow(row))"
+            @update:model-value="updateTerms(asRow(row).members, 'unit_price', $event)"
+          />
+        </div>
       </template>
     </ElTableColumn>
     <ElTableColumn label="采购金额（元）" width="116" align="right">
       <template #default="{ row }">
-        <strong class="line-amount font-500">{{ amountText(asRow(row).members) }}</strong>
+        <strong class="line-amount font-500">{{ amountText(asRow(row).members, wholeShares) }}</strong>
       </template>
     </ElTableColumn>
     <ElTableColumn label="唛头 / 印刷附件" min-width="136">

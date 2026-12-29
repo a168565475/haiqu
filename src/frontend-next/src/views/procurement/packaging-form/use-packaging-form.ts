@@ -28,6 +28,7 @@ export type RequirementOperation = Exclude<PackagingRequirementInput['operation'
 export interface PurchaseReview {
   action: ReviewAction;
   rows: PackagingLine[];
+  wholeShares: Map<string, string>;
   batch?: PurchaseBatchInput;
   etag: string;
   error: string;
@@ -47,7 +48,11 @@ interface PurchaseRequirement {
 function edited(line: PackagingLine) {
   const defaultQuantity = compactDecimal(line.source.remaining_purchase_quantity, '');
   return Boolean(
-    line.supplier_id || line.delivery_date || line.unit_price || line.actual_purchase_quantity !== defaultQuantity
+    line.supplier_id ||
+    line.delivery_date ||
+    line.unit_price ||
+    line.whole_total ||
+    line.actual_purchase_quantity !== defaultQuantity
   );
 }
 
@@ -95,6 +100,20 @@ export function usePackagingForm() {
     ElMessage.success('包材需求已更新。');
   }
 
+  /** 按整单的不填单价，把分到的钱作为这一行的总价 */
+  function linePrice(row: PackagingLine) {
+    if (!row.whole_order) return { unit_price: row.unit_price.trim() };
+    return {
+      unit_price: null,
+      set_pricing: {
+        anchor_id: row.purchase_group_line_id,
+        quantity: 1,
+        unit_price: rows.wholeShares.value.get(row.purchase_group_line_id)!,
+        whole_order: true
+      }
+    };
+  }
+
   function batchInput(lines: PackagingLine[], currency: string): PurchaseBatchInput {
     return {
       request_id: createClientUuid(),
@@ -105,13 +124,17 @@ export function usePackagingForm() {
         supplier_id: row.supplier_id,
         delivery_date: row.delivery_date,
         actual_purchase_quantity: row.actual_purchase_quantity.trim(),
-        unit_price: row.unit_price.trim()
+        ...linePrice(row)
       }))
     };
   }
 
   function openReview(action: ReviewAction, supplierId?: string) {
     if (!canEdit.value || rows.quantityError.value) return;
+    if (rows.priceError.value) {
+      error.value = rows.priceError.value;
+      return;
+    }
     const lines = supplierId
       ? rows.readyRows.value.filter(row => row.supplier_id === supplierId)
       : rows.readyRows.value;
@@ -128,6 +151,7 @@ export function usePackagingForm() {
     review.value = {
       action,
       rows: lines,
+      wholeShares: rows.wholeShares.value,
       etag: etag.value,
       error: '',
       uncertain: false,

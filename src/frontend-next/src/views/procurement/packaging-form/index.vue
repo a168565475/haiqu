@@ -49,6 +49,8 @@ const {
   taskQuantity,
   setTaskQuantity,
   quantityError,
+  wholeShares,
+  priceError,
   selectedPrintFiles,
   changePrintFiles,
   savedPrintFiles,
@@ -76,14 +78,14 @@ const missingProducts = computed(() =>
 const taskNumber = (taskId: string) => taskOptions.value.find(task => task.id === taskId)?.number || '';
 
 const summary = computed(() => ({
-  quantityError: quantityError.value,
+  quantityError: quantityError.value || priceError.value,
   pricedCount: pricedMaterials.value.length,
   completeCount: completeLineCount.value,
   supplierCount: supplierCount.value,
   draftCount: savedDrafts.value.length,
   total: totalAmount.value
 }));
-const canSubmit = computed(() => canEdit.value && !quantityError.value);
+const canSubmit = computed(() => canEdit.value && !quantityError.value && !priceError.value);
 const canSaveDraft = computed(() => canSubmit.value && draftSuppliers.value.length > 0);
 const canConfirm = computed(() => canSubmit.value && savedDrafts.value.length + readyRows.value.length > 0);
 </script>
@@ -134,6 +136,7 @@ const canConfirm = computed(() => canSubmit.value && savedDrafts.value.length + 
           :empty-text="emptyTableText"
           :can-edit-row="canEditRow"
           :task-quantity="taskQuantity"
+          :whole-shares="wholeShares"
           :selected-print-files="selectedPrintFiles"
           @quantity="setTaskQuantity"
           @print-files="changePrintFiles"

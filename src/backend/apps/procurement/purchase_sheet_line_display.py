@@ -16,8 +16,8 @@ def purchase_sheet_line_display(line, *, sample_source=False):
     material = _text(line.get("material"))
     remark = _text(line.get("remark"))
     attributes = [f"材质：{material}"] if material else []
-    if line.get("set_pricing"):
-        attributes.append(sheet_set_description(line))
+    if description := sheet_set_description(line):
+        attributes.append(description)
     colors = [remark] if sample_source and remark else []
     selected = line.get("material_selection_snapshot")
     if line.get("material_catalog_id") and isinstance(selected, dict):

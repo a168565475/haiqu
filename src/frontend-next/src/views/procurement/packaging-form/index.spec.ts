@@ -1036,3 +1036,48 @@ it('按供应商保存草稿前必须填好供应商和交期', async () => {
   expect(page.text()).toContain('任务 HT-one 第 1 行需要填写供应商和采购交期。');
   expect(page.find('[data-testid="review-lines"]').exists()).toBe(false);
 });
+
+it('按整单计价：填一个总价，按各任务单数量分到分，数量照样提交', async () => {
+  const groups = [group('one'), group('two')];
+  Object.assign(groups[0].progress.lines[0], { packaging_material_key: 'manual', remaining_purchase_quantity: '1000' });
+  Object.assign(groups[1].progress.lines[0], { packaging_material_key: 'manual', remaining_purchase_quantity: '2000' });
+  vi.mocked(api.fetchPackagingPurchasePage).mockResolvedValue({ groups, etag: '"v1"' });
+  const { page } = await open(
+    `/packaging-purchases/batch?group_ids=group-one&group_ids=group-two&batch_session_id=${session}`
+  );
+  const row = materialTable(page).get('tbody tr');
+  selectNamed(page, '计价方式').vm.$emit('update:modelValue', 'whole');
+  await flushPromises();
+  expect(row.find('input[aria-label="采购单价"]').exists()).toBe(false);
+  row.getComponent(ElSelect).vm.$emit('update:modelValue', 'box-vendor');
+  await row.get('input[aria-label="采购交期"]').setValue('2026-12-19');
+  await row.get('input[aria-label="整单价"]').setValue('100');
+  expect(row.get('.line-amount').text()).toBe('100.00');
+  await button(page, '统一确认采购').trigger('click');
+  expect(page.get('[data-testid="review-lines"]').text()).toContain('整单 33.33');
+  vi.mocked(api.writePackagingPurchasePage).mockResolvedValue({ groups, etag: '"v2"' });
+  await button(page, '确认并发布').trigger('click');
+  const { lines } = vi.mocked(api.writePackagingPurchasePage).mock.calls[0][4]!;
+  expect(lines.map(line => [line.actual_purchase_quantity, line.unit_price, line.set_pricing])).toEqual([
+    ['1000', null, { anchor_id: 'line-one', quantity: 1, unit_price: '33.33', whole_order: true }],
+    ['2000', null, { anchor_id: 'line-two', quantity: 1, unit_price: '66.67', whole_order: true }]
+  ]);
+});
+
+it('整单价填错时说明原因，不能提交；换回按数量还能照常填单价', async () => {
+  vi.mocked(api.fetchPackagingPurchasePage).mockResolvedValue({ groups: [group('one')], etag: '"v1"' });
+  const { page } = await open(`/packaging-purchases/batch?group_ids=group-one&batch_session_id=${session}`);
+  const row = materialTable(page).get('tbody tr');
+  await row.get('input[aria-label="采购单价"]').setValue('2');
+  selectNamed(page, '计价方式').vm.$emit('update:modelValue', 'whole');
+  await flushPromises();
+  await row.get('input[aria-label="整单价"]').setValue('180.005');
+  expect(page.text()).toContain('整单价要大于 0，最多两位小数');
+  expect(button(page, '统一确认采购').attributes('disabled')).toBeDefined();
+  await row.get('input[aria-label="整单价"]').setValue('180');
+  expect(row.get('.line-amount').text()).toBe('180.00');
+  selectNamed(page, '计价方式').vm.$emit('update:modelValue', 'unit');
+  await flushPromises();
+  expect(row.get<HTMLInputElement>('input[aria-label="采购单价"]').element.value).toBe('2');
+  expect(row.get('.line-amount').text()).toBe('40.00');
+});

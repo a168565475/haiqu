@@ -239,6 +239,8 @@ export interface PurchaseSetPricing {
   anchor_id: string
   quantity: number
   unit_price: string
+  /** 这一样料整单一口价，unit_price 就是总价；数量只用来收货 */
+  whole_order?: boolean
 }
 
 export interface PurchaseOrderLineInput {

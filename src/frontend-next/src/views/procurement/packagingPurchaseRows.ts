@@ -12,6 +12,9 @@ export interface PackagingLine {
   delivery_date: string
   actual_purchase_quantity: string
   unit_price: string
+  /** 按整单计价：whole_total 是这一行合起来的总价，几张任务单填的是同一个数 */
+  whole_order?: boolean
+  whole_total?: string
 }
 
 function units(value: string | null | undefined) {

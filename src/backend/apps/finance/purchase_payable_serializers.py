@@ -171,6 +171,7 @@ class PackageCompletionSerializer(serializers.Serializer):
 
 class PurchasePayablePackageSerializer(serializers.Serializer):
     state = serializers.CharField()
+    whole_order = serializers.BooleanField(default=False)
     order_quantity = serializers.CharField(allow_null=True)
     reference_unit_price = serializers.CharField(allow_null=True)
     completed_receipt_date = serializers.DateField(allow_null=True)
@@ -501,6 +502,7 @@ class LegacyPackagePricingSerializer(serializers.Serializer):
 
 class PurchasePayablePackageSummarySerializer(serializers.Serializer):
     name = serializers.CharField()
+    whole_order = serializers.BooleanField(default=False)
     anchor_component_id = serializers.UUIDField()
     order_quantity = serializers.CharField(allow_null=True)
     reference_unit_price = serializers.CharField(allow_null=True)
@@ -576,6 +578,7 @@ class PurchasePayableListLineSerializer(PurchasePayableLineSerializer):
                       for component in data.get("components", [])]
         summary = {
             "name": name,
+            "whole_order": bool(data.get("whole_order")),
             "anchor_component_id": anchor_id,
             "order_quantity": data.get("order_quantity"),
             "reference_unit_price": data.get("reference_unit_price"),

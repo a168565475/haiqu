@@ -228,6 +228,16 @@ describe('采购跟踪', () => {
     expect(outline()).toEqual(['#SC-1测试产品', '管材', `#SC-1${second.product_name || '测试产品'}`, '管材']);
   });
 
+  it('按整单计价的包材单价写“整单”，金额是总价', async () => {
+    const pricing = { key: 'order-1:a', quantity: '1', unit_price: '180', amount: '180', whole_order: true };
+    fetchArrivals.mockResolvedValue(
+      page([arrival({ row_key: 'p1', unit_price: null, amount: '180.0000', set_pricing: pricing })])
+    );
+    await open();
+    expect(cellUnder('采购单价', 0).text()).toBe('整单');
+    expect(cellUnder('采购金额', 0).text()).toBe('180.00');
+  });
+
   it('一套的料用右括号括在一起，单价、金额、交期合成一格', async () => {
     const pricing = { key: 'order-1:a', quantity: '1000', unit_price: '15.8000', amount: '15800.0000' };
     fetchArrivals.mockResolvedValue(

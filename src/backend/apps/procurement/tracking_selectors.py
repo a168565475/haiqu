@@ -28,7 +28,7 @@ from .material_attribute_snapshot import build_material_attribute_snapshot
 from .services import _hardware_weight_data, _is_purchasable_bom_section, _source_quantity
 from .tracking_rules import BEIJING, arrival_risks, beijing_today, coverage_risks, decimal_value, quantity_text, root_count_value
 from .tracking_deadlines import coverage_timing
-from .set_pricing import line_set_pricing
+from .set_pricing import line_set_pricing, whole_order_pricing
 from .tracking_groups import task_tracking_rows
 from .tracking_policy import get_tracking_policy
 
@@ -193,7 +193,8 @@ def _set_pricing(line):
         return None
     quantity, unit_price = Decimal(pricing['quantity']), Decimal(pricing['unit_price'])
     return {'key': f"{line.purchase_order_id}:{pricing['anchor_id']}", 'quantity': quantity_text(quantity),
-            'unit_price': quantity_text(unit_price), 'amount': quantity_text(quantity * unit_price)}
+            'unit_price': quantity_text(unit_price), 'amount': quantity_text(quantity * unit_price),
+            'whole_order': whole_order_pricing(pricing)}
 
 
 def arrival_rows(*, task_ids=None, today=None, include_history=False, purchase_scope=PurchaseScope.STANDARD, by_task=False):

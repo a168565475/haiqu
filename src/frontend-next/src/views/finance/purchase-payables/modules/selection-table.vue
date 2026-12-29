@@ -30,6 +30,9 @@ const termText = (row: SelectionDisplayRow) => {
 };
 function statusText(row: SelectionDisplayRow) {
   if (row.covered_by_opening) return payableTag(row).label;
+  if (row.package_summary?.whole_order && recordOf(row)?.status === 'WAITING_PRICE') {
+    return row.pricingLine?.package?.state === 'READY' ? '待核对' : payableTag(row).label;
+  }
   return statusLabels[recordOf(row)?.status ?? row.status];
 }
 const savedPrice = (row: SelectionDisplayRow) =>
@@ -89,10 +92,10 @@ const savedPrice = (row: SelectionDisplayRow) =>
               value="ACCEPTED"
               :label="`按合格实收 ${quantityText(row.settlementOptions.accepted_option, row.settlementOptions.receipt_unit)}`"
             />
-            <ElOption value="AGREED" label="按双方约定" />
+            <ElOption value="AGREED" :label="row.settlementOptions.wholeOrder ? '按谈好的金额' : '按双方约定'" />
           </ElSelect>
           <ElInput
-            v-if="row.draft.settlement_basis === 'AGREED'"
+            v-if="row.draft.settlement_basis === 'AGREED' && !row.settlementOptions.wholeOrder"
             v-model="row.draft.selection_quantity"
             size="small"
             inputmode="decimal"

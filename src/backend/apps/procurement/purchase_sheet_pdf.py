@@ -23,6 +23,7 @@ from reportlab.platypus import Image as ReportLabImage
 from reportlab.platypus import BaseDocTemplate, Frame, PageTemplate, Paragraph, Table, TableStyle
 
 from .purchase_sheet_line_display import purchase_sheet_line_display
+from .set_pricing import sheet_whole_order
 
 
 FONT_NAME = "PurchaseSans"
@@ -206,7 +207,7 @@ def build_supplier_purchase_sheet_pdf(sheet, *, draft=False):
             }}
             attributes = "\n".join(value for value in (attributes, pipe_print_description(print_line)) if value)
         included = line.get("set_pricing") and not line["is_set_anchor"]
-        price = "已含套价" if included else _number(line.get("unit_price"))
+        price = "整单" if sheet_whole_order(line) else "已含套价" if included else _number(line.get("unit_price"))
         values = [_text(line.get("part_name")), _text(display["specification"]), _text(attributes),
                   _text(display["color"]), f"{_number(line.get('quantity'))} {_text(line.get('unit'), '')}",
                   price, "—" if included else ("待结算" if actual_weight else _money(line.get("amount")))]

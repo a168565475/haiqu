@@ -16,6 +16,7 @@ from .fabric_purchase_sheet_template import (
     _shift_reference, _text, _text_height,
 )
 from .purchase_sheet_line_display import purchase_sheet_line_display
+from .set_pricing import sheet_whole_order
 
 
 RESOURCE_DIR = Path(__file__).with_name("resources")
@@ -94,10 +95,14 @@ def _prepare(content):
         if not unit or not _text(line.get("part_name")):
             raise OriginalPurchaseSheetTemplateError(f"第 {index} 行缺少品名或采购单位。")
         row = {"line": line, "display": purchase_sheet_line_display(line), "quantity": _number(line.get("quantity"), f"第 {index} 行数量", positive=True)}
-        included = line.get("set_pricing") and not line["is_set_anchor"]
+        whole_order = sheet_whole_order(line)
+        included = whole_order or (line.get("set_pricing") and not line["is_set_anchor"])
         row["price"] = None if included else _number(line.get("unit_price"), f"第 {index} 行单价")
         # 兼容已有按实结算合同；原快照未包含实际结算重量，不能从下单数量推算金额。
-        row["amount"] = None if mode == "ACTUAL_WEIGHT" else _amount(row["quantity"], row["price"] or Decimal(0), line.get("amount"), f"第 {index} 行金额")
+        if whole_order:
+            row["amount"] = _number(line.get("amount"), f"第 {index} 行金额")
+        else:
+            row["amount"] = None if mode == "ACTUAL_WEIGHT" else _amount(row["quantity"], row["price"] or Decimal(0), line.get("amount"), f"第 {index} 行金额")
         if _text(line.get("delivery_date")):
             dates.add(_date(line["delivery_date"], f"第 {index} 行交期"))
         prepared.append(row)
@@ -416,9 +421,12 @@ def build_original_purchase_contract_xlsx(sheet):
                 text_fields.append((text, capacity))
             suffix = _text(line["unit"]) if not one_unit and code != "PLASTIC_PART" else ""
             write(f"{quantity_col}{number}", row["quantity"], suffix=suffix)
-            write(f"{price_col}{number}", row["price"] if row["price"] is not None else "已含套价",
-                  suffix=f"元/{suffix}" if suffix else "")
-            if row["price"] is None:
+            whole_order = sheet_whole_order(row["line"])
+            write(f"{price_col}{number}", "整单" if whole_order else row["price"] if row["price"] is not None else "已含套价",
+                  suffix=f"元/{suffix}" if suffix and not whole_order else "")
+            if whole_order:
+                write(f"{amount_col}{number}", row["amount"])
+            elif row["price"] is None:
                 write(f"{amount_col}{number}", "—")
             elif row["amount"] is None:
                 write(f"{amount_col}{number}", "待结算")

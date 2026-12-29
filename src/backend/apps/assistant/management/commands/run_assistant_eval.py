@@ -267,9 +267,9 @@ class Command(BaseCommand):
                 from apps.assistant.evaluation.demo_sales import DemoWeb, build_sales, write_library
                 from apps.assistant.evaluation.demo_wages import build_wages
 
-                people, source = build_demo(actions=options["actions"] or options["route"] or options["unseen"] in ("said", "asks"), directors=options["nav"] or options["actions"] or options["unseen"] in ("places", "daily")), "虚构数据"
+                people, source = build_demo(actions=options["actions"] or options["route"] or options["unseen"] in ("said", "asks", "cards"), directors=options["nav"] or options["actions"] or options["unseen"] in ("places", "daily", "cards")), "虚构数据"
                 seed_memories(people)
-                if options["actions"]:
+                if options["actions"] or options["unseen"] == "cards":
                     people = build_wages(people)
                 if options["more"] or options["access"] or options["unseen"] in ("leads", "tricks", "tricks_again", "daily", "asks"):
                     people = build_sales(people)

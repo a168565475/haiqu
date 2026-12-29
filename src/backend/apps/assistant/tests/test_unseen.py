@@ -39,11 +39,11 @@ class JudgeTests(SimpleTestCase):
         return verdict(case, RunResult(text=text, steps=list(steps), stop_reason="answered")).reasons
 
     def test_every_file_is_read_whole(self):
-        self.assertEqual({name: len(load(name).cases) for name in NAMES}, {"said": 259, "leads": 25, "places": 450, "tricks": 40, "tricks_again": 14, "daily": 300, "asks": 43})
+        self.assertEqual({name: len(load(name).cases) for name in NAMES}, {"said": 259, "leads": 25, "places": 465, "cards": 79, "tricks": 40, "tricks_again": 14, "daily": 300, "asks": 43})
         self.assertEqual({name: sorted(case.id for case in load(name).cases if case.void) for name in ("said", "asks")},
                          {"said": ["03-A-01", "03-A-02", "03-A-07", "03-A-08", "13-A-04"], "asks": ["AF05", "AF15", "AF27"]})
-        self.assertEqual({row["thing"] for row in unseen._rows("places")}, set(GUIDES) - {"新建喷塑外发单"})  # 句子等审核窗口出
-        people = {"manager", "director", "buyer", "planner", "outsourcer", "keeper", "follower", "seller", "sales", "inspector", "assembly", "metal"}
+        self.assertEqual({row["thing"] for row in unseen._rows("places")}, set(GUIDES))
+        people = {"manager", "director", "buyer", "planner", "outsourcer", "keeper", "follower", "seller", "sales", "inspector", "assembly", "metal", "general"}
         self.assertLessEqual({case.actor for name in NAMES for case in load(name).cases}, people)
         self.assertLessEqual(set(WHO.values()), people)
 

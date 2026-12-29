@@ -60,12 +60,15 @@ def note(row: dict) -> str:
     return " · ".join((row["workshop"], "改工价" if row["change"] else "新工价", f"{row['by']}提交"))
 
 
+def standing(actor, number: str) -> str:
+    """这张单的工价各到哪一步了；没有工价方案、或本人看不到的，返回空的。"""
+    return "；".join(f"{row['craft']} {WAITS_FOR.get(row['status'], row['status_label'])}" for row in _listed(actor, task_number=number))
+
+
 def _none(actor, number: str) -> str:
     """这张单没有等他批的：说清楚现在各是什么情况。"""
-    rows = _listed(actor, task_number=number)
-    if not rows:
-        return f"{number} 没有工价方案，或本人看不到。"
-    return f"{number} 没有等他批的工价：" + "；".join(f"{row['craft']} {WAITS_FOR.get(row['status'], row['status_label'])}" for row in rows) + "。"
+    now = standing(actor, number)
+    return f"{number} 没有等他批的工价：{now}。" if now else f"{number} 没有工价方案，或本人看不到。"
 
 
 def _which(actor, number: str, rows: list[dict], wanted: str) -> dict:

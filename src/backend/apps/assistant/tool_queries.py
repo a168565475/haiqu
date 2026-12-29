@@ -32,7 +32,7 @@ from apps.production_tasks.models import ProductionTask, ProductionTaskStatus
 
 from .models import AssistantFile, FileState, Turn, TurnStatus
 from .page_guides import guide_for
-from .pages import list_entry, outsourcing_path, purchase_path, resolve_page, task_path, visible_tasks
+from .pages import WAGES, list_entry, outsourcing_path, purchase_path, resolve_page, task_path, visible_tasks
 from .prompts import as_material
 from .records import Record
 
@@ -677,12 +677,21 @@ def read_file(actor, args) -> Found:
 # ── 带路、翻查历史 ──
 
 
+def _approval(actor, page: str, number: str) -> dict:
+    """打开某张单的工价时，顺带说各到哪一步了：问“批了没有”的，不用他自己去页面上看。"""
+    from . import wage_tools
+
+    now = wage_tools.standing(actor, number) if page == WAGES and number else ""
+    return {"approval_now": f"{number} 的工价：{now}"} if now else {}
+
+
 def open_page(actor, args) -> Found:
     page, search, now = args["page"], args.get("search", ""), bool(args.get("now"))
     done = "已经替他打开" if now else "已经在回答下面放了打开按钮"
     if not args.get("guide"):
-        title, path = resolve_page(actor, page, number=args.get("number", ""), search=search, status=args.get("status", ""))
-        return Found({"page": title, "done": done}, action={"title": title, "path": path, "now": now})
+        number = args.get("number", "")
+        title, path = resolve_page(actor, page, number=number, search=search, status=args.get("status", ""))
+        return Found({"page": title, "done": done, **_approval(actor, page, (search or number).strip().upper())}, action={"title": title, "path": path, "now": now})
     title, path = resolve_page(actor, page)
     guide = guide_for(actor, page, args["guide"])
     if guide is None:

@@ -221,7 +221,7 @@ def card(proposal) -> Found:
     cannot = [{"number": item.title, "why": item.error} for item in proposal.items.all() if item.status == ProposalStatus.FAILED]
     changes = [{"number": item.title, "changes": [row for row in action.rows(item.before, item.after, item.parameters) if row["name"] != RESULT and row["name"] not in action.private_rows]}
                for item in items]
-    state = ("还没有办。卡已经放在回答下面，工序、计件方式和单价都在卡上，你看不到单价，也不要提。他看过以后 15 分钟内点“批准”或“退回”才算数，退回要在卡上写原因"
+    state = ("还没有办。卡已经放在回答下面，工序、计件方式和单价都在卡上，你看不到单价，也不要提。他看过自己点“批准”或“退回”才算数，退回要在卡上写原因。卡 15 分钟内有效"
              if action.decides else "还没有执行。确认卡已经放在回答下面，他 15 分钟内点“确认”才会执行")
     return Found({"card": f"{wording.label} {'、'.join(item.title for item in items)}", **({"cannot": cannot} if cannot else {}), "state": state,
                   "changes": changes, "impact": wording.impact, "change_back": wording.change_back})

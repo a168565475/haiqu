@@ -251,3 +251,15 @@ class OpeningTheSchemeTests(WageCase):
         self.assertEqual(self.open(search="HT90003-2"), "/workshop/wage-schemes?search=HT90003-2")  # 等总经理的，照常按单号搜
         self.assertEqual(self.open("metal", search="HT90001"), "/workshop/wage-schemes?search=HT90001")
         self.assertEqual(self.open(), "/workshop/wage-schemes")
+
+    def test_which_step_it_is_at(self):
+        """问“批了没有”，直接答到谁那里了。"""
+        def now(who="director", **args):
+            result = execute_tool(self.people[who], "open_page", json.dumps({"page": "工价方案", "now": False, **args}, ensure_ascii=False)).result
+            self.clean(result)
+            return result["data"].get("approval_now")
+
+        self.assertEqual(now(search="HT90003-2"), "HT90003-2 的工价：示例装配 等总经理批")
+        self.assertEqual(sorted(now("metal", search="HT90008").removeprefix("HT90008 的工价：").split("；")), ["示例金工 已批准", "示例金工 等厂长批"])
+        self.assertIsNone(now(search="HT90002"))
+        self.assertIsNone(now())

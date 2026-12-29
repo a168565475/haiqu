@@ -11,8 +11,10 @@ from apps.core.auth import active_employee_for
 
 from .. import services, workbench
 from ..access import role_titles
+from ..todo import todo_for
 from .serializers import (
     AppConfigResponseSerializer, DeviceRegistrationSerializer, RegisteredDeviceResponseSerializer,
+    TodoResponseSerializer,
 )
 
 
@@ -69,3 +71,11 @@ class DeviceDetailView(MobileAppView):
     def delete(self, request, device_id):
         services.revoke_device(request, device_id)
         return Response(status=204)
+
+
+class TodoView(MobileAppView):
+    """待办页的看板和分段，加上工作台入口上的数字。"""
+
+    @extend_schema(responses=TodoResponseSerializer)
+    def get(self, request):
+        return Response({"data": todo_for(request)})

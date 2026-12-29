@@ -46,3 +46,37 @@ class RegisteredDeviceSerializer(serializers.Serializer):
 
 class RegisteredDeviceResponseSerializer(serializers.Serializer):
     data = RegisteredDeviceSerializer()
+
+
+class TodoBoardRowSerializer(serializers.Serializer):
+    title = serializers.CharField()
+    value = serializers.IntegerField()
+    target = serializers.DictField(allow_null=True)
+
+
+class TodoRowSerializer(serializers.Serializer):
+    title = serializers.CharField()
+    number = serializers.CharField(allow_blank=True)
+    sub = serializers.CharField(allow_blank=True)
+    side = serializers.CharField(allow_blank=True)
+    tone = serializers.CharField(allow_blank=True, help_text="danger、action 或空")
+    target = serializers.DictField(allow_null=True)
+
+
+class TodoSectionSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    title = serializers.CharField()
+    count = serializers.IntegerField()
+    state = serializers.CharField(help_text="ok 或 not_scanned")
+    rows = TodoRowSerializer(many=True)
+    more = serializers.BooleanField()
+
+
+class TodoSerializer(serializers.Serializer):
+    board = TodoBoardRowSerializer(many=True)
+    sections = TodoSectionSerializer(many=True)
+    badges = serializers.DictField(child=serializers.IntegerField())
+
+
+class TodoResponseSerializer(serializers.Serializer):
+    data = TodoSerializer()

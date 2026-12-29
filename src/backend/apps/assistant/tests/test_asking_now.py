@@ -118,6 +118,18 @@ class NameTests(PickCase):
             self.assertIn("没有明说要暂停生产任务", self.step.result["error"])
 
 
+class OtherThingOnHoldTests(PickCase):
+    def test_holding_a_wage_form_does_not_stop_production(self):
+        """“调价那份先压一压”说的是那份工价，不是停这张单。"""
+        for text in ("HT90001 调价那份先压一压，等这批货做完再说", "HT90001 的工价先放一放", "HT90001 工价这张先搁着"):
+            for quote in ("", "先压一压", "先放一放"):
+                with self.subTest(f"{text} {quote}"):
+                    self.asked(text, "change_task", change="PAUSE", task_numbers=["HT90001"], reason="等这批货做完再说", **({"his_words": quote} if quote else {}))
+                    self.assertIn("error", self.step.result)
+        self.asked("HT90001 工价还没谈好，先停一停", "change_task", change="PAUSE", task_numbers=["HT90001"], reason="工价还没谈好")
+        self.assertIn("card", self.step.result["data"], self.step.result)
+
+
 class TellHimTests(PickCase):
     def test_the_model_is_told_to_ask_him(self):
         for asked_, quote in (("HT90001 昨天已经暂停了，等客户确认颜色", "等客户确认颜色"), ("客户说让我们把 HT90001 暂停", "把 HT90001 暂停"), ("HT90001 要暂停吗", "暂停")):

@@ -1,0 +1,153 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'session.dart';
+
+class WorkbenchEntry {
+  WorkbenchEntry({required this.key, required this.title});
+
+  factory WorkbenchEntry.fromJson(Map<String, dynamic> json) => WorkbenchEntry(
+    key: json['key'] as String,
+    title: json['title'] as String,
+  );
+
+  final String key;
+  final String title;
+}
+
+class WorkbenchGroup {
+  WorkbenchGroup({
+    required this.key,
+    required this.title,
+    required this.entries,
+  });
+
+  factory WorkbenchGroup.fromJson(Map<String, dynamic> json) => WorkbenchGroup(
+    key: json['key'] as String,
+    title: json['title'] as String,
+    entries: [
+      for (final entry in json['entries'] as List)
+        WorkbenchEntry.fromJson(entry as Map<String, dynamic>),
+    ],
+  );
+
+  final String key;
+  final String title;
+  final List<WorkbenchEntry> entries;
+}
+
+/// `app/config/`：版本信息；登录后再加上这个人是谁、能用什么。
+class AppConfig {
+  AppConfig({
+    required this.minVersion,
+    required this.latestVersion,
+    required this.downloadUrl,
+    this.hasPerson = false,
+    this.assistant = false,
+    this.workbench = const [],
+    this.displayName = '',
+    this.roleTitles = const [],
+  });
+
+  factory AppConfig.fromJson(Map<String, dynamic> json) {
+    final profile = json['profile'] as Map<String, dynamic>?;
+    return AppConfig(
+      minVersion: json['min_version'] as String,
+      latestVersion: json['latest_version'] as String,
+      downloadUrl: json['download_url'] as String,
+      hasPerson: profile != null,
+      assistant: json['assistant'] == true,
+      workbench: [
+        for (final group in json['workbench'] as List? ?? const [])
+          WorkbenchGroup.fromJson(group as Map<String, dynamic>),
+      ],
+      displayName: profile?['display_name'] as String? ?? '',
+      roleTitles: [
+        for (final title in profile?['role_titles'] as List? ?? const [])
+          title as String,
+      ],
+    );
+  }
+
+  final String minVersion;
+  final String latestVersion;
+  final String downloadUrl;
+
+  /// 是不是登录以后取的。
+  final bool hasPerson;
+  final bool assistant;
+  final List<WorkbenchGroup> workbench;
+  final String displayName;
+  final List<String> roleTitles;
+
+  AppConfig withoutPerson() => AppConfig(
+    minVersion: minVersion,
+    latestVersion: latestVersion,
+    downloadUrl: downloadUrl,
+  );
+}
+
+/// 按点分段比数字，缺的段当 0。不成样子的抛 [FormatException]。
+int compareVersions(String a, String b) {
+  final left = _parts(a);
+  final right = _parts(b);
+  for (var i = 0; i < left.length || i < right.length; i++) {
+    final difference =
+        (i < left.length ? left[i] : 0) - (i < right.length ? right[i] : 0);
+    if (difference != 0) return difference;
+  }
+  return 0;
+}
+
+List<int> _parts(String version) {
+  final numbers = version.split('+').first.split('.');
+  if (!numbers.every(RegExp(r'^\d+$').hasMatch)) {
+    throw FormatException('版本号不成样子', version);
+  }
+  return [for (final number in numbers) int.parse(number)];
+}
+
+/// 服务器给的版本号不成样子时，当作不用更新，不能因此把人挡在外面。
+bool mustUpdate(String current, String minimum) {
+  try {
+    return compareVersions(current, minimum) < 0;
+  } on FormatException {
+    return false;
+  }
+}
+
+final appConfigProvider = AsyncNotifierProvider<AppConfigController, AppConfig>(
+  AppConfigController.new,
+  // 取不到就让页面显示没连上，由人再试，不在背后一直重试。
+  retry: (_, _) => null,
+);
+
+class AppConfigController extends AsyncNotifier<AppConfig> {
+  @override
+  Future<AppConfig> build() {
+    ref.listen(sessionProvider, (_, session) {
+      switch (session) {
+        case SignedIn():
+          if (state.value?.hasPerson != true) reload();
+        case SignedOut():
+          // 上一个人的入口和姓名不能留给下一个登录的人。
+          final config = state.value;
+          if (config != null) state = AsyncData(config.withoutPerson());
+        case SessionUnknown():
+      }
+    });
+    return _load();
+  }
+
+  /// 重取；取不到时，原来有的照样留着。
+  Future<void> reload() async {
+    final next = await AsyncValue.guard(_load);
+    if (!ref.mounted) return;
+    if (next.hasError && state.hasValue) return;
+    state = next;
+  }
+
+  Future<AppConfig> _load() async {
+    final answer = await ref.read(apiClientProvider).get('/api/v1/app/config/');
+    return AppConfig.fromJson(answer['data'] as Map<String, dynamic>);
+  }
+}

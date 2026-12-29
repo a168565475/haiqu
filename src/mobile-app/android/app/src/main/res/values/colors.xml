@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 和 design/tokens.json 的 brand 一样：App 画出来之前手机先显示这个底色。 -->
+    <color name="brand">#16263A</color>
+</resources>

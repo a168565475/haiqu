@@ -1,0 +1,115 @@
+import 'package:cookie_jar/cookie_jar.dart';
+import 'package:erp/app/app.dart';
+import 'package:erp/core/api_client.dart';
+import 'package:erp/core/session.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+
+import 'fake_adapter.dart';
+import 'phone.dart';
+
+const config = 'GET /api/v1/app/config/';
+const todo = 'GET /api/v1/app/todo/';
+
+/// `app/config/` 的回应；不给 [person] 就是没登录时的样子。
+FakeReply configReply({
+  String min = '1.0.0',
+  String latest = '1.0.0',
+  String url = '',
+  Map<String, Object?>? person,
+}) => FakeReply(
+  200,
+  json: {
+    'data': {
+      'min_version': min,
+      'latest_version': latest,
+      'download_url': url,
+      ...?person,
+    },
+  },
+);
+
+/// 登录后 `app/config/` 多出来的几项。
+Map<String, Object?> person({
+  String name = '测试员工',
+  List<String> roles = const ['外协'],
+  bool assistant = false,
+  List<Map<String, Object?>> workbench = const [],
+}) => {
+  'assistant': assistant,
+  'workbench': workbench,
+  'profile': {'display_name': name, 'role_titles': roles},
+};
+
+const emptyTodoReply = FakeReply(
+  200,
+  json: {
+    'data': {
+      'board': <Object>[],
+      'sections': <Object>[],
+      'badges': <String, Object>{},
+    },
+  },
+);
+
+/// 一台已经登录、什么要办的事都没有的手机。
+FakeAdapter signedInServer({Map<String, Object?>? who}) => FakeAdapter()
+  ..on(config, configReply(person: who ?? person()))
+  ..on(me, signedInReply)
+  ..on(devices, deviceReply)
+  ..on(todo, emptyTodoReply);
+
+/// 没登录的手机。
+FakeAdapter signedOutServer() => FakeAdapter()
+  ..on(config, configReply())
+  ..on(me, signedOutReply);
+
+extension AppTester on WidgetTester {
+  /// 从头打开 App，接口都由 [server] 假扮。
+  Future<void> openApp(
+    FakeAdapter server, {
+    String version = '1.0.0',
+    CookieJar? cookies,
+    List<Override> overrides = const [],
+  }) async {
+    usePhone();
+    FlutterSecureStorage.setMockInitialValues({});
+    PackageInfo.setMockInitialValues(
+      appName: '嗨趣',
+      packageName: 'com.haiqu.erp',
+      version: version,
+      buildNumber: '1',
+      buildSignature: '',
+    );
+    await pumpWidget(
+      ProviderScope(
+        overrides: [
+          themeProvider.overrideWithValue(testTheme()),
+          apiClientProvider.overrideWithValue(
+            ApiClient(
+              baseUrl: 'http://127.0.0.1:8080',
+              cookieJar: cookies ?? CookieJar(),
+              adapter: server,
+            ),
+          ),
+          ...overrides,
+        ],
+        child: const ErpApp(),
+      ),
+    );
+    await settle();
+  }
+
+  /// 等接口回来、页面换好。
+  Future<void> settle() async {
+    for (var i = 0; i < 10; i++) {
+      await pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  ProviderContainer get container =>
+      ProviderScope.containerOf(element(find.byType(ErpApp)));
+}

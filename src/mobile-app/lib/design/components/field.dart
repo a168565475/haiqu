@@ -15,6 +15,7 @@ class AppField extends StatefulWidget {
     this.secret = false,
     this.bad = false,
     this.onChanged,
+    this.onSubmitted,
     this.formatters,
   });
 
@@ -29,6 +30,9 @@ class AppField extends StatefulWidget {
   final bool secret;
   final bool bad;
   final ValueChanged<String>? onChanged;
+
+  /// 键盘上的“完成”。不给就是“下一项”。
+  final VoidCallback? onSubmitted;
   final List<TextInputFormatter>? formatters;
 
   @override
@@ -79,6 +83,7 @@ class _AppFieldState extends State<AppField> {
                     number: widget.number,
                     secret: widget.secret,
                     onChanged: widget.onChanged,
+                    onSubmitted: widget.onSubmitted,
                     formatters: widget.formatters,
                   ),
                 ),
@@ -118,6 +123,7 @@ class PlainInput extends StatelessWidget {
     this.secret = false,
     this.alignEnd = false,
     this.onChanged,
+    this.onSubmitted,
     this.formatters,
   });
 
@@ -128,6 +134,7 @@ class PlainInput extends StatelessWidget {
   final bool secret;
   final bool alignEnd;
   final ValueChanged<String>? onChanged;
+  final VoidCallback? onSubmitted;
   final List<TextInputFormatter>? formatters;
 
   @override
@@ -142,6 +149,10 @@ class PlainInput extends StatelessWidget {
       controller: controller,
       focusNode: focusNode,
       onChanged: onChanged,
+      onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
+      textInputAction: onSubmitted == null
+          ? TextInputAction.next
+          : TextInputAction.done,
       inputFormatters: formatters,
       obscureText: secret,
       autocorrect: false,

@@ -9,9 +9,11 @@ from apps.access_control.module_policy import has_permission
 from apps.core.api.permissions import HasActiveEmployee
 from apps.core.auth import active_employee_for
 
-from .. import workbench
+from .. import services, workbench
 from ..access import role_titles
-from .serializers import AppConfigResponseSerializer
+from .serializers import (
+    AppConfigResponseSerializer, DeviceRegistrationSerializer, RegisteredDeviceResponseSerializer,
+)
 
 
 class MobileAppView(APIView):
@@ -46,3 +48,24 @@ class AppConfigView(MobileAppView):
                 "profile": {"display_name": employee.display_name, "role_titles": role_titles(request)},
             })
         return Response({"data": data})
+
+
+class DeviceListView(MobileAppView):
+    """登录后和每次打开 App 时调用。"""
+
+    @extend_schema(request=DeviceRegistrationSerializer, responses=RegisteredDeviceResponseSerializer)
+    def post(self, request):
+        serializer = DeviceRegistrationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        device = services.register_device(request, serializer.validated_data)
+        return Response({"data": {
+            "device_id": device.device_id, "session_expires_at": request.session.get_expiry_date()}})
+
+
+class DeviceDetailView(MobileAppView):
+    """退出登录时作废这台手机。"""
+
+    @extend_schema(responses={204: None})
+    def delete(self, request, device_id):
+        services.revoke_device(request, device_id)
+        return Response(status=204)

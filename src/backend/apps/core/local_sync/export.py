@@ -14,6 +14,7 @@ FORMAT = "haiqu-local-sync-1"
 KEPT_LOCAL = frozenset({"django_migrations", "django_session"})
 # 凭证、会话和对外连接：不下载，本机同步后是空表。
 NOT_DOWNLOADED = frozenset({
+    "app_device",
     "assistant_api_assistanttoken", "assistant_api_musejournalbinding", "assistant_api_musejournalcallback",
     "assistant_api_musejournalclient", "assistant_api_musejournalgrant", "bom_pairing_invitation",
     "codex_connection", "codex_operation", "factory_mcp_reader", "journal_mcp_journaldevice",

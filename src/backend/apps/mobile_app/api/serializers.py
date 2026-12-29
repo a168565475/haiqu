@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from ..models import AppDevice
+
 
 class WorkbenchEntrySerializer(serializers.Serializer):
     key = serializers.CharField()
@@ -29,3 +31,18 @@ class AppConfigSerializer(serializers.Serializer):
 
 class AppConfigResponseSerializer(serializers.Serializer):
     data = AppConfigSerializer()
+
+
+class DeviceRegistrationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AppDevice
+        fields = ["device_id", "platform", "model", "app_version", "push_token"]
+
+
+class RegisteredDeviceSerializer(serializers.Serializer):
+    device_id = serializers.CharField()
+    session_expires_at = serializers.DateTimeField()
+
+
+class RegisteredDeviceResponseSerializer(serializers.Serializer):
+    data = RegisteredDeviceSerializer()

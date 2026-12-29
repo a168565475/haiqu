@@ -26,6 +26,15 @@ class PunchReportInput(serializers.Serializer):
         return attrs
 
 
+class PendingQuantity(serializers.Serializer):
+    quantity = serializers.IntegerField(min_value=0, max_value=99999999999999)
+
+    def validate(self, attrs):
+        if set(self.initial_data) - set(self.fields):
+            raise serializers.ValidationError("核实前只能改数量。")
+        return attrs
+
+
 class PendingDateQuery(serializers.Serializer):
     date = serializers.DateField(required=False, default=timezone.localdate)
     status = serializers.ChoiceField(choices=("PENDING", "CONFIRMED"), default="PENDING")
@@ -80,6 +89,18 @@ class PendingWorkReportsView(GenericAPIView):
         allowed = services.confirmable_workshops(request)
         page = self.paginate_queryset(services.pending_details(rows).order_by(services.TASK_NUMBER, "-created_at", "pk"))
         return self.get_paginated_response([services.pending_payload(row, allowed) for row in page])
+
+
+class PendingWorkReportQuantityView(GenericAPIView):
+    permission_classes = [HasActiveEmployee]
+    serializer_class = PendingQuantity
+
+    @extend_schema(parameters=[OpenApiParameter("If-Match", str, OpenApiParameter.HEADER, required=True)],
+                   responses=OpenApiTypes.OBJECT)
+    def patch(self, request, pk):
+        data = self.get_serializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        return Response({"data": services.adjust_punch_quantity(request, pk, **data.validated_data)})
 
 
 class PendingWorkReportConfirmView(GenericAPIView):

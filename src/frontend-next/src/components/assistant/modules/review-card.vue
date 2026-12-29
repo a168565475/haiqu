@@ -25,6 +25,8 @@ const sheet = ref<InstanceType<typeof WageSheet | typeof PunchSheet>>();
 /** 他看到的是哪一版 */
 const seen = ref('');
 const loadError = ref('');
+/** 卡上正在改数量的那一条，没改完不能提交 */
+const editing = ref('');
 
 async function load() {
   seen.value = '';
@@ -120,7 +122,13 @@ const prepareAgain = () =>
     </dl>
 
     <template v-if="waiting">
-      <PunchSheet v-if="item.record.type === 'PUNCH_REPORT'" ref="sheet" :record="item.record" />
+      <PunchSheet
+        v-if="item.record.type === 'PUNCH_REPORT'"
+        ref="sheet"
+        v-model:editing="editing"
+        :record="item.record"
+        @changed="load"
+      />
       <WageSheet v-else ref="sheet" :record="item.record" />
       <p v-if="loadError" class="text-danger" role="alert">
         {{ loadError }}
@@ -157,7 +165,7 @@ const prepareAgain = () =>
           class="ml-0!"
           :class="{ 'flex-1': !choice.reason }"
           :type="choice.reason ? undefined : 'primary'"
-          :disabled="Boolean(working)"
+          :disabled="Boolean(working) || Boolean(editing)"
           :loading="working === choice.key"
           @click="press(choice)"
         >

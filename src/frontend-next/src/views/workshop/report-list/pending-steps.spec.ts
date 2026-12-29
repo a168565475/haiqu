@@ -18,6 +18,14 @@ describe('教我核实打卡报工', () => {
     expect(say({}, 'checked:t:2026-12-28')).toContain('点「整单提交」');
   });
 
+  it('数不对的，告诉他就在这里改', () => {
+    const [check] = pendingSteps(
+      { status: 'PENDING', selectedOrder: order } as unknown as PendingDialog,
+      guideContext()
+    );
+    expect(check!.tip).toContain('点数量旁边的「改」');
+  });
+
   it('换了一张单要重新核对；没单、没权限时说清楚', () => {
     expect(say({ selectedOrder: { ...order, task_id: 'other' } }, 'checked:t:2026-12-28')).toContain('看一下');
     expect(say({ selectedOrder: undefined })).toContain('没有等着核实的报工');

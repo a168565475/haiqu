@@ -63,8 +63,8 @@ GUIDES = {
     # 车间：派工、名单，和填错了怎么改
     "派工": Guide("assign", tuple(PLANS.values()), ("workshop_reporting.view_workreport",), picks=False, also="把工序分给车间里的人做"),
     "加车间员工": Guide("roster", ("生产配置",), ("workshop_config.view_workshopemployee", "workshop_config.change_workshopemployee"), picks=False, also="给车间里的人设岗位"),
-    "核实打卡报工": Guide("pending", ("报工记录",), ("workshop_reporting.add_workreport", "workshop_reporting.view_workreport"), picks=False, also="员工自己报的做了多少，主管核对后提交；上下班打卡、考勤不在这里"),
-    "改报工": Guide("edit", ("报工记录",), REPORT_FIX + ("workshop_reporting.change_workreport",), picks=False, also="已经提交的报工；员工打卡报上来还没核实的，在这里改不了"),
+    "核实打卡报工": Guide("pending", ("报工记录",), ("workshop_reporting.add_workreport", "workshop_reporting.view_workreport"), picks=False, also="员工自己报的做了多少，主管核对后提交，数不对的也在这里改；上下班打卡、考勤不在这里"),
+    "改报工": Guide("edit", ("报工记录",), REPORT_FIX + ("workshop_reporting.change_workreport",), picks=False, also="已经提交的报工；员工打卡报上来还没核实的，在“核实打卡报工”里改"),
     "删报工": Guide("delete", ("报工记录",), REPORT_FIX + ("workshop_reporting.delete_workreport",), picks=False),
     "改退回的工价": Guide("wage-returned", ("工价方案",), WAGE_FIX),
     "改已批准的工价": Guide("wage-change", ("工价方案",), WAGE_FIX, also="改完要重新审批，批准以后才按新工价算，以前报过的工不变"),

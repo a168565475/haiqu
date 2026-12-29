@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from apps.access_control.tests.test_resource_scopes import grant_workshop_role
+from apps.audit.models import AuditLog
 from apps.organizations.models import Employee
 from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.workshop_config.models import Craft, Operation, Workshop
@@ -160,6 +161,74 @@ class PunchGroupTests(APITestCase):
         self.assertEqual(len(response.data["data"]["reports"]), 2)
         self.assertCountEqual(WorkReport.objects.values_list("schedule_product_id", "workshop_id"),
                               [(metal.schedule_product_id, self.workshop.pk), (product.pk, worker.workshop_id)])
+
+    def adjust(self, row, quantity, client=None, **extra):
+        return (client or self.client).patch(self.base + f"{row['id']}/", {"quantity": quantity, **extra}, format="json", HTTP_IF_MATCH=row["etag"])
+
+    def test_a_wrong_count_can_be_corrected_before_it_goes_in(self):
+        other = production_employee(workshop=self.workshop, position="操作工", name="同组员工", is_supervisor=False)
+        wrong, right = self.capture(45), self.capture(6, worker=other)
+        group, = self.groups()["data"]
+        row = next(item for item in group["rows"] if item["id"] == str(wrong.pk))
+        self.assertEqual((row["reported_quantity"], row["adjusted_by_name"]), (None, None))
+        changed = self.adjust(row, 4)
+        self.assertEqual(changed.status_code, 200, changed.data)
+        fixed = changed.data["data"]
+        self.assertEqual((fixed["quantity"], fixed["reported_quantity"], fixed["adjusted_by_name"]), (4, 45, self.employee.display_name))
+        log = AuditLog.objects.get(object_type="PUNCH_WORK_REPORT", object_id=wrong.pk, action="ADJUSTED")
+        self.assertEqual((log.before_data, log.after_data), ({"quantity": 45}, {"quantity": 4, "reported_quantity": 45}))
+        self.assertEqual(self.adjust(row, 5).status_code, 412)  # 别人刚改过，要看过新的再改
+        self.assertEqual(self.confirm(group).status_code, 412)  # 看着改之前的数交，不行
+        again = self.adjust(fixed, 3).data["data"]
+        self.assertEqual((again["quantity"], again["reported_quantity"]), (3, 45))  # 改几次，留的都是员工报的那个
+        fresh, = self.groups()["data"]
+        self.assertEqual(self.confirm(fresh).status_code, 200)
+        self.assertCountEqual(WorkReport.objects.get().lines.values_list("workshop_employee_id", "quantity"), [(self.worker.pk, 3), (other.pk, 6)])
+        done = next(item for item in self.groups(status="CONFIRMED")["data"][0]["rows"] if item["id"] == str(wrong.pk))
+        self.assertEqual((done["quantity"], done["reported_quantity"]), (3, 45))
+        late = self.adjust(done, 9)
+        self.assertEqual(late.status_code, 409)
+        self.assertIn("改报工", str(late.data))
+        right.refresh_from_db()
+        self.assertIsNone(right.reported_quantity)
+
+    def test_corrected_to_nothing_or_back_to_what_was_reported(self):
+        self.capture(45)
+        self.capture(6, worker=production_employee(workshop=self.workshop, position="操作工", name="同组员工", is_supervisor=False))
+        row = next(item for item in self.groups()["data"][0]["rows"] if item["quantity"] == 45)
+        back = self.adjust(self.adjust(row, 40).data["data"], 45).data["data"]
+        self.assertEqual((back["quantity"], back["reported_quantity"], back["adjusted_by_name"]), (45, None, None))
+        self.assertEqual(self.adjust(back, 0).status_code, 200)  # 不算他的
+        self.assertEqual(self.confirm(self.groups()["data"][0]).status_code, 200)
+        self.assertEqual(WorkReport.objects.get().lines.get().quantity, 6)
+
+    def test_only_the_count_and_only_whole_numbers_can_be_changed(self):
+        self.capture(45)
+        row = self.groups()["data"][0]["rows"][0]
+        for body in ({"quantity": -1}, {"quantity": "1.5"}, {"quantity": None}, {}, {"quantity": 4, "employee_id": str(self.worker.pk)}):
+            response = self.client.patch(self.base + f"{row['id']}/", body, format="json", HTTP_IF_MATCH=row["etag"])
+            self.assertEqual(response.status_code, 400, body)
+        self.assertEqual(self.client.patch(self.base + f"{row['id']}/", {"quantity": 4}, format="json").status_code, 428)
+        self.assertEqual(PendingWorkReport.objects.get().quantity, 45)
+
+    @override_settings(ACCESS_RESOURCE_SCOPES_ENABLED=True)
+    def test_only_who_can_verify_that_workshop_can_change_a_count(self):
+        product = self.second_product()
+        line, worker = self.assembly_scheme(product)
+        self.capture(4)
+        self.capture(5, product=product, line=line, worker=worker, production_line=1)
+        rows = {item["quantity"]: item for item in self.groups()["data"][0]["rows"]}
+        user = get_user_model().objects.create_user("count-supervisor")
+        supervisor = Employee.objects.create(user=user, employee_code="COUNT-SUP", display_name="主管")
+        grant_workshop_role(supervisor, ["workshop_reporting.view_workreport"], [self.workshop])
+        client = APIClient()
+        client.force_authenticate(user)
+        self.assertEqual(self.adjust(rows[4], 3, client).status_code, 403)  # 只能看
+        grant_workshop_role(supervisor, ["workshop_reporting.add_workreport"], [self.workshop])
+        client.force_authenticate(get_user_model().objects.get(pk=user.pk))
+        self.assertEqual(self.adjust(rows[5], 3, client).status_code, 404)  # 别的车间的
+        self.assertEqual(self.adjust(rows[4], 3, client).status_code, 200)
+        self.assertEqual(sorted(PendingWorkReport.objects.values_list("quantity", flat=True)), [3, 5])
 
     @override_settings(ACCESS_RESOURCE_SCOPES_ENABLED=True)
     def test_scope_only_confirms_visible_workshop_and_refuses_visible_but_read_only_group(self):

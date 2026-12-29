@@ -26,6 +26,7 @@ from .services import create_work_report, payload_hash
 
 VIEW = "workshop_reporting.view_workreport"
 ADD = "workshop_reporting.add_workreport"
+ADJUSTMENT_MIGRATION = "0026_pending_quantity_adjustment"
 PUNCH_REPORT_EXEMPT_ROLES = ("FACTORY_MANAGER", "METAL_DIRECTOR", "SEWING_DIRECTOR", "ASSEMBLY_DIRECTOR")
 
 
@@ -135,7 +136,8 @@ def pending_payload(row, authorized):
             "employee_id": str(row.employee_id), "work_date": row.work_date.isoformat(),
             "task_number": row.task_number, "product_name": row.product_name, **product_fields(row.schedule_product),
             "operation_name": row.operation_name, "display_name": row.display_name, "unit": row.unit,
-            "quantity": row.quantity, "production_line": row.production_line, "workshop_name": workshop.name,
+            "quantity": row.quantity, "reported_quantity": row.reported_quantity,
+            "adjusted_by_name": row.adjusted_by.display_name if row.adjusted_by_id else None, "production_line": row.production_line, "workshop_name": workshop.name,
             "status": "CONFIRMED" if row.confirmed_at else "PENDING", "report_id": str(row.report_id) if row.report_id else None,
             "report_number": row.report.report_number if row.report_id else None,
             "can_confirm": not row.confirmed_at and (authorized is None or workshop.pk in authorized)}
@@ -147,13 +149,13 @@ TASK_NUMBER = "schedule_product__schedule__production_task__task_number"
 
 def pending_details(rows):
     return rows.annotate(task_id=F(TASK_ID), current_task_number=F(TASK_NUMBER)).select_related(
-        "employee", "scheme_line__scheme__workshop", "report", "schedule_product__product_line",
+        "employee", "adjusted_by", "scheme_line__scheme__workshop", "report", "schedule_product__product_line",
     ).order_by("product_name", "schedule_product_id", "scheme_line__scheme__workshop__name",
                "display_name", "operation_name", "employee__display_name", "pk")
 
 
 def group_etag(rows):
-    # 签名只包含决定本次核实的原始填报内容；已成功但回包丢失时可用同一快照重试。
+    # 签名只包含决定本次核实的内容，主管改过数就变；已成功但回包丢失时可用同一快照重试。
     source = sorted((r.pk, r.work_date, r.employee_id, r.schedule_product_id, r.scheme_line_id,
                      r.scheme_revision, r.production_line, r.quantity) for r in rows)
     return f'"{payload_hash(source)}"'
@@ -259,6 +261,32 @@ def confirm_punch_group(request, task_id, date, row_ids, confirm_plan_completion
             raise PreconditionFailed("该任务的待核明细已有变化，请刷新后确认。")
         submit_group(request, selected, confirm_plan_completion, preview=preview)
     return pending_payload(selected[0], authorized) if legacy else group_payload(selected, authorized)
+
+
+@transaction.atomic
+def adjust_punch_quantity(request, pk, quantity):
+    """核实之前改一条的数量。员工原来报的留着；改回原来的数，就当没改过。"""
+    if not pending_schema_ready(migration=ADJUSTMENT_MIGRATION):
+        raise DatabaseMigrationRequired("请先启用核实前改数所需的数据库迁移。")
+    row = get_object_or_404(visible_pending(request).select_for_update(of=("self",)), pk=pk)
+    authorized = confirmable_workshops(request)
+    if authorized is not None and row.scheme_line.scheme.workshop_id not in authorized:
+        raise PermissionDenied("当前账号没有在该车间核实报工的权限。")
+    if row.confirmed_at:
+        raise Conflict("这条已经核实过了，请到报工记录里用“改报工”改。")
+    require_matching_etag(request, row)
+    if quantity != row.quantity:
+        before = {"quantity": row.quantity}
+        original = row.quantity if row.reported_quantity is None else row.reported_quantity
+        changed = quantity != original
+        row.quantity = quantity
+        row.reported_quantity = original if changed else None
+        row.adjusted_by = request.employee if changed else None
+        row.adjusted_at = timezone.now() if changed else None
+        row.save(update_fields=["quantity", "reported_quantity", "adjusted_by", "adjusted_at", "updated_at"])
+        write_audit_log(object_type="PUNCH_WORK_REPORT", object_id=row.pk, action="ADJUSTED", actor_employee=request.employee,
+                        request=request, before_data=before, after_data={"quantity": quantity, "reported_quantity": original})
+    return pending_payload(row, authorized)
 
 
 def confirm_punch_row(request, pk, confirm_plan_completion, *, preview=False):

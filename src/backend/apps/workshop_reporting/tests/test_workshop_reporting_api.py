@@ -339,6 +339,8 @@ class WorkshopReportingApiTests(APITestCase):
             "lines": [line],
         }
         with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
             MigrationExecutor(connection).migrate([("workshop_reporting", "0016_wageschemeline_component_snapshots")])
             blocked = self.client.post(schemes, payload, format="json")
             self.assertEqual(blocked.status_code, 409, blocked.data)
@@ -860,6 +862,8 @@ class WorkshopReportingApiTests(APITestCase):
         self.assertEqual(reports.data["data"][0]["lines"][0]["cutting_length_mm"], 500)
 
     def test_existing_work_plan_reports_with_legacy_wage_schema(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
         MigrationExecutor(connection).migrate([("workshop_reporting", "0016_wageschemeline_component_snapshots")])
         scheme = self.create_approved_scheme().data["data"]
         date = timezone.localdate().isoformat()
@@ -894,6 +898,8 @@ class WorkshopReportingApiTests(APITestCase):
         self.assertFalse(any("workshop_wage_scheme_cutting_group" in query["sql"] for query in queries))
 
     def test_legacy_wage_application_can_be_withdrawn_edited_and_resubmitted(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
         MigrationExecutor(connection).migrate([("workshop_reporting", "0016_wageschemeline_component_snapshots")])
         schemes = "/api/v1/workshop-reporting/wage-schemes/"
         created = self.client.post(schemes, self.scheme_payload(), format="json")

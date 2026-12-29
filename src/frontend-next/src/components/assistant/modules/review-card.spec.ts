@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import ElementPlus, { ElMessageBox } from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/assistant';
-import { fetchPendingWorkReportOrders, fetchWageScheme } from '@/api/workshopReporting';
+import { adjustPendingWorkReport, fetchPendingWorkReportOrders, fetchWageScheme } from '@/api/workshopReporting';
 import { useAssistantStore } from '@/store/modules/assistant';
 import type { AssistantProposal, AssistantTurn } from '@/types/assistant';
 import ReviewCard from './review-card.vue';
@@ -235,6 +235,43 @@ describe('看过就办的卡', () => {
         seen: '"v1"',
         finish: false
       });
+    });
+
+    it('数不对的在卡上改；没改完不能提交，改完带上新的一版', async () => {
+      const fixable = (etag: string, quantity: number, reported: number | null) =>
+        ({
+          data: [
+            {
+              task_id: 't8',
+              etag,
+              can_confirm: true,
+              rows: [
+                {
+                  ...row('2', '工人乙', quantity),
+                  etag: '"r"',
+                  reported_quantity: reported,
+                  adjusted_by_name: '陈示例'
+                }
+              ]
+            }
+          ],
+          meta: { total: 1 }
+        }) as never;
+      vi.mocked(fetchPendingWorkReportOrders)
+        .mockResolvedValueOnce(fixable('"v1"', 45, null))
+        .mockResolvedValue(fixable('"v2"', 40, 45));
+      const { wrapper, press, button } = await open(punchCard());
+      await press('改');
+      expect(button('整单提交')!.attributes('disabled')).toBeDefined();
+      await wrapper.get('[aria-label="打卡报工明细"] input').setValue('40');
+      await press('保存');
+      await flushPromises();
+      expect(adjustPendingWorkReport).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: '2' }), 40);
+      expect(wrapper.get('[aria-label="打卡报工明细"]').text()).toContain('40 支');
+      expect(wrapper.get('[aria-label="打卡报工明细"]').text()).toContain('原报 45，陈示例改');
+      mocked.decideProposal.mockResolvedValue(done('1 条都算进报工记录了。'));
+      await press('整单提交');
+      expect(mocked.decideProposal).toHaveBeenCalledExactlyOnceWith('p1', expect.objectContaining({ seen: '"v2"' }));
     });
 
     it('报完就完工的再问一句；不同意就不交', async () => {

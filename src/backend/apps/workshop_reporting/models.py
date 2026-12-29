@@ -241,6 +241,10 @@ class PendingWorkReport(TimeStampedModel):
     scheme_revision = models.PositiveIntegerField()
     production_line = models.PositiveSmallIntegerField(null=True)
     quantity = models.PositiveBigIntegerField()
+    # 主管核实前改过数的才有：员工原来报的多少、谁改的、什么时候改的
+    reported_quantity = models.PositiveBigIntegerField(null=True)
+    adjusted_by = models.ForeignKey("organizations.Employee", null=True, on_delete=protect_pending, related_name="+")
+    adjusted_at = models.DateTimeField(null=True)
     task_number = models.CharField(max_length=120)
     product_name = models.TextField()
     display_name = models.TextField()

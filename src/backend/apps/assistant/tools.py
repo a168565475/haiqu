@@ -309,7 +309,7 @@ TOOLS = {tool.name: tool for tool in (
          wage_tools.hand_in_wage, lambda actor, granted: wage_tools.can_hand_in(actor), "工价交审批和撤回", actions=tuple(intent.action for intent in wage_tools.CHANGES.values()),
          deed=True, makes_card=True, isolation="own"),
     Tool("submit_reports", "备好卡", "他要核实、提交员工打卡时自己报的数量时用（“工人今天自己报的数，核完交了”“把某张单前天的打卡报工核了”）：放一张卡，列出这张生产任务单这一天每个人报了多少，他看过自己点“整单提交”，就算进工资。"
-         "一张单、一天，一张卡。只能整单交，不能挑几行；核实之前也没有地方改数。没说哪天就是今天。自己登记报工、改报工、删报工用 open_page 带他去“报工记录”；只是问报了多少，用 workforce_today。",
+         "一张单、一天，一张卡。只能整单交，不能挑几行；有人报的数不对也用它，他自己在卡上改。没说哪天就是今天。自己登记报工、改报工、删报工用 open_page 带他去“报工记录”；只是问报了多少，用 workforce_today。",
          _object({"task_number": {**TASK_NUMBER, "description": f"{TASK_NUMBER['description']}；没说就不填"}, "date": {**DATE, "description": "他说了哪天的才填，只能是今天或以前"}}),
          punch_tools.submit_reports, lambda actor, granted: punch_tools.can_submit(actor), "核实打卡报工", actions=(punch_tools.ACTION,), deed=True, makes_card=True, isolation="own"),
     Tool("factory_work", "查安排的工作", "查他作为厂长安排给员工的工作：编号、内容、负责人、截止时间、接单没有、交上来的结果和遇到的阻碍。别人派给他自己的用 my_work 查。"

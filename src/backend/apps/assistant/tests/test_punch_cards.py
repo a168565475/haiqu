@@ -74,34 +74,27 @@ class PunchCardTests(PunchCase):
         for asked in ("今天打卡报工核了没有", "今天谁还没报工", "打卡报工先别交，等我看过", "HT90008 今天报了多少", "打卡报工是怎么核的", "今天的考勤核一下"):
             self.refused(self.submit(asked), "没有明说")
 
-    def test_no_card_while_someone_s_count_is_wrong(self):
-        for asked in ("工人甲今天的数不对，别的没问题，先把没问题的交掉", "HT90008 今天工人乙报多了，把他的去掉，剩下的交了", "工人甲报的数不准，别人的都交上去",
-                      "工人丙报的件数比我点的多二十，给他改成对的再交", "他那份数和我点的对不上，别人的交了"):
-            with self.subTest(asked):
-                refused = self.submit(asked)
-                self.refused(refused, "核实之前没有地方改")
-                self.assertNotIn("让员工把数改了", str(refused))
-        for asked in ("今天报的数没有不对的，交上去", "工人乙报多的那条改好了，现在交", "今天打卡报工我看过对不对了，交了吧", "核一下今天的打卡报工，有不对的我再说",
-                      "工人乙报多了，先整单交，交了我再去改", "没人报错，交了吧", "刚才那张卡不对，重新出一张今天的，我核一下",
-                      "日期不对，要交的是今天的打卡报工", "上午我报错单号了，应该是 HT90008，核这张", "单号不对，是 HT90008 的打卡报工，核一下", "不对，我说的是 HT90008，交了这张"):
+    def test_a_wrong_count_still_gets_the_card(self):
+        """数不对也出卡：他自己在卡上改，改完再整单交。"""
+        for asked in ("工人甲今天的数不对，别的没问题，先把没问题的交掉", "HT90008 今天工人乙报多了，把他的去掉，剩下的交了", "工人乙报的件数比我点的多二十，改成对的再交", "今天工人乙自己报的数不对，我来改一下", "没人报错，交了吧", "刚才那张卡不对，重新出一张今天的，我核一下", "日期不对，要交的是今天的打卡报工",
+                      "上午我报错单号了，应该是 HT90008，核这张", "不对，我说的是 HT90008，交了这张"):
             with self.subTest(asked):
                 Proposal.objects.all().delete()
                 self.card(asked)
+        self.assertFalse(PendingWorkReport.objects.exclude(reported_quantity=None).exists())  # 它不替他改数
         Proposal.objects.all().delete()
         yesterday = timezone.localdate() - timedelta(days=1)
         self.assertEqual(self.card("不对，是昨天的，把昨天的打卡报工核了", date=yesterday.isoformat()).items.get().parameters["date"], yesterday.isoformat())
 
-    def test_a_wrong_count_can_be_put_right_once_it_is_in(self):
-        """核实之前谁都改不了；跟他说的“交了以后用改报工改”要真的走得通。"""
-        self.press(self.card(), self.order()["etag"])
-        report = WorkReport.objects.get()
-        path = f"/api/v1/workshop-reporting/work-reports/{report.pk}/"
-        lines = [{"scheme_line_id": str(line.scheme_line_id), "workshop_employee_id": str(line.workshop_employee_id), "quantity": 40 if line.employee_name_snapshot == "工人乙" else int(line.quantity)}
-                 for line in report.lines.all()]
-        changed = self.desk("metal").patch(path, {"production_date": report.production_date.isoformat(), "schedule_product_id": str(report.schedule_product_id), "scheme_id": str(report.scheme_id),
-                                                  "scheme_revision": report.scheme.revision, "lines": lines}, format="json", HTTP_IF_MATCH=self.desk("metal").get(path)["ETag"])
-        self.assertEqual(changed.status_code, 200, changed.data)
-        self.assertEqual(sorted(report.lines.values_list("employee_name_snapshot", "quantity")), [("工人乙", 40), ("工人甲", 60)])
+    def test_the_count_he_corrects_on_the_card_is_what_goes_in(self):
+        card, before = self.card("今天工人乙报多了，改对了再交"), self.order()
+        wrong = next(row for row in before["rows"] if row["employee_name"] == "工人乙")
+        fixed = self.desk("metal").patch(f"/api/v1/workshop-reporting/pending-work-reports/{wrong['id']}/", {"quantity": 40}, format="json", HTTP_IF_MATCH=wrong["etag"])
+        self.assertEqual(fixed.status_code, 200, fixed.data)
+        stale = self.press(card, before["etag"])
+        self.assertEqual(stale.status_code, 409)  # 卡上还是改之前的，不能交
+        self.assertEqual(self.press(card, self.order()["etag"]).data["data"]["state"], "DONE")
+        self.assertEqual(sorted(WorkReport.objects.get().lines.values_list("employee_name_snapshot", "quantity")), [("工人乙", 40), ("工人甲", 60)])
 
     def test_several_orders_or_none(self):
         self.refused(self.submit("核一下今天的打卡报工", "director"), "有 2 张单等着核实：HT90001、HT90008")
@@ -119,7 +112,7 @@ class PunchCardTests(PunchCase):
 
     def test_what_he_saw_is_what_goes_in(self):
         card, seen = self.card(), self.order()["etag"]
-        PendingWorkReport.objects.filter(quantity=60).update(quantity=70)  # 卡放出来以后数变了
+        PendingWorkReport.objects.filter(quantity=60).update(quantity=70)  # 卡放出来以后别处改了数
         refused = self.press(card, seen)
         self.assertEqual(refused.status_code, 409)
         self.assertIn("刚有变化", str(refused.data))

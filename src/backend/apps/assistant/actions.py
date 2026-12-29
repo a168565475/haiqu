@@ -273,7 +273,7 @@ ACTIONS = {action.name: action for action in (
     Action("wage-withdraw", "撤回工价", "还没批完的，谁交的谁能撤回；撤回以后是草稿，改完再交。", "改完重新交审批就行。",
            WAGE_SCHEME, _wage("may_hand_in"), _wage("run_wage"), _wage("wage_rows"), _wage("wage_path"), told=_wage("wage_told"),
            choices=(Choice("WITHDRAW", "撤回"),), follows="wage-hand-in"),
-    Action("punch-submit", "核实打卡报工", "卡上列出这张单这一天每个人报了多少，看过点“整单提交”，就算进报工记录和工资。",
+    Action("punch-submit", "核实打卡报工", "卡上列出这张单这一天每个人报了多少，数不对的在卡上改，看过点“整单提交”，就算进报工记录和工资。",
            "报错了，用「报工记录」里的改报工、删报工。", PUNCH_REPORT, _punch("may_submit"), _punch("run_punch"), _punch("punch_rows"), _punch("punch_path"),
            told=_punch("punch_told"), choices=(Choice("CONFIRM", "整单提交"),)),
     Action("tube-create", "建喷塑外发单", "", "", OUTSOURCING, lambda actor: False, _moved, tube_rows, lambda pk, result: outsourcing_path(pk),

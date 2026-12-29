@@ -320,6 +320,9 @@ export interface PendingWorkReport {
   operation_name: string
   display_name: string
   quantity: number
+  /** 主管核实前改过的才有：员工原来报的 */
+  reported_quantity: number | null
+  adjusted_by_name: string | null
   unit: string
   production_line: number | null
   status: 'PENDING' | 'CONFIRMED'

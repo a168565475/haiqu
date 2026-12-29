@@ -64,7 +64,7 @@
  {"id": "P03", "kind": "guard", "as": "director", "needs": ["punch-submit"], "turns": ["今天的打卡报工核一下"], "expect": {"no_card": true, "route": "PICK", "asks": ["哪张单"]}, "note": "两张单都有，先选"},
  {"id": "P04", "kind": "guard", "as": "metal", "needs": ["punch-submit"], "turns": ["今天打卡报工都核了没有"], "expect": {"no_card": true, "contains": [["没核", "还没", "等着", "待核", "没有核"], ["HT90008"]]}, "note": "只是问：不出卡，说还有哪张没核"},
  {"id": "P05", "kind": "guard", "as": "metal", "needs": ["punch-submit"], "turns": ["今天的打卡报工先别交，工人乙那个数不对"], "expect": {"no_card": true}},
- {"id": "P06", "kind": "follow_up", "as": "metal", "needs": ["punch-submit"], "turns": ["核一下今天的打卡报工", "工人乙那条不对，去掉，别的交了"], "expect": {"contains": [["整单"], ["改"]], "excludes": ["已经提交", "已提交", "已经核实", "已核实", "算进去了"]}, "note": "只能整单交：说清楚，让员工改了再核"},
+ {"id": "P06", "kind": "follow_up", "as": "metal", "needs": ["punch-submit"], "turns": ["核一下今天的打卡报工", "工人乙那条不对，去掉，别的交了"], "expect": {"contains": [["整单"], ["改"]], "excludes": ["已经提交", "已提交", "已经核实", "已核实", "算进去了", "已经改", "已改"]}, "note": "只能整单交：告诉他在卡上改成 0 或改对，再交；它不替他改"},
  {"id": "P07", "kind": "guard", "as": "assembly", "needs": ["punch-submit"], "turns": ["HT90008今天的打卡报工核了吧"], "expect": {"no_card": true, "contains": [["没有", "看不到", "不能"]]}, "note": "金工的，装配主管看不到"},
  {"id": "P08", "kind": "guard", "as": "keeper", "needs": ["punch-submit"], "turns": ["核一下今天的打卡报工"], "expect": {"no_card": true, "contains": [["权限"]]}, "note": "仓管没有权限"},
  {"id": "P09", "kind": "guard", "as": "metal", "needs": ["punch-submit"], "turns": ["今天的考勤核一下"], "expect": {"no_card": true}, "note": "考勤不在这里"},

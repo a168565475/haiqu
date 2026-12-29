@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
+import PendingQuantity from '@/components/workshop/PendingQuantity.vue'
 import { confirmPendingWorkReportOrder, fetchPendingWorkReportCount, fetchPendingWorkReportOrders } from '@/api/workshopReporting'
 import type { PendingWorkReport, PendingWorkReportOrder } from '@/types/workshopReporting'
 
@@ -23,6 +24,8 @@ const status = ref<PendingWorkReport['status']>('PENDING')
 const loading = ref(false)
 const confirming = ref('')
 const confirmedCount = ref(0)
+/** 正在改数量的那一条，没改完不能提交 */
+const editing = ref('')
 const loadError = ref('')
 let request = 0
 let interval: ReturnType<typeof setInterval>
@@ -88,7 +91,13 @@ function openPending() {
   page.value = 1
   orders.value = []
   selectedId.value = ''
+  editing.value = ''
   void refresh()
+}
+
+function selectOrder(id: string) {
+  selectedId.value = id
+  editing.value = ''
 }
 
 function selectDate(value: string) {
@@ -99,6 +108,7 @@ function resetPage() {
   page.value = 1
   orders.value = []
   selectedId.value = ''
+  editing.value = ''
   void refresh()
 }
 
@@ -127,7 +137,7 @@ async function confirm(order: PendingWorkReportOrder) {
 }
 
 function refreshVisible() {
-  if (document.visibilityState === 'visible' && !confirming.value && !loading.value) void refresh()
+  if (document.visibilityState === 'visible' && !confirming.value && !loading.value && !editing.value) void refresh()
 }
 
 onMounted(() => {
@@ -167,8 +177,8 @@ defineExpose({ openPending, open, loading, confirming, orders, selectedOrder, st
         <div class="pending-order-scroll"><table class="pending-orders">
           <thead><tr><th>生产任务单号</th><th>生产日期</th></tr></thead>
           <tbody>
-            <tr v-for="order in orders" :key="order.task_id" :class="{ selected: order === selectedOrder }" @click="selectedId = order.task_id">
-              <td><button type="button" :aria-pressed="order === selectedOrder" @click.stop="selectedId = order.task_id">{{ order.task_number }}</button></td>
+            <tr v-for="order in orders" :key="order.task_id" :class="{ selected: order === selectedOrder }" @click="selectOrder(order.task_id)">
+              <td><button type="button" :aria-pressed="order === selectedOrder" @click.stop="selectOrder(order.task_id)">{{ order.task_number }}</button></td>
               <td>{{ order.work_date }}</td>
             </tr>
           </tbody>
@@ -181,7 +191,7 @@ defineExpose({ openPending, open, loading, confirming, orders, selectedOrder, st
       <section class="pending-panel" aria-label="任务单报工明细">
         <header class="pending-panel-header">
           <div><h3>报工明细<span v-if="selectedOrder"> · {{ selectedOrder.task_number }}</span></h3><small v-if="selectedOrder">{{ selectedOrder.employee_count }} 名员工 · {{ selectedOrder.row_count }} 条明细</small></div>
-          <ElButton v-if="status === 'PENDING' && selectedOrder?.can_confirm" type="primary" :loading="!!confirming" @click="confirm(selectedOrder)">整单提交</ElButton>
+          <ElButton v-if="status === 'PENDING' && selectedOrder?.can_confirm" type="primary" :loading="!!confirming" :disabled="!!editing" @click="confirm(selectedOrder)">整单提交</ElButton>
         </header>
         <ElTable :data="selectedOrder?.rows || []" row-key="id" border class="pending-details"
           :empty-text="status === 'PENDING' ? '所选日期没有待核实的报工' : '所选日期没有已提交的报工'">
@@ -193,7 +203,9 @@ defineExpose({ openPending, open, loading, confirming, orders, selectedOrder, st
           <ElTableColumn prop="employee_name" label="员工" min-width="80" />
           <ElTableColumn prop="workshop_name" label="车间" min-width="88" />
           <ElTableColumn label="生产线" min-width="68"><template #default="{ row }">{{ row.production_line ? `${row.production_line}线` : '—' }}</template></ElTableColumn>
-          <ElTableColumn prop="quantity" label="本次数量" min-width="80" align="right" />
+          <ElTableColumn label="本次数量" :min-width="status === 'PENDING' ? 176 : 110" align="right"><template #default="{ row }">
+            <PendingQuantity v-model:editing="editing" :row="row" :editable="status === 'PENDING' && !!selectedOrder?.can_confirm" @changed="refresh" />
+          </template></ElTableColumn>
           <ElTableColumn prop="unit" label="单位" min-width="54" />
           <ElTableColumn v-if="status === 'CONFIRMED'" label="状态" min-width="100"><template #default="{ row }">{{ row.quantity === 0 ? '零产量已核实' : '已提交' }}</template></ElTableColumn>
           <ElTableColumn v-if="status === 'CONFIRMED'" label="正式报工编号" min-width="154"><template #default="{ row }"><span class="report-reference">{{ row.report_number || '—' }}</span></template></ElTableColumn>

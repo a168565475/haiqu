@@ -38,7 +38,7 @@ export function pendingSteps(dialog: PendingDialog, guide: GuideContext): GuideS
       key: `check:${order.task_id}`,
       phase: 1,
       text: `看一下「${order.task_number}」每个人报的数量对不对。`,
-      tip: `一共 ${order.row_count} 条。左边可以换别的任务单。有数量不对的，核实前改不了：先整单提交，再到报工记录里点「编辑」改那一条。`,
+      tip: `一共 ${order.row_count} 条。左边可以换别的任务单。有不对的，点数量旁边的「改」改成对的，不算他的填 0；员工原来报的会留着。`,
       target: find('.pending-details'),
       done: guide.settled.has(checked),
       action: { label: '都对', run: () => guide.settle(checked) }

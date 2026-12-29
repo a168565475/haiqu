@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   workshops: vi.fn(),
   count: vi.fn(),
   pending: vi.fn(),
+  adjust: vi.fn(),
   confirm: vi.fn(),
   remove: vi.fn()
 }));
@@ -35,6 +36,7 @@ vi.mock('@/api/workshopReporting', () => ({
   fetchPendingWorkReportCount: api.count,
   fetchPendingWorkReportOrders: api.pending,
   confirmPendingWorkReportOrder: api.confirm,
+  adjustPendingWorkReport: api.adjust,
   fetchReportingContext: api.context,
   fetchWorkReportDay: api.detail,
   fetchWorkReportDays: api.list,
@@ -276,6 +278,51 @@ it('今日角标计明细，选择任务单后仅整单提交该单所有员工�
   await flushPromises();
   expect(wrapper.find('[data-testid="work-report-list"]').exists()).toBe(true);
   expect(wrapper.findAll('.wr-pending-entry')).toHaveLength(1);
+});
+
+it('数不对的在明细里改；没改完不能提交，改好了重新读，再提交的是新的一版', async () => {
+  const row = {
+    id: 'p1',
+    etag: '"v1"',
+    employee_name: '工人甲',
+    quantity: 45,
+    reported_quantity: null,
+    can_confirm: true
+  };
+  const order = {
+    task_id: 'task-a',
+    task_number: 'HT26050',
+    work_date: '2026-11-30',
+    etag: 'g1',
+    can_confirm: true,
+    rows: [row]
+  };
+  const changed = {
+    ...order,
+    etag: 'g2',
+    rows: [{ ...row, quantity: 4, reported_quantity: 45, adjusted_by_name: '陈示例' }]
+  };
+  api.pending
+    .mockResolvedValueOnce({ data: [order], meta: { total: 1 } })
+    .mockResolvedValue({ data: [changed], meta: { total: 1 } });
+  api.adjust.mockResolvedValue(changed.rows[0]);
+  const wrapper = mount(WorkReportList, { global: { plugins: [ElementPlus] } });
+  await flushPromises();
+  await wrapper.get('.wr-pending-entry').trigger('click');
+  await flushPromises();
+  const dialog = new DOMWrapper(document.querySelector<HTMLElement>('[role="dialog"][aria-label="今日待提交"]')!);
+  const press = (text: string) => dialog.findAll('button').find(item => item.text() === text)!;
+  await press('改').trigger('click');
+  expect(press('整单提交').attributes('disabled')).toBeDefined();
+  await dialog.get('.pending-details input').setValue('4');
+  await press('保存').trigger('click');
+  await flushPromises();
+  expect(api.adjust).toHaveBeenCalledExactlyOnceWith(row, 4);
+  expect(dialog.get('.pending-details').text()).toContain('原报 45，陈示例改');
+  api.confirm.mockReset().mockResolvedValue(changed);
+  await press('整单提交').trigger('click');
+  await flushPromises();
+  expect(api.confirm).toHaveBeenCalledExactlyOnceWith(changed);
 });
 
 it('待核列表允许只读查看，数量读取失败可重试', async () => {

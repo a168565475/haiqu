@@ -1,0 +1,6 @@
+截图比对用的字体，都只留了用到的字，不进安装包。
+
+NotoSansSC-subset.otf：Noto Sans CJK SC，Copyright 2014-2021 Adobe，SIL Open Font License 1.1
+Roboto-subset.ttf：Roboto，Copyright 2011 Google，SIL Open Font License 1.1
+
+许可全文见 assets/fonts/OFL.txt（第一行的版权人换成上面的）。

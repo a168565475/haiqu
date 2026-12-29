@@ -1,0 +1,197 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../theme.dart';
+import 'label.dart';
+import 'tap.dart';
+
+/// 深色顶部上，手机状态栏的字用白的。
+const lightStatusBar = SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: Brightness.light,
+  statusBarBrightness: Brightness.dark,
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarIconBrightness: Brightness.dark,
+);
+
+/// `.top` `.bar` `.sub`：一级页面的深蓝顶部。
+class DarkHeader extends StatelessWidget {
+  const DarkHeader({
+    super.key,
+    required this.title,
+    this.sub,
+    this.plain = false,
+    this.child,
+  });
+
+  final String title;
+  final String? sub;
+
+  /// 下面不接看板时，底下多留一点（`.top.plain`）。
+  final bool plain;
+
+  /// 顶部里标题下面的东西，如分组名。
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return _BrandTop(
+      bottom: plain ? tokens.space.headerPlain : 0,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: tokens.space.header),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: tokens.size.bar),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              heightFactor: 1,
+              child: Label(
+                title,
+                style: tokens.text.title.copyWith(color: tokens.onBrand),
+              ),
+            ),
+          ),
+        ),
+        if (sub != null)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.space.header),
+            child: Label(
+              sub!,
+              style: tokens.text.sub.copyWith(color: tokens.onBrandSoft),
+            ),
+          ),
+        ?child,
+      ],
+    );
+  }
+}
+
+/// `.who`：“我的”顶上的姓名和岗位。
+class PersonHeader extends StatelessWidget {
+  const PersonHeader({super.key, required this.name, required this.roles});
+
+  final String name;
+  final String roles;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return _BrandTop(
+      bottom: tokens.space.headerWho,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: tokens.space.header),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Label(
+                name,
+                maxLines: 1,
+                style: tokens.text.who.copyWith(color: tokens.onBrand),
+              ),
+              Label(
+                roles,
+                style: tokens.text.whoRoles.copyWith(color: tokens.onBrandSoft),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// `.wtabs`：工作台顶上的分组名，点了跳到那一组。
+class GroupTabs extends StatelessWidget {
+  const GroupTabs({
+    super.key,
+    required this.titles,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final List<String> titles;
+  final int selected;
+  final ValueChanged<int> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    // 两个名字之间的空一人一半，算进各自能点的范围。
+    final half = tokens.space.groupTab / 2;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: EdgeInsets.symmetric(horizontal: tokens.space.header - half),
+      child: Row(
+        children: [
+          for (final (index, title) in titles.indexed)
+            Tap(
+              onTap: () => onTap(index),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: half),
+                child: _GroupTab(title: title, on: index == selected),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GroupTab extends StatelessWidget {
+  const _GroupTab({required this.title, required this.on});
+
+  final String title;
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final style = on
+        ? tokens.text.groupTabOn.copyWith(color: tokens.onBrand)
+        : tokens.text.groupTab.copyWith(color: tokens.onBrandSoft);
+    return Container(
+      height: tokens.size.groupTabs,
+      padding: EdgeInsets.only(top: tokens.space.groupTabTop),
+      decoration: on
+          ? BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: tokens.onBrand,
+                  width: tokens.size.tabMark,
+                ),
+              ),
+            )
+          : null,
+      alignment: Alignment.topLeft,
+      child: Label(title, style: style),
+    );
+  }
+}
+
+class _BrandTop extends StatelessWidget {
+  const _BrandTop({required this.bottom, required this.children});
+
+  final double bottom;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: lightStatusBar,
+      child: Container(
+        width: double.infinity,
+        color: context.tokens.brand,
+        padding: EdgeInsets.only(
+          top: MediaQuery.paddingOf(context).top,
+          bottom: bottom,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        ),
+      ),
+    );
+  }
+}

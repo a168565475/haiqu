@@ -32,7 +32,14 @@ App 默认连 `http://127.0.0.1:8080`，`adb reverse` 把它接到电脑上的 8
 ```sh
 flutter analyze
 flutter test
+dart run tool/check_styles.dart
+dart run tool/gen_tokens.dart --check
 ```
+
+- 颜色、字号、间距、圆角只在 `design/tokens.json` 改，改完跑 `dart run tool/gen_tokens.dart`。
+- 页面（`lib/features/`）只拼 `lib/design/components/` 的组件，`check_styles.dart` 会查。
+- 样子有意改了，跑 `flutter test --update-goldens` 换掉 `test/goldens/` 的基准图，换之前和设计稿并排看。
+- 截图里出现方块，是测试字体里没有这个字，照 `tool/subset_test_font.py` 开头写的重做一份。
 
 ## 出包
 

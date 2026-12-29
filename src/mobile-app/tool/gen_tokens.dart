@@ -123,11 +123,11 @@ String _textStyle(Map<String, dynamic> style) {
     'height: ${style['line']} / ${style['size']}',
     'fontWeight: FontWeight.w${style['weight']}',
     'leadingDistribution: TextLeadingDistribution.even',
-    if (style['spacing'] != null) 'letterSpacing: ${style['spacing']}',
-    if (style['number'] == true) ...[
-      "fontFamily: 'BarlowSC'",
+    // 没写就是 0：不写的话会混进 Material 主题自带的字距。
+    'letterSpacing: ${style['spacing'] ?? 0}',
+    if (style['number'] == true) "fontFamily: 'BarlowSC'",
+    if (style['number'] == true && style['tabular'] != false)
       'fontFeatures: [FontFeature.tabularFigures()]',
-    ],
   ];
   return 'TextStyle(${parts.join(', ')})';
 }

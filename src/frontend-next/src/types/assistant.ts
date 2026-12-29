@@ -78,10 +78,15 @@ export interface AssistantTodoGroup {
   guide?: AssistantGuide;
 }
 
-/** 小助手上的数字：每类只有条数，没有明细 */
+/** 小助手上的数字：每类只有条数，没有明细。菜单角标已经有的不再算，写明用哪一个 */
 export interface AssistantTodoNumbers {
-  count: number;
-  groups: Array<Pick<AssistantTodoGroup, 'label' | 'count' | 'path' | 'guide'>>;
+  groups: Array<
+    Pick<AssistantTodoGroup, 'label' | 'path' | 'guide'> & {
+      count?: number;
+      /** 在菜单角标的哪一份里、叫什么 */
+      badge?: ['counts' | 'plans' | 'outsourcing', string];
+    }
+  >;
   /** 没看的消息有几条 */
   unread: number;
 }

@@ -81,6 +81,24 @@ class NumbersTests(TodoCase):
         found = self.boss.get(BASE + "todos/").data["data"]
         self.assertEqual((found["count"], found["groups"]), (0, []))
 
+    def test_what_the_menu_already_counted_is_not_counted_again(self):
+        """页面拿角标的数填上，和待办卡一类不差；角标的查询一次都不跑。"""
+        for who in EVERYONE:
+            employee = Employee.objects.get(pk=self.people[who])
+            allow(employee, "use_assistant")
+            client, badges = self.client_for(employee), menu_todos(actor_for(self.people[who]))
+            with patch.dict("apps.assistant.todos.SOURCES", dict.fromkeys(todos.SOURCES, lambda request, today: self.fail("又算了一遍"))):
+                rows = client.get(BASE + "todos/", {"own": "1"}).data["data"]["groups"]
+            filled = [(row["label"], count, row["path"]) for row in rows if (count := row["count"] if "count" in row else badges[row["badge"][0]].get(row["badge"][1]))]
+            with self.subTest(who):
+                self.assertEqual(filled, [(row["label"], row["count"], row["path"]) for row in self.groups(who).values()])
+
+    def test_one_badge_is_counted_once(self):
+        seen = []
+        with patch.dict("apps.assistant.todos.SOURCES", {"workshop-internal-plan": lambda request, today: seen.append(1) or {"METAL": 1, "SEWING": 2}}):
+            todos.collect(actor_for(self.people["manager"]), rows=False)
+        self.assertEqual(len(seen), 1)
+
     def test_an_order_to_open_comes_with_its_guide(self):
         """该开的外协单：点“去办”接上那项引导；开不了的只打开页面。"""
         with patch.dict("apps.assistant.todos.SOURCES", {"workshop-outsourcing": lambda request, today: {"SEWING": 2, "SCREEN_PRINTING": 1}}):

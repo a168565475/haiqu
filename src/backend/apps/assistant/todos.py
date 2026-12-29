@@ -13,7 +13,7 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException
 
 from apps.access_control.module_policy import has_permission
-from apps.core.menu_todos import SOURCES
+from apps.core.menu_todos import PARTS, SOURCES
 from apps.workflow.factory_access import is_manager
 from apps.workflow.factory_selectors import list_work, personal_list
 
@@ -241,10 +241,14 @@ KINDS = (
 )
 
 
-def _count(actor, kind: Kind, today, rows=True) -> tuple[int, list[dict]] | None:
+def _count(actor, kind: Kind, today, rows=True, badges=None) -> tuple[int, list[dict]] | None:
+    """``badges`` 是这一次已经算过的角标：四种作业计划、两种外协单各是同一个角标的一部分，只算一次。"""
     if kind.query is not None:
         return kind.query(actor, today)
-    value = SOURCES[kind.badge](actor, today)
+    badges = {} if badges is None else badges
+    if kind.badge not in badges:
+        badges[kind.badge] = SOURCES[kind.badge](actor, today)
+    value = badges[kind.badge]
     if isinstance(value, dict):
         value = value.get(kind.plan)
     if value is None:
@@ -257,19 +261,28 @@ def _guide(actor, kind: Kind) -> dict:
     return {"guide": {"name": kind.guide, "key": found.key, "keyword": ""}} if found else {}
 
 
-def numbers(actor) -> list[dict]:
-    """只要每类几件、去哪办，给小助手上的数字用；和 my_todos 给的条数是同一个数。"""
-    return [{key: group[key] for key in ("label", "count", "path", "guide") if key in group} for group in collect(actor, rows=False)[0]]
+def numbers(actor, own=False) -> list[dict]:
+    """只要每类几件、去哪办，给小助手上的数字用；和 my_todos 给的条数是同一个数。
+
+    ``own`` 只算菜单角标没有的几类，别的写明用哪个角标（``badge``：在 /menu-todos/ 的哪一份、叫什么），页面拿已经取到的数填上，
+    不再算一遍。角标里没有的，就是他没有这一类。
+    """
+    groups = collect(actor, rows=False, kinds=[kind for kind in KINDS if not (own and kind.badge)])[0]
+    counted = {group["label"]: {key: group[key] for key in ("label", "count", "path", "guide") if key in group} for group in groups}
+    if own:
+        counted |= {kind.label: {"label": kind.label, "path": kind.path, "badge": [PARTS[kind.badge], kind.plan] if kind.plan else ["counts", kind.badge], **_guide(actor, kind)}
+                    for kind in KINDS if kind.badge}
+    return [counted[kind.label] for kind in KINDS if kind.label in counted]
 
 
-def collect(actor, rows=True, sales=True) -> tuple[list[dict], list[str], list[str]]:
+def collect(actor, rows=True, sales=True, kinds=None) -> tuple[list[dict], list[str], list[str]]:
     """（有事的几类，查过没有的几类，没算出来的几类）。没有权限的类别三处都不出现。"""
-    today, groups, empty, failed = timezone.localdate(), [], [], []
-    kinds = [kind for kind in KINDS if sales or not kind.sales]
+    today, groups, empty, failed, badges = timezone.localdate(), [], [], [], {}
+    kinds = [kind for kind in (KINDS if kinds is None else kinds) if sales or not kind.sales]
     for index, kind in enumerate(kinds):
         try:
             with transaction.atomic():
-                found = _count(actor, kind, today, rows)
+                found = _count(actor, kind, today, rows, badges)
         except APIException:  # 岗位不符、功能没启用：和角标一样，等于没有这一类
             continue
         except ToolTimeout:

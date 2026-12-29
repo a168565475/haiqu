@@ -21,6 +21,8 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
   const counts = ref<MenuTodos['counts']>({});
   const plans = ref<MenuTodos['plans']>({});
   const outsourcing = ref<MenuTodos['outsourcing']>({});
+  /** 读过一次了，不管读没读到 */
+  const ready = ref(false);
   /** 数字变过、或刚办完事几次；别处的待办据此重新算 */
   const changes = ref(0);
   const identity = computed(() =>
@@ -61,6 +63,8 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
       last = now;
     } catch {
       // 下次切换页面或到时间再读
+    } finally {
+      if (request === current) ready.value = true;
     }
   }
 
@@ -102,10 +106,11 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
       plans.value = {};
       outsourcing.value = {};
       last = '';
+      ready.value = false;
       refresh();
     },
     { flush: 'sync' }
   );
 
-  return { counts, plans, outsourcing, changes, start, stop, refreshIfStale };
+  return { counts, plans, outsourcing, ready, changes, start, stop, refreshIfStale };
 });

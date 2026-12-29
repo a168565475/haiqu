@@ -41,18 +41,20 @@ const watched = (values: Partial<AssistantMessage> = {}) =>
   message({ source: 'WATCH', source_label: '我帮你盯的', title: 'HT90001 的喷塑回齐了', ...values });
 
 let mounted: Awaited<ReturnType<typeof start>>;
-const noTodos: AssistantTodoNumbers = { count: 0, groups: [], unread: 0 };
+const noTodos: AssistantTodoNumbers = { groups: [], unread: 0 };
+/** 前两类用菜单角标的数，第三类是另算的，第四类他没有权限（角标里没有） */
 const waiting = (unread = 0): AssistantTodoNumbers => ({
-  count: 5,
   unread,
   groups: [
-    { label: '逾期没到的采购', count: 3, path: '/other' },
+    { label: '逾期没到的采购', path: '/other', badge: ['counts', 'purchase-tracking'] },
     {
       label: '该开、还没开的车缝外协单',
-      count: 2,
       path: '/workshop/reports',
+      badge: ['outsourcing', 'SEWING'],
       guide: { name: '新建车缝外发单', key: 'sewing-order', keyword: '' }
-    }
+    },
+    { label: '派给我的工作', count: 1, path: '/other' },
+    { label: '待审核的开发信', path: '/other', badge: ['counts', 'outreach-sequences'] }
   ]
 });
 async function start({ news = [] as AssistantMessage[], path = '/', status = {}, todos = noTodos } = {}) {
@@ -89,6 +91,7 @@ async function start({ news = [] as AssistantMessage[], path = '/', status = {},
     roles: [],
     groups: []
   } as never;
+  Object.assign(useMenuTodoStore(), { ready: true, counts: { 'purchase-tracking': 2 }, outsourcing: { SEWING: 2 } });
   const assistant = useAssistantStore();
   await assistant.syncIdentity('7:0');
   const wrapper = mount(AssistantWindow, { global: { plugins: [router, ElementPlus] }, attachTo: document.body });
@@ -130,7 +133,11 @@ describe('小助手提醒等着办的事', () => {
     await mounted.bubble().trigger('click');
     await flushPromises();
     const card = mounted.wrapper.get('[aria-label="我的待办"]');
-    expect(card.findAll('strong').map(item => item.text())).toEqual(['逾期没到的采购', '该开、还没开的车缝外协单']);
+    expect(card.findAll('strong').map(item => item.text())).toEqual([
+      '逾期没到的采购',
+      '该开、还没开的车缝外协单',
+      '派给我的工作'
+    ]);
     await card.get('button[aria-label="去办 该开、还没开的车缝外协单"]').trigger('click');
     await flushPromises();
     expect(guideRequested()).toMatchObject({ path: '/workshop/reports', key: 'sewing-order' });
@@ -166,14 +173,18 @@ describe('小助手提醒等着办的事', () => {
   it('办完了数字跟着少；切换成别人的身份也提醒，算的是那位的', async () => {
     mounted = await start({ status: { testing: true }, todos: waiting(3) });
     expect(mounted.bubble().text()).toBe('有 5 件事等着办，3 条消息没看');
+    const menu = useMenuTodoStore();
+    menu.outsourcing = { SEWING: 1 }; // 角标一变就跟着变，不用再取
+    await flushPromises();
+    expect(count().text()).toBe('4');
+    expect(mocked.fetchTodoNumbers).toHaveBeenCalledOnce();
     mocked.fetchTodoNumbers.mockResolvedValue({
-      count: 1,
-      groups: [{ label: '派给我的工作', count: 1, path: '/other' }],
+      groups: [{ label: '派给我的工作', count: 3, path: '/other' }],
       unread: 3
     });
-    useMenuTodoStore().changes += 1;
+    menu.changes += 1;
     await flushPromises();
-    expect(count().text()).toBe('1');
+    expect(count().text()).toBe('3');
     expect(mocked.fetchNewMessages).not.toHaveBeenCalled();
   });
 

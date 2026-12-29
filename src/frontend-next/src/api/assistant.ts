@@ -48,7 +48,8 @@ export const fetchAssistantStatus = () => read<AssistantStatus>(apiClient.get(`$
 
 export const fetchShortcuts = () => read<AssistantShortcuts>(apiClient.get(`${base}/shortcuts/`));
 
-export const fetchTodoNumbers = () => read<AssistantTodoNumbers>(apiClient.get(`${base}/todos/`));
+export const fetchTodoNumbers = () =>
+  read<AssistantTodoNumbers>(apiClient.get(`${base}/todos/`, { params: { own: 1 } }));
 
 export const fetchMessages = async (page: number) =>
   (await apiClient.get<AssistantMessagePage>(`${base}/messages/`, { params: { page } })).data;

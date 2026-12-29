@@ -5,7 +5,7 @@ import { useAssistantStore } from '@/store/modules/assistant';
 import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import { localStg } from '@/utils/storage';
 import { useAuthStore } from '@/stores/auth';
-import type { AssistantTodoGroup } from '@/types/assistant';
+import type { AssistantTodoGroup, AssistantTodoNumbers } from '@/types/assistant';
 
 /** 打开智能体时，数字超过这么久才重新取 */
 const STALE = 60_000;
@@ -16,12 +16,19 @@ export const useAssistantTodosStore = defineStore('assistant-todos', () => {
   const assistant = useAssistantStore();
   const auth = useAuthStore();
   const menu = useMenuTodoStore();
-  /** 只有条数，没有明细 */
-  const groups = ref<AssistantTodoGroup[]>([]);
+  const found = ref<AssistantTodoNumbers['groups']>([]);
   const unread = ref(0);
-  /** 取过一次了，不管取没取到 */
-  const ready = ref(false);
+  const loaded = ref(false);
+  /** 两边都取过一次了，不管取没取到 */
+  const ready = computed(() => loaded.value && menu.ready);
 
+  /** 有事的几类，只有条数，没有明细；菜单角标里有的直接用角标的数 */
+  const groups = computed<AssistantTodoGroup[]>(() =>
+    found.value.flatMap(({ badge, count: own, ...group }) => {
+      const value = badge ? (menu[badge[0]] as Record<string, number>)[badge[1]] : own;
+      return value ? [{ ...group, count: value, rows: [], hint: '' }] : [];
+    })
+  );
   const count = computed(() => groups.value.reduce((sum, group) => sum + group.count, 0));
   /** 管理员切换成某员工时，是那位员工 */
   const owner = computed(() => (assistant.usable && auth.user ? String(auth.user.id) : ''));
@@ -35,14 +42,14 @@ export const useAssistantTodosStore = defineStore('assistant-todos', () => {
     const request = latest;
     loadedAt = Date.now();
     try {
-      const found = await fetchTodoNumbers();
+      const result = await fetchTodoNumbers();
       if (request !== latest) return;
-      groups.value = found.groups.map(group => ({ ...group, rows: [], hint: '' }));
-      unread.value = found.unread;
+      found.value = result.groups;
+      unread.value = result.unread;
     } catch {
       // 下次角标变了再取
     } finally {
-      if (request === latest) ready.value = true;
+      if (request === latest) loaded.value = true;
     }
   }
 
@@ -58,9 +65,9 @@ export const useAssistantTodosStore = defineStore('assistant-todos', () => {
     owner,
     () => {
       latest += 1;
-      groups.value = [];
+      found.value = [];
       unread.value = 0;
-      ready.value = false;
+      loaded.value = false;
       load();
     },
     { immediate: true }

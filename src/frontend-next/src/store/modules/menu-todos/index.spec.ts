@@ -41,6 +41,7 @@ describe('菜单角标的数字', () => {
     expect(store.plans).toEqual({ METAL: 1 });
     expect(store.outsourcing).toEqual({ SEWING: 3 });
     expect(store.changes).toBe(0); // 头一次读到不算变
+    expect(store.ready).toBe(true);
     store.refreshIfStale();
     expect(read).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(61_000);
@@ -89,6 +90,7 @@ describe('菜单角标的数字', () => {
     read.mockResolvedValue({ counts: { 'purchase-orders': 5 }, plans: {}, outsourcing: {} });
     auth.identityGeneration = 1;
     expect(store.counts).toEqual({});
+    expect(store.ready).toBe(false);
     await flushPromises();
     finishOld({ counts: { 'purchase-inbounds': 9 }, plans: {}, outsourcing: {} });
     await flushPromises();

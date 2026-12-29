@@ -9,7 +9,7 @@ from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -259,14 +259,14 @@ class TodosView(APIView):
     action_permission_map = {"todos": USE}
     action = "todos"
 
-    @extend_schema(responses=TodoNumbersSerializer)
+    @extend_schema(parameters=[OpenApiParameter("own", bool, description="只算菜单角标没有的几类，别的给出用哪个角标")], responses=TodoNumbersSerializer)
     def get(self, request):
-        config, groups, unread = AssistantSettings.load(), [], 0
+        config, groups, unread, own = AssistantSettings.load(), [], 0, request.query_params.get("own") == "1"
         if config.enabled:
             actor = ActorContext(request.user, request.employee)
-            groups = todos.numbers(actor) if "my_todos" in available_tools(actor, tuple(config.disabled_tools)) else []
+            groups = todos.numbers(actor, own) if "my_todos" in available_tools(actor, tuple(config.disabled_tools)) else []
             unread = messages.unread(request.employee).count()
-        return Response({"data": TodoNumbersSerializer({"count": sum(group["count"] for group in groups), "groups": groups, "unread": unread}).data})
+        return Response({"data": TodoNumbersSerializer({"count": sum(group.get("count", 0) for group in groups), "groups": groups, "unread": unread}).data})
 
 
 class MineViewSet(viewsets.GenericViewSet):

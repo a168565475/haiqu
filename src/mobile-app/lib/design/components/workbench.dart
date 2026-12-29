@@ -5,6 +5,39 @@ import 'label.dart';
 import 'num.dart';
 import 'tap.dart';
 
+/// 工作台的全部分组，最后一组下面留一点空。
+class KeyGroups extends StatelessWidget {
+  const KeyGroups({super.key, required this.children});
+
+  final List<KeyGroup> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: context.tokens.space.page),
+      child: Column(children: children),
+    );
+  }
+}
+
+/// `.grp`：工作台的一组，名字加按键。
+class KeyGroup extends StatelessWidget {
+  const KeyGroup({super.key, required this.title, required this.children});
+
+  final String title;
+  final List<KeyTile> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        GroupTitle(title),
+        KeyGrid(children: children),
+      ],
+    );
+  }
+}
+
 /// `.grp h2`：工作台的分组名。
 class GroupTitle extends StatelessWidget {
   const GroupTitle(this.text, {super.key});

@@ -10,6 +10,7 @@ class AppPage extends StatelessWidget {
     this.children = const [],
     this.bottom,
     this.onRefresh,
+    this.controller,
   });
 
   final Widget header;
@@ -18,11 +19,13 @@ class AppPage extends StatelessWidget {
 
   /// 下拉时调；不给就不能下拉。
   final RefreshCallback? onRefresh;
+  final ScrollController? controller;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final body = SingleChildScrollView(
+      controller: controller,
       physics: onRefresh == null ? null : const AlwaysScrollableScrollPhysics(),
       child: SizedBox(
         width: double.infinity,

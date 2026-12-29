@@ -103,7 +103,7 @@ class PersonHeader extends StatelessWidget {
 }
 
 /// `.wtabs`：工作台顶上的分组名，点了跳到那一组。
-class GroupTabs extends StatelessWidget {
+class GroupTabs extends StatefulWidget {
   const GroupTabs({
     super.key,
     required this.titles,
@@ -116,6 +116,36 @@ class GroupTabs extends StatelessWidget {
   final ValueChanged<int> onTap;
 
   @override
+  State<GroupTabs> createState() => _GroupTabsState();
+}
+
+class _GroupTabsState extends State<GroupTabs> {
+  final _selectedTab = GlobalKey();
+
+  @override
+  void didUpdateWidget(GroupTabs old) {
+    super.didUpdateWidget(old);
+    if (old.selected == widget.selected) return;
+    // 一排放不下时，把选中的那个滚进来。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final tab = _selectedTab.currentContext;
+      if (tab == null || !tab.mounted) return;
+      final position = Scrollable.of(tab).position;
+      final box = tab.findRenderObject()!;
+      position
+        ..ensureVisible(
+          box,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        )
+        ..ensureVisible(
+          box,
+          alignment: 1,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     // 两个名字之间的空一人一半，算进各自能点的范围。
@@ -125,12 +155,13 @@ class GroupTabs extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: tokens.space.header - half),
       child: Row(
         children: [
-          for (final (index, title) in titles.indexed)
+          for (final (index, title) in widget.titles.indexed)
             Tap(
-              onTap: () => onTap(index),
+              key: index == widget.selected ? _selectedTab : null,
+              onTap: () => widget.onTap(index),
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: half),
-                child: _GroupTab(title: title, on: index == selected),
+                child: _GroupTab(title: title, on: index == widget.selected),
               ),
             ),
         ],

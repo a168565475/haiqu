@@ -138,11 +138,12 @@ class AppConfigController extends AsyncNotifier<AppConfig> {
     return _load();
   }
 
-  /// 重取；取不到时，原来有的照样留着。
+  /// 重取。取不到时，原来取到过这个人的就照样留着，没取到过的算没连上。
   Future<void> reload() async {
+    bool hasPerson() => state.value?.hasPerson ?? false;
+    if (!hasPerson()) state = const AsyncLoading();
     final next = await AsyncValue.guard(_load);
-    if (!ref.mounted) return;
-    if (next.hasError && state.hasValue) return;
+    if (!ref.mounted || next.hasError && hasPerson()) return;
     state = next;
   }
 

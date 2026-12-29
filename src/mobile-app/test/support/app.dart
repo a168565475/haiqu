@@ -120,6 +120,15 @@ extension AppTester on WidgetTester {
     await settle();
   }
 
+  /// 在登录页填好并点登录。
+  Future<void> signIn() async {
+    await enterText(find.byType(EditableText).first, '13800138000');
+    await enterText(find.byType(EditableText).last, 'abc12345');
+    await pump();
+    await tap(find.text('登录'));
+    await settle();
+  }
+
   /// 等接口回来、页面换好。
   Future<void> settle() async {
     for (var i = 0; i < 10; i++) {

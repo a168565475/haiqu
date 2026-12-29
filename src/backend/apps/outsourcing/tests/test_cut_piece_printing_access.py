@@ -1,11 +1,19 @@
 from datetime import timedelta
+from io import StringIO
 from uuid import uuid4
 
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import connection
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from apps.access_control.models import RoleActionGrant
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
+from apps.organizations.models import Employee, RoleProfile
 from apps.outsourcing.models import TubeOutsourcingOrder
 from apps.production_scheduling.models import ProductionScheduleProduct
 from .test_part_flow_plan_api import BASE, PartFlowPlanFixture
@@ -43,6 +51,35 @@ class CutPiecePrintingAccessTests(PartFlowPlanFixture, APITestCase):
         self.assertEqual(self.client.get(PRINT + 'options/').data['data']['tasks'], [])
         self.assertEqual(self.client.get(PRINT + 'options/', {'for_creation': 'true'}).data['data']['tasks'], [])
         self.assertEqual(self.client.get(PRINT + 'source-context/', self.source).status_code, 404)
+
+    def test_the_whole_module_does_not_need_him_to_follow_the_task(self):
+        """厂长、外协不跟单：范围是整个模块的，别人跟的单也能开、能看。"""
+        self.schedule_product.crafts.filter(craft=self.print_craft).update(removed_at=None, removed_by_employee=None)
+        self.grant(CUT_PIECE_PRINTING, 'FOLLOWED')
+        listed = lambda path, **params: [row.get('id') or row['task_id'] for row in self.client.get(PRINT + path, params).data['data']['tasks']]  # noqa: E731
+        self.assertEqual((listed('options/', for_creation='true'), listed('unordered/')), ([], []))
+        self.grant(CUT_PIECE_PRINTING, 'MODULE')
+        self.assertEqual((listed('options/', for_creation='true'), listed('unordered/')), ([str(self.task.pk)], [str(self.task.pk)]))
+        self.assertEqual(self.client.get(PRINT + 'source-context/', self.source).status_code, 200)
+
+    def test_the_command_gives_it_to_the_two_jobs_only(self):
+        roles = {}
+        for code, name in (('FACTORY_MANAGER', '厂长'), ('OUTSOURCING', '外协'), ('PURCHASING', '采购')):
+            roles[code] = RoleProfile.objects.filter(role_code=code).first() or RoleProfile.objects.create(
+                auth_group=Group.objects.create(name=f'print-{code}'), role_code=code, display_name=name)
+        boss = Employee.objects.create(user=get_user_model().objects.create_superuser('print-boss'), employee_code='PRINT-BOSS', display_name='管理员')
+        held = lambda: {(row.role.role_code, row.scope) for row in RoleActionGrant.objects.filter(  # noqa: E731
+            role__in=roles.values(), permission__codename='manage_cutpieceprinting').select_related('role')}
+        run = lambda *more: call_command('grant_printing_roles', '--database-name', connection.settings_dict['NAME'], *more, stdout=StringIO())  # noqa: E731
+        run()
+        self.assertEqual(held(), set())  # 默认只看
+        with self.assertRaises(CommandError):
+            call_command('grant_printing_roles', '--database-name', 'other', '--apply', '--actor', boss.employee_code, stdout=StringIO())
+        with self.assertRaises(CommandError):
+            run('--apply', '--actor', self.scope_employee.employee_code)  # 不是管理员
+        for _ in range(2):  # 再跑一次不重复加
+            run('--apply', '--actor', boss.employee_code)
+            self.assertEqual(held(), {('FACTORY_MANAGER', 'MODULE'), ('OUTSOURCING', 'MODULE')})
 
     def test_scheduled_printing_without_an_order_is_listed_to_who_may_open_it(self):
         def listed():

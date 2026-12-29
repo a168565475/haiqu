@@ -11,6 +11,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from apps.access_control.resource_scopes import filter_crafts, require_craft
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
 from apps.access_control.module_policy import has_permission
+from apps.access_control.role_policy import role_scopes
 from apps.boms.models import Bom, BomStatus
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.exceptions import Conflict
@@ -79,7 +80,7 @@ def visible_products(request, permission=VIEW_PERMISSION, *, category='tube', cr
 def followed_printing_scope(queryset, request, task_field):
     if not has_permission(request, CUT_PIECE_PRINTING):
         return queryset.none()
-    if request.user.is_superuser:
+    if request.user.is_superuser or role_scopes(request, CUT_PIECE_PRINTING) & {'MODULE', 'ALL'}:
         return queryset
     return queryset.filter(**{f'{task_field}__followers': request.employee}).distinct()
 

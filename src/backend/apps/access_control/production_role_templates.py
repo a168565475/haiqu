@@ -1,6 +1,6 @@
 """2026-11-02确认的角色目标；精确启用使用configure_confirmed_roles。"""
 from .catalog import PERMISSION_CODES, scopes_for
-from .role_policy import FOLLOWED_TASK_PERMISSIONS
+from .role_policy import CUT_PIECE_PRINTING, FOLLOWED_TASK_PERMISSIONS
 from .superuser_services import SUPERUSER_ROLE_CODES
 
 PENDING = {
@@ -124,7 +124,8 @@ def templates(workshops, coating_craft_ids=()):
     result['MERCHANDISER'] = [{'permission': code, 'scope': 'FOLLOWED'} for code in FOLLOWED_TASK_PERMISSIONS]
     result['OUTSOURCING'] = module_rows('outsourcing.view_outsourcingorder', 'outsourcing.add_outsourcingorder',
         'outsourcing.cancel_outsourcingorder', 'outsourcing.view_outsourcingfactory',
-        'outsourcing.add_outsourcingfactory', 'outsourcing.change_outsourcingfactory', 'outsourcing.disable_outsourcingfactory')
+        'outsourcing.add_outsourcingfactory', 'outsourcing.change_outsourcingfactory', 'outsourcing.disable_outsourcingfactory',
+        CUT_PIECE_PRINTING)
     result['COATING_MATERIALS'] = scoped_rows((
         'outsourcing.view_outsourcingorder', 'outsourcing.confirm_dispatch_outsourcingorder',
         'outsourcing.confirm_return_outsourcingorder', 'material_issues.view_metalprocessingsource',
@@ -135,7 +136,7 @@ def templates(workshops, coating_craft_ids=()):
         'access_control.cancel_productiontask', 'access_control.pause_productiontask', 'access_control.resume_productiontask',
         'workshop_reporting.approve_wagescheme', 'samples.review_sample_application',
         'outsourcing.view_outsourcingorder', 'outsourcing.add_outsourcingorder', 'outsourcing.change_outsourcingorder',
-        'outsourcing.cancel_outsourcingorder', 'material_issues.view_metalprocessingsource', 'procurement.view_purchaseorder',
+        'outsourcing.cancel_outsourcingorder', CUT_PIECE_PRINTING, 'material_issues.view_metalprocessingsource', 'procurement.view_purchaseorder',
         'procurement.view_supplierpurchasesheet', 'finance.view_financeaccount', 'finance.view_accountingsubject',
         'finance.view_receivablestatement', 'finance.view_purchasepayable', 'finance.view_receipt'))
     result['FACTORY_MANAGER'] = module_rows(*sorted(factory_codes))

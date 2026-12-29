@@ -62,8 +62,10 @@ def module_for(code):
 def scopes_for(code):
     from .resource_scopes import configured, scope_kind
     from .role_policy import CUT_PIECE_PRINTING, FOLLOWED_TASK_PERMISSIONS, PACKAGING_PERMISSION, STATEMENT_OWN_PERMISSIONS
-    if code in {PACKAGING_PERMISSION, CUT_PIECE_PRINTING}:
+    if code == PACKAGING_PERMISSION:
         return ('FOLLOWED',)
+    if code == CUT_PIECE_PRINTING:  # 跟单办本人跟的单；厂长、外协办全部
+        return ('MODULE', 'FOLLOWED')
     if code in STATEMENT_OWN_PERMISSIONS:
         return ('MODULE', 'OWN')
     followed = ('FOLLOWED',) if code in FOLLOWED_TASK_PERMISSIONS else ()

@@ -1,6 +1,8 @@
 import { computed, ref } from 'vue';
 import type { Ref, ShallowRef } from 'vue';
 import type { DeliveryDetails, MaterialReceivingOptions } from '@/types/inventory';
+import { groupBy } from '@/views/procurement/task-order/merge-rules';
+import { gatherAlike } from './merged-lines';
 import { hasArrivalQuantity } from './receiving-line';
 import type { ReceivingLine, ReceivingRow } from './receiving-line';
 import { asRecord } from './receiving-restore';
@@ -116,11 +118,13 @@ export function useReceivingPick(
   }
 
   /** 选中的那些，按还没到、没下单、已到齐排好 */
-  const pickedLines = computed(() =>
-    linesOf(by.value, picked.value)
+  const pickedLines = computed(() => {
+    const listed = linesOf(by.value, picked.value)
       .filter(line => !floor.value || !hasFloors(line) || [floor.value, ''].includes(floorOf(line)))
-      .sort((left, right) => arrivalOrder(left) - arrivalOrder(right))
-  );
+      .sort((left, right) => arrivalOrder(left) - arrivalOrder(right));
+    // 没到齐的还是在最上面，在里面再把一样的排到一起
+    return groupBy(listed, line => String(arrivalOrder(line))).flatMap(gatherAlike);
+  });
   /** 只看一层时，别的楼层还有货没到的 */
   const otherFloors = computed(() =>
     floor.value

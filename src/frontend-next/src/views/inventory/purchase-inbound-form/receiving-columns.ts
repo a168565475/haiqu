@@ -27,8 +27,9 @@ export function receivingColumns({ mode, attributes, allRowsByRoots }: ColumnCon
     { key: 'number', label: '序号', width: 48 },
     { key: 'material', label: '物料信息', width: 152 },
     ...when(sample, { key: 'specification', label: '规格', width: 200 }),
-    { key: 'supplier', label: '供应商', width: direct ? 148 : 124 },
+    ...when(!direct, { key: 'supplier', label: '供应商', width: 124 }),
     ...(sample ? [] : attributes.map(label => ({ key: `attribute-${label}`, label, width: attributeWidth(label) }))),
+    ...when(direct, { key: 'supplier', label: '供应商', width: 148 }),
     ...when(direct, { key: 'demand', label: '需求数量', width: 80, num: true }),
     { key: 'purchase', label: '采购数量', width: direct ? 80 : 92, num: true },
     {

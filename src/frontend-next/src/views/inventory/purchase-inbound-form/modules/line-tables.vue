@@ -2,6 +2,7 @@
 import { computed, shallowRef } from 'vue';
 import { focusTableInputBelow } from '@/utils/tableInputFocus';
 import { useInboundFormContext } from '../form-context';
+import { orderedColumns, rowSpans, singleSpans } from '../merged-lines';
 import { receivingColumns } from '../receiving-columns';
 import { weightConversion } from '../receiving-line';
 import type { ReceivingRow } from '../receiving-line';
@@ -23,12 +24,27 @@ const {
   allRowsByRoots,
   pick,
   selection,
-  setSelected
+  setSelected,
+  supplierSizes
 } = useInboundFormContext();
 const { panelOpen, picked } = pick;
 
-const groups = computed(() =>
+/** 和采购单一样，上下一样的内容合成一格；打样单和采购单收货不合并 */
+const tables = computed(() =>
   materialTables.value.map(table => {
+    if (!isDirect) return { ...table, spans: table.rows.map(() => singleSpans) };
+    const columns = orderedColumns(table.columns);
+    const spans = rowSpans({
+      category: table.key,
+      columns,
+      rows: table.rows.map(({ row, attributes }) => ({ line: row.line, attributes })),
+      suppliers: supplierSizes(table.rows.map(item => item.row))
+    });
+    return { ...table, columns, spans };
+  })
+);
+const groups = computed(() =>
+  tables.value.map(table => {
     const columns = receivingColumns({
       mode: mode.value,
       attributes: table.columns,
@@ -109,12 +125,14 @@ function moveDown(event: KeyboardEvent) {
           </thead>
           <tbody>
             <LineRow
-              v-for="{ row, number, attributes } in group.rows"
+              v-for="({ row, number, attributes }, index) in group.rows"
               :key="row.line.id"
               :row="row"
               :number="number"
               :attributes="attributes"
               :attribute-labels="group.columns"
+              :spans="group.spans[index]!"
+              :siblings="group.rows.map(item => item.row)"
               :focused="focused?.row === row"
               :converting="Boolean(conversion)"
               @focus-quantity="focused = { row, input: $event }"

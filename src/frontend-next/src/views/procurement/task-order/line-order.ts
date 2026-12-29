@@ -4,31 +4,14 @@ import {
   purchaseMaterialColumns,
   purchaseMaterialSpecification
 } from '../purchaseMaterialDisplay';
+import { groupBy, isKnown, mergeRuleOf } from './merge-rules';
+import type { MaterialField } from './merge-rules';
 import { categoryOf, setMembers, setOf } from './task-lines';
 import type { TaskLineDraft } from './task-lines';
 
-export type MaterialField = 'name' | 'material' | 'specification' | 'color';
+export type { MaterialField };
 
-interface MergeRule {
-  /** 上下一样就合成一格的列 */
-  merged: MaterialField[];
-  /** 按哪几列把一样的料排到一起，前面的先排 */
-  order: MaterialField[];
-}
-
-/** 每个分类里通常共用的内容不一样：管材、五金共用材质，塑料件共用规格，面料连品名都一样 */
-const byMaterial: MergeRule = { merged: ['material', 'color'], order: ['material', 'specification'] };
-const rules: Record<string, MergeRule> = {
-  TUBE: byMaterial,
-  HARDWARE: byMaterial,
-  PLASTIC: { merged: ['specification', 'color'], order: ['specification', 'material'] },
-  FABRIC: { merged: ['name', 'material', 'specification'], order: ['name', 'material', 'specification'] }
-};
-const otherRule: MergeRule = { ...byMaterial, merged: ['material', 'specification', 'color'] };
-const ruleOf = (line: TaskLineDraft) => rules[purchaseMaterialCategory(line)] ?? otherRule;
-
-/** 没写清楚的内容不算一样 */
-const isKnown = (text: string) => text !== '—' && text !== '未知';
+const ruleOf = (line: TaskLineDraft) => mergeRuleOf(purchaseMaterialCategory(line));
 
 /** 表格里分列显示的物料资料 */
 export function materialText(line: TaskLineDraft): Record<MaterialField, string> {
@@ -49,12 +32,6 @@ export function sharesText(a: TaskLineDraft, b: TaskLineDraft, field: MaterialFi
   const [above, below] = [materialText(a), materialText(b)];
   const compared = fansOut(a) ? merged.slice(0, merged.indexOf(field) + 1) : [field];
   return isKnown(above[field]) && compared.every(key => above[key] === below[key]);
-}
-
-function groupBy<Item>(items: Item[], keyOf: (item: Item) => string): Item[][] {
-  const groups = new Map<string, Item[]>();
-  for (const item of items) groups.set(keyOf(item), [...(groups.get(keyOf(item)) ?? []), item]);
-  return [...groups.values()];
 }
 
 /** 共用内容一样的料排到一起，跟着最先出现的那一样；其余的顺序不动 */

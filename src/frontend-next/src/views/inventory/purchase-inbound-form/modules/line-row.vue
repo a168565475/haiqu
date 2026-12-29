@@ -4,7 +4,10 @@ import { materialAttributeFields, materialSpecificationValue } from '@/utils/mat
 import BomAttributesTooltip from '@/components/common/BomAttributesTooltip.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import PackagingPrintFiles from '@/views/procurement/PackagingPrintFiles.vue';
+import RightBrace from '@/views/procurement/modules/right-brace.vue';
+import MergedText from '@/views/procurement/task-order/modules/merged-text.vue';
 import { useInboundFormContext } from '../form-context';
+import type { CellSpan, RowSpans } from '../merged-lines';
 import {
   isHardware,
   isWeightPipe,
@@ -32,6 +35,10 @@ const props = defineProps<{
   number: number;
   attributes: Map<string, string>;
   attributeLabels: string[];
+  /** 和上下几行合成一格的列 */
+  spans: RowSpans;
+  /** 同一张表的各行 */
+  siblings: ReceivingRow[];
   /** 正在填这一行的数量 */
   focused: boolean;
   /** 有一行正在显示重量换算，其他浮层先收起 */
@@ -49,6 +56,8 @@ const {
   setIncluded,
   enterQuantity,
   setRowSupplier,
+  supplierRows,
+  separateSuppliers,
   overOrdered,
   validSupplier,
   rowWarehouses,
@@ -64,7 +73,27 @@ const {
 const line = computed(() => row.value.line);
 /** 按任务收货选了订过货的供应商时，采购、已收、未到都只看这一家的数 */
 const ordered = computed(() => (isDirect ? supplierTotalsOf(line.value, row.value.supplierId) : undefined));
-const supplierGroups = computed(() => (isDirect ? pick.supplierGroups(line.value) : []));
+/** 供应商合成一格时，改一次几行都改，只列几行都能选的 */
+const together = computed(() =>
+  props.spans.supplier.size > 1 ? supplierRows(props.siblings, props.siblings.indexOf(row.value)) : [row.value]
+);
+const supplierGroups = computed(() => {
+  if (!isDirect) return [];
+  const groups = pick.supplierGroups(line.value);
+  if (together.value.length < 2) return groups;
+  return groups
+    .map(group => ({
+      ...group,
+      options: group.options.filter(item => together.value.every(one => pick.canSupply(one.line, item.id)))
+    }))
+    .filter(group => group.options.length);
+});
+const changeSupplier = (supplierId: string) => together.value.forEach(one => setRowSupplier(one, supplierId));
+const cell = ({ size }: CellSpan) => ({ rowspan: size > 1 ? size : undefined, class: { 'is-merged': size > 1 } });
+const textCell = (label: string) => {
+  const { size, brace, fan } = props.spans.attributes[label]!;
+  return { text: props.attributes.get(label) ?? '—', merged: size > 1, brace, fan };
+};
 const emptyLabel = computed(() => {
   if (ordered.value && !remainingOf(line.value, row.value.supplierId)) return '已到齐';
   return pick.unplacedHere(line.value) ? '没选位置' : '不入库';
@@ -120,34 +149,52 @@ function focusQuantity(event: FocusEvent) {
       />
     </td>
     <td class="number-cell">{{ number }}</td>
-    <td class="material-cell">
+    <td v-if="spans.name.size" class="material-cell" v-bind="cell(spans.name)">
       <ElTooltip v-if="pipeNote" placement="top" :show-after="80" :visible="hovered && !converting" :content="pipeNote">
         <strong class="font-500">{{ materialTitle(line) }}</strong>
       </ElTooltip>
       <strong v-else class="font-500">{{ materialTitle(line) }}</strong>
       <PackagingPrintFiles v-if="line.print_files?.length" receiving :files="line.print_files" />
+      <RightBrace v-if="spans.name.fan" reverse />
     </td>
     <td v-if="isSample">
       <BomAttributesTooltip :fields="materialAttributeFields(line)">
         {{ materialSpecificationValue(line) }}
       </BomAttributesTooltip>
     </td>
-    <td v-if="isDirect" class="supplier-cell">
+    <td v-if="!isDirect" class="supplier-cell" :title="line.supplier_name">{{ line.supplier_name || '—' }}</td>
+    <template v-if="isDirect">
+      <template v-for="label in attributeLabels" :key="label">
+        <td v-if="spans.attributes[label]!.size" v-bind="cell(spans.attributes[label]!)">
+          <MergedText v-bind="textCell(label)" />
+        </td>
+      </template>
+    </template>
+    <template v-else-if="!isSample">
+      <td v-for="label in attributeLabels" :key="label">{{ attributes.get(label) ?? '—' }}</td>
+    </template>
+    <td v-if="isDirect && spans.supplier.size" class="supplier-cell" v-bind="cell(spans.supplier)">
+      <RightBrace v-if="spans.supplier.brace" />
       <SupplierSelect
         :model-value="row.supplierId"
         :groups="supplierGroups"
         :aria-label="`第 ${number} 项供应商`"
         placeholder="选择供应商"
         :disabled="locked"
-        :class="{ 'invalid-field': invalid.supplier }"
+        :class="{ 'invalid-field': invalid.supplier, 'ml-8px w-[calc(100%-8px)]!': spans.supplier.brace }"
         :aria-invalid="invalid.supplier"
-        @update:model-value="setRowSupplier(row, $event)"
+        @update:model-value="changeSupplier"
       />
+      <button
+        v-if="together.length > 1 && !locked"
+        type="button"
+        class="separate"
+        :aria-label="`这 ${together.length} 行分开选供应商`"
+        @click="separateSuppliers(together)"
+      >
+        分开选
+      </button>
     </td>
-    <td v-else class="supplier-cell" :title="line.supplier_name">{{ line.supplier_name || '—' }}</td>
-    <template v-if="!isSample">
-      <td v-for="label in attributeLabels" :key="label">{{ attributes.get(label) ?? '—' }}</td>
-    </template>
     <td v-if="isDirect" class="num purchase-quantity-cell">
       {{ directQuantityText(line, line.demand_quantity) }}
     </td>
@@ -242,3 +289,33 @@ function focusQuantity(event: FocusEvent) {
     </td>
   </tr>
 </template>
+
+<style scoped lang="scss">
+.is-merged {
+  position: relative;
+}
+
+// 品名那一列是固定的，合成一格后仍要固定
+.material-cell.is-merged {
+  position: sticky;
+}
+
+.separate {
+  display: block;
+  width: 100%;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  color: var(--erp-color-text-secondary);
+  background: transparent;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--el-color-primary);
+  }
+}
+</style>

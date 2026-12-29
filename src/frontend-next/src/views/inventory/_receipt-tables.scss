@@ -56,8 +56,8 @@
     background: var(--erp-table-hover);
   }
 
-  // 没勾的行变灰，仍能直接填数量
-  :deep(.is-off td:not(.select-cell)) {
+  // 没勾的行变灰，仍能直接填数量；几行合成一格的不变
+  :deep(.is-off td:not(.select-cell, .is-merged)) {
     color: var(--erp-color-text-secondary);
 
     > * {

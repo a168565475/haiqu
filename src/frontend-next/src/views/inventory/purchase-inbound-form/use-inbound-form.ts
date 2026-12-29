@@ -19,6 +19,7 @@ import type { PickBy } from './use-receiving-pick';
 import { useReceivingSource } from './use-receiving-source';
 import type { LoadedLines } from './use-receiving-source';
 import { useReceivingSubmit } from './use-receiving-submit';
+import { useSharedSupplier } from './use-shared-supplier';
 import { useReceivingZones } from './use-receiving-zones';
 
 const MAX_LINES = 100;
@@ -51,6 +52,7 @@ export function useInboundForm() {
   const receivingVersion = ref('');
   const rows = ref<ReceivingRow[]>([]);
   const pick = useReceivingPick(directDetails, options);
+  const shared = useSharedSupplier();
   const form = reactive({ inboundDate: localToday(), remark: '' });
 
   const owned = useIdentityOwnedStorage({
@@ -286,10 +288,9 @@ export function useInboundForm() {
   /** 没下单的几样是同一家送的，一次选好 */
   function setUnorderedSupplier(supplierId: string) {
     if (locked.value || !supplierId) return;
-    pick
-      .unorderedRows(rows.value)
-      .filter(row => pick.canSupply(row.line, supplierId))
-      .forEach(row => setRowSupplier(row, supplierId));
+    const targets = pick.unorderedRows(rows.value).filter(row => pick.canSupply(row.line, supplierId));
+    targets.forEach(row => setRowSupplier(row, supplierId));
+    shared.rejoinSuppliers(targets);
   }
 
   function readDraft(): Record<string, unknown> {
@@ -438,6 +439,7 @@ export function useInboundForm() {
   return {
     ...source,
     ...zones,
+    ...shared,
     canReceive,
     loading,
     submitting,

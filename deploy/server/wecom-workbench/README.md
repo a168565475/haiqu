@@ -21,4 +21,6 @@ docker exec -i haiqu-erp-server-backend-1 python - --apply < /opt/haiqu-erp/weco
 systemctl list-timers haiqu-wecom-workbench.timer
 ```
 
-第二条只查看，第三条才改，会影响应用可见范围内的所有人。改完在企业微信后台核对应用主页，点图标应当打开 ERP 首页，不是岗位卡 `/wecom/workbench`。要恢复数字卡片，重新启用定时器即可。
+第二条只查看，第三条才改，会影响应用可见范围内的所有人。改完在企业微信后台核对应用主页，点图标应当打开 ERP 首页，不是岗位卡 `/wecom/workbench`。要恢复数字卡片，执行 `systemctl enable --now /opt/haiqu-erp/wecom-workbench/haiqu-wecom-workbench.timer`。
+
+正式站已在 2026-12-29 换成图标，定时同步已停。

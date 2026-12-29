@@ -62,11 +62,11 @@ docker compose --env-file "$ERP_ENV_FILE" -f deployment/compose.yml ps
 
 外层 HTTPS Nginx 仅代理到 `127.0.0.1:18080`，必须覆盖 `Host` 并传入 `X-Forwarded-Proto https`。内层保留该协议头，附件继续走业务 API，禁止公开整个 media。
 
-旧手机网页端已于 2026-12-28 删除，由手机 App 取代。正式站上的 `/m/` 和“手机访问电脑端页面跳到 `/m/`”的规则，要在下一次更新网页时一起撤掉：内层配置以当前版本为基线，去掉 `/m/` 的路由和手机跳转，手机直接看到电脑版页面；静态文件、API 和登录回调路由照旧保留。
+旧手机网页端已于 2026-12-28 删除，由手机 App 取代。正式站上的 `/m/` 和“手机访问电脑端页面跳到 `/m/`”的规则，还没撤（2026-12-29 那次更新只让工价审批页不再跳转，还有人用旧手机端打卡），以后要一起撤掉：内层配置以当前版本为基线，去掉 `/m/` 的路由和手机跳转，手机直接看到电脑版页面；静态文件、API 和登录回调路由照旧保留。
 
 企业微信「ERP」岗位卡入口为 `/wecom/workbench`，当前账号按有效岗位和主部门选择卡片，原仓管深链接继续可用。桌面构建保留 `wecom/workbench/warehouse.html`；岗位卡和清单直接读取该入口。基础网页与经当前身份核验的卡片摘要缓存 30 分钟，点击后的业务清单实时读取。带内容版本的静态资源可以长期缓存。[工作台手机分流配置](releases/20261130-punch-entry/web.conf)
 
-电脑端网站由 `src/frontend-next` 构建，放在网页根目录。旧前端 `src/frontend` 保留两处用途：`/old/` 打开新前端没有的页面（客户、询盘、报价、销售订单、样品、任务中心），企业微信岗位卡仍用它构建的 `wecom/workbench/warehouse.html`。`/old/index.html` 就是旧构建的 `index.html`，只在 `<head>` 里加了 `<base href="/old/">`；两套构建的资源共用 `/assets/`。以后只更新新前端时，不要删旧构建的资源。[网页配置](releases/20261223-new-frontend/web.conf)
+电脑端网站由 `src/frontend-next` 构建，放在网页根目录。旧前端 `src/frontend` 保留两处用途：`/old/` 打开新前端没有的页面（客户、询盘、报价、销售订单、样品、任务中心），企业微信岗位卡仍用它构建的 `wecom/workbench/warehouse.html`。`/old/index.html` 就是旧构建的 `index.html`，只在 `<head>` 里加了 `<base href="/old/">`；两套构建的资源共用 `/assets/`。以后只更新新前端时，不要删旧构建的资源。[现在的网页配置](releases/20261229-wage-approval/web.conf)
 
 更新时先保留数据库/附件备份及旧镜像，再完成本地构建和镜像加载、切换新版本 context 目录，执行 `config`、必要迁移和 `up -d --no-build`；不要把本地数据库再次覆盖到已使用的服务器库，也不要执行 `down -v`。
 

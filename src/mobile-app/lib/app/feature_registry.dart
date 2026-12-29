@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/outsourcing/module.dart';
+
 typedef TargetBuilder = Widget Function(
   BuildContext context,
   Map<String, dynamic> target,
@@ -77,7 +79,7 @@ class FeatureRegistry {
   }
 }
 
-/// 加一个功能，就在这里加一个模块。第 1 步还没有。
+/// 加一个功能，就在这里加一个模块。
 final featureRegistryProvider = Provider<FeatureRegistry>(
-  (ref) => FeatureRegistry(const []),
+  (ref) => FeatureRegistry([outsourcingModule]),
 );

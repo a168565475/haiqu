@@ -120,6 +120,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a todo row shows the colour lighter and the tail after it', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      todoReply(
+        sections: [
+          section('超期没回', [
+            row('月亮椅', soft: '墨绿', tail: '丝印还差 320'),
+            row('催永兴丝印回货'),
+          ]),
+        ],
+      ),
+    );
+    final [order, work] = tester
+        .widgetList<ListRow>(find.byType(ListRow))
+        .toList();
+    expect((order.title, order.soft, order.tail), ('月亮椅', '墨绿', '丝印还差 320'));
+    expect((work.title, work.soft, work.tail), ('催永兴丝印回货', '', ''));
+    expect(find.text('月亮椅 墨绿　丝印还差 320'), findsOneWidget);
+  });
+
   testWidgets('tapping a row opens its page above the tabs', (tester) async {
     await open(
       tester,

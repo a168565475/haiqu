@@ -55,34 +55,7 @@ void main() {
   }) async {
     final server = signedInServer()
       ..on(printing, dataReply(printingDetail()))
-      ..replace(
-        todo,
-        todoReply(
-          board: [
-            board('超期没回', 2, kind: 'known'),
-            board('本周到期', 3, kind: 'known'),
-            board('交给我的事', 1, kind: 'known'),
-          ],
-          sections: [
-            section('超期没回', [
-              row(
-                '月亮椅 墨绿　丝印还差 320',
-                number: 'SC-2612-0147',
-                sub: '永兴丝印',
-                side: '超 3 天',
-                tone: 'danger',
-              ),
-              row(
-                '露营椅 卡其　丝印还差 1550',
-                number: 'SC-2612-0158',
-                sub: '永兴丝印、宏达印花',
-                side: '超 1 天',
-                tone: 'danger',
-              ),
-            ]),
-          ],
-        ),
-      )
+      ..replace(todo, drawnTodo)
       ..on(pickupResult('r-1'), result);
     await tester.openApp(
       server,
@@ -90,7 +63,7 @@ void main() {
       overrides: [
         clockProvider.overrideWithValue(() => DateTime(2026, 12, 29, 9)),
         withModules([
-          fakeModule(kinds: ['known']),
+          fakeModule(kinds: ['outsourcing_list', 'outsourcing_order']),
           const FeatureModule(id: 'pickup', onShellReady: resolvePendingPickup),
         ]),
       ],

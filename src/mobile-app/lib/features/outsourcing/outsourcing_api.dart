@@ -6,7 +6,9 @@ const printingCode = 'SCREEN_PRINTING', sewingCode = 'SEWING';
 const _orders = '/api/v1/unified-outsourcing-orders/';
 const _printing = '/api/v1/cut-piece-printing-orders/';
 const _sewing = '/api/v1/tube-outsourcing-orders/';
-const _printingAccess = 'CUT_PIECE_PRINTING';
+
+/// 去向里的 `access` 是它的打开丝印单，别的打开车缝单。
+const printingAccess = 'CUT_PIECE_PRINTING';
 
 typedef Json = Map<String, dynamic>;
 
@@ -115,7 +117,7 @@ class OrderRow {
   Map<String, dynamic> get target => {
     'kind': 'outsourcing_order',
     'id': id,
-    'access': printing ? _printingAccess : 'TUBE',
+    'access': printing ? printingAccess : 'TUBE',
   };
 
   bool get cancelled => status == 'CANCELLED';
@@ -190,7 +192,7 @@ class PrintingOrder {
     return PrintingOrder(
       head: OrderRow._ofDetail(
         json,
-        access: _printingAccess,
+        access: printingAccess,
         code: printingCode,
         done: _sum(pieces, (piece) => piece.returned),
         outOf: _sum(pieces, (piece) => piece.sent),

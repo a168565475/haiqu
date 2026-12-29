@@ -47,6 +47,8 @@ class TodoPage extends ConsumerWidget {
                 if (known(row.target))
                   ListRow(
                     title: row.title,
+                    soft: row.soft,
+                    tail: row.tail,
                     number: row.number,
                     sub: row.sub,
                     side: row.side,

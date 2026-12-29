@@ -17,6 +17,8 @@ class BoardItem {
 class TodoRow {
   TodoRow({
     required this.title,
+    required this.soft,
+    required this.tail,
     required this.number,
     required this.sub,
     required this.side,
@@ -26,6 +28,8 @@ class TodoRow {
 
   factory TodoRow.fromJson(Map<String, dynamic> json) => TodoRow(
     title: json['title'] as String,
+    soft: json['soft'] as String? ?? '',
+    tail: json['tail'] as String? ?? '',
     number: json['number'] as String,
     sub: json['sub'] as String,
     side: json['side'] as String,
@@ -34,6 +38,10 @@ class TodoRow {
   );
 
   final String title;
+
+  /// 标题后面细一号的字和再后面的话，没有就是空的。
+  final String soft;
+  final String tail;
   final String number;
   final String sub;
   final String side;

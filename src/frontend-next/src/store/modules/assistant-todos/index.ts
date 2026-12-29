@@ -18,9 +18,12 @@ export const useAssistantTodosStore = defineStore('assistant-todos', () => {
   const menu = useMenuTodoStore();
   const found = ref<AssistantTodoNumbers['groups']>([]);
   const unread = ref(0);
+  const tried = ref(false);
   const loaded = ref(false);
   /** 两边都取过一次了，不管取没取到 */
-  const ready = computed(() => loaded.value && menu.ready);
+  const ready = computed(() => tried.value && menu.ready);
+  /** 两边都真取到了，总数才作准 */
+  const whole = computed(() => loaded.value && menu.loaded);
 
   /** 有事的几类，只有条数，没有明细；菜单角标里有的直接用角标的数 */
   const groups = computed<AssistantTodoGroup[]>(() =>
@@ -46,10 +49,11 @@ export const useAssistantTodosStore = defineStore('assistant-todos', () => {
       if (request !== latest) return;
       found.value = result.groups;
       unread.value = result.unread;
+      loaded.value = true;
     } catch {
       // 下次角标变了再取
     } finally {
-      if (request === latest) loaded.value = true;
+      if (request === latest) tried.value = true;
     }
   }
 
@@ -67,6 +71,7 @@ export const useAssistantTodosStore = defineStore('assistant-todos', () => {
       latest += 1;
       found.value = [];
       unread.value = 0;
+      tried.value = false;
       loaded.value = false;
       load();
     },
@@ -74,5 +79,5 @@ export const useAssistantTodosStore = defineStore('assistant-todos', () => {
   );
   watch(() => menu.changes, load);
 
-  return { groups, count, unread, ready, load, loadIfStale, told, markTold };
+  return { groups, count, unread, ready, whole, load, loadIfStale, told, markTold };
 });

@@ -57,7 +57,13 @@ const waiting = (unread = 0): AssistantTodoNumbers => ({
     { label: '待审核的开发信', path: '/other', badge: ['counts', 'outreach-sequences'] }
   ]
 });
-async function start({ news = [] as AssistantMessage[], path = '/', status = {}, todos = noTodos } = {}) {
+async function start({
+  news = [] as AssistantMessage[],
+  path = '/',
+  status = {},
+  todos = noTodos,
+  badges = true
+} = {}) {
   setActivePinia(createPinia());
   const router = createRouter({
     history: createMemoryHistory(),
@@ -91,7 +97,11 @@ async function start({ news = [] as AssistantMessage[], path = '/', status = {},
     roles: [],
     groups: []
   } as never;
-  Object.assign(useMenuTodoStore(), { ready: true, counts: { 'purchase-tracking': 2 }, outsourcing: { SEWING: 2 } });
+  Object.assign(
+    useMenuTodoStore(),
+    { ready: true, loaded: badges },
+    badges && { counts: { 'purchase-tracking': 2 }, outsourcing: { SEWING: 2 } }
+  );
   const assistant = useAssistantStore();
   await assistant.syncIdentity('7:0');
   const wrapper = mount(AssistantWindow, { global: { plugins: [router, ElementPlus] }, attachTo: document.body });
@@ -186,6 +196,18 @@ describe('小助手提醒等着办的事', () => {
     await flushPromises();
     expect(count().text()).toBe('3');
     expect(mocked.fetchNewMessages).not.toHaveBeenCalled();
+  });
+
+  it('角标没取到时不按少算的数说，也不算说过；取到了再说', async () => {
+    mounted = await start({ news: [watched()], todos: waiting() });
+    mounted.wrapper.unmount();
+    localStorage.clear();
+    mounted = await start({ news: [watched()], todos: waiting(), badges: false });
+    await wait(HOP);
+    expect(mounted.bubble().text()).toBe('HT90001 的喷塑回齐了'); // 新消息照常说
+    Object.assign(useMenuTodoStore(), { loaded: true, counts: { 'purchase-tracking': 2 }, outsourcing: { SEWING: 2 } });
+    await flushPromises();
+    expect(mounted.bubble().text()).toBe('有 5 件事等着办');
   });
 
   it('数字没取到，新消息照样说', async () => {

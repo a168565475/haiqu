@@ -111,15 +111,20 @@ export function useMascotTalk() {
     };
   }
 
-  /** 今天头一次先说总数，后面才一条一条报新消息 */
+  /** 今天头一次说总数。数没取全时先不说，也不算说过，取全了再说 */
+  function greet() {
+    const said = todos.whole && !todos.told() ? waiting() : null;
+    if (!said) return false;
+    todos.markTold();
+    quiet();
+    speak(said);
+    return true;
+  }
+
+  /** 先说总数，后面才一条一条报新消息 */
   function announce() {
     if (!todos.ready || line.value?.kind === 'todo') return;
-    const said = todos.told() ? null : waiting();
-    if (said) {
-      todos.markTold();
-      quiet();
-      speak(said);
-    } else if (messages.fresh.length) hopThenSpeak(news);
+    if (!greet() && messages.fresh.length) hopThenSpeak(news);
   }
 
   const answer = (): Line => ({ kind: 'answer', text: '你问的有回答了', run: () => (assistant.opened = true) });
@@ -172,6 +177,7 @@ export function useMascotTalk() {
   }
 
   watch(() => [messages.arrivals, todos.ready], announce);
+  watch(() => todos.whole, greet);
   watch(
     () => assistant.unread,
     value => value && hopThenSpeak(answer)

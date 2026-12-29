@@ -60,7 +60,7 @@ watch(
 );
 // 这里已经列出来了，收起后小助手不用再说一遍
 watch(
-  () => assistant.opened && !assistant.about && todos.count > 0,
+  () => assistant.opened && !assistant.about && todos.whole && todos.count > 0,
   shown => shown && todos.markTold(),
   { immediate: true }
 );

@@ -47,8 +47,12 @@ class ApiClient {
     Map<String, dynamic>? query,
   }) => _send('GET', path, query: query);
 
-  Future<Map<String, dynamic>> post(String path, {Object? body}) =>
-      _send('POST', path, body: body);
+  /// [headers] 是要多带的请求头，如 `If-Match`。
+  Future<Map<String, dynamic>> post(
+    String path, {
+    Object? body,
+    Map<String, String>? headers,
+  }) => _send('POST', path, body: body, headers: headers);
 
   Future<void> delete(String path) => _send('DELETE', path);
 
@@ -87,6 +91,7 @@ class ApiClient {
     String path, {
     Object? body,
     Map<String, dynamic>? query,
+    Map<String, String>? headers,
   }) async {
     final login = _current;
     final Response<dynamic> response;
@@ -96,7 +101,7 @@ class ApiClient {
         data: body,
         queryParameters: query,
         cancelToken: login,
-        options: Options(method: method),
+        options: Options(method: method, headers: headers),
       );
     } on DioException catch (failure) {
       if (login.isCancelled) throw StaleError();
@@ -129,7 +134,7 @@ ApiError _translate(String path, Response<dynamic>? response) {
     403 when path.startsWith('/api/auth/') => CsrfRejectedError(),
     403 => ForbiddenError(detail ?? ''),
     409 || 412 => ConflictError(detail ?? ''),
-    _ => ServerError(status),
+    _ => ServerError(status, detail),
   };
 }
 

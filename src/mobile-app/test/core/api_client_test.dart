@@ -34,6 +34,19 @@ void main() {
     expect(sent.headers['Referer'], 'http://127.0.0.1:8080/');
   });
 
+  test('post sends extra headers together with the CSRF ones', () async {
+    server
+      ..on(me, signedOutReply)
+      ..on('POST /api/v1/x/', const FakeReply(200, json: {'data': {}}));
+    await api.get('/api/auth/me/');
+    await api.post('/api/v1/x/', headers: {'If-Match': '"v3"'});
+
+    final sent = server.last('POST /api/v1/x/');
+    expect(sent.headers['If-Match'], '"v3"');
+    expect(sent.headers['X-CSRFToken'], 'aaa');
+    expect(sent.headers['Origin'], 'http://127.0.0.1:8080');
+  });
+
   test('delete is a write too', () async {
     server
       ..on(me, signedOutReply)
@@ -141,6 +154,18 @@ void main() {
       expect((error as ServerError).status, 502);
     });
 
+    test('a 409 keeps the sentence the server said', () async {
+      const words = '“扶手套”的来源可用数量不足，请刷新。';
+      final error = await failing(FakeReply(409, json: errorBody(words)));
+      expect((error as ConflictError).detail, words);
+    });
+
+    test('a status without a class of its own keeps its sentence', () async {
+      final error = await failing(FakeReply(429, json: errorBody('太频繁了')));
+      expect((error as ServerError).status, 429);
+      expect(error.detail, '太频繁了');
+    });
+
     test('timeouts and socket errors become NetworkError', () async {
       final options = RequestOptions();
       final failures = [
@@ -166,6 +191,61 @@ void main() {
       expect(error, isA<NetworkError>());
     });
   });
+
+  test('canRetry: network, 500, 502, 408, 429 yes; 400, 403, 404, 409, 412 '
+      'no', () {
+    for (final error in [
+      NetworkError(),
+      for (final status in [500, 502, 408, 429]) ServerError(status),
+    ]) {
+      expect(canRetry(error), isTrue, reason: '$error');
+    }
+    for (final error in [
+      ValidationError({}, null), // 400
+      ForbiddenError(''), // 403
+      ServerError(404),
+      ConflictError(''), // 409、412
+      UnauthorizedError(),
+    ]) {
+      expect(canRetry(error), isFalse, reason: '$error');
+    }
+  });
+
+  test(
+    'wordsOf takes the first field sentence when there is no overall one',
+    () {
+      expect(
+        wordsOf(
+          ValidationError({
+            'inputs': ['数量要大于 0', '还有一句'],
+            'remark': ['太长了'],
+          }, null),
+        ),
+        '数量要大于 0',
+      );
+      expect(wordsOf(ValidationError({'inputs': []}, null)), isNull);
+    },
+  );
+
+  test(
+    'wordsOf gives what the server said, and nothing when it said nothing',
+    () {
+      expect(wordsOf(ConflictError('不够了')), '不够了');
+      expect(wordsOf(ForbiddenError('没有权限')), '没有权限');
+      expect(wordsOf(ServerError(404, '没有这张单')), '没有这张单');
+      expect(
+        wordsOf(
+          ValidationError({
+            'x': ['一'],
+          }, '总的一句'),
+        ),
+        '总的一句',
+      );
+      expect(wordsOf(ConflictError('')), isNull);
+      expect(wordsOf(ServerError(404)), isNull);
+      expect(wordsOf(NetworkError()), isNull);
+    },
+  );
 
   test('requests give up after 15 seconds', () {
     expect(api.options.connectTimeout, const Duration(seconds: 15));

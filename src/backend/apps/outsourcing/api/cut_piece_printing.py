@@ -1,12 +1,15 @@
 """跟单丝印只注册经任务归属过滤的读接口和建总单入口。"""
 from django.urls import path
 from django.db.models import CharField, Value
+from django.http import Http404
 from django.utils import timezone
-from drf_spectacular.utils import extend_schema, OpenApiTypes, PolymorphicProxySerializer
+from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiTypes, PolymorphicProxySerializer
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
+from ..pickup_selectors import pickup_permission, pickup_result, pickup_targets
 from ..plan_services import plan_source_context
 from ..printing_todos import unordered_printing_tasks
 from ..tube_selectors import (printing_source, product_display, product_summary, saved_orders_for_permission,
@@ -96,6 +99,29 @@ class CutPiecePrintingViewSet(TubeOutsourcingOrderViewSet):
         page = list(self.paginate_queryset(candidates.values('id', 'record_type', 'unified_source', 'unified_access')))
         return self.get_paginated_response(unified_order_rows(request, page, filters))
 
+    def _require_pickup(self, request):
+        permission = pickup_permission(request)
+        if permission is None:
+            raise PermissionDenied('当前账号不能登记拉货。')
+        return permission
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT, parameters=[
+        OpenApiParameter('id', OpenApiTypes.UUID, location=OpenApiParameter.PATH)])
+    def pickup_targets(self, request, pk=None):
+        """登记拉货能送到哪些车缝单、每种裁片能拉多少；不能送的也列出来，写原因。"""
+        permission = self._require_pickup(request)
+        order = self._get_detail_order(request, pk)
+        if not order.is_plan:
+            raise Http404
+        return Response({'data': pickup_targets(order, request, permission)})
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT, parameters=[
+        OpenApiParameter('request_id', OpenApiTypes.UUID, location=OpenApiParameter.PATH)])
+    def pickup_result(self, request, request_id=None):
+        """上一笔没收到结果时来问：本人用这个编号登记的拉货在不在。"""
+        self._require_pickup(request)
+        return Response({'data': {'registered': pickup_result(request, request_id)}})
+
 
 printing = CutPiecePrintingViewSet.as_view
 urlpatterns = [
@@ -106,5 +132,7 @@ urlpatterns = [
     path('cut-piece-printing-orders/product-images/<uuid:schedule_product_id>/<uuid:file_id>/', printing({'get': 'product_image'}), name='cut-piece-printing-product-image'),
     path('cut-piece-printing-orders/product-lines/<uuid:product_line_id>/images/<uuid:file_id>/', printing({'get': 'product_image'}), name='cut-piece-printing-line-image'),
     path('cut-piece-printing-orders/by-request/<uuid:request_id>/', printing({'get': 'by_request'}), name='cut-piece-printing-by-request'),
+    path('cut-piece-printing-orders/pickup-result/<uuid:request_id>/', printing({'get': 'pickup_result'}), name='cut-piece-printing-pickup-result'),
+    path('cut-piece-printing-orders/<uuid:pk>/pickup-targets/', printing({'get': 'pickup_targets'}), name='cut-piece-printing-pickup-targets'),
     path('cut-piece-printing-orders/<uuid:pk>/', printing({'get': 'retrieve'}), name='cut-piece-printing-detail'),
 ]

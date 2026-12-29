@@ -238,6 +238,10 @@ def plan_detail_data(order, data, request):
     if assignment is not None and not assignment['has_external']:
         permissions.update(can_dispatch=False, can_receive=False, can_edit_quantity=False)
     permissions.update(can_correct_dispatch=permissions['can_dispatch'], can_correct_receive=permissions['can_receive'])
+    from .pickup_selectors import pickup_permission
+    # 拉货从丝印单登记，要拉货或发料权限之一。
+    permissions['can_pickup'] = bool(request is not None and data['screen_print_pieces'] and order.status != 'CANCELLED'
+                                     and pickup_permission(request))
     data['permissions'] = permissions
     from .tube_materials import material_data
     batches = order.dispatch_batches.filter(status__in=['PROCESSING', 'COMPLETED'], actions__kind='DISPATCH').select_related('zone').prefetch_related('lines', 'materials__order_line', 'actions__actor_employee')

@@ -1,6 +1,6 @@
 """核实打卡报工的卡：一张生产任务单、一天，一张卡，对应报工记录页上的“整单提交”。
 
-谁报了多少由页面直接从接口取来放在卡上。能提交的只有整单：现有规则不许挑几行交，数量不对的让员工改了再核。交了就算进工资。
+谁报了多少由页面直接从接口取来放在卡上。能提交的只有整单：现有规则不许挑几行交；核实之前谁也改不了数，数量不对的只能交了以后用“改报工”改。交了就算进工资。
 """
 import re
 from collections import defaultdict
@@ -19,11 +19,19 @@ from .spoken import as_day, knows_task, normalize
 from .tool_queries import Found
 
 ACTION = "punch-submit"
-SUBMIT = Intent(ACTION, "核实打卡报工", re.compile("核一|核.{0,8}(报|数|产量)|核实|核对|核了|核掉|核完|核报工|审一|审核|交了|交上去|交一?下|(现在|这就|马上|可以)交(?!代)|提交|确认|整单交|过一?[下遍]|点头|签字|清掉|补上|补核|算进(去|工资)|算工[钱资]|报上去"),
+SUBMIT = Intent(ACTION, "核实打卡报工", re.compile("核一|核这|要交的是|核.{0,8}(报|数|产量)|核实|核对|核了|核掉|核完|核报工|审一|审核|交了|交上去|交一?下|(现在|这就|马上|可以)交(?!代)|提交|确认|整单交|过一?[下遍]|点头|签字|清掉|补上|补核|算进(去|工资)|算工[钱资]|报上去"),
                 re.compile("(不要|不用|先不|先别|别|暂不)(急着)?(核|交|提|确认|报)|还没(核|交|提|确认|报)(?!.{0,8}(现在|这就|补|马上))|考勤|交了(没|吗|几)|核了(没|吗|几)"))
-# 他说了有人的数不对：一张单只能整单交，要先让员工把数改了。“对不对、没有不对的、改好了”不算
-WRONG = re.compile("(?<!对)(?<!没有)(?<!没)不对(?!劲)|数.{0,4}不准(?!备)|报错|有误|(?<!没有)(?<!没)(多报|少报|报多|报少|虚报)|对不上|(把|将).{1,8}(去掉|剔掉|拿掉|除掉)|改成对的")
-PUT_RIGHT = re.compile("改(好|过来|过|完|对)了|(已经|都)改|(有没有|有无|是不是|看看?有?没?有?).{0,4}(不对|报错|多报|少报|报多|报少)|(要是|如果|万一|有).{0,3}(不对|报错|多报|少报|报多|报少)的?.{0,3}(再|就|会|我)")
+# 他说了有人报的数不对。纠正上一句的（“不对，是昨天的”“单号报错了”）、说没人报错的不算
+_NONE = "(?<!没)(?<!没有)(?<!没人)(?<!没有人)(?<!没谁)"
+_COUNT = r"(?:数|数量|件数|支数|根数|产量|报的|报工|那[条道行份个])(?!对)[^，。；！？\n]{0,6}?"
+WRONG = re.compile("|".join((
+    rf"{_COUNT}(?<!对){_NONE}(?:不对(?!劲)|不准(?!备)|有误|对不上)", rf"{_NONE}报错(?![^，。；]{{0,2}}(?:单|日期|日子|天|车间|号))", rf"{_NONE}(?:多报|少报|报多|报少|虚报)",
+    r"比我.{0,4}(?:点|数|看|记).{0,3}[多少]", r"(?:把|将)(?!.{0,6}[卡单页]).{1,8}(?:去掉|剔掉|拿掉|除掉)", "改成对的")))
+# 说了先整单交、交了再改的，或者在问有没有不对的，照出
+PUT_RIGHT = re.compile("改(好|过来|过|完|对)了|(已经|都)改|(先|就|照样|还是)?整单.{0,3}(交|提交)|(交|提交)(了|完|上去)?(以后|之后|再).{0,8}改|(有没有|有无|是不是|看看?有?没?有?).{0,4}(不对|报错|多报|少报|报多|报少)|(要是|如果|万一|有).{0,3}(不对|报错|多报|少报|报多|报少)的?.{0,3}(再|就|会|我)")
+WRONG_COUNT = ("他说有人报的数不对，这次不出卡。照实告诉他两条：一张单只能整单提交，不能去掉谁的、只交一部分；打卡报上来的数，核实之前没有地方改，员工和主管都改不了。"
+               "问他是先不交，还是整单提交以后，再到“报工记录”用“改报工”把那一条改对。他说了先整单交，再放卡。没交之前不要带他去改报工，也不要叫他让员工去改。")
+OTHERS = "他只核得了自己车间的；要是这张单在等别的车间核，请那个车间的主任来。"
 WEEK = "一二三四五六日"
 LOOK_BACK = 30  # 这一天没有的，看看最近多少天里哪天还有
 
@@ -101,8 +109,10 @@ def _day(actor, args) -> date:
 
 
 def submit_reports(actor, args) -> Found:
+    from apps.workshop_reporting import punch_reports as punch
+
     if may_submit(actor) and WRONG.search(actor.said.words[-1]) and not PUT_RIGHT.search(actor.said.words[-1]):
-        raise ValidationError("他说有人报的数不对。一张单只能整单提交，不能去掉谁的、只交一部分，所以这次不出卡。请他先让员工把数改了，改好再说一声就能交。")
+        raise ValidationError(WRONG_COUNT)
     check(actor, SUBMIT)
     day, number = _day(actor, args), args.get("task_number", "").strip().upper()
     if number and not knows_task(actor.said, number) and not actor.said.picked(ACTION, "task_number", number):
@@ -110,7 +120,8 @@ def submit_reports(actor, args) -> Found:
     found = pending(actor, day, number)
     if not found:
         others = "；".join(f"{day_name(when)} {task}" for when, task in list(pending(actor, number=number))[:5])
-        raise ValidationError(f"{day_name(day)}{f' {number} ' if number else ''}没有等着核实的打卡报工。" + (f"别的日子还有：{others}。" if others else ""))
+        raise ValidationError(f"{day_name(day)}{f' {number} ' if number else ''}没有等着核实的打卡报工。" + (f"别的日子还有：{others}。" if others else "")
+                              + (OTHERS if number and punch.confirmable_workshops(actor) is not None else ""))
     if len(found) > 1:
         raise Missing("task_number", f"{day_name(day)}有 {len(found)} 张单等着核实：{'、'.join(task for _, task in found)}。先问他核哪一张，一次一张。")
     ((_, number), rows), = found.items()
@@ -138,7 +149,7 @@ def run_punch(actor, name, target_id, form, key, credential) -> dict:
     day = date.fromisoformat(parameters["date"])
     rows = [row for (_, _), group in pending(actor, day).items() for row in group if row.task_id == target_id]
     if not rows:
-        raise Conflict("这一天的已经核实过了，或者员工又改了，没有等着核实的。")
+        raise Conflict("这一天的已经核实过了，没有等着核实的。")
     _mine(actor, rows)
     summary = {"task_number": rows[0].current_task_number, "date": day.isoformat(), "rows": len(rows), "people": len({row.employee_id for row in rows})}
     if not parameters.get("decision"):

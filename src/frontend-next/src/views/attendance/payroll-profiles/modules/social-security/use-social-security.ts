@@ -21,7 +21,7 @@ export function useSocialSecurity(source: { open: () => boolean; saved: () => vo
   const saveError = ref('');
   const saving = ref(false);
   const search = ref('');
-  const onlyFactory = ref(true);
+  const onlyFactory = ref(false);
   const selectedDept = ref('all');
 
   const scheme = reactive<SocialSecurityScheme>({

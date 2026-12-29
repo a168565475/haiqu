@@ -24,7 +24,7 @@ export function useMatrix() {
   const appliedSearch = ref('');
   const onlyAbnormal = ref(false);
   const includeEmpty = ref(false);
-  const factoryOnly = ref(true);
+  const factoryOnly = ref(false);
 
   const matrix = shallowRef<WorkbenchMatrixData | null>(null);
   const loading = ref(false);

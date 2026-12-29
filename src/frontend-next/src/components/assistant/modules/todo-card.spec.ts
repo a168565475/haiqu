@@ -96,7 +96,7 @@ describe('待办卡', () => {
     expect(open([group({ count: 3, rows: [] })]).text()).not.toContain('还有');
   });
 
-  it('“去办”和菜单角标点进去是同一个地方', () => {
+  it('“去办”和菜单角标打开同一个页面；菜单不加筛选', () => {
     const items = sidebarMenuItems.flatMap(item => item.children ?? [item]);
     const store = useMenuTodoStore();
     store.counts = Object.fromEntries([...Object.keys(badgePaths), 'workshop-internal-plan'].map(key => [key, 1]));
@@ -111,11 +111,11 @@ describe('待办卡', () => {
       mount(probe, { global: { plugins: [router] } });
       return links[key];
     };
-    for (const [key, path] of Object.entries(badgePaths)) expect(linkOf(key), key).toBe(path);
+    for (const [key, path] of Object.entries(badgePaths)) expect(linkOf(key), key).toBe(path.split('?')[0]);
     const plans = { METAL: 'metalworking', CUTTING: 'cutting', SEWING: 'sewing', ASSEMBLY: 'assembly' } as const;
     for (const [category, page] of Object.entries(plans)) {
       store.plans = { [category]: 1 };
-      expect(linkOf('workshop-internal-plan')).toBe(`/workshop/plans/${page}?late=1`);
+      expect(linkOf('workshop-internal-plan')).toBe(`/workshop/plans/${page}`);
     }
     for (const path of ['/factory-work', '/workshop/scheduling/new', '/workshop/wage-schemes?status=TO_APPROVE']) {
       expect(router.resolve(path).matched.length, path).toBeGreaterThan(0);

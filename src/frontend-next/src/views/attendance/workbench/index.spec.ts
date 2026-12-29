@@ -242,7 +242,7 @@ describe('考勤月表', () => {
     await button('导出 Excel').trigger('click');
     expect(api.exportAttendanceMatrixBlob).toHaveBeenCalledWith({
       month: '2026-09',
-      factory_only: true,
+      factory_only: false,
       directory: 'workshop:装配车间'
     });
     await tree.get('[title="生产部"]').trigger('click');

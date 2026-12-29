@@ -26,7 +26,7 @@ class MenuTodosTests(APITestCase):
         self.login()
         response = self.client.get(URL)
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data['data'], {'counts': {}, 'plans': {}})
+        self.assertEqual(response.data['data'], {'counts': {}, 'plans': {}, 'outsourcing': {}})
 
     def test_every_source_runs_on_empty_data(self):
         self.login(is_superuser=True)
@@ -48,7 +48,7 @@ class MenuTodosTests(APITestCase):
 
         sources = {'a': lambda request, today: 3, 'b': denied, 'c': broken, 'd': lambda request, today: None,
                    'plan': lambda request, today: {'METAL': 2, 'ASSEMBLY': 5}}
-        with patch.object(menu_todos, 'SOURCES', sources), self.assertLogs('apps.core.menu_todos', level='ERROR') as logs:
+        with patch.object(menu_todos, 'SOURCES', sources), patch.object(menu_todos, 'PARTS', {'plan': 'plans'}), self.assertLogs('apps.core.menu_todos', level='ERROR') as logs:
             data = self.client.get(URL).data['data']
         self.assertEqual(data, {'counts': {'a': 3, 'plan': 7}, 'plans': {'METAL': 2, 'ASSEMBLY': 5}})
         self.assertEqual(len(logs.records), 1)

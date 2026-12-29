@@ -3,6 +3,7 @@ import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { useAssistantMessagesStore } from '@/store/modules/assistant-messages';
+import { useAssistantTodosStore } from '@/store/modules/assistant-todos';
 import { apiErrorMessage } from '@/utils/api-error';
 import { localStg } from '@/utils/storage';
 import type { AssistantHint } from '@/types/assistant';
@@ -17,7 +18,7 @@ export const TALK = 9_000;
 export const IDLE = 12_000;
 
 export interface Line {
-  kind: 'message' | 'answer' | 'hint';
+  kind: 'todo' | 'message' | 'answer' | 'hint';
   text: string;
   run: () => unknown;
   /** 搭的话可以关掉，以后这一页不再说 */
@@ -34,10 +35,11 @@ function isBusy() {
   return typing || covered || document.visibilityState !== 'visible';
 }
 
-/** 小助手收着的时候：有新的先跳，停下来再说一句；停在能带着办的页面，搭一句话 */
+/** 小助手收着的时候：进来先说有多少事等着办；有新的先跳，停下来再说一句；停在能带着办的页面，搭一句话 */
 export function useMascotTalk() {
   const assistant = useAssistantStore();
   const messages = useAssistantMessagesStore();
+  const todos = useAssistantTodosStore();
   const route = useRoute();
   const openPage = usePageOpener();
   const hopping = ref(false);
@@ -90,6 +92,36 @@ export function useMascotTalk() {
     };
   }
 
+  /** 有多少事等着办、多少消息没看；都没有就不说 */
+  function waiting(): Line | null {
+    const parts = [todos.count && `${todos.count} 件事等着办`, todos.unread && `${todos.unread} 条消息没看`].filter(
+      Boolean
+    );
+    if (!parts.length) return null;
+    return {
+      kind: 'todo',
+      text: `有 ${parts.join('，')}`,
+      run: () => {
+        if (!todos.count && assistant.hasMessages) return messages.show();
+        // 正在答的那一段不能丢
+        if (!assistant.activeTurn) assistant.newConversation();
+        assistant.opened = true;
+        return undefined;
+      }
+    };
+  }
+
+  /** 今天头一次先说总数，后面才一条一条报新消息 */
+  function announce() {
+    if (!todos.ready || line.value?.kind === 'todo') return;
+    const said = todos.told() ? null : waiting();
+    if (said) {
+      todos.markTold();
+      quiet();
+      speak(said);
+    } else if (messages.fresh.length) hopThenSpeak(news);
+  }
+
   const answer = (): Line => ({ kind: 'answer', text: '你问的有回答了', run: () => (assistant.opened = true) });
 
   // ── 停在某一页时搭话 ──
@@ -139,10 +171,7 @@ export function useMascotTalk() {
     idle = setTimeout(chat, IDLE);
   }
 
-  watch(
-    () => messages.arrivals,
-    () => messages.fresh.length && hopThenSpeak(news)
-  );
+  watch(() => [messages.arrivals, todos.ready], announce);
   watch(
     () => assistant.unread,
     value => value && hopThenSpeak(answer)
@@ -160,8 +189,8 @@ export function useMascotTalk() {
   onMounted(() => {
     events.forEach(name => window.addEventListener(name, waitIdle, { passive: true }));
     waitIdle();
-    // 收起来、刚进页面时就有没看的
-    if (messages.fresh.length) hopThenSpeak(news);
+    // 收起来、刚进页面时就有的
+    announce();
   });
   onBeforeUnmount(() => {
     events.forEach(name => window.removeEventListener(name, waitIdle));
@@ -175,11 +204,11 @@ export function useMascotTalk() {
     return said?.run();
   }
 
-  /** 鼠标放上来：话别走；还有没看的，再说一遍 */
+  /** 鼠标放上来：话别走；还有没看的、没办的，再说一遍 */
   function hold() {
     clearTimeout(timer);
     hopping.value = false;
-    if (!line.value) line.value = messages.fresh.length ? news() : null;
+    if (!line.value) line.value = messages.fresh.length ? news() : waiting();
   }
 
   return { hopping, line, run, hold, release: () => hush(1_500) };

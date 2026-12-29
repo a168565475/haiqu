@@ -7,14 +7,14 @@ from django.urls import reverse
 from rest_framework.response import Response
 
 from apps.ai_gateway.llm.chat import FakeChatClient
-from apps.assistant import todos
+from apps.assistant import messages, todos
 from apps.assistant.actions import ACTIONS
 from apps.assistant.actor import ToolTimeout, actor_for
 from apps.assistant.models import AssistantSettings, default_disabled_tools
 from apps.assistant.redactor import Redactor
 from apps.assistant.runner import AgentRunner
 from apps.assistant.tools import execute_tool
-from apps.core.menu_todos import menu_todos
+from apps.core.menu_todos import PARTS, menu_todos
 from apps.organizations.models import Employee
 from apps.production_tasks.models import ProductionTask
 from apps.workflow.models import FactoryWork
@@ -55,7 +55,7 @@ class NumbersTests(TodoCase):
             for kind in todos.KINDS:
                 if not kind.badge:
                     continue
-                expected = badges["plans"].get(kind.plan) if kind.plan else badges["counts"].get(kind.badge)
+                expected = badges[PARTS[kind.badge]].get(kind.plan) if kind.plan else badges["counts"].get(kind.badge)
                 with self.subTest(f"{who} {kind.label}"):
                     self.assertEqual(counts.get(kind.label), expected)
                     seen |= {kind.badge} if expected else set()
@@ -63,6 +63,29 @@ class NumbersTests(TodoCase):
                 with self.subTest(f"{who} {group['label']} 明细"):
                     self.assertEqual(len(group["rows"]), min(group["count"], self.kind(group["label"]).show))
         self.assertGreaterEqual(seen, {"purchase-orders", "purchase-tracking", "warehouse-outsourcing", "purchase-receipt-records", "workshop-internal-plan"})
+
+    def test_the_mascot_shows_the_same_numbers(self):
+        """小助手上的数字等于待办卡里各类加起来的；没看的消息另外给条数。"""
+        for who in EVERYONE:
+            employee = Employee.objects.get(pk=self.people[who])
+            allow(employee, "use_assistant")
+            found, groups = self.client_for(employee).get(BASE + "todos/").data["data"], self.groups(who).values()
+            with self.subTest(who):
+                self.assertEqual([(row["label"], row["count"], row["path"], row.get("guide")) for row in found["groups"]],
+                                 [(row["label"], row["count"], row["path"], row.get("guide")) for row in groups])
+                self.assertEqual((found["count"], found["unread"]), (sum(row["count"] for row in groups), messages.unread(employee).count()))
+        AssistantSettings.objects.update(disabled_tools=["my_todos"])
+        found = self.boss.get(BASE + "todos/").data["data"]
+        self.assertEqual((found["count"], found["groups"]), (0, []))
+
+    def test_an_order_to_open_comes_with_its_guide(self):
+        """该开的外协单：点“去办”接上那项引导；开不了的只打开页面。"""
+        with patch.dict("apps.assistant.todos.SOURCES", {"workshop-outsourcing": lambda request, today: {"SEWING": 2, "SCREEN_PRINTING": 1}}):
+            found = {row["label"]: row.get("guide") for row in todos.numbers(actor_for(self.people["manager"]))}
+            self.assertEqual(found["该开、还没开的车缝外协单"], {"name": "新建车缝外发单", "key": "sewing-order", "keyword": ""})
+            self.assertEqual(found["该开、还没开的丝印外协单"], {"name": "新建丝印外发单", "key": "printing-order", "keyword": ""})
+            with patch("apps.assistant.page_guides.has_permission", return_value=False):
+                self.assertNotIn("guide", next(row for row in todos.numbers(actor_for(self.people["manager"])) if "车缝外协单" in row["label"]))
 
     def test_the_model_is_given_the_totals(self):
         """总数和每类条数由程序说好，模型不用自己数，也不会漏掉一类。"""
@@ -192,7 +215,7 @@ class WhatHeSeesTests(TodoCase):
 
     def test_the_paths(self):
         """和前端 todo-card.spec.ts 里的那份一致；那边用真的路由和菜单角标的跳转核对。"""
-        self.assertEqual({kind.badge or kind.label: kind.path for kind in todos.KINDS if not kind.plan}, {
+        self.assertEqual({kind.badge or kind.label: kind.path for kind in todos.KINDS if kind.badge != "workshop-internal-plan"}, {
             "等我验收的工作": "/factory-work", "派给我的工作": "/factory-work", "等着排产的任务": "/workshop/scheduling/new",
             "purchase-orders": "/purchase-orders", "purchase-tracking": "/purchase-tracking?risk=OVERDUE",
             "purchase-inbounds": "/purchase-inbound?status=WAITING_RECEIPT", "purchase-receipt-records": "/purchase-inbound/records",

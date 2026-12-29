@@ -4,6 +4,7 @@ import { useWindowSize } from '@vueuse/core';
 import { Close } from '@element-plus/icons-vue';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { useAssistantMessagesStore } from '@/store/modules/assistant-messages';
+import { useAssistantTodosStore } from '@/store/modules/assistant-todos';
 import { useFloatingBox } from '@/hooks/use-floating-box';
 import { localStg } from '@/utils/storage';
 import MascotFace from './mascot-face.vue';
@@ -11,9 +12,10 @@ import { useSleep } from './mood';
 import type { Mood } from './mood';
 import { useMascotTalk } from './use-mascot-talk';
 
-/** 聊天窗收起后留下的小助手：点一下打开，可以拖到别处。有新的先跳，停下来再说一句话 */
+/** 聊天窗收起后留下的小助手：点一下打开，可以拖到别处。有新的先跳，停下来再说一句话；右上角是等着办的件数 */
 const assistant = useAssistantStore();
 const messages = useAssistantMessagesStore();
+const todos = useAssistantTodosStore();
 const { hopping, line, run, hold, release } = useMascotTalk();
 const { width } = useWindowSize();
 
@@ -40,7 +42,7 @@ const state = computed<keyof typeof notes>(() => {
   if (messages.fresh.length) return 'unread';
   return assistant.activeTurn ? 'thinking' : 'idle';
 });
-const label = computed(() => `打开智能体${notes[state.value]}`);
+const label = computed(() => `打开智能体${notes[state.value]}${todos.count ? `，有 ${todos.count} 件事等着办` : ''}`);
 const rest = useSleep();
 /** 平时会眨眼、会睡着；搭话的时候嘴在动 */
 const mood = computed<Mood>(() => {
@@ -79,6 +81,9 @@ function open() {
     @click="open"
   >
     <MascotFace :mood="mood" />
+    <span v-if="todos.count" class="mascot-count" aria-hidden="true" data-testid="assistant-count">
+      {{ todos.count > 999 ? '999+' : todos.count }}
+    </span>
   </button>
   <Transition name="talk">
     <div v-if="line" class="bubble" :style="bubbleStyle" role="status" @pointerenter="hold" @pointerleave="release">
@@ -128,6 +133,22 @@ function open() {
   &.is-hopping :deep(img) {
     animation: hop 0.5s cubic-bezier(0.3, 0, 0.4, 1) 2;
   }
+}
+
+/* 和菜单角标一个样子 */
+.mascot-count {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  color: #fff;
+  background: var(--erp-color-danger);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  text-align: center;
 }
 
 .bubble {

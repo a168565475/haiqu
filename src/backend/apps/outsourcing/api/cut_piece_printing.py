@@ -1,15 +1,18 @@
 """跟单丝印只注册经任务归属过滤的读接口和建总单入口。"""
 from django.urls import path
 from django.db.models import CharField, Value
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema, OpenApiTypes, PolymorphicProxySerializer
 from rest_framework import serializers
 from rest_framework.response import Response
 
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
 from ..plan_services import plan_source_context
+from ..printing_todos import unordered_printing_tasks
 from ..tube_selectors import (printing_source, product_display, product_summary, saved_orders_for_permission,
                               source_factory_options, tube_options)
 from ..unified_selectors import UnifiedOrderFilters, _tube_candidates, unified_order_rows
+from .sewing_workbench import SewingUnordered
 from .tube_serializers import SewingGroupWriteSerializer, TubeOrderWriteSerializer
 from .tube_views import TubeOutsourcingOrderViewSet
 
@@ -45,6 +48,10 @@ class CutPiecePrintingWriteSerializer(TubeOrderWriteSerializer):
         return require_print_product(super().validate(attrs))
 
 
+class PrintingUnordered(SewingUnordered):
+    as_of = serializers.DateField()
+
+
 class CutPiecePrintingViewSet(TubeOutsourcingOrderViewSet):
     printing = True
     write_serializer = CutPiecePrintingWriteSerializer
@@ -64,6 +71,12 @@ class CutPiecePrintingViewSet(TubeOutsourcingOrderViewSet):
             'craft_name': craft.name, 'output_unit': units.pop() if len(units) == 1 else '',
             'material_rows': [], 'material_category': '辅料', 'zone_id': None,
             'factories': source_factory_options(request, craft, CUT_PIECE_PRINTING)}})
+
+    @extend_schema(responses=PrintingUnordered)
+    def unordered(self, request):
+        """该开还没开的丝印单。"""
+        today = timezone.localdate()
+        return Response({'data': PrintingUnordered({**unordered_printing_tasks(request, today), 'as_of': today}).data})
 
     @extend_schema(request=PolymorphicProxySerializer(component_name='PrintingPlanCreate',
         serializers=[CutPiecePrintingWriteSerializer, SewingGroupWriteSerializer], resource_type_field_name=None),
@@ -88,6 +101,7 @@ printing = CutPiecePrintingViewSet.as_view
 urlpatterns = [
     path('cut-piece-printing-orders/', printing({'get': 'list', 'post': 'create'}), name='cut-piece-printing-list'),
     path('cut-piece-printing-orders/options/', printing({'get': 'options'}), name='cut-piece-printing-options'),
+    path('cut-piece-printing-orders/unordered/', printing({'get': 'unordered'}), name='cut-piece-printing-unordered'),
     path('cut-piece-printing-orders/source-context/', printing({'get': 'source_context'}), name='cut-piece-printing-source-context'),
     path('cut-piece-printing-orders/product-images/<uuid:schedule_product_id>/<uuid:file_id>/', printing({'get': 'product_image'}), name='cut-piece-printing-product-image'),
     path('cut-piece-printing-orders/product-lines/<uuid:product_line_id>/images/<uuid:file_id>/', printing({'get': 'product_image'}), name='cut-piece-printing-line-image'),

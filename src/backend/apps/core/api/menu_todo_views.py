@@ -11,6 +11,7 @@ from .permissions import HasActiveEmployee
 class MenuTodos(serializers.Serializer):
     counts = serializers.DictField(child=serializers.IntegerField())
     plans = serializers.DictField(child=serializers.IntegerField())
+    outsourcing = serializers.DictField(child=serializers.IntegerField())
 
 
 @extend_schema_serializer(many=False)

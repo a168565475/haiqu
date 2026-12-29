@@ -56,6 +56,7 @@ export function useSavePlan(state: FormState, parts: SaveParts) {
       ? `已查到原${categoryName}外发单 ${result.order_number}。`
       : `已保存委外总单 ${result.order_number}，可分次登记实际外发。`;
     if (!clearPending()) return;
+    state.savedOrder.value = result.order_number;
     dialog.value = '';
     parts.lines.clearRows();
     parts.onSaved();

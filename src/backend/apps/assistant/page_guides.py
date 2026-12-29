@@ -46,6 +46,9 @@ GUIDES = {
                  ("workshop_reporting.add_wagescheme", "workshop_reporting.view_wagescheme", "workshop_reporting.submit_wagescheme")),
     "车间交半成品": Guide("semi", (*SEMI_PLANS, "半成品入库记录"), ("inventory.add_internalsemifinishedreceipt", "inventory.view_internalsemifinishedreceipt")),
     "车间交成品": Guide("finished", (PLANS["ASSEMBLY"], "车间成品入库记录"), ("inventory.add_finishedgoodsreceipt",)),
+    # 外发
+    "新建车缝外发单": Guide("sewing-order", ("委外加工",), ("outsourcing.add_outsourcingorder", "outsourcing.view_outsourcingorder"), also="裁片送去外面车缝，开单"),
+    "新建丝印外发单": Guide("printing-order", ("委外加工",), ("outsourcing.manage_cutpieceprinting",), also="裁片送去外面印花、印标，开单"),
 }
 
 

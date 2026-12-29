@@ -31,6 +31,7 @@ import type {
   AssistantShortcuts,
   AssistantStatus,
   AssistantTask,
+  AssistantTodoNumbers,
   AssistantTurn,
   AssistantUsage,
   AssistantWatch
@@ -46,6 +47,8 @@ async function read<T>(request: Promise<{ data: ApiDataResponse<T> }>): Promise<
 export const fetchAssistantStatus = () => read<AssistantStatus>(apiClient.get(`${base}/status/`));
 
 export const fetchShortcuts = () => read<AssistantShortcuts>(apiClient.get(`${base}/shortcuts/`));
+
+export const fetchTodoNumbers = () => read<AssistantTodoNumbers>(apiClient.get(`${base}/todos/`));
 
 export const fetchMessages = async (page: number) =>
   (await apiClient.get<AssistantMessagePage>(`${base}/messages/`, { params: { page } })).data;

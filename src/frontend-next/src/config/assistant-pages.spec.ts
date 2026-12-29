@@ -9,6 +9,7 @@ import { outboundGuide } from '@/views/inventory/finished-list/outbound-docs';
 import { receivingGuide } from '@/views/inventory/purchase-inbound-list/receiving-docs';
 import { outsourcingQualityGuide, qualityGuide } from '@/views/inventory/purchase-receipt-records/quality-docs';
 import { semiConfirmGuide } from '@/views/inventory/semi-records/confirm-docs';
+import { createGuides } from '@/views/outsourcing/order-list/create-docs';
 import { outsourcingGuides } from '@/views/outsourcing/order-list/outsourcing-docs';
 import { guideTopics } from '@/views/workshop/guide/guide-topics';
 import { reviewGuide } from '@/views/workshop/issue-list/review-guide';
@@ -39,7 +40,9 @@ const ENTRIES: Record<string, string[]> = {
   教我报工: ['report'],
   教我做工价: ['wage'],
   教我半成品入库: ['semi'],
-  教我成品入库: ['finished']
+  教我成品入库: ['finished'],
+  教我开车缝外发单: ['sewing-order'],
+  教我开丝印外发单: ['printing-order']
 };
 
 interface Page {
@@ -167,6 +170,7 @@ describe.skipIf(!existsSync(backend))('智能体带路清单和菜单', () => {
       placementGuide,
       outboundGuide,
       ...outsourcingGuides,
+      ...Object.values(createGuides),
       reviewGuide
     ];
     // 不用先选单、直接开始填的，由页面自己接

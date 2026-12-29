@@ -109,7 +109,7 @@ export function usePlanValidation(state: FormState, parts: ValidationParts) {
     if (!locked.value && validate()) dialog.value = 'confirm';
   }
 
-  return { validate, checkDispatch };
+  return { validate, checkDispatch, planIssue: firstIssue };
 }
 
 export type PlanValidation = ReturnType<typeof usePlanValidation>;

@@ -85,14 +85,22 @@ def _late_plans(request, today):
     return {category: len(tasks) for category, tasks in late_plan_tasks(request, today).items()} or None
 
 
-def _unordered_sewing(request, today):
+def _unordered_outsourcing(request, today):
+    """该开还没开的外协单，车缝、丝印分开；开不了丝印单的人只有车缝。"""
+    from apps.access_control.module_operations import CUT_PIECE_PRINTING
     from apps.outsourcing.api.sewing_workbench import SewingWorkbenchPermission
+    from apps.outsourcing.printing_todos import unordered_printing_tasks
     from apps.outsourcing.sewing_workbench import unordered_tasks
     from apps.outsourcing.tube_selectors import require_tube_feature
 
+    found = {}
     if SewingWorkbenchPermission().has_permission(request, None):
+        found['SEWING'] = unordered_tasks
+    if has_permission(request, CUT_PIECE_PRINTING):
+        found['SCREEN_PRINTING'] = unordered_printing_tasks
+    if found:
         require_tube_feature()
-        return unordered_tasks(request, today)['late']
+    return {code: tasks(request, today)['late'] for code, tasks in found.items()} or None
 
 
 def _letters_to_review(request, today):
@@ -102,6 +110,8 @@ def _letters_to_review(request, today):
         return review_total(employee=request.employee, see_all=request.user.has_perm('outreach.review_all_sequences'))
 
 
+# 分开给数字的菜单，在返回里叫什么
+PARTS = {'workshop-internal-plan': 'plans', 'workshop-outsourcing': 'outsourcing'}
 SOURCES = {
     'purchase-inbounds': _purchase_inbounds,
     'purchase-receipt-records': _quality_checks,
@@ -111,15 +121,15 @@ SOURCES = {
     'purchase-orders': _purchases_to_order,
     'purchase-tracking': _overdue_purchases,
     'workshop-internal-plan': _late_plans,
-    'workshop-outsourcing': _unordered_sewing,
+    'workshop-outsourcing': _unordered_outsourcing,
     'outreach-sequences': _letters_to_review,
 }
 
 
 def menu_todos(request):
-    """counts 按菜单给数字；plans 把作业计划再按车间计划分开，页面里的页签要用。"""
+    """counts 按菜单给数字；plans 把作业计划按车间计划分开，outsourcing 把该开的外协单按工艺分开，页面里要用。"""
     today = timezone.localdate()
-    counts, plans = {}, {}
+    counts, parts = {}, {name: {} for name in PARTS.values()}
     for key, source in SOURCES.items():
         try:
             value = source(request, today)
@@ -129,7 +139,7 @@ def menu_todos(request):
             logger.exception('菜单角标 %s 计算失败', key)
             continue
         if isinstance(value, dict):
-            plans, value = value, sum(value.values())
+            parts[PARTS[key]], value = value, sum(value.values())
         if value is not None:
             counts[key] = value
-    return {'counts': counts, 'plans': plans}
+    return {'counts': counts, **parts}

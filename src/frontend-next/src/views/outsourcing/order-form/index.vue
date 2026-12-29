@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, defineAsyncComponent } from 'vue';
+import { Guide } from '@element-plus/icons-vue';
+import { useGuideSwitch } from '@/components/guide/guide-start';
 import DetailHeader from '@/components/page/detail-header.vue';
 import { provideTubeOrderForm } from './form-context';
 import ChangeDialogs from './modules/change-dialogs.vue';
@@ -11,6 +13,9 @@ import PlanToolbar from './modules/plan-toolbar.vue';
 import PowderTable from './modules/powder-table.vue';
 import SourceFields from './modules/source-fields.vue';
 import { useTubeOrderForm } from './use-tube-order-form';
+
+/** 点了引导才加载 */
+const PlanGuide = defineAsyncComponent(() => import('./plan-guide.vue'));
 
 /** 新建委外总单：喷塑、车缝、裁片丝印共用 */
 const page = useTubeOrderForm();
@@ -45,12 +50,18 @@ const linesVisible = computed(() => {
   const readable = !powderPlan.value || showPowderProducts.value || editorGroups.value.some(group => group.loadError);
   return readable && (combined.value || activeMaterial.value === 'tube');
 });
+/** 管材的没有引导 */
+const { guiding, closeGuide } = useGuideSwitch(() => entry.cutting);
 const partHint = computed(() => hasPartProducts.value && !printPieces.value && !entry.sewingEntry);
 </script>
 
 <template>
   <section class="h-full flex-col gap-12px overflow-auto" :aria-label="`新建${orderName}`">
-    <DetailHeader class="flex-none" :title="`新建${orderName}`" />
+    <DetailHeader class="flex-none" :title="`新建${orderName}`">
+      <template v-if="entry.cutting && !guiding" #actions>
+        <ElButton :icon="Guide" @click="guiding = true">教我填</ElButton>
+      </template>
+    </DetailHeader>
     <ElAlert
       v-if="identityBlocked"
       class="flex-none"
@@ -103,6 +114,7 @@ const partHint = computed(() => hasPartProducts.value && !printPieces.value && !
     <PlanFooter />
     <ChangeDialogs />
     <ConfirmDialog />
+    <PlanGuide v-if="guiding" @close="closeGuide" />
   </section>
 </template>
 

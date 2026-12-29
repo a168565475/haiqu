@@ -3,11 +3,17 @@ import type { VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { AxiosError } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import RowActions from '@/components/list/row-actions.vue';
+import { requestGuide } from '@/components/guide/guide-request';
+import { page as body } from '@/test/guide';
 import { button, mountListPage, rowActionKeys } from '@/test/list-page';
 import OrderList from './index.vue';
 
 const api = vi.hoisted(() => ({ list: vi.fn(), options: vi.fn() }));
+const late = vi.hoisted(() => ({ sewing: vi.fn(), printing: vi.fn() }));
+vi.mock('@/api/sewingOutsourcingWorkbench', () => ({ getSewingOverview: late.sewing }));
+vi.mock('@/api/cutPiecePrinting', () => ({ fetchUnorderedPrinting: late.printing }));
 const permissions = vi.hoisted(() => ({ superuser: true, values: [] as string[] }));
 vi.mock('@/api/unifiedOutsourcing', async original => ({
   ...(await original<object>()),
@@ -58,7 +64,11 @@ const respond = (rows: Row[], total = rows.length) => api.list.mockResolvedValue
 
 async function open(initial: Row = row, url = '/list') {
   respond([initial]);
-  const page = await mountListPage(OrderList, url, ['cut-piece-printing-new']);
+  const page = await mountListPage(OrderList, url, [
+    'cut-piece-printing-new',
+    'workshop-outsourcing-tube-new',
+    'production-task-detail'
+  ]);
   wrapper = page.wrapper;
   const push = vi.spyOn(page.router, 'push').mockResolvedValue(undefined);
   return { ...page, push };
@@ -87,6 +97,70 @@ beforeEach(() => {
   api.options.mockResolvedValue({ statuses: [], crafts: [], factories: [], source_groups: [] });
 });
 afterEach(() => wrapper.unmount());
+
+describe('该开还没开的外协单', () => {
+  const task = (number: string, day: string) => ({
+    task_id: `t-${number}`,
+    task_number: number,
+    products: '沙滩椅',
+    product_count: 2,
+    schedule_product_id: `s-${number}`,
+    sewing_return_date: day,
+    delivery_date: null
+  });
+  const found = { as_of: '2026-12-29', tasks: [task('HT1', '2026-12-20'), task('HT2', '2027-01-05')] };
+  const rows = () => body.findAll('[data-testid="guide-task"]').map(item => item.get('strong').text());
+  beforeEach(() => {
+    late.sewing.mockResolvedValue({ as_of: found.as_of, unordered: { late: 1, tasks: found.tasks } });
+    late.printing.mockResolvedValue(found);
+  });
+
+  it('车缝、丝印各提醒一行，点开列的张数和数字一样，去开单接着带', async () => {
+    useMenuTodoStore().outsourcing = { SEWING: 1, SCREEN_PRINTING: 1 };
+    await open();
+    const notices = wrapper.findAll('.todo-notice');
+    expect(notices.map(item => item.get('span').text())).toEqual([
+      '1 张任务该开车缝外协单，还没开',
+      '1 张任务该开丝印外协单，还没开'
+    ]);
+    await notices[1]!.get('button').trigger('click');
+    await vi.waitFor(() => expect(body.text()).toContain('该开还没开的丝印外协单'));
+    await flushPromises();
+    expect(body.text()).toContain('共 1 张任务');
+    expect(late.sewing).not.toHaveBeenCalled();
+    const link = wrapper.findAllComponents({ name: 'ActionLink' }).at(-1)!;
+    expect(link.props('to')).toEqual({
+      name: 'cut-piece-printing-new',
+      query: { schedule_product_id: 's-HT1' },
+      state: { guide: true }
+    });
+  });
+
+  it('教我开车缝外发单：先列晚了的，打单号能找到没晚的，选了就带着开', async () => {
+    const { push } = await open();
+    requestGuide({ path: '/list', key: 'sewing-order', keyword: '' });
+    await vi.waitFor(() => expect(rows()).toEqual(['HT1']));
+    requestGuide({ path: '/list', key: 'sewing-order', keyword: 'ht2' });
+    await vi.waitFor(() => expect(rows()).toEqual(['HT2']));
+    await body.get('[data-testid="guide-task"]').trigger('click');
+    expect(push).toHaveBeenCalledWith({
+      name: 'workshop-outsourcing-tube-new',
+      query: { category: 'cutting', schedule_product_id: 's-HT2' },
+      state: { guide: true }
+    });
+  });
+
+  it('只给开得了的引导', async () => {
+    permissions.superuser = false;
+    permissions.values = ['outsourcing.view_outsourcingorder', 'outsourcing.add_outsourcingorder'];
+    await open();
+    expect(button(wrapper, '教我开车缝外发单').exists()).toBe(true);
+    wrapper.unmount();
+    permissions.values = ['outsourcing.manage_cutpieceprinting'];
+    await open();
+    expect(button(wrapper, '教我开丝印外发单').exists()).toBe(true);
+  });
+});
 
 describe('外发单操作', () => {
   it('不提供删除、撤销和仓库办理', async () => {

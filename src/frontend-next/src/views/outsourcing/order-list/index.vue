@@ -29,11 +29,14 @@ import OutsourcingPrintDialog from '@/components/outsourcing/OutsourcingPrintDia
 import WarehouseOutsourcingActionDialog from '@/components/outsourcing/WarehouseOutsourcingActionDialog.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { OutsourcingPrintKind } from '@/types/outsourcingPrint';
+import type { UnorderedCraft } from '@/types/menuTodos';
+import type { SewingUnorderedTask } from '@/types/sewingOutsourcingWorkbench';
 import type { UnifiedOutsourcingOptions, UnifiedOutsourcingOrder } from '@/types/unifiedOutsourcing';
 import { outsourcingStatusTag } from '../outsourcing-labels';
 import ProgressCell from './modules/progress-cell.vue';
 import { factoryName, offersWarehouseAction, productName, productNote } from './order-display';
 import type { WarehouseAction } from './order-display';
+import { craftNames, createGuides, createPage } from './create-docs';
 import { outsourcingGuides } from './outsourcing-docs';
 
 /** 点了引导才加载 */
@@ -63,12 +66,13 @@ const allowed = (permission: string) => Boolean(auth.user?.is_superuser || auth.
 const warehouse = useRoute().meta.outsourcingWorkspace === 'warehouse';
 const pageTitle = warehouse ? '委外管理' : '委外加工';
 
-/** 该开还没开的车缝外协单：还没有单，列表里看不到 */
+/** 该开还没开的车缝、丝印外协单：还没有单，列表里看不到 */
 const todos = useMenuTodoStore();
-const unordered = computed(() => (warehouse ? 0 : (todos.counts['workshop-outsourcing'] ?? 0)));
-const unorderedOpen = ref(false);
+const crafts: UnorderedCraft[] = ['SEWING', 'SCREEN_PRINTING'];
+const unordered = computed(() => (warehouse ? [] : crafts.filter(craft => todos.outsourcing[craft])));
+const unorderedOpen = ref<UnorderedCraft>();
 onDeactivated(() => {
-  unorderedOpen.value = false;
+  unorderedOpen.value = undefined;
 });
 
 const canCreatePrint = computed(() => !warehouse && allowed('outsourcing.manage_cutpieceprinting'));
@@ -142,7 +146,20 @@ type ActionKey = 'detail' | WarehouseAction | keyof typeof printCommands;
 
 const warehouseRequest = ref<{ row: UnifiedOutsourcingOrder; action: WarehouseAction } | null>(null);
 const warehouseDialog = ref<InstanceType<typeof WarehouseOutsourcingActionDialog>>();
-const guides = computed(() => (warehouse ? outsourcingGuides : []));
+const canCreate = computed<Record<UnorderedCraft, boolean>>(() => ({
+  SEWING: canCreateOriginal.value,
+  SCREEN_PRINTING: canCreatePrint.value
+}));
+const creating = computed(() => crafts.filter(craft => canCreate.value[craft]).map(craft => createGuides[craft]));
+function startCreate(task: SewingUnorderedTask, key: string) {
+  router.push(
+    createPage(
+      crafts.find(craft => createGuides[craft].key === key)!,
+      task,
+      true
+    )
+  );
+}
 const guiding = ref(false);
 function startGuide(row: UnifiedOutsourcingOrder, action: string) {
   guiding.value = true;
@@ -203,7 +220,8 @@ watch(
   <ListPage v-else :title="pageTitle">
     <template #actions>
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
-      <DocGuideEntry :guides="guides" @pick="startGuide" />
+      <DocGuideEntry v-if="warehouse" :guides="outsourcingGuides" @pick="startGuide" />
+      <DocGuideEntry v-else :guides="creating" :disabled="cannotCreate" @pick="startCreate" />
       <ElButton v-if="canViewFactories" @click="router.push('/workshop/outsourcing/factories')">加工厂管理</ElButton>
       <template v-if="canCreateOriginal">
         <ElButton type="primary" :icon="Plus" :disabled="cannotCreate" @click="openTubeCreate()">
@@ -223,8 +241,13 @@ watch(
       </ElButton>
     </template>
 
-    <template v-if="unordered" #notice>
-      <TodoNotice :text="`${unordered} 张任务该开车缝外协单，还没开`" @open="unorderedOpen = true" />
+    <template v-if="unordered.length" #notice>
+      <TodoNotice
+        v-for="craft in unordered"
+        :key="craft"
+        :text="`${todos.outsourcing[craft]} 张任务该开${craftNames[craft]}外协单，还没开`"
+        @open="unorderedOpen = craft"
+      />
     </template>
 
     <template #filters>
@@ -349,6 +372,6 @@ watch(
       @pick="startGuide($event, warehouseRequest.action)"
       @close="guiding = false"
     />
-    <UnorderedDialog v-if="unorderedOpen" @close="unorderedOpen = false" />
+    <UnorderedDialog v-if="unorderedOpen" :craft="unorderedOpen" @close="unorderedOpen = undefined" />
   </ListPage>
 </template>

@@ -85,6 +85,15 @@ class SewingWorkbenchTests(plans.PartFlowPlanFixture, APITestCase):
         TubeOutsourcingOrder.objects.filter(pk=order['id']).update(status='CANCELLED')
         self.assertEqual(len(self.get()['unordered']['tasks']), 1)
 
+    def test_printing_is_not_asked_for_once_every_piece_went_to_sewing(self):
+        url = '/api/v1/cut-piece-printing-orders/unordered/'
+        order = self.create_part_plan()
+        self.assertEqual(len(self.client.get(url).data['data']['tasks']), 1)  # 车缝开了单，裁片还在，丝印还能开
+        for piece in (*self.parts, self.cotton):
+            self.assertEqual(len(self.client.get(url).data['data']['tasks']), 1)
+            order, _ = self.dispatch_part(order, 1, piece=piece)
+        self.assertEqual(self.client.get(url).data['data']['tasks'], [])
+
     def test_internal_assignment_and_invalid_parameters(self):
         self.assertEqual(self.sewing_assignment().status_code, 201)
         self.assertFalse(any(self.get()['counts'].values()))

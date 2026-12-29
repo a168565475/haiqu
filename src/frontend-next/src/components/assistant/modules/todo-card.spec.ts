@@ -54,9 +54,16 @@ describe('待办卡', () => {
     expect(wrapper.find('input').exists()).toBe(false);
     expect(wrapper.findAll('button').map(button => button.text())).toEqual(['去办', '盘点 A 区圆管', '去办']);
     await wrapper.get('button[aria-label="去办 等我验收的工作"]').trigger('click');
-    expect(openPage).toHaveBeenLastCalledWith('/factory-work');
+    expect(openPage).toHaveBeenLastCalledWith('/factory-work', undefined);
     await wrapper.findAll('button')[1].trigger('click');
     expect(openPage).toHaveBeenLastCalledWith('/factory-work/w1');
+  });
+
+  it('有操作引导的，点“去办”打开页面后接着带', async () => {
+    const guide = { name: '新建车缝外发单', key: 'sewing-order', keyword: '' };
+    const wrapper = open([group({ path: '/workshop/outsourcing', guide })]);
+    await wrapper.get('button[aria-label="去办 等我验收的工作"]').trigger('click');
+    expect(openPage).toHaveBeenLastCalledWith('/workshop/outsourcing', guide);
   });
 
   it('挂了生产任务单的点单号打开；没挂的点内容打开，内容不重复写', () => {

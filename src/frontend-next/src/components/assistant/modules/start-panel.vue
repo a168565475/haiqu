@@ -1,19 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Right } from '@element-plus/icons-vue';
 import { getNotificationTarget, notificationInboxError } from '@/api/notifications';
 import { useAssistantStore } from '@/store/modules/assistant';
+import { useAssistantTodosStore } from '@/store/modules/assistant-todos';
 import { notificationRoute } from '@/utils/notificationTarget';
 import { useAuthStore } from '@/stores/auth';
 import { greeting } from '../message-lines';
 import { usePageOpener } from '../use-page-opener';
 import ChipList from './chip-list.vue';
 import MessageQuote from './message-quote.vue';
+import TodoCard from './todo-card.vue';
 
-/** 还没开始问的时候：打个招呼，给几个常用的；从消息点进来的，先放那条消息 */
+/** 还没开始问的时候：打个招呼，列出等着办的，给几个常用的；从消息点进来的，先放那条消息 */
 const assistant = useAssistantStore();
+const todos = useAssistantTodosStore();
 const auth = useAuthStore();
 const route = useRoute();
 const router = useRouter();
@@ -48,7 +51,19 @@ function start(key: string) {
   if (item) openPage(item.path, item.guide);
 }
 
-onMounted(() => assistant.loadShortcuts());
+onMounted(() => {
+  assistant.loadShortcuts();
+});
+watch(
+  () => assistant.opened,
+  opened => opened && todos.loadIfStale()
+);
+// 这里已经列出来了，收起后小助手不用再说一遍
+watch(
+  () => assistant.opened && !assistant.about && todos.count > 0,
+  shown => shown && todos.markTold(),
+  { immediate: true }
+);
 </script>
 
 <template>
@@ -86,6 +101,10 @@ onMounted(() => assistant.loadShortcuts());
   </div>
   <div v-else-if="assistant.usable" class="flex-col gap-20px">
     <p class="text-18px font-600">{{ hello }}</p>
+    <section v-if="todos.groups.length" aria-label="等着办的">
+      <h3 class="mb-8px text-13px text-secondary">等着办的</h3>
+      <TodoCard :groups="todos.groups" />
+    </section>
     <section v-if="assistant.shortcuts?.do.length" aria-label="带你办">
       <h3 class="mb-8px text-13px text-secondary">带你办</h3>
       <ChipList :items="doing" @pick="start" />

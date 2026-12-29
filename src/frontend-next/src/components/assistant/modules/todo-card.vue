@@ -13,7 +13,13 @@ const openPage = usePageOpener();
       <header class="flex items-center gap-8px">
         <strong class="font-600">{{ group.label }}</strong>
         <span class="text-secondary">{{ group.count }}</span>
-        <ElButton link type="primary" class="ml-auto" :aria-label="`去办 ${group.label}`" @click="openPage(group.path)">
+        <ElButton
+          link
+          type="primary"
+          class="ml-auto"
+          :aria-label="`去办 ${group.label}`"
+          @click="openPage(group.path, group.guide)"
+        >
           去办
         </ElButton>
       </header>

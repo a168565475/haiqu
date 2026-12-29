@@ -1,3 +1,4 @@
+from datetime import timedelta
 from uuid import uuid4
 
 from django.test import override_settings
@@ -5,6 +6,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
+from apps.outsourcing.models import TubeOutsourcingOrder
 from apps.production_scheduling.models import ProductionScheduleProduct
 from .test_part_flow_plan_api import BASE, PartFlowPlanFixture
 
@@ -41,6 +43,42 @@ class CutPiecePrintingAccessTests(PartFlowPlanFixture, APITestCase):
         self.assertEqual(self.client.get(PRINT + 'options/').data['data']['tasks'], [])
         self.assertEqual(self.client.get(PRINT + 'options/', {'for_creation': 'true'}).data['data']['tasks'], [])
         self.assertEqual(self.client.get(PRINT + 'source-context/', self.source).status_code, 404)
+
+    def test_scheduled_printing_without_an_order_is_listed_to_who_may_open_it(self):
+        def listed():
+            return self.client.get(PRINT + 'unordered/')
+
+        def badge():
+            return self.client.get('/api/v1/menu-todos/').data['data']['outsourcing']
+
+        today = timezone.localdate()
+        ProductionScheduleProduct.objects.filter(pk=self.schedule_product.pk).update(sewing_return_date=today - timedelta(days=2))
+        self.assertEqual(listed().status_code, 403)
+        self.assertEqual(badge(), {})
+        self.grant(CUT_PIECE_PRINTING, 'FOLLOWED')
+        self.task.followers.add(self.scope_employee)
+        self.assertEqual(listed().data['data']['tasks'], [])  # 排产没写丝印
+        self.schedule_product.crafts.filter(craft=self.print_craft).update(removed_at=None, removed_by_employee=None)
+        data = listed().data['data']
+        self.assertEqual((data['late'], data['as_of'], [row['task_number'] for row in data['tasks']]), (1, str(today), [self.task.task_number]))
+        self.assertEqual(badge(), {'SCREEN_PRINTING': 1})
+        # 列出来的都能在新建页选到
+        options = self.client.get(PRINT + 'options/', {'category': 'screen_printing', 'for_creation': 'true'}).data['data']
+        self.assertEqual([row['id'] for row in options['tasks']], [str(data['tasks'][0]['task_id'])])
+        ProductionScheduleProduct.objects.filter(pk=self.schedule_product.pk).update(sewing_return_date=today)
+        self.assertEqual(badge(), {'SCREEN_PRINTING': 0})  # 还没过车缝回货日，列着但不催
+        self.assertEqual(len(listed().data['data']['tasks']), 1)
+        context = self.client.get(PRINT + 'source-context/', self.source).data['data']
+        payload = {**self.source, 'client_request_id': str(uuid4()), 'is_plan': True, 'source_kind': 'CUTTING',
+                   'source_revision': context['source_revision'], 'planned_dispatch_date': str(today), 'expected_return_date': str(today),
+                   'lines': [{'component_identity': context['rows'][0]['component_identity'], 'quantity': context['rows'][0]['order_required'],
+                              'unit_price': '1.00', 'factory_id': str(self.factory.pk)}]}
+        self.assertEqual(self.client.post(PRINT, payload, format='json').status_code, 201)
+        self.assertEqual(listed().data['data']['tasks'], [])
+        TubeOutsourcingOrder.objects.update(status='CANCELLED')
+        self.assertEqual(len(listed().data['data']['tasks']), 1)
+        self.task.followers.remove(self.scope_employee)
+        self.assertEqual(listed().data['data']['tasks'], [])  # 不是他跟的单
 
     def test_create_list_detail_retry_and_warehouse_are_independently_authorized(self):
         tracker = '/api/v1/sewing-tracking/'

@@ -2,7 +2,7 @@ from django.urls import path
 from rest_framework.routers import SimpleRouter
 
 from .model_settings import ModelSettingsViewSet
-from .views import AssistantStatusView, CompanyAliasViewSet, ConversationViewSet, DraftViewSet, FileViewSet, ManageViewSet, MessageViewSet, MineViewSet, PickViewSet, PollView, ProposalViewSet, RoleNoteViewSet, ScheduleViewSet, ShortcutsView, TaskViewSet, TurnViewSet, WatchViewSet
+from .views import AssistantStatusView, CompanyAliasViewSet, ConversationViewSet, DraftViewSet, FileViewSet, ManageViewSet, MessageViewSet, MineViewSet, PickViewSet, PollView, ProposalViewSet, RoleNoteViewSet, ScheduleViewSet, ShortcutsView, TaskViewSet, TodosView, TurnViewSet, WatchViewSet
 
 router = SimpleRouter()
 router.register("conversations", ConversationViewSet, basename="assistant-conversation")
@@ -22,6 +22,7 @@ router.register("company-aliases", CompanyAliasViewSet, basename="assistant-comp
 urlpatterns = [
     path("status/", AssistantStatusView.as_view(), name="assistant-status"),
     path("shortcuts/", ShortcutsView.as_view(), name="assistant-shortcuts"),
+    path("todos/", TodosView.as_view(), name="assistant-todos"),
     path("poll/", PollView.as_view(), name="assistant-poll"),
     path("settings/", ManageViewSet.as_view({"get": "show_settings", "patch": "change_settings"}), name="assistant-settings"),
     path("usage/", ManageViewSet.as_view({"get": "usage"}), name="assistant-usage"),

@@ -72,6 +72,16 @@ export interface AssistantTodoGroup {
   rows: Array<{ number: string; title: string; note: string; path: string }>;
   /** 接着可以怎么说；本人不能在对话里办的是空的 */
   hint: string;
+  /** 打开页面后接着带他办；没有引导或他办不了的不给 */
+  guide?: AssistantGuide;
+}
+
+/** 小助手上的数字：每类只有条数，没有明细 */
+export interface AssistantTodoNumbers {
+  count: number;
+  groups: Array<Pick<AssistantTodoGroup, 'label' | 'count' | 'path' | 'guide'>>;
+  /** 没看的消息有几条 */
+  unread: number;
 }
 
 export interface AssistantFile {

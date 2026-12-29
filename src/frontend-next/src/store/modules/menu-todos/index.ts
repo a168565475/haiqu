@@ -20,6 +20,9 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
   const auth = useAuthStore();
   const counts = ref<MenuTodos['counts']>({});
   const plans = ref<MenuTodos['plans']>({});
+  const outsourcing = ref<MenuTodos['outsourcing']>({});
+  /** 数字变过、或刚办完事几次；别处的待办据此重新算 */
+  const changes = ref(0);
   const identity = computed(() =>
     auth.user && !auth.waitingForRole && !auth.identityTransitionPending && !auth.identityRevalidationRequired
       ? JSON.stringify([auth.identityGeneration, auth.identitySignature])
@@ -28,6 +31,8 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
 
   let running = false;
   let loadedAt = 0;
+  /** 上次读到的数字；换了账号就清掉 */
+  let last = '';
   let request: AbortController | undefined;
   let afterWrite: ReturnType<typeof setTimeout> | undefined;
   let poll: ReturnType<typeof setInterval> | undefined;
@@ -39,7 +44,7 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
     afterWrite = undefined;
   }
 
-  async function refresh() {
+  async function refresh(written = false) {
     if (!running || !identity.value) return;
     cancel();
     const current = new AbortController();
@@ -50,6 +55,10 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
       if (current.signal.aborted) return;
       counts.value = result.counts;
       plans.value = result.plans;
+      outsourcing.value = result.outsourcing ?? {};
+      const now = JSON.stringify(result);
+      if (last && (written || last !== now)) changes.value += 1;
+      last = now;
     } catch {
       // 下次切换页面或到时间再读
     }
@@ -61,7 +70,7 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
 
   /** 收了货、下了单，数字跟着变 */
   function refreshAfterWrite() {
-    afterWrite ??= setTimeout(refresh, Math.max(AFTER_WRITE, loadedAt + GAP - Date.now()));
+    afterWrite ??= setTimeout(() => refresh(true), Math.max(AFTER_WRITE, loadedAt + GAP - Date.now()));
   }
 
   function start() {
@@ -91,10 +100,12 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
       cancel();
       counts.value = {};
       plans.value = {};
+      outsourcing.value = {};
+      last = '';
       refresh();
     },
     { flush: 'sync' }
   );
 
-  return { counts, plans, start, stop, refreshIfStale };
+  return { counts, plans, outsourcing, changes, start, stop, refreshIfStale };
 });

@@ -25,7 +25,7 @@ describe('菜单角标的数字', () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     Object.assign(auth, { user: { id: 1 }, identityGeneration: 0 });
-    read.mockResolvedValue({ counts: { 'purchase-inbounds': 2 }, plans: { METAL: 1 } });
+    read.mockResolvedValue({ counts: { 'purchase-inbounds': 2 }, plans: { METAL: 1 }, outsourcing: { SEWING: 3 } });
     setActivePinia(createPinia());
     store = useMenuTodoStore();
     store.start();
@@ -39,6 +39,8 @@ describe('菜单角标的数字', () => {
   it('打开时读一次；一分钟内切换页面不重复读，过了才读', async () => {
     expect(store.counts).toEqual({ 'purchase-inbounds': 2 });
     expect(store.plans).toEqual({ METAL: 1 });
+    expect(store.outsourcing).toEqual({ SEWING: 3 });
+    expect(store.changes).toBe(0); // 头一次读到不算变
     store.refreshIfStale();
     expect(read).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(61_000);
@@ -61,6 +63,7 @@ describe('菜单角标的数字', () => {
     vi.advanceTimersByTime(2_000);
     expect(read).toHaveBeenCalledTimes(2);
     await flushPromises();
+    expect(store.changes).toBe(1); // 刚办完事：数字没变，别处的待办也要重新算
     await send('post');
     vi.advanceTimersByTime(5_000);
     expect(read).toHaveBeenCalledTimes(2);
@@ -83,11 +86,11 @@ describe('菜单角标的数字', () => {
       })
     );
     vi.advanceTimersByTime(300_000);
-    read.mockResolvedValue({ counts: { 'purchase-orders': 5 }, plans: {} });
+    read.mockResolvedValue({ counts: { 'purchase-orders': 5 }, plans: {}, outsourcing: {} });
     auth.identityGeneration = 1;
     expect(store.counts).toEqual({});
     await flushPromises();
-    finishOld({ counts: { 'purchase-inbounds': 9 }, plans: {} });
+    finishOld({ counts: { 'purchase-inbounds': 9 }, plans: {}, outsourcing: {} });
     await flushPromises();
     expect(store.counts).toEqual({ 'purchase-orders': 5 });
     auth.user = null;

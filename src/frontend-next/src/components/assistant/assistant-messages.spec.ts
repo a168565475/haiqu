@@ -6,10 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/assistant';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { CHECK_EVERY, useAssistantMessagesStore } from '@/store/modules/assistant-messages';
+import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import { localStg } from '@/utils/storage';
 import { useAuthStore } from '@/stores/auth';
 import { guideRequested, requestGuide } from '@/components/guide/guide-request';
-import type { AssistantMessage, AssistantPick, AssistantPickField, AssistantShortcuts } from '@/types/assistant';
+import type {
+  AssistantMessage,
+  AssistantPick,
+  AssistantPickField,
+  AssistantShortcuts,
+  AssistantTodoNumbers
+} from '@/types/assistant';
 import AssistantWindow from './assistant-window.vue';
 import { message, runningTurn } from './message-fixture';
 import MascotFace from './mascot-face.vue';
@@ -17,6 +24,7 @@ import { SLEEP_AFTER } from './mood';
 import { HOP, IDLE, TALK } from './use-mascot-talk';
 
 vi.mock('@/api/assistant');
+vi.mock('@/api/menuTodos');
 const mocked = vi.mocked(api);
 const page = { template: '<div />' };
 const report = { title: '登记报工', path: '/workshop/reports', guide: { name: '报工', key: 'report', keyword: '' } };
@@ -33,7 +41,21 @@ const watched = (values: Partial<AssistantMessage> = {}) =>
   message({ source: 'WATCH', source_label: '我帮你盯的', title: 'HT90001 的喷塑回齐了', ...values });
 
 let mounted: Awaited<ReturnType<typeof start>>;
-async function start({ news = [] as AssistantMessage[], path = '/', status = {} } = {}) {
+const noTodos: AssistantTodoNumbers = { count: 0, groups: [], unread: 0 };
+const waiting = (unread = 0): AssistantTodoNumbers => ({
+  count: 5,
+  unread,
+  groups: [
+    { label: '逾期没到的采购', count: 3, path: '/other' },
+    {
+      label: '该开、还没开的车缝外协单',
+      count: 2,
+      path: '/workshop/reports',
+      guide: { name: '新建车缝外发单', key: 'sewing-order', keyword: '' }
+    }
+  ]
+});
+async function start({ news = [] as AssistantMessage[], path = '/', status = {}, todos = noTodos } = {}) {
   setActivePinia(createPinia());
   const router = createRouter({
     history: createMemoryHistory(),
@@ -44,6 +66,7 @@ async function start({ news = [] as AssistantMessage[], path = '/', status = {} 
   });
   await router.push(path);
   mocked.fetchShortcuts.mockResolvedValue(given);
+  mocked.fetchTodoNumbers.mockResolvedValue(todos);
   mocked.fetchNewMessages.mockResolvedValueOnce(news).mockResolvedValue([]);
   mocked.fetchMessages.mockResolvedValue({ data: news, count: news.length, page: 1, unread: news.length });
   mocked.fetchAssistantStatus.mockResolvedValue({
@@ -58,7 +81,14 @@ async function start({ news = [] as AssistantMessage[], path = '/', status = {} 
     reason: '',
     ...status
   });
-  useAuthStore().user = { id: 7, display_name: '钱示例', employee: null } as never;
+  useAuthStore().user = {
+    id: 7,
+    display_name: '钱示例',
+    employee: null,
+    permissions: [],
+    roles: [],
+    groups: []
+  } as never;
   const assistant = useAssistantStore();
   await assistant.syncIdentity('7:0');
   const wrapper = mount(AssistantWindow, { global: { plugins: [router, ElementPlus] }, attachTo: document.body });
@@ -85,6 +115,77 @@ afterEach(() => {
   requestGuide();
   document.body.innerHTML = '';
   vi.useRealTimers();
+});
+
+describe('小助手提醒等着办的事', () => {
+  const count = () => mounted.wrapper.find('[data-testid="assistant-count"]');
+
+  it('进来说一句总数，留着数字；点开列出是哪几类，能接着带他办', async () => {
+    mounted = await start({ news: [watched()], todos: waiting(4) });
+    expect(mounted.bubble().text()).toBe('有 5 件事等着办，4 条消息没看');
+    expect(count().text()).toBe('5');
+    expect(mounted.mascot().attributes('aria-label')).toContain('有 5 件事等着办');
+    await wait(HOP);
+    expect(mounted.bubble().text()).toBe('有 5 件事等着办，4 条消息没看'); // 新消息已经算在里面，不再抢着说
+    await mounted.bubble().trigger('click');
+    await flushPromises();
+    const card = mounted.wrapper.get('[aria-label="我的待办"]');
+    expect(card.findAll('strong').map(item => item.text())).toEqual(['逾期没到的采购', '该开、还没开的车缝外协单']);
+    await card.get('button[aria-label="去办 该开、还没开的车缝外协单"]').trigger('click');
+    await flushPromises();
+    expect(guideRequested()).toMatchObject({ path: '/workshop/reports', key: 'sewing-order' });
+  });
+
+  it('一天只说一次，数字一直在；鼠标放上去再说', async () => {
+    mounted = await start({ todos: waiting() });
+    expect(mounted.bubble().text()).toBe('有 5 件事等着办');
+    mounted.wrapper.unmount();
+    mounted = await start({ todos: waiting() });
+    expect(mounted.bubble().exists()).toBe(false);
+    expect(count().text()).toBe('5');
+    await mounted.mascot().trigger('pointerenter');
+    expect(mounted.bubble().text()).toBe('有 5 件事等着办');
+    mounted.wrapper.unmount();
+    vi.setSystemTime(new Date('2026-12-27T01:30:00Z'));
+    mounted = await start({ todos: waiting() });
+    expect(mounted.bubble().text()).toBe('有 5 件事等着办');
+  });
+
+  it('只有消息就只说消息；都没有就不说话，也没有数字', async () => {
+    mounted = await start({ todos: { ...noTodos, unread: 2 } });
+    expect(mounted.bubble().text()).toBe('有 2 条消息没看');
+    expect(count().exists()).toBe(false);
+    await mounted.bubble().trigger('click');
+    expect(mounted.assistant.view).toBe('messages');
+    mounted.wrapper.unmount();
+    localStorage.clear();
+    mounted = await start();
+    expect(mounted.bubble().exists()).toBe(false);
+  });
+
+  it('办完了数字跟着少；切换成别人的身份也提醒，算的是那位的', async () => {
+    mounted = await start({ status: { testing: true }, todos: waiting(3) });
+    expect(mounted.bubble().text()).toBe('有 5 件事等着办，3 条消息没看');
+    mocked.fetchTodoNumbers.mockResolvedValue({
+      count: 1,
+      groups: [{ label: '派给我的工作', count: 1, path: '/other' }],
+      unread: 3
+    });
+    useMenuTodoStore().changes += 1;
+    await flushPromises();
+    expect(count().text()).toBe('1');
+    expect(mocked.fetchNewMessages).not.toHaveBeenCalled();
+  });
+
+  it('数字没取到，新消息照样说', async () => {
+    mounted = await start({ news: [watched()] });
+    mounted.wrapper.unmount();
+    localStorage.clear();
+    mocked.fetchTodoNumbers.mockReset();
+    mounted = await start({ news: [watched()], todos: undefined as never });
+    await wait(HOP);
+    expect(mounted.bubble().text()).toBe('HT90001 的喷塑回齐了');
+  });
 });
 
 describe('小助手有新消息时', () => {

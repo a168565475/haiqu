@@ -19,6 +19,7 @@ from apps.workflow.factory_selectors import list_work, personal_list
 
 from . import proposals
 from .actor import ToolTimeout
+from .page_guides import guide_for
 from .pages import as_page, task_path, task_purchase_path, visible_tasks, work_path
 from .prompts import as_material
 from .records import together
@@ -26,6 +27,7 @@ from .tool_queries import PAUSED, Found, paused_among
 
 logger = logging.getLogger(__name__)
 SOME = 8  # 每类最多列几条
+OUTSIDE = "委外加工"  # 接引导的两类都在这一页
 MANY = 20  # 后面能一起办的，多列一些，好说“这几项都……”
 
 
@@ -144,11 +146,21 @@ def _late_plans(category):
     return rows
 
 
+def _late_tasks(rows, today):
+    return _by_task([row for row in rows["tasks"] if row["sewing_return_date"] < today],
+                    lambda row: row["products"], lambda row: f"计划 {row['sewing_return_date']} 车缝回货")
+
+
 def _unordered_sewing(actor, today):
     from apps.outsourcing.sewing_workbench import unordered_tasks
 
-    return _by_task([row for row in unordered_tasks(actor, today)["tasks"] if row["sewing_return_date"] < today],
-                    lambda row: row["products"], lambda row: f"计划 {row['sewing_return_date']} 车缝回货")
+    return _late_tasks(unordered_tasks(actor, today), today)
+
+
+def _unordered_printing(actor, today):
+    from apps.outsourcing.printing_todos import unordered_printing_tasks
+
+    return _late_tasks(unordered_printing_tasks(actor, today), today)
 
 
 # ── 角标没有的几类，用对应页面自己的查询 ──
@@ -199,10 +211,11 @@ class Kind:
     path: str  # “去办”打开的页面，和菜单角标点进去的一样
     rows: Callable | None = None  # 只列前几条
     badge: str = ""  # 菜单角标的名字，条数用它的
-    plan: str = ""  # 作业计划按车间计划分开
+    plan: str = ""  # 角标分开给数字的，取哪一份：作业计划按车间，外协单按工艺
     query: Callable | None = None  # 没有角标的：一次给出条数和明细，没有权限给 None
     hint: tuple[str, str] = ("", "")  # （哪个操作开了、本人能办才说，接着可以怎么说）
     show: int = SOME
+    guide: str = ""  # “去办”打开页面后接哪项操作引导，见 page_guides；他办不了的不接
 
 
 KINDS = (
@@ -220,13 +233,14 @@ KINDS = (
     Kind("待确认的半成品入库", "/inventory/semi-finished/receipts?pending=1", _semi_receipts, "semi-receipt-records"),
     *(Kind(f"逾期的{name}作业计划", f"/workshop/plans/{page}?late=1", _late_plans(category), "workshop-internal-plan", category)
       for category, name, page in (("METAL", "金工", "metalworking"), ("CUTTING", "裁剪", "cutting"), ("SEWING", "车缝", "sewing"), ("ASSEMBLY", "装配", "assembly"))),
-    Kind("该开、还没开的车缝外协单", "/workshop/outsourcing", _unordered_sewing, "workshop-outsourcing"),
+    Kind("该开、还没开的车缝外协单", "/workshop/outsourcing", _unordered_sewing, "workshop-outsourcing", "SEWING", guide="新建车缝外发单"),
+    Kind("该开、还没开的丝印外协单", "/workshop/outsourcing", _unordered_printing, "workshop-outsourcing", "SCREEN_PRINTING", guide="新建丝印外发单"),
     Kind("待审核的开发信", "/outreach/sequences", badge="outreach-sequences"),
     Kind("待审批的工价方案", "/workshop/wage-schemes?status=TO_APPROVE", query=_wages_to_approve),
 )
 
 
-def _count(actor, kind: Kind, today) -> tuple[int, list[dict]] | None:
+def _count(actor, kind: Kind, today, rows=True) -> tuple[int, list[dict]] | None:
     if kind.query is not None:
         return kind.query(actor, today)
     value = SOURCES[kind.badge](actor, today)
@@ -234,16 +248,26 @@ def _count(actor, kind: Kind, today) -> tuple[int, list[dict]] | None:
         value = value.get(kind.plan)
     if value is None:
         return None
-    return value, kind.rows(actor, today) if value and kind.rows else []
+    return value, kind.rows(actor, today) if rows and value and kind.rows else []
 
 
-def collect(actor) -> tuple[list[dict], list[str], list[str]]:
+def _guide(actor, kind: Kind) -> dict:
+    found = guide_for(actor, OUTSIDE, kind.guide) if kind.guide else None
+    return {"guide": {"name": kind.guide, "key": found.key, "keyword": ""}} if found else {}
+
+
+def numbers(actor) -> list[dict]:
+    """只要每类几件、去哪办，给小助手上的数字用；和 my_todos 给的条数是同一个数。"""
+    return [{key: group[key] for key in ("label", "count", "path", "guide") if key in group} for group in collect(actor, rows=False)[0]]
+
+
+def collect(actor, rows=True) -> tuple[list[dict], list[str], list[str]]:
     """（有事的几类，查过没有的几类，没算出来的几类）。没有权限的类别三处都不出现。"""
     today, groups, empty, failed = timezone.localdate(), [], [], []
     for index, kind in enumerate(KINDS):
         try:
             with transaction.atomic():
-                found = _count(actor, kind, today)
+                found = _count(actor, kind, today, rows)
         except APIException:  # 岗位不符、功能没启用：和角标一样，等于没有这一类
             continue
         except ToolTimeout:
@@ -255,11 +279,11 @@ def collect(actor) -> tuple[list[dict], list[str], list[str]]:
             continue
         if found is None:
             continue
-        count, rows = found
+        count, items = found
         if not count:
             empty.append(kind.label)
             continue
-        groups.append({"label": kind.label, "count": count, "path": kind.path, "rows": rows[:kind.show], "hint": _hint(actor, kind)})
+        groups.append({"label": kind.label, "count": count, "path": kind.path, "rows": items[:kind.show], "hint": _hint(actor, kind), **_guide(actor, kind)})
     paused = set(paused_among(row["number"] for group in groups for row in group["rows"]))
     for group in groups:  # 条数照页面和角标，暂停的单也在里面，所以每条写明
         group["rows"] = [{**row, "note": "，".join(filter(None, (row["note"], f"这张单{PAUSED}")))} if row["number"] in paused else row for row in group["rows"]]

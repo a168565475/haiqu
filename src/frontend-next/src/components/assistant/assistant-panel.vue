@@ -43,7 +43,8 @@ function onScroll() {
 
 async function scrollToBottom() {
   await nextTick();
-  if (list.value && followBottom) list.value.scrollTop = list.value.scrollHeight;
+  // 首页从头看，有了问答才跟到最下面
+  if (list.value && followBottom && assistant.turns.length) list.value.scrollTop = list.value.scrollHeight;
 }
 
 // 回答是匀着写出来的，高度一直在变：高度变了就跟着滚

@@ -46,6 +46,8 @@ export function useFormState() {
   const dialog = ref<'' | 'change' | 'removeProducts' | 'confirm'>('');
   const pendingChange = ref<{ kind: ChangeKind; value: string } | null>(null);
   const pending = ref<TubePendingOrderInput | null>(null);
+  /** 保存成功的单号；引导据此收尾 */
+  const savedOrder = ref('');
   const storageError = ref(false);
   const storageReason = ref('本地请求记录无法安全读取或清理，已暂停新建，请先核对原请求结果。');
 
@@ -163,6 +165,7 @@ export function useFormState() {
     dialog,
     pendingChange,
     pending,
+    savedOrder,
     storageError,
     storageReason,
     taskSelect,

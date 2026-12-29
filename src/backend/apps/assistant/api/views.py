@@ -25,20 +25,20 @@ from apps.core.api.exceptions import Conflict
 from apps.core.api.permissions import BusinessActionPermission, HasActiveEmployee
 from apps.organizations.models import RoleProfile
 
-from .. import asks, features, files, followups, forms, messages, proposals, role_notes, schedules, services, shortcuts, tasks, watches
+from .. import asks, features, files, followups, forms, messages, proposals, role_notes, schedules, services, shortcuts, tasks, todos, watches
 from ..actions import supported_actions
 from ..actor import ActorContext, ActorDenied, actor_for
 from ..features import FEATURES
 from ..memory import MAX_ITEMS
 from ..models import ACTIVE_STATUSES, Alias, AliasStatus, AssistantFile, AssistantSettings, BackgroundTask, Conversation, DailyUsage, Draft, FileKind, Memory, Pick, Proposal, RoleNote, RoleNoteStatus, Schedule, Turn, Watch
 from ..permissions import MANAGE, USE
-from ..tools import TOOLS
+from ..tools import TOOLS, available_tools
 from .serializers import (
     AskSerializer, CompanyAliasInputSerializer, CompanyAliasSerializer, CompanyAliasUpdateSerializer, ConfirmSerializer,
     ConversationDetailSerializer, ConversationSerializer, DraftContentSerializer, DraftSerializer, FileSerializer, FileUploadSerializer, FollowupSerializer, IssueSerializer,
     IssueUpdateSerializer, MemorySerializer, MessageListSerializer, MessageQuerySerializer, MineSerializer, OpenedMessageSerializer, OwnAliasSerializer, PickInputSerializer, PickSerializer, PollQuerySerializer, PricesInputSerializer, ProposalSerializer, RoleNoteCreateSerializer, RoleNoteInputSerializer,
     RoleNoteListSerializer, RoleNoteSerializer, ScheduleSerializer,
-    ProposeSerializer, ReportSerializer, SettingsSerializer, ShortcutsSerializer, StatusSerializer, TaskSerializer, TurnSerializer, UsefulSerializer, WatchSerializer,
+    ProposeSerializer, ReportSerializer, SettingsSerializer, ShortcutsSerializer, StatusSerializer, TaskSerializer, TodoNumbersSerializer, TurnSerializer, UsefulSerializer, WatchSerializer,
 )
 
 TESTING = "现在是管理员在用这位员工的身份测试，不能动他的消息。"
@@ -250,6 +250,23 @@ class ShortcutsView(APIView):
         config = AssistantSettings.load()
         found = shortcuts.for_person(ActorContext(request.user, request.employee), tuple(config.disabled_tools)) if config.enabled else {"do": [], "ask": [], "hints": []}
         return Response({"data": ShortcutsSerializer(found).data})
+
+
+class TodosView(APIView):
+    """小助手上的数字：有几件事等着本人办、几条消息没看。"""
+
+    permission_classes = PERMISSIONS
+    action_permission_map = {"todos": USE}
+    action = "todos"
+
+    @extend_schema(responses=TodoNumbersSerializer)
+    def get(self, request):
+        config, groups, unread = AssistantSettings.load(), [], 0
+        if config.enabled:
+            actor = ActorContext(request.user, request.employee)
+            groups = todos.numbers(actor) if "my_todos" in available_tools(actor, tuple(config.disabled_tools)) else []
+            unread = messages.unread(request.employee).count()
+        return Response({"data": TodoNumbersSerializer({"count": sum(group["count"] for group in groups), "groups": groups, "unread": unread}).data})
 
 
 class MineViewSet(viewsets.GenericViewSet):

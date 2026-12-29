@@ -449,6 +449,12 @@ class ShortcutsSerializer(serializers.Serializer):
     hints = serializers.ListField(child=serializers.DictField(), help_text="停在某一页时搭的话：{path, text, do, ask}")
 
 
+class TodoNumbersSerializer(serializers.Serializer):
+    count = serializers.IntegerField(help_text="各类加起来有几件")
+    groups = serializers.ListField(child=serializers.DictField(), help_text="有事的几类：{label, count, path, guide}")
+    unread = serializers.IntegerField(help_text="没看的消息有几条；切换身份时也给数字，内容不给看")
+
+
 class PollQuerySerializer(serializers.Serializer):
     turn = serializers.UUIDField()
 

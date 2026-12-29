@@ -28,8 +28,12 @@ def unordered_tasks(request, today):
     """该开还没开外协单的任务，计划车缝回货日早的在前；可见范围和可开单状态与新建外发单一致。"""
     crafts = powder_crafts(request, VIEW_PERMISSION, category='cutting').filter(outsourcing_code='SEWING')
     visible = visible_products(request, VIEW_PERMISSION, category='cutting', crafts=crafts)
-    products = unassigned_sewing_products().filter(
-        pk__in=visible.order_by().values('pk'), product_line__production_task__status__in=('READY', 'IN_PRODUCTION'),
+    return unordered_rows(unassigned_sewing_products().filter(pk__in=visible.order_by().values('pk')), today)
+
+
+def unordered_rows(products, today):
+    """没开单的产品按任务并成一行；late 是已过计划车缝回货日的张数。车缝和丝印共用。"""
+    products = products.filter(product_line__production_task__status__in=('READY', 'IN_PRODUCTION'),
     ).order_by('sewing_return_date', 'product_line__line_number', 'pk').values(
         'pk', 'sewing_return_date', 'product_line__product_name_snapshot', 'product_line__production_task_id',
         'product_line__production_task__task_number', 'product_line__production_task__delivery_date')

@@ -1,6 +1,7 @@
 import { apiClient } from './request'
 import { planCreateBody } from './tubeOutsourcing'
 import type { DataResponse } from '@/types/referenceData'
+import type { SewingUnorderedTask } from '@/types/sewingOutsourcingWorkbench'
 import type { TubeOptions, TubeOrderDetail, TubeOrderResult, TubePendingOrderInput, TubeSourceContext } from '@/types/tubeOutsourcing'
 
 const path = '/api/v1/cut-piece-printing-orders/'
@@ -14,6 +15,12 @@ export async function fetchPrintOptions(forCreation = false) {
   const { data } = await apiClient.get<DataResponse<TubeOptions>>(`${path}options/`, {
     params: { category: 'screen_printing', ...(forCreation && { for_creation: true }) },
   })
+  return data.data
+}
+
+/** 排产写了外发丝印、还没有丝印单的任务 */
+export async function fetchUnorderedPrinting() {
+  const { data } = await apiClient.get<DataResponse<{ as_of: string; tasks: SewingUnorderedTask[] }>>(`${path}unordered/`)
   return data.data
 }
 

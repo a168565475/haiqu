@@ -205,6 +205,16 @@ def _wages_to_approve(actor, today):
             actor.query_params = {}
 
 
+def _punches(actor, today):
+    """员工打卡时自己报的数，等主管核了提交；一张单一天算一件。"""
+    from . import punch_tools
+
+    if not punch_tools.may_submit(actor):
+        return None
+    found = punch_tools.to_submit(actor)
+    return len(found), [_row(number, punch_tools.day_name(day), punch_tools.note(rows)) for (day, number), rows in found.items()]
+
+
 @dataclass(frozen=True)
 class Kind:
     label: str
@@ -234,6 +244,8 @@ KINDS = (
     Kind("待确认的半成品入库", "/inventory/semi-finished/receipts?pending=1", _semi_receipts, "semi-receipt-records"),
     *(Kind(f"逾期的{name}作业计划", f"/workshop/plans/{page}?late=1", _late_plans(category), "workshop-internal-plan", category)
       for category, name, page in (("METAL", "金工", "metalworking"), ("CUTTING", "裁剪", "cutting"), ("SEWING", "车缝", "sewing"), ("ASSEMBLY", "装配", "assembly"))),
+    Kind("等着核实的打卡报工", "/workshop/work-reports", query=_punches, guide="核实打卡报工",
+         hint=("punch-submit", "说“核一下某张单的打卡报工”，我把每个人报的数放出来，你看过直接点整单提交。")),
     Kind("该开、还没开的车缝外协单", "/workshop/outsourcing", _unordered_sewing, "workshop-outsourcing", "SEWING", guide="新建车缝外发单"),
     Kind("该开、还没开的丝印外协单", "/workshop/outsourcing", _unordered_printing, "workshop-outsourcing", "SCREEN_PRINTING", guide="新建丝印外发单"),
     Kind("待审核的开发信", "/outreach/sequences", badge="outreach-sequences", sales=True),

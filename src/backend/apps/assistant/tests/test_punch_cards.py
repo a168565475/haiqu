@@ -113,6 +113,17 @@ class PunchCardTests(PunchCase):
         self.assertFalse(WorkReport.objects.exists())
         self.assertEqual(self.press(card, seen, finish=True).data["data"]["state"], "DONE")
 
+    def test_it_is_on_his_list(self):
+        """等着核的也算他的待办：各看各车间的，提交不了的不算。"""
+        def waiting(who):
+            found = execute_tool(self.people[who], "my_todos", "{}")
+            return next(([(row["number"], row["title"], row["note"]) for row in group["rows"]] for group in (found.action or {}).get("todos", []) if group["label"] == "等着核实的打卡报工"), None)
+
+        self.assertEqual(waiting("metal"), [("HT90008", "今天", "2 个人，2 条"), ("HT90008", "昨天", "1 个人，1 条")])
+        self.assertEqual(waiting("assembly"), [("HT90001", "今天", "1 个人，1 条")])
+        self.assertEqual(len(waiting("director")), 3)
+        self.assertIsNone(waiting("keeper"))
+
     def test_closed_until_the_admin_opens_it(self):
         card = self.card()
         AssistantSettings.objects.update(enabled_actions=["wage-decide"])

@@ -66,6 +66,14 @@ def pending(actor, day: date | None = None, number: str = "") -> dict[tuple[date
     return dict(sorted(found.items(), key=lambda pair: (-pair[0][0].toordinal(), pair[0][1])))
 
 
+def to_submit(actor) -> dict[tuple[date, str], list]:
+    """里面他能提交的：看得到、提交不了的（别的车间的）不算他的事。"""
+    from apps.workshop_reporting import punch_reports as punch
+
+    allowed = punch.confirmable_workshops(actor)
+    return {key: rows for key, rows in pending(actor).items() if allowed is None or all(row.scheme_line.scheme.workshop_id in allowed for row in rows)}
+
+
 def day_name(day: date) -> str:
     return {0: "今天", 1: "昨天", 2: "前天"}.get((timezone.localdate() - day).days, f"{day:%m-%d}")
 

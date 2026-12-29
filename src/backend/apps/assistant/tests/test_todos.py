@@ -333,7 +333,7 @@ class WhatHeSeesTests(TodoCase):
             "purchase-inbounds": "/purchase-inbound?status=WAITING_RECEIPT", "purchase-receipt-records": "/purchase-inbound/records",
             "warehouse-outsourcing": "/warehouse/outsourcing?waiting=1", "material-issues": "/workshop/material-issues?status=PENDING_REVIEW",
             "semi-receipt-records": "/inventory/semi-finished/receipts?pending=1", "workshop-outsourcing": "/workshop/outsourcing",
-            "outreach-sequences": "/outreach/sequences", "待审批的工价方案": "/workshop/wage-schemes?status=TO_APPROVE"})
+            "outreach-sequences": "/outreach/sequences", "待审批的工价方案": "/workshop/wage-schemes?status=TO_APPROVE", "等着核实的打卡报工": "/workshop/work-reports"})
 
 
 class PausedTaskTests(TodoCase):

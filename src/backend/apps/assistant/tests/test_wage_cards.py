@@ -261,6 +261,18 @@ class HandingInTests(WageCase):
         for who in ("keeper", "outsourcer"):
             self.refused(self.hand_in("HT90007的工价交上去", who, task_number="HT90007"), "没有")
 
+    def test_another_order_or_workshop_never_stands_in(self):
+        """他点了名的那一份没有，就说没有；不能拿同一批的别的单、别的车间的顶上。"""
+        for asked, who, change, args, why in (
+                ("HT90003-2 装配的工价帮我撤回来", "metal", "WITHDRAW", {"task_number": "HT90003"}, "不是同一张单"),
+                ("HT90003-1 装配的工价帮我撤回来", "metal", "WITHDRAW", {"task_number": "HT90003-1"}, "他说的是装配的")):
+            with self.subTest(asked):
+                self.assertIn(why, self.hand_in(asked, who, change, **args)["error"])
+        self.assertIn("他说的是装配的", self.review("HT90001 装配的工价拿来我审", task_number="HT90001")["error"])
+        self.assertFalse(Proposal.objects.exists())
+        self.assertIn("card", self.hand_in("HT90003-1 金工的工价帮我撤回来", "metal", "WITHDRAW", task_number="HT90003-1")["data"])
+        self.assertIn("card", self.review("审核 HT90001 的工价，装配等着用", task_number="HT90001")["data"])  # 提到别的车间，说的不是它的工价
+
     def test_the_buttons_of_another_card_do_not_work(self):
         self.hand_in("HT90007的工价交上去", task_number="HT90007")
         card = Proposal.objects.get()

@@ -161,10 +161,20 @@ def _named_work(rows, work, text: str) -> bool:
     return [pk for pk, score in scores.items() if score == max(scores.values())] == [work.pk]
 
 
+def _named_numbers(actor, mine, *, submitted: bool) -> list[str]:
+    """模型漏填了编号，可他这句话说了是谁的哪一件，而且只对得上那一件：就是它，不用再让他选。"""
+    states = ("SUBMITTED",) if submitted else OPEN
+    likely = [row for row in mine.exclude(task__status="COMPLETED") if work_state(row) in states]
+    named = [row.task.task_number for row in likely if _named_work(likely, row, actor.said.words[-1])]
+    if len(named) != 1:
+        raise Missing("numbers", "还缺是哪一项工作，先问他。")
+    return named
+
+
 def _works(actor, key: str, intent: Intent, numbers: list[str], *, submitted: bool) -> list:
     said, mine = actor.said, manager_work(actor).select_related("task__assignee_employee")
     if not numbers:
-        raise Missing("numbers", "还缺是哪一项工作，先问他。")
+        numbers = _named_numbers(actor, mine, submitted=submitted)
     chosen = all(said.picked(key, "numbers", number) for number in numbers)
     if len(numbers) == 1 and not chosen:
         work = _work(actor, numbers[0], submitted=submitted)

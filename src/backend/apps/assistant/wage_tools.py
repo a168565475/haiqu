@@ -131,6 +131,30 @@ def _which(actor, intent: Intent, number: str, rows: list[dict], wanted: str) ->
     raise Missing("scheme", f"{number} 有 {len(named)} 份{kind.what}：{'；'.join(map(label, named))}。先问他{kind.ask}，一次一份。")
 
 
+_SUFFIXED = re.compile(r"(?<!\d)\d{5,}-\d{1,2}(?![\d-])")
+_ANY_NUMBER = re.compile(r"(?<!\d)\d{5,}")
+
+
+def _not_another(actor, intent: Intent, row: dict, rows: list[dict]) -> None:
+    """他说了是哪一份、那一份没有的，照实说没有：不能拿同一批里别的单、别的车间的顶上。"""
+    kind = KINDS[intent.action]
+    latest = next((text for text in reversed(actor.said.words) if _ANY_NUMBER.search(text)), "")
+    said = _SUFFIXED.findall(latest)
+    if said and not any(row["task_number"].endswith(number) for number in said):
+        raise ValidationError(f"他说的是 {'、'.join(said)}，{kind.what}的是 {row['task_number']}，不是同一张单，不出卡。照实告诉他那张单没有{kind.none}，也不要问他是不是要办这一张。")
+    named = _workshops_named(actor.said.words[-1])
+    if named and not any(name in row["workshop"] + row["craft"] for name in named):
+        raise ValidationError(f"他说的是{'、'.join(named)}的，{row['task_number']} {kind.what}的里面没有，不出卡。有的是：{'、'.join(f'{label(other)}（{other["workshop"]}）' for other in rows)}。照实告诉他。")
+
+
+def _workshops_named(text: str) -> list[str]:
+    """他说的是哪个车间的工价：“装配的工价”“车缝那份”。只提到车间、说的不是工价的不算。"""
+    from apps.workshop_config.models import Workshop
+
+    names = {name.removesuffix("车间") for name in Workshop.objects.values_list("name", flat=True)}
+    return sorted(name for name in names if len(name) > 1 and re.search(f"{re.escape(name)}(车间)?(的?(工价|单价|价格?|方案)|(的|那|这)(份|张|道|个)|的(?=[，。,]|$))", text))
+
+
 def _card(actor, intent: Intent, args, parameters: dict) -> Found:
     number, kind = args.get("task_number", "").strip().upper(), KINDS[intent.action]
     rows = kind.find(actor, number)
@@ -145,6 +169,8 @@ def _card(actor, intent: Intent, args, parameters: dict) -> Found:
     if not rows:
         raise _none(actor, intent, number)
     row = _which(actor, intent, number, rows, args.get("scheme", ""))
+    if not actor.said.picked(intent.action, "scheme", row["id"]):
+        _not_another(actor, intent, row, rows)
     return offer(actor, intent, [(row["id"], row["task_number"])], parameters)
 
 

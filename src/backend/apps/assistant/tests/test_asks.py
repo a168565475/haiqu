@@ -161,6 +161,17 @@ class OfferTests(PickCase):
         self.assertEqual(turn.followups, [])
 
 
+class NamedWorkTests(PickCase):
+    def test_who_and_what_he_named_needs_no_picking(self):
+        """模型漏填编号，可他说了是谁的哪一件：直接出卡；真没说是哪几件的才放出来让他勾。"""
+        turn, pick = self.asked("吴示例盘点的活我看过了，没问题，验收通过", "change_work", "director", change="APPROVE", his_words="验收通过")
+        self.assertIsNone(pick)
+        self.assertEqual(turn.proposals.get().items.get().title, "盘点 A 区圆管")
+        turn, pick = self.asked("交上来的活，我要验收通过几件", "change_work", "director", change="APPROVE", his_words="验收通过几件")
+        self.assertEqual(list(self.fields(turn, "director")), ["numbers"])
+        self.assertFalse(turn.proposals.exists())
+
+
 class ChooseTests(PickCase):
     def test_a_card_follows_at_once(self):
         turn, pick = self.asked("派个人去盘点 B 区", "assign_work", "director", title="盘点 B 区")

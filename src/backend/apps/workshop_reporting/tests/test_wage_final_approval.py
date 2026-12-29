@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.management import CommandError, call_command
 from django.utils import timezone
 
@@ -29,6 +30,20 @@ class WageApprovalCase(fixtures.WorkshopReportingApiTests):
     def person(self, code, name):
         user = get_user_model().objects.create_superuser(username=code, password="test")
         return user, Employee.objects.create(user=user, employee_code=code.upper(), display_name=name)
+
+    ACTIONS = ("view_wagescheme", "view_all_wagescheme", "approve_wagescheme")
+
+    def demote(self, user):
+        """去掉超级管理员，只留看和批工价的权限。"""
+        get_user_model().objects.filter(pk=user.pk).update(is_superuser=False)
+        user.refresh_from_db()
+        user.user_permissions.set(Permission.objects.filter(
+            content_type__app_label="workshop_reporting", codename__in=self.ACTIONS))
+
+    def factory_manager(self):
+        user, _ = self.person("wage-manager", "测试厂长")
+        self.demote(user)
+        return get_user_model().objects.get(pk=user.pk)
 
     def appoint(self):
         WageFinalApprover.objects.create(employee=self.boss)
@@ -94,9 +109,11 @@ class WageFinalApprovalTests(WageApprovalCase):
     def test_both_approve_in_order_before_it_takes_effect(self):
         self.appoint()
         self.submitted()
+        self.demote(self.boss_user)
         early = self.act(self.boss_user, "approve")
         self.assertEqual(early.status_code, 403, early.data)
-        first = self.act(self.user, "approve")
+        manager = self.factory_manager()
+        first = self.act(manager, "approve")
         self.assertEqual(first.data["data"]["status"], "PENDING_FINAL")
         self.assertIsNone(first.data["data"]["approved_at"])
         self.assertFalse(first.data["data"]["can_decide"])
@@ -106,12 +123,20 @@ class WageFinalApprovalTests(WageApprovalCase):
         self.assertFalse(price.data["data"][0]["can_report"])
         self.assertEqual(price.data["data"][0]["status"], "PENDING_FINAL")
         for action in ("approve", "return"):
-            self.assertEqual(self.act(self.other_user, action, {"comment": "代批"}).status_code, 403)
+            self.assertEqual(self.act(manager, action, {"comment": "代批"}).status_code, 403)
         last = self.act(self.boss_user, "approve")
         self.assertEqual(last.data["data"]["status"], "APPROVED", last.data)
         self.assertEqual(last.data["data"]["approved_by"], "测试总经理")
         self.assertEqual(list(WageSchemeEvent.objects.filter(scheme_id=self.pk).order_by("scheme_revision").values_list(
             "action", flat=True)), ["CREATED", "SUBMITTED", "FORWARDED", "APPROVED"])
+
+    def test_superuser_may_approve_both_steps_one_at_a_time(self):
+        self.appoint()
+        self.submitted()
+        first = self.act(self.other_user, "approve")
+        self.assertEqual(first.data["data"]["status"], "PENDING_FINAL")
+        self.assertTrue(first.data["data"]["can_decide"])
+        self.assertEqual(self.act(self.other_user, "approve").data["data"]["status"], "APPROVED")
 
     def test_returned_by_the_last_person_starts_over(self):
         self.appoint()
@@ -130,14 +155,15 @@ class WageFinalApprovalTests(WageApprovalCase):
     def test_waiting_list_shows_only_what_this_person_can_decide(self):
         self.appoint()
         self.submitted()
+        manager = self.factory_manager()
 
         def waiting(user):
             self.client.force_authenticate(user)
             return self.client.get(API, {"status": "TO_APPROVE"}).data["meta"]["total"]
 
-        self.assertEqual((waiting(self.user), waiting(self.boss_user)), (1, 0))
-        self.act(self.user, "approve")
-        self.assertEqual((waiting(self.user), waiting(self.boss_user)), (0, 1))
+        self.assertEqual([waiting(user) for user in (manager, self.boss_user, self.other_user)], [1, 0, 1])
+        self.act(manager, "approve")
+        self.assertEqual([waiting(user) for user in (manager, self.boss_user, self.other_user)], [0, 1, 1])
 
     def test_removing_the_appointment_does_not_strand_a_scheme(self):
         self.appoint()

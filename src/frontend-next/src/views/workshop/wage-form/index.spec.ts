@@ -469,14 +469,58 @@ describe('工价方案产品上下文切换', () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
+  it('车缝只有一个部位在本厂做时自动选上，写明颜色和订单数量，没定价的工序照样可以不做', async () => {
+    const context = componentReportingContext('SEWING');
+    const part = context.bom_items[1]!;
+    const color = (id: string, name: string, quantity: number) => ({
+      id,
+      color: name,
+      material: '',
+      quantity,
+      unit: '把'
+    });
+    Object.assign(part, {
+      label: '椅面',
+      task_quantities: { a: 1200, b: 800 },
+      variants: [{ label: '椅面', products: [color('a', '暗军绿', 1200), color('b', '藏青', 800)] }]
+    });
+    context.bom_items = [part];
+    Object.assign(context.operations[0]!, { unit_price: '0.5000', times_per_product: 1 });
+    context.operations.push({ ...context.operations[0]!, id: 'operation-2', name: '包边', unit_price: null });
+    api.context.mockResolvedValue(context);
+    route.query = { schedule_product_id: 'product-a', workshop_id: 'workshop-1', craft_id: 'craft-1' };
+    const wrapper = await render(document.body);
+    await pickOperationScheme(wrapper);
+    const parts = wrapper
+      .findAllComponents(ElSelect)
+      .filter(item => item.attributes('data-testid') === 'bom-display-select');
+    expect(parts.map(item => item.props('modelValue'))).toEqual(['sewn-part-1', 'sewn-part-1']);
+    expect(wrapper.findAll('[data-testid="order-quantity"]').map(item => item.text())).toEqual([
+      '2,000 把',
+      '2,000 把'
+    ]);
+    expect(wrapper.get('[data-testid="wage-total"]').text()).toContain('¥0.5');
+    await parts[0]!.get('.el-select__wrapper').trigger('click');
+    await flushPromises();
+    const rows = new DOMWrapper(document.body).get('.part-option').findAll('li');
+    expect(rows.map(item => item.text())).toEqual(['暗军绿1,200 把', '藏青800 把']);
+    await submitForm(wrapper);
+    expect(api.create.mock.calls[0]![0].lines).toEqual([
+      expect.objectContaining({ operation_id: 'operation-1', bom_line_id: 'sewn-part-1', display_name: '椅面' })
+    ]);
+    expect(api.create.mock.calls[0]![0].lines[0]).not.toHaveProperty('seededBomLineId');
+  });
+
   it('车缝带出了单价、还没选部位的不算，并写明有几道', async () => {
     const context = componentReportingContext('SEWING');
     Object.assign(context.operations[0]!, { unit_price: '0.5000', times_per_product: 1 });
+    context.bom_items.push({ ...context.bom_items[1]!, id: 'sewn-part-2', name: '外袋', label: '外袋' });
     api.context.mockResolvedValue(context);
     route.query = { schedule_product_id: 'product-a', workshop_id: 'workshop-1', craft_id: 'craft-1' };
     const wrapper = await render();
     await pickOperationScheme(wrapper);
     expect(wrapper.get('[data-testid="wage-skipped"]').text()).toContain('还有 1 道没选部位');
+    expect(wrapper.get('[data-testid="required-quantity"]').text()).toBe('先选部位');
     expect(wrapper.get('[data-testid="wage-total"]').text()).not.toContain('0.5');
     selectByTestId(wrapper, 'bom-display-select').vm.$emit('update:modelValue', 'sewn-part-1');
     await nextTick();
@@ -674,6 +718,8 @@ describe('工价方案产品上下文切换', () => {
     expect(wrapper.findAll('[data-testid="wage-lines"] thead th').map(cell => cell.text())).toEqual([
       '名称 / 部位',
       '申报工序',
+      '颜色',
+      '订单数量',
       '应做数量',
       '制作工序描述',
       '单价',

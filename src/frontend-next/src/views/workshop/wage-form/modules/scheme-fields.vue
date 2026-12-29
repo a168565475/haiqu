@@ -3,6 +3,7 @@ import { computed, useTemplateRef } from 'vue';
 import type { SelectInstance } from 'element-plus';
 import { useGuidedFields } from '@/hooks/use-guided-start';
 import { injectWageForm } from '../use-wage-form';
+import { orderText } from '../wage-line';
 
 /** 任务单、车间、工艺和工价方案；选好任务单后产品资料显示在下面一行 */
 const {
@@ -16,6 +17,7 @@ const {
   isMetalWorkshop,
   operationProductNameOptions,
   openOperationManager,
+  taskProducts,
   loading,
   loadError
 } = injectWageForm();
@@ -35,7 +37,6 @@ useGuidedFields(
 
 const facts = computed(() => {
   const product = scheduleProduct.value;
-  const members = context.value?.task_members ?? [];
   const items = [
     { label: '所属生产订单', value: product?.order_number || (product ? '—' : '选择生产任务单后自动带出') }
   ];
@@ -45,12 +46,7 @@ const facts = computed(() => {
       { label: '产品编号', value: product.product_code || product.product_number || '—' }
     );
   }
-  if (members.length > 1) {
-    const colors = members.map(
-      item => `${item.color || item.name} ${item.quantity.toLocaleString('zh-CN')} ${item.unit}`
-    );
-    items.push({ label: '适用款色', value: colors.join('、') });
-  }
+  if (product) items.push({ label: '订单数量', value: orderText(taskProducts.value) });
   return items;
 });
 </script>
@@ -139,6 +135,16 @@ const facts = computed(() => {
       <dd>{{ fact.value }}</dd>
     </div>
   </dl>
+  <!-- 一款一行，颜色名字长也对得齐数量 -->
+  <div v-if="taskProducts.length > 1" class="mt-4px flex gap-8px" data-testid="task-colors">
+    <span class="shrink-0 text-secondary">适用款色</span>
+    <ul class="min-w-0">
+      <li v-for="item in taskProducts" :key="item.id" class="flex justify-between gap-24px">
+        <span class="min-w-0 break-words">{{ item.color }}</span>
+        <span class="shrink-0">{{ orderText([item]) }}</span>
+      </li>
+    </ul>
+  </div>
 </template>
 
 <style scoped lang="scss">

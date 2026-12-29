@@ -610,6 +610,10 @@ class WorkshopReportingApiTests(APITestCase):
         context = self.client.get(root + "context/", {**query, "task_scope": "1"}).data["data"]
         option, = [row for row in context["bom_items"] if row["component_kind"] == "SEWN_PART"]
         self.assertEqual(option["display_label"], "布套（藏青、深灰）")
+        variant, = option["variants"]
+        self.assertEqual(variant["label"], "布套")
+        self.assertEqual([row["color"] for row in variant["products"]], ["藏青", "深灰"])
+        self.assertEqual({row["id"]: row["quantity"] for row in variant["products"]}, option["task_quantities"])
         self.assertEqual(option["internal_sewing_quantity"], 1800 + 3200 * 2)
         schemes = root + "wage-schemes/"
         mobile, = self.client.get(schemes + "mobile-form/", query).data["data"]["bom_options"]
@@ -1070,6 +1074,7 @@ class WorkshopReportingApiTests(APITestCase):
         self.assertEqual(created.data["data"]["lines"][0]["operation_id"], str(other_operation.pk))
         self.assertEqual(created.data["data"]["lines"][0]["display_name"], "前脚管-铁-20*1.0*500")
         self.assertEqual(created.data["data"]["lines"][0]["display_label"], "前脚管-铁-20*1.0*500-500mm")
+        self.assertEqual(created.data["data"]["lines"][0]["cutting_length_mm"], 500)
         self.assertEqual(created.data["data"]["lines"][0]["required_quantity"], "200.0000")
 
     def test_metal_scheme_rejects_name_outside_verified_bom(self):

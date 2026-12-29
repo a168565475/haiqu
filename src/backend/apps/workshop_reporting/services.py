@@ -178,11 +178,8 @@ def wage_scheme_line_cutting_lengths(scheme, lines):
     return {key: next(iter(values)) for key, values in lengths.items() if len(values) == 1}
 
 
-def wage_scheme_line_display_labels(scheme, lines):
-    return {
-        key: _part_label_with_cutting_length(key[1], length)
-        for key, length in wage_scheme_line_cutting_lengths(scheme, lines).items()
-    }
+def wage_scheme_line_display_labels(lengths):
+    return {key: _part_label_with_cutting_length(key[1], length) for key, length in lengths.items()}
 
 
 def _is_metal_craft_scope(crafts):

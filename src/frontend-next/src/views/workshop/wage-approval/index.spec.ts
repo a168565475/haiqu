@@ -75,7 +75,7 @@ describe('手机上审批工价', () => {
     expect(wrapper.text()).toContain('0.04 × 3 次');
     expect(wrapper.text()).toContain('¥0.12');
     expect(wrapper.text()).toContain('¥144');
-    expect(wrapper.text()).toContain('厂长甲（厂长）批准');
+    expect(wrapper.text()).toContain('厂长甲批准，转总经理');
     expect(api.read).toHaveBeenCalledWith('notice-1');
     await press('批准');
     expect(api.approve).toHaveBeenCalledExactlyOnceWith('scheme-1', '"1"');

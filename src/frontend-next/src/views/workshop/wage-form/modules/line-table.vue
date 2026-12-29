@@ -2,9 +2,12 @@
 import { computed } from 'vue';
 import { Delete } from '@element-plus/icons-vue';
 import { focusTableInputBelow } from '@/utils/tableInputFocus';
+import WageLineColorCell from '@/components/workshop/WageLineColorCell.vue';
+import type { WageSchemeLine } from '@/types/workshopReporting';
 import { injectWageForm } from '../use-wage-form';
-import { quantityText } from '../wage-line';
+import { hasPart, orderText, quantityText } from '../wage-line';
 import type { FormLine } from '../wage-line';
+import PartVariants from './part-variants.vue';
 
 /** 工价明细，全部在表格里直接填；向下键跳到下一行同一列 */
 const {
@@ -24,10 +27,16 @@ const {
   bomChanged,
   operationChanged,
   countingModeText,
+  productsOf,
+  taskProducts,
   removeLine
 } = injectWageForm();
 
 const showCountingMode = computed(() => isSewingCraft.value || isCuttingCraft.value);
+
+const colorLine = (line: FormLine) => ({ source_products: productsOf(line) }) as unknown as WageSchemeLine;
+/** 没选部位时算不出数量，和 BOM 缺资料是两回事 */
+const needsPart = (line: FormLine) => usesBomName.value && !hasPart(line);
 
 /** 引用的历史部位在当前 BOM 里对应不上时，把原名称显示出来 */
 function bomPlaceholder(line: FormLine) {
@@ -74,9 +83,17 @@ function bomPlaceholder(line: FormLine) {
           <ElOption
             v-for="item in bomItemsForCraft"
             :key="item.id"
-            :label="item.display_label || item.label"
+            class="part-option"
+            :label="item.variants ? item.label : item.display_label || item.label"
             :value="item.id"
-          />
+          >
+            <PartVariants
+              v-if="item.variants"
+              :label="item.label"
+              :variants="item.variants"
+              :all-count="bomItemsForCraft.length > 3 ? taskProducts.length : 0"
+            />
+          </ElOption>
         </ElSelect>
         <ElInput v-else v-model="row.display_name" aria-label="名称 / 部位" maxlength="200" />
       </template>
@@ -94,6 +111,14 @@ function bomPlaceholder(line: FormLine) {
         </ElSelect>
       </template>
     </ElTableColumn>
+    <ElTableColumn label="颜色" width="104">
+      <template #default="{ row }"><WageLineColorCell :line="colorLine(row)" /></template>
+    </ElTableColumn>
+    <ElTableColumn label="订单数量" width="92" align="right">
+      <template #default="{ row }">
+        <span data-testid="order-quantity">{{ orderText(productsOf(row)) }}</span>
+      </template>
+    </ElTableColumn>
     <ElTableColumn v-if="showCountingMode" label="计数方式" width="76">
       <template #default="{ row }">
         <span data-testid="counting-mode">{{ countingModeText(row) }}</span>
@@ -101,7 +126,9 @@ function bomPlaceholder(line: FormLine) {
     </ElTableColumn>
     <ElTableColumn label="应做数量" width="88" align="right">
       <template #default="{ row }">
-        <span data-testid="required-quantity">{{ quantityText(requiredQuantity(row)) }}</span>
+        <span data-testid="required-quantity">
+          {{ needsPart(row) ? '先选部位' : quantityText(requiredQuantity(row)) }}
+        </span>
       </template>
     </ElTableColumn>
     <ElTableColumn label="制作工序描述" min-width="144">
@@ -180,6 +207,15 @@ function bomPlaceholder(line: FormLine) {
     <template #empty>暂无工价明细，可点“添加明细”</template>
   </ElTable>
 </template>
+
+<!-- 下拉浮层挂在页面最外面，样式不能加 scoped -->
+<style lang="scss">
+.el-select-dropdown__item.part-option {
+  height: auto;
+  min-width: 240px;
+  max-width: 420px;
+}
+</style>
 
 <style scoped lang="scss">
 .wage-lines {

@@ -104,11 +104,18 @@ def task_bom_options(products):
         # 同组裁片可能用不同布料，按品名列出对应款色，仍共用一个工价选项。
         colors = []
         colors_by_label = defaultdict(list)
+        variants = defaultdict(list)
         for product, item in matches:
             color = product.product_line.color_name_snapshot or product.product_line.product_name_snapshot
             colors.append(color)
             label = option["label"] if sewing else item["display_label"]
             colors_by_label[label].append(color)
+            if all(row["id"] != str(product.pk) for row in variants[label]):
+                variants[label].append({
+                    "id": str(product.pk), "color": color, "material": product.product_line.material_snapshot,
+                    "quantity": product.source_quantity_snapshot, "unit": product.unit_name_snapshot})
+        # 页面一款色一行，写明订单数量；display_label 留给只能放一行字的地方。
+        option["variants"] = [{"label": label, "products": rows} for label, rows in variants.items()]
         option["source_colors"] = list(dict.fromkeys(colors))
         option["source_label"] = "、".join(option["source_colors"])
         option["display_label"] = " / ".join(

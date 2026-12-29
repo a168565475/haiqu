@@ -57,7 +57,7 @@ function receiptStatus(task: WorkshopPlanTask, source: GuideSource): { label: st
 
 export const guideTopics: Record<GuideTopic, TopicConfig> = {
   wage: {
-    title: '教我新建工价',
+    title: '教我做工价',
     question: '给哪张生产任务单定工价？点一下就开始。',
     route: 'wage-scheme-new',
     targets: ({ members }, { statuses }) =>

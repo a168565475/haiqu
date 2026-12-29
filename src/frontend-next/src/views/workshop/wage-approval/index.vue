@@ -33,7 +33,7 @@ const history = computed(() =>
     .filter(event => ['SUBMITTED', 'FORWARDED', 'APPROVED', 'RETURNED', 'WITHDRAWN'].includes(event.action))
     .map(event => ({
       id: event.id,
-      text: `${event.actor}${event.action === 'FORWARDED' ? '（厂长）批准' : event.action_display}`,
+      text: `${event.actor}${event.action === 'FORWARDED' ? '批准，转总经理' : event.action_display}`,
       comment: event.comment,
       time: formatDateTime(event.created_at)
     }))

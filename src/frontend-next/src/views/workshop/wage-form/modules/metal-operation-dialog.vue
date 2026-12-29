@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import { injectWageForm } from '../use-wage-form';
+import PartVariants from './part-variants.vue';
 
 /** 金工按管材勾选工序，一次生成多行明细；已在明细里的不能再选 */
 const {
@@ -29,7 +30,8 @@ const added = (pipeId: string, operationId: string) =>
   >
     <div v-if="bomItemsForCraft.length && metalOperationOptions.length" class="flex-col gap-16px">
       <section v-for="pipe in bomItemsForCraft" :key="pipe.id" data-testid="metal-pipe" :data-part="pipe.name">
-        <h3 class="mb-8px break-words font-600">{{ pipe.display_label || pipe.label }}</h3>
+        <h3 v-if="!pipe.variants" class="mb-8px break-words font-600">{{ pipe.display_label || pipe.label }}</h3>
+        <PartVariants v-else class="mb-8px max-w-420px" :label="pipe.label" :variants="pipe.variants" />
         <div class="flex flex-wrap gap-8px">
           <button
             v-for="operation in metalOperationOptions"

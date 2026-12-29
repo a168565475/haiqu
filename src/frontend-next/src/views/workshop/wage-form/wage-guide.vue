@@ -9,7 +9,7 @@ import PageGuide from '../guide/page-guide.vue';
 import { injectWageForm } from './use-wage-form';
 import { wageGuidePhases, wageSteps, wageTable } from './wage-steps';
 
-/** “教我新建工价”：在真实的填写页上一步步带着做，点了才加载 */
+/** “教我做工价”：在真实的填写页上一步步带着做，点了才加载 */
 const emit = defineEmits<{ close: [] }>();
 const wage = injectWageForm();
 const pageActive = usePageActive();

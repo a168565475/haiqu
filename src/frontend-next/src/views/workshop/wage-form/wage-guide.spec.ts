@@ -138,7 +138,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('教我新建工价', () => {
+describe('教我做工价', () => {
   it('金工一根一根选工序，选了一道不会跳走，看完再生成明细、填价、核对', async () => {
     await openWithGuide(reportingContext('METAL', ['割管', '弯管'], ['床头管', '床边管']));
     expect(bubble().text()).toContain('第 1 根，共 2 根：「床头管」');

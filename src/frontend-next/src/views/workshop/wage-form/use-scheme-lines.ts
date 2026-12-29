@@ -4,8 +4,8 @@ import { wageTotal } from '@/utils/wage-total';
 import type { OperationPrice } from '@/types/operationScheme';
 import type { WorkCountingMode } from '@/types/workshopReporting';
 import type { SchemeScope } from './use-scheme-scope';
-import { defaultPrice } from './wage-line';
-import type { FormLine, Operation } from './wage-line';
+import { defaultPrice, lineProducts } from './wage-line';
+import type { FormLine, Operation, PartProduct } from './wage-line';
 
 /** 工价明细：新增行、选部位和裁片、判断是否填写过 */
 export function useSchemeLines(scope: SchemeScope) {
@@ -17,17 +17,24 @@ export function useSchemeLines(scope: SchemeScope) {
     )
   );
 
+  /** 车缝只剩一个部位在本厂做时，不用再选 */
+  const onlyPart = computed(() =>
+    scope.isSewingCraft.value && bomItemsForCraft.value.length === 1 ? bomItemsForCraft.value[0] : undefined
+  );
+
   function defaultCountingMode(): WorkCountingMode {
     const modes: Record<string, WorkCountingMode> = { METAL: 'PIECE', CUTTING: 'GROUP', SEWING: 'SET' };
     return modes[selectedPlanCategory.value] ?? 'ORDER';
   }
 
   function emptyLine(operation?: Operation): FormLine {
+    const part = onlyPart.value;
     return {
-      bom_line_id: null,
+      bom_line_id: part?.id ?? null,
+      seededBomLineId: part?.id,
       craft_id: form.craftIds[0] || '',
       operation_id: operation?.id || '',
-      display_name: usesBomName.value ? '' : operation?.name || '',
+      display_name: usesBomName.value ? (part?.label ?? '') : operation?.name || '',
       counting_mode: defaultCountingMode(),
       production_description: '',
       previous_price: null,
@@ -54,16 +61,36 @@ export function useSchemeLines(scope: SchemeScope) {
   function lineStarted(line: FormLine) {
     if (!line.seededOperationId || line.seededOperationId !== line.operation_id || line.status !== 'ACTIVE')
       return true;
-    if (line.bom_line_id || line.bom_line_ids?.length || line.previous_price || line.revised_price) return true;
+    const pickedPart = line.bom_line_id !== (line.seededBomLineId ?? null) || line.bom_line_ids?.length;
+    if (pickedPart || line.previous_price || line.revised_price) return true;
     if ([line.note, line.production_description].some(text => text.trim())) return true;
     if (line.price !== line.seededPrice || line.times !== line.seededTimes) return true;
     // 要选部位的工序，带出单价还不算做；不用选部位的，方案定好价就算填好了
-    if (usesBomName.value) return false;
+    if (usesBomName.value) return Boolean(line.seededBomLineId && line.price);
     return Boolean(line.price) || line.display_name !== operationName(line.operation_id);
   }
 
   /** 带出了工价、还没选部位的工序，提交时不算，要让用户看得见 */
   const skippedCount = computed(() => form.lines.filter(line => line.price && !lineStarted(line)).length);
+
+  /** 整单各款色；单款时就是这一款 */
+  const taskProducts = computed<PartProduct[]>(() => {
+    const { task_members: members, task_member_ids: ids } = context.value ?? {};
+    if (members?.length) {
+      return members.map((item, index) => ({
+        id: ids?.[index] ?? String(index),
+        color: item.color || item.name,
+        material: '',
+        quantity: item.quantity,
+        unit: item.unit
+      }));
+    }
+    const product = scope.scheduleProduct.value;
+    if (!product) return [];
+    const { id, product_color: color, order_quantity: quantity, unit_name: unit } = product;
+    return [{ id, color: color || product.product_name, material: '', quantity: Number(quantity), unit }];
+  });
+  const productsOf = (line: FormLine) => lineProducts(line, scope.quantityScope(), taskProducts.value);
 
   function priceChanged(line: FormLine) {
     line.declared_price = wageTotal(line.price, line.times);
@@ -159,6 +186,8 @@ export function useSchemeLines(scope: SchemeScope) {
     lineStarted,
     operationChanged,
     skippedCount,
+    taskProducts,
+    productsOf,
     priceChanged,
     priceChanges,
     syncOperations,

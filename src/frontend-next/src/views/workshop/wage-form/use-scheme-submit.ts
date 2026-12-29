@@ -46,6 +46,7 @@ export function useSchemeSubmit(
       seededOperationId: _operation,
       seededPrice: _price,
       seededTimes: _times,
+      seededBomLineId: _part,
       savedCuttingComponents: _components,
       ...input
     } = line;

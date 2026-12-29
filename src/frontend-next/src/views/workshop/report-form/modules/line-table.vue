@@ -45,6 +45,9 @@ const {
           single-line
           :components="row.line?.cutting_summary ?? row.line?.cutting_components"
         />
+        <span v-if="row.line?.cutting_length_mm" class="block text-12px text-secondary" data-testid="cutting-length">
+          切割长度 {{ row.line.cutting_length_mm }} mm
+        </span>
       </template>
     </ElTableColumn>
     <ElTableColumn label="颜色" width="96">

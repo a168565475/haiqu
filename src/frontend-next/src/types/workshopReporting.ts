@@ -5,6 +5,11 @@ export type WageSchemeLineStatus = 'ACTIVE' | 'VOID'
 export type WorkCountingMode = 'ORDER' | 'SET' | 'PIECE' | 'GROUP'
 
 export interface ReportingOption { id: string; name: string; workshop_id?: string; plan_category?: string | null }
+/** 一个部位用在哪些款色上，各多少 */
+export interface PartVariant {
+  label: string
+  products: { id: string; color: string; material: string; quantity: number; unit: string }[]
+}
 export interface BomDisplayOption {
   id: string
   component_identity: string
@@ -15,6 +20,7 @@ export interface BomDisplayOption {
   task_quantities?: Record<string, number>
   cutting_choice?: { label: string; ids: string[] }
   display_label?: string
+  variants?: PartVariant[]
   source_type: 'METAL' | 'CUTTING'
   component_kind: '' | 'CUT_PIECE' | 'SEWN_PART'
   pieces_per_product: number | null
@@ -151,6 +157,8 @@ export interface WageSchemeLine {
   operation_id: string
   display_name: string
   display_label?: string
+  /** 管材的切割长度；查不到唯一长度时为空 */
+  cutting_length_mm?: number | null
   craft_name: string
   operation_name: string
   operation_number: string

@@ -31,7 +31,9 @@ const cell = (index: number, selector: string) => () => tableRows(reportTable)[i
 
 /** 部位和工序；装配等车间两者同名，只说一次 */
 const lineName = (line?: WageSchemeLine) =>
-  [...new Set([line?.display_name, line?.operation_name])].filter(Boolean).join(' · ') || '这道工序';
+  [...new Set([line?.display_name, line?.cutting_length_mm && `${line.cutting_length_mm}mm`, line?.operation_name])]
+    .filter(Boolean)
+    .join(' · ') || '这道工序';
 const isStarted = (row: ReportRow) => row.entries.some(entry => entry.quantity.trim() !== '');
 const isFilled = (row: ReportRow) =>
   row.entries.some(isPositiveInteger) &&

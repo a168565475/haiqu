@@ -90,14 +90,14 @@ export function useSchemeScope() {
     );
   }
 
-  const requiredQuantity = (line: FormLine) =>
-    requiredQuantityOf(line, {
-      context: context.value,
-      orderQuantity: scheduleProduct.value?.order_quantity,
-      usesBomName: usesBomName.value,
-      planCategory: selectedPlanCategory.value,
-      bomItems: bomItemsForCraft.value
-    });
+  const quantityScope = () => ({
+    context: context.value,
+    orderQuantity: scheduleProduct.value?.order_quantity,
+    usesBomName: usesBomName.value,
+    planCategory: selectedPlanCategory.value,
+    bomItems: bomItemsForCraft.value
+  });
+  const requiredQuantity = (line: FormLine) => requiredQuantityOf(line, quantityScope());
 
   function readContext(productId?: string) {
     if (!productId || (isChange.value && !groupId.value)) return fetchReportingContext(productId);
@@ -123,6 +123,7 @@ export function useSchemeScope() {
     bomItemsForCraft,
     operationProductNameOptions,
     operationOptions,
+    quantityScope,
     requiredQuantity,
     readContext
   };

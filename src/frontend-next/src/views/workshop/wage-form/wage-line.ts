@@ -1,6 +1,7 @@
 import { plainPrice, wageTotal } from '@/utils/wage-total';
 import type {
   CuttingGroupComponent,
+  PartVariant,
   ReportingContext,
   WageScheme,
   WageSchemeLine,
@@ -16,8 +17,11 @@ export type FormLine = WageSchemeLineInput & {
   /** 方案带出来的单价和次数，用来看用户改过没有 */
   seededPrice?: string;
   seededTimes?: string;
+  /** 只有一个部位时自动选上的；没改过就不算用户填的 */
+  seededBomLineId?: string;
   savedCuttingComponents?: CuttingGroupComponent[];
 };
+export type PartProduct = PartVariant['products'][number];
 export type BomOption = ReportingContext['bom_items'][number];
 export type Operation = ReportingContext['operations'][number];
 
@@ -85,6 +89,27 @@ export function requiredQuantityOf(line: WageSchemeLineInput, scope: QuantitySco
   const covered = part.task_quantities ? sum(Object.values(part.task_quantities)) : orderQuantity;
   return partQuantity(part, covered, scope.planCategory);
 }
+
+/** 这一行做的是哪些款色、各多少；还没选部位时没有 */
+export function lineProducts(line: WageSchemeLineInput, scope: QuantityScope, all: PartProduct[]): PartProduct[] {
+  if (!scope.usesBomName) return all;
+  const ids = line.bom_line_ids ?? (line.bom_line_id ? [line.bom_line_id] : []);
+  const parts = scope.bomItems.filter(item => ids.includes(item.id));
+  if (!parts.length) return [];
+  if (parts.some(part => !part.variants)) return all;
+  const products = parts.flatMap(part => part.variants!.flatMap(variant => variant.products));
+  return [...new Map(products.map(product => [product.id, product])).values()];
+}
+
+/** 订单数量，各款单位一样才合计 */
+export function orderText(products: PartProduct[]) {
+  if (!products.length) return '—';
+  const units = new Set(products.map(product => product.unit));
+  const total = sum(products.map(product => product.quantity)).toLocaleString('zh-CN');
+  return units.size === 1 ? `${total} ${products[0]!.unit}`.trim() : '分款查看';
+}
+
+export const hasPart = (line: WageSchemeLineInput) => Boolean(line.bom_line_id || line.bom_line_ids?.length);
 
 export function quantityText(value: number | null) {
   return value === null ? '待完善 BOM' : value.toLocaleString('zh-CN', { maximumFractionDigits: 4 });

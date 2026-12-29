@@ -37,7 +37,7 @@ const ENTRIES: Record<string, string[]> = {
   教我耗材出库: ['consumable-out'],
   教我领料: ['issue'],
   教我报工: ['report'],
-  教我新建工价: ['wage'],
+  教我做工价: ['wage'],
   教我半成品入库: ['semi'],
   教我成品入库: ['finished']
 };

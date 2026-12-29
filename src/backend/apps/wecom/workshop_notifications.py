@@ -109,7 +109,7 @@ def scheme_forwarded(scheme, actor, approver):
         "object_version": str(scheme.revision),
     }
     body = (f"{scheme.product_name_snapshot} · {scheme.workshop.name}\n"
-            f"做一件 {price.normalize():f} 元，订单 {quantity:,} 件\n厂长 {actor.display_name} 已批准")
+            f"做一件 {price.normalize():f} 元，订单 {quantity:,} 件\n{actor.display_name} 已批准，等你最后批准")
     event, created = NotificationEvent.objects.get_or_create(
         idempotency_key=f"{WAGE_FORWARDED}:{scheme.pk}:{scheme.revision}", defaults={
             "event_code": WAGE_FORWARDED, "object_type": scheme._meta.label, "object_id": str(scheme.pk),

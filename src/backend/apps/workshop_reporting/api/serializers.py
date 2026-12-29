@@ -8,7 +8,7 @@ from apps.workshop_config.models import PlanCategory
 from ..approval import can_decide
 from ..models import WAITING_SCHEME_STATUSES, WageSchemeAction, WageSchemeLineStatus, WageSchemeStatus, WorkCountingMode
 from ..selectors import wage_line_cutting_components, wage_line_piece_prices
-from ..services import add_cutting_summary, resolve_cutting_names, wage_scheme_line_display_labels
+from ..services import add_cutting_summary, resolve_cutting_names, wage_scheme_line_cutting_lengths, wage_scheme_line_display_labels
 
 
 class MobileWageTargetQuerySerializer(serializers.Serializer):
@@ -205,7 +205,8 @@ def wage_scheme_data(scheme, *, detail=True, line_metrics=None, include_display_
         piece_prices = wage_line_piece_prices(scheme_lines)
         if cutting_components and include_display_labels:
             resolve_cutting_names(scheme, cutting_components)
-        display_labels = wage_scheme_line_display_labels(scheme, scheme_lines) if include_display_labels else {}
+        cutting_lengths = wage_scheme_line_cutting_lengths(scheme, scheme_lines) if include_display_labels else {}
+        display_labels = wage_scheme_line_display_labels(cutting_lengths)
         lines = [
             {
                 "id": str(line.pk),
@@ -217,6 +218,7 @@ def wage_scheme_data(scheme, *, detail=True, line_metrics=None, include_display_
                 "display_label": display_labels.get(
                     (line.bom_component_identity_snapshot, line.display_name_snapshot), line.display_name_snapshot,
                 ),
+                "cutting_length_mm": cutting_lengths.get((line.bom_component_identity_snapshot, line.display_name_snapshot)),
                 "production_description": line.production_description,
                 "craft_name": line.craft_name_snapshot,
                 "operation_name": line.operation_name_snapshot,

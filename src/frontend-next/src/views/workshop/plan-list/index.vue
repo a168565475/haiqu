@@ -70,7 +70,6 @@ const { wageDetailVisible, wageDetailSchemeId, actionsForTask } = usePlanActions
 const { canViewWorkReport } = access;
 const guides = computed(() => {
   const topics: GuideTopic[] = [];
-  if (access.canCreateWageScheme.value) topics.push('wage');
   if (access.canCreateWorkReport.value) topics.push('report');
   if (access.canCreateMaterialIssue.value) topics.push('issue');
   const assembly = config.value.category === 'ASSEMBLY';
@@ -103,6 +102,7 @@ const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boole
   <ListPage title="作业计划" :data-testid="`workshop-plan-${config.category.toLowerCase()}`">
     <template #actions>
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
+      <GuideEntry v-if="access.canCreateWageScheme.value" :topics="['wage']" :category="config.category" />
       <GuideEntry :topics="guides" :category="config.category" :extras="extraGuides" @extra="startAssignGuide" />
       <ElButton
         v-if="canViewWorkReport && planCategories?.includes(config.category)"

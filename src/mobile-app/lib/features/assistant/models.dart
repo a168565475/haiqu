@@ -14,24 +14,30 @@ class AssistantStatus {
 class TurnAction {
   TurnAction.fromJson(Json json)
     : title = _text(json['title']),
-      path = _text(json['path']);
+      path = _text(json['path']),
+      guided = json['guide'] != null;
 
   final String title;
   final String path;
+
+  /// 带着电脑上的操作引导：是要去办一件事，不只是看。
+  final bool guided;
 }
 
 /// 一类待办，和有几条。
 class TurnTodo {
   TurnTodo.fromJson(Json json)
     : label = _text(json['label']),
-      count = json['count'] as int? ?? 0,
-      path = _text(json['path']);
+      count = json['count'] is int ? json['count'] as int : 0,
+      path = _text(json['path']),
+      guided = json['guide'] != null;
 
   final String label;
   final int count;
 
   /// 别人的待办没有地址。
   final String path;
+  final bool guided;
 }
 
 /// 接下来可以问的一句。问什么由服务器存着，点了只说是哪一个。

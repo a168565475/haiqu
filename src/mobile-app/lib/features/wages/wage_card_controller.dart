@@ -13,7 +13,7 @@ class WageCardController extends ChangeNotifier {
   final ApiClient _api;
   final String _id;
 
-  /// 批准、退回办成了调一次。
+  /// 原来轮到他、现在不轮到他了，调一次：他办成了，或者别人先办了。
   final VoidCallback _onDecided;
 
   WageCard? _card;
@@ -47,15 +47,24 @@ class WageCardController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// 第几次取。后来又取过、又办成过的，前面那次晚到了不算。
+  int _round = 0;
+
   Future<void> load() async {
+    final round = ++_round;
+    final waited = _card?.canDecide ?? false;
     try {
-      _card = await fetchWageCard(_api, _id);
+      final card = await fetchWageCard(_api, _id);
+      if (round != _round) return;
+      _card = card;
+      if (waited && !card.canDecide) _onDecided();
       _failed = false;
       _said = null;
       _unanswered = false;
     } on StaleError {
       return;
     } catch (_) {
+      if (round != _round) return;
       _failed = true;
     }
     _changed();
@@ -93,8 +102,17 @@ class WageCardController extends ChangeNotifier {
       return null;
     } on ApiError catch (error) {
       if (!canRetry(error)) return error;
+      final before = _card;
       await load();
-      _unanswered = card?.canDecide ?? false;
+      final card = this.card;
+      if (card != null && card.canDecide) {
+        // 两级都能批的人：第一级其实批上了，不能让他以为没批上又点一次。
+        final landed =
+            card.etag != before?.etag &&
+            card.events.firstOrNull?.action == WageStrings.approve;
+        if (landed) _said = WageStrings.approvedNext;
+        _unanswered = !landed;
+      }
     } finally {
       _busy = false;
       _changed();
@@ -104,9 +122,11 @@ class WageCardController extends ChangeNotifier {
 
   /// 办成以后把记录也换成新的；取不到就算了，办成了是真的。
   Future<void> _refresh() async {
+    final round = ++_round;
     try {
-      _card = await fetchWageCard(_api, _id);
-    } on ApiError {
+      final card = await fetchWageCard(_api, _id);
+      if (round == _round) _card = card;
+    } catch (_) {
       return;
     }
   }

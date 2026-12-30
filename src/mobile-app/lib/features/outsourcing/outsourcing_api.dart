@@ -969,8 +969,11 @@ Future<SewingOrder> fetchSewingOrder(
   return SewingOrder.fromJson(answer['data'] as Json);
 }
 
-/// 这个编号是丝印单还是车缝单。只能看丝印单的人，查得到丝印单的就是丝印单。
-Future<bool> isPrintingOrder(
+/// 手机上有页面的两种外发单，和没有的。
+enum OrderKind { printing, sewing, other }
+
+/// 这个编号是哪一种。只能看丝印单的人，查得到丝印单的就是丝印单。
+Future<OrderKind> fetchOrderKind(
   ApiClient api,
   String id, {
   bool warehouse = false,
@@ -980,10 +983,15 @@ Future<bool> isPrintingOrder(
       '$_sewing$id/',
       query: _scope(warehouse: warehouse),
     );
-    return (answer['data'] as Json)['screen_print_pieces'] == true;
+    final order = answer['data'] as Json;
+    return order['screen_print_pieces'] == true
+        ? OrderKind.printing
+        : order['sewing_inputs'] == true
+        ? OrderKind.sewing
+        : OrderKind.other;
   } on ForbiddenError {
     await fetchPrintingOrder(api, id);
-    return true;
+    return OrderKind.printing;
   }
 }
 

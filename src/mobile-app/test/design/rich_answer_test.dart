@@ -68,6 +68,8 @@ void main() {
       expect(read('- 昨天下午问过的那一张单：做完了'), ['列表 •昨天下午问过的那一张单：做完了']);
       expect(read('- 9:30 开会'), ['列表 •9:30 开会']);
       expect(read('- 裁剪：'), ['列表 •裁剪：']);
+      expect(read('- 明天8:00 前交'), ['列表 •明天8:00 前交']);
+      expect(read('- http://a.cn'), ['列表 •http://a.cn']);
     });
 
     test('tables, with an aligning line and missing cells', () {
@@ -82,8 +84,8 @@ void main() {
           '段 完了',
         ],
       );
-      // 多出来的格不要，不能撑出没有名字的一列。
-      expect(read('|甲|\n|--|\n|1|2|'), ['表 甲|1']);
+      // 多出来的格也要，不能丢字。
+      expect(read('|甲|\n|--|\n|1|2|'), ['表 甲,|1,2']);
       // 还没写完的表格先当字。
       expect(read('| 单号 | 还差 |'), ['段 | 单号 | 还差 |']);
     });

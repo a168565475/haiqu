@@ -1,3 +1,5 @@
+import 'dart:math';
+
 /// 助手的回答里一小截字。
 typedef AnswerSpan = ({String text, bool bold});
 
@@ -41,9 +43,10 @@ final _tableLine = RegExp(r'^\s*\|');
 final _tableRule = RegExp(r'^\s*\|?\s*:?-{2,}');
 final _bold = RegExp(r'\*\*(.+?)\*\*');
 
-/// “词：话”：词不超过 6 个字，可以加粗；数字不算词，那多半是几点几分。
+/// “词：话”：词不超过 6 个字，可以加粗；数字不算词。半角的冒号后面要有空，不然
+/// 多半是几点几分、网址。
 final _pair = RegExp(
-  r'^(?:\*\*([^：:*\s]{1,6})\*\*|([^：:*\s]{1,6}))\s*[：:]\s*(\S.*)$',
+  r'^(?:\*\*([^：:*\s]{1,6})\*\*|([^：:*\s]{1,6}))\s*(?:：|:\s)\s*(\S.*)$',
 );
 final _digits = RegExp(r'^\d+$');
 
@@ -146,8 +149,14 @@ AnswerBlock _list(List<({String mark, String text})> items) {
 
 AnswerTable _table(String head, List<String> rows) {
   final names = _cells(head);
+  final body = [for (final row in rows) _cells(row)];
+  // 哪一行的格比表头多，表头补空的，不能丢字。
+  final width = body.fold(names.length, (most, row) => max(most, row.length));
+  while (names.length < width) {
+    names.add(const []);
+  }
   return AnswerTable(names, [
-    for (final cells in rows.map(_cells))
+    for (final cells in body)
       [
         for (var i = 0; i < names.length; i++)
           i < cells.length ? cells[i] : const [],

@@ -9,9 +9,11 @@ import '../../design/components/components.dart';
 import 'outsourcing_api.dart';
 import 'printing_order_page.dart';
 import 'sewing_order_page.dart';
+import 'strings.dart';
 import 'warehouse_view.dart';
 
 /// 只知道编号的外发单：先看它是丝印单还是车缝单，再打开那一种。
+/// 喷塑这些手机上没有的，写一句。
 class OrderByIdPage extends ConsumerStatefulWidget {
   const OrderByIdPage(this.id, {super.key});
 
@@ -22,7 +24,7 @@ class OrderByIdPage extends ConsumerStatefulWidget {
 }
 
 class _OrderByIdPageState extends ConsumerState<OrderByIdPage> {
-  bool? _printing;
+  OrderKind? _kind;
   bool _failed = false;
 
   @override
@@ -32,30 +34,31 @@ class _OrderByIdPageState extends ConsumerState<OrderByIdPage> {
   }
 
   Future<void> _look() async {
-    bool? printing;
+    OrderKind? kind;
     try {
-      printing = await isPrintingOrder(
+      kind = await fetchOrderKind(
         ref.read(apiClientProvider),
         widget.id,
         warehouse: ref.read(warehouseViewProvider),
       );
     } catch (_) {
-      printing = null;
+      kind = null;
     }
     if (!mounted) return;
     setState(() {
-      _printing = printing;
-      _failed = printing == null;
+      _kind = kind;
+      _failed = kind == null;
     });
   }
 
   @override
-  Widget build(BuildContext context) => switch (_printing) {
-    true => PrintingOrderPage(widget.id),
-    false => SewingOrderPage(widget.id),
-    null => AppPage(
+  Widget build(BuildContext context) => switch (_kind) {
+    OrderKind.printing => PrintingOrderPage(widget.id),
+    OrderKind.sewing => SewingOrderPage(widget.id),
+    _ => AppPage(
       header: NavBar(title: '', onBack: () => Navigator.pop(context)),
       children: [
+        if (_kind != null) const EmptyState(OutsourcingStrings.onComputer),
         if (_failed)
           EmptyState(
             CommonStrings.notConnected,

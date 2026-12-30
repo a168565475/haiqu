@@ -133,6 +133,26 @@ void main() {
       );
     });
 
+    testWidgets('the price before is never cut off', (tester) async {
+      await open(
+        tester,
+        cardReply(
+          lines: [
+            wageLine(
+              '车侧片',
+              '前幅片-牛津布（墨绿、卡其）、后幅片-牛津布（墨绿）',
+              '1.20',
+              unit: '0.60',
+              times: 2,
+              before: '0.90',
+            ),
+          ],
+        ),
+      );
+      final sub = tester.widget<Text>(find.textContaining('以前 0.90'));
+      expect(sub.maxLines, isNull);
+    });
+
     testWidgets('the whole order is left out when it cannot be worked out', (
       tester,
     ) async {
@@ -279,6 +299,42 @@ void main() {
       expect(tester.widget<BottomBar>(find.byType(BottomBar)).note, isNull);
     });
 
+    testWidgets('no answer, but it did land and the next step is his too', (
+      tester,
+    ) async {
+      // 超级管理员两级都能批：不能让他以为没批上，再点一次把第二级也批了。
+      final server = await open(tester);
+      server
+        ..on(wageApprove, offline)
+        ..replace(
+          wageCard,
+          cardReply(
+            version: 'v2',
+            events: [wageEvent('王强', '批准', '2026-12-30'), submitted],
+          ),
+        );
+      await press(tester, '批准');
+      expect(bottom(tester), ['已批准，接下来等总经理批准']);
+    });
+
+    testWidgets('an old answer that comes late does not undo it', (
+      tester,
+    ) async {
+      final server = await open(tester);
+      final old = Completer<Object>();
+      server.replace(wageCard, old.future);
+      await tester.fling(find.byType(TitleBlock), const Offset(0, 300), 1000);
+      await tester.settle();
+      server
+        ..replace(wageCard, approvedCard)
+        ..on(wageApprove, decidedReply('PENDING_FINAL'));
+      await press(tester, '批准');
+      old.complete(cardReply());
+      await tester.settle();
+      expect(bottom(tester), ['已批准，接下来等总经理批准']);
+      expect(events(tester).length, 2);
+    });
+
     testWidgets('no connection at all: 没连上, then what it is by then', (
       tester,
     ) async {
@@ -325,6 +381,27 @@ void main() {
       final before = server.count(todo);
       await press(tester, '批准');
       expect(server.count(todo), before + 1);
+    });
+
+    testWidgets('also when it turns out later that it is no longer his turn', (
+      tester,
+    ) async {
+      // 批准了没回话、被别人先办了：重取以后才知道，数字照样要减。
+      for (final reply in [
+        offline as Object,
+        FakeReply(409, json: errorBody(taken)),
+      ]) {
+        final server = await open(tester);
+        server
+          ..on(wageApprove, reply)
+          ..replace(wageCard, approvedCard);
+        final before = server.count(todo);
+        await press(tester, '批准');
+        if (reply is FakeReply) await tester.tap(find.text('知道了'));
+        await tester.settle();
+        expect(bottom(tester), ['待总经理审批']);
+        expect(server.count(todo), before + 1);
+      }
     });
 
     testWidgets('pulling down asks where it stands now', (tester) async {
@@ -454,6 +531,19 @@ void main() {
       server.replace(wageCard, returnedCard);
       await sendBack(tester);
       expect(server.count(wageReturn), 1);
+      expect(find.byType(TextSheet), findsNothing);
+      expect(bottom(tester), ['已退回']);
+    });
+
+    testWidgets('returned, but the card makes no sense: the sheet still goes', (
+      tester,
+    ) async {
+      final server = await open(tester);
+      server
+        ..on(wageReturn, decidedReply('RETURNED'))
+        ..replace(wageCard, const FakeReply(200, json: {'data': {}}));
+      await write(tester, '价高了');
+      await sendBack(tester);
       expect(find.byType(TextSheet), findsNothing);
       expect(bottom(tester), ['已退回']);
     });

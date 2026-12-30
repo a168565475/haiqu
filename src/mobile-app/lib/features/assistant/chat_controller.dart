@@ -30,6 +30,17 @@ class ChatController extends ChangeNotifier {
   final _pressed = <(String, String)>{};
   final _ledTo = <String, List<TurnAction>>{};
   bool _disposed = false;
+  bool _paused = false;
+  bool _opening = false;
+
+  /// 还没收下就按了停止。
+  bool _stopWanted = false;
+
+  /// 发出去没收到回话，也没看成服务器收下没有的一句；点下一步的不知道问的是什么。
+  ({String? question})? _unsure;
+
+  /// 这一段是哪天看的、哪天接着问的。
+  late DateTime _day = _now();
 
   /// 换过几次对话。换走以后，前一段的回话都不算。
   int _round = 0;
@@ -43,6 +54,9 @@ class ChatController extends ChangeNotifier {
 
   /// 刚发出去、服务器还没收下的一句；[refused] 是没收下时说的话。
   ({String question, String? refused})? get outgoing => _outgoing;
+
+  /// 正在取一段对话：取来之前不能发，不然新问的会被盖掉。
+  bool get opening => _opening;
 
   /// 这一问连着几次没取到，不再取了。
   bool isLost(Turn turn) => turn.id == _lost;
@@ -88,11 +102,14 @@ class ChatController extends ChangeNotifier {
   /// 能用的话，接着今天最近的那一段。
   Future<void> start() async {
     final round = _switchTo(null);
+    _opening = true;
+    _changed();
     try {
       final status = await _api.status();
       Conversation? latest;
       if (status.usable) latest = (await _api.conversations()).firstOrNull;
       if (round != _round) return;
+      _opening = false;
       _status = status;
       if (latest != null && _isToday(latest.lastTurnAt)) {
         await open(latest.id);
@@ -102,6 +119,7 @@ class ChatController extends ChangeNotifier {
       return;
     } catch (_) {
       if (round != _round) return;
+      _opening = false;
       _failed = true;
     }
     _changed();
@@ -124,16 +142,19 @@ class ChatController extends ChangeNotifier {
 
   Future<void> open(String conversationId) async {
     final round = _switchTo(conversationId);
+    _opening = true;
     _changed();
     try {
       final turns = await _api.conversation(conversationId);
       if (round != _round) return;
+      _opening = false;
       _turns = turns;
       _watch();
     } on StaleError {
       return;
     } catch (_) {
       if (round != _round) return;
+      _opening = false;
       _failed = true;
     }
     _changed();
@@ -149,17 +170,25 @@ class ChatController extends ChangeNotifier {
     _pressing = false;
     _lost = null;
     _failed = false;
+    _opening = false;
+    _stopWanted = false;
+    _unsure = null;
+    _day = _now();
     return ++_round;
   }
 
   /// App 退到后台。
-  void pause() => _poller?.pause();
+  void pause() {
+    _paused = true;
+    _poller?.pause();
+  }
 
-  /// 回来了：接着取；刚才没取到的、还不能用的，重新来。
+  /// 回来了：接着取；刚才没取到的、还不能用的，重新来；隔了一天的从头开始。
   void resume() {
+    _paused = false;
     _poller?.resume();
     final id = _conversationId;
-    if (_status?.usable != true) {
+    if (_status?.usable != true || (!busy && !_isToday(_day))) {
       unawaited(start());
     } else if (_lost != null && id != null) {
       unawaited(open(id));
@@ -168,57 +197,105 @@ class ChatController extends ChangeNotifier {
 
   /// 问一句。回来的是服务器收下了没有。
   Future<bool> send(String question) async {
-    if (busy) return true;
+    if (busy || _opening) return false;
     final round = _round;
+    _stopWanted = false;
     _outgoing = (question: question, refused: null);
     _changed();
-    Turn? turn;
-    String? refused;
+    var refused = CommonStrings.notConnected;
     try {
-      turn = await _api.ask(question, conversationId: _conversationId);
+      final earlier = await _catchUp();
+      if (round != _round) return true;
+      if (earlier != null) {
+        _add(earlier);
+        // 上次那一句其实收下了：再发的还是它，就不用发了。
+        if (earlier.question == question) return true;
+        if (earlier.active) return false;
+        _outgoing = (question: question, refused: null);
+        _changed();
+      }
+      final turn = await _asking(
+        () => _api.ask(question, conversationId: _conversationId),
+        question: question,
+      );
+      if (round != _round) return true;
+      if (turn != null) {
+        _add(turn);
+        return true;
+      }
     } on StaleError {
       return false;
     } on ApiError catch (error) {
-      if (canRetry(error)) turn = await _landed(question);
-      refused = wordsOf(error) ?? CommonStrings.notConnected;
+      refused = wordsOf(error) ?? refused;
+    } catch (_) {
+      // 回话不成样子的，当作没收到。
     }
     if (round != _round) return true;
-    if (turn == null) {
-      _outgoing = (question: question, refused: refused);
-      _changed();
-      return false;
-    }
-    _add(turn);
-    return true;
+    _outgoing = (question: question, refused: refused);
+    _changed();
+    return false;
   }
 
   void _add(Turn turn) {
     _outgoing = null;
     _pressRefused = null;
+    _pressing = false;
     _conversationId = turn.conversationId;
+    _day = _now();
     _turns = [..._turns, turn];
     _watch();
     _changed();
+    if (_stopWanted) {
+      _stopWanted = false;
+      unawaited(stop());
+    }
   }
 
-  /// 问出去没收到回话：到服务器上看看收下了没有，收下了就接着，免得再问一遍。
-  Future<Turn?> _landed(String question) async {
+  /// 发一次。没收到回话的，到服务器上看看收下了没有，收下了就回那一问，免得再问
+  /// 一遍；没看成的记着，下次发之前先看。服务器不让问的照样抛出去。
+  Future<T?> _asking<T>(
+    Future<T> Function() ask, {
+    String? question,
+    T Function(Turn turn)? found,
+  }) async {
     try {
-      var id = _conversationId;
-      if (id == null) {
-        final latest = (await _api.conversations()).firstOrNull;
-        if (latest == null) return null;
-        if (_now().difference(latest.lastTurnAt).abs() > _justNow) return null;
-        id = latest.id;
-      }
-      final turns = await _api.conversation(id);
-      if (_conversationId == null && turns.length != 1) return null;
-      final last = turns.lastOrNull;
-      final known = _turns.any((turn) => turn.id == last?.id);
-      return last?.question == question && !known ? last : null;
-    } on ApiError {
-      return null;
+      return await ask();
+    } on StaleError {
+      rethrow;
+    } catch (error) {
+      if (error is ApiError && !canRetry(error)) rethrow;
+      _unsure = (question: question);
+      final turn = await _catchUp();
+      if (turn == null) return null;
+      return found == null ? turn as T : found(turn);
     }
+  }
+
+  /// 上次没收到回话、又没看成的，现在看看收下了没有。没有这样的、没收下的是空的；
+  /// 还是看不成就抛错。
+  Future<Turn?> _catchUp() async {
+    final unsure = _unsure;
+    if (unsure == null) return null;
+    final round = _round;
+    final turn = await _find(unsure.question);
+    if (round == _round) _unsure = null;
+    return turn;
+  }
+
+  /// 服务器上最后一问，手机上还没有的。[question] 是空的就不管问的是什么。
+  Future<Turn?> _find(String? question) async {
+    var id = _conversationId;
+    if (id == null) {
+      final latest = (await _api.conversations()).firstOrNull;
+      if (latest == null) return null;
+      if (_now().difference(latest.lastTurnAt).abs() > _justNow) return null;
+      id = latest.id;
+    }
+    final turns = await _api.conversation(id);
+    if (_conversationId == null && turns.length != 1) return null;
+    final last = turns.lastOrNull;
+    if (last == null || _turns.any((turn) => turn.id == last.id)) return null;
+    return question == null || last.question == question ? last : null;
   }
 
   /// 最后一问还没答完就盯着它。
@@ -236,12 +313,14 @@ class ChatController extends ChangeNotifier {
         _changed();
       },
     )..start();
+    if (_paused) _poller!.pause();
   }
 
+  /// 已经答完的，晚到的“还在答”不算。
   void _replace(Turn turn) {
     _turns = [
       for (final old in _turns)
-        if (old.id == turn.id) turn else old,
+        if (old.id == turn.id && (old.active || !turn.active)) turn else old,
     ];
     _changed();
   }
@@ -249,7 +328,11 @@ class ChatController extends ChangeNotifier {
   /// 停下来，已经出来的字留着。没停成的话它还在答，接着取。
   Future<void> stop() async {
     final turn = _answering;
-    if (turn == null) return;
+    if (turn == null) {
+      // 服务器还没收下：收下了马上停。
+      _stopWanted = busy;
+      return;
+    }
     final round = _round;
     try {
       final stopped = await _api.stop(turn.id);
@@ -263,31 +346,44 @@ class ChatController extends ChangeNotifier {
 
   /// 点了下一步。回来的是要去的一页；替他问的已经接着答了，是空的。
   Future<TurnAction?> press(Turn turn, Followup followup) async {
-    if (busy) return null;
+    if (busy || _opening) return null;
     final round = _round;
+    _stopWanted = false;
     _pressing = true;
     _pressRefused = null;
     _changed();
+    var refused = CommonStrings.notConnected;
     try {
-      final went = await _api.pressFollowup(turn.id, followup.key);
+      final earlier = await _catchUp();
       if (round != _round) return null;
-      _pressing = false;
-      _pressed.add((turn.id, followup.key));
-      if (went.turn case final asked?) _add(asked);
-      _changed();
-      return went.action;
+      if (earlier != null) {
+        _add(earlier);
+        return null;
+      }
+      final went = await _asking<({Turn? turn, TurnAction? action})>(
+        () => _api.pressFollowup(turn.id, followup.key),
+        found: (turn) => (turn: turn, action: null),
+      );
+      if (round != _round) return null;
+      if (went != null) {
+        _pressing = false;
+        _pressed.add((turn.id, followup.key));
+        if (went.turn case final asked?) _add(asked);
+        _changed();
+        return went.action;
+      }
     } on StaleError {
       return null;
     } on ApiError catch (error) {
-      if (round != _round) return null;
-      _pressing = false;
-      _pressRefused = (
-        turnId: turn.id,
-        words: wordsOf(error) ?? CommonStrings.notConnected,
-      );
-      _changed();
-      return null;
+      refused = wordsOf(error) ?? refused;
+    } catch (_) {
+      // 回话不成样子的，当作没收到。
     }
+    if (round != _round) return null;
+    _pressing = false;
+    _pressRefused = (turnId: turn.id, words: refused);
+    _changed();
+    return null;
   }
 
   /// 要去的那一页手机上没有，在回答下面留一个按钮。

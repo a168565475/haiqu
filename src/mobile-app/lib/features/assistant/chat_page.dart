@@ -92,7 +92,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
 
   Future<void> _send() async {
     final question = _input.text.trim();
-    if (question.isEmpty || _chat.busy) return;
+    if (question.isEmpty || _chat.busy || _chat.opening) return;
     _input.clear();
     _follows = true;
     final accepted = await _chat.send(question);
@@ -117,7 +117,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
     _follows = true;
     final action = await _chat.press(turn, followup);
     if (!mounted || action == null) return;
-    final target = _targetOf(action.path);
+    final target = action.guided ? null : _targetOf(action.path);
     if (target != null) {
       await context.openTarget(target);
     } else {
@@ -150,7 +150,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
               controller: _input,
               hint: AssistantStrings.hint,
               maxLength: _mostQuestion,
-              onSend: _send,
+              onSend: _chat.opening ? null : _send,
               onStop: _chat.busy ? _chat.stop : null,
             )
           : null,
@@ -204,9 +204,14 @@ class _ChatPageState extends ConsumerState<ChatPage>
         AnswerNote(turn.error)
       else if (turn.answer.isEmpty && turn.statusLabel.isNotEmpty)
         AnswerNote(turn.statusLabel),
-      for (final action in actions) _go(action.title, action.path),
+      for (final action in actions)
+        _go(action.title, action.path, guided: action.guided),
       for (final todo in turn.todos)
-        _go(AssistantStrings.todo(todo.label, todo.count), todo.path),
+        _go(
+          AssistantStrings.todo(todo.label, todo.count),
+          todo.path,
+          guided: todo.guided,
+        ),
       if (turn.needsComputer) const AnswerNote(AssistantStrings.stepOnComputer),
       for (final warning in turn.warnings) AnswerNote.small(warning),
       if (followups.isNotEmpty)
@@ -218,8 +223,9 @@ class _ChatPageState extends ConsumerState<ChatPage>
     ];
   }
 
-  Widget _go(String label, String path) {
-    final target = _targetOf(path);
+  /// [guided] 的是要在电脑上一步步办的事，手机上开得了那一页也办不了。
+  Widget _go(String label, String path, {required bool guided}) {
+    final target = guided ? null : _targetOf(path);
     return GoButton(
       label,
       onTap: target == null ? null : () => context.openTarget(target),

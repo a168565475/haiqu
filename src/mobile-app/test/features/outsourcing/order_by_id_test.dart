@@ -34,6 +34,14 @@ void main() {
     expect(find.text('裁片'), findsOneWidget);
   });
 
+  testWidgets('any other kind is for the computer', (tester) async {
+    final server = signedInServer()
+      ..on(sewing, dataReply(sewingDetail(fromPieces: false)));
+    await tester.openOver(server, const OrderByIdPage('s-0158'));
+    expect(find.text('在电脑上办'), findsOneWidget);
+    expect(find.byType(SewingOrderPage), findsNothing);
+  });
+
   testWidgets('someone who may see printing orders only', (tester) async {
     final server = signedInServer()
       ..on(asTube, refused)

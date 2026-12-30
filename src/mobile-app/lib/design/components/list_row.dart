@@ -103,6 +103,7 @@ class PriceRow extends StatelessWidget {
     this.number = '',
     this.sub = '',
     this.mark = '',
+    this.wrap = false,
     required this.price,
     required this.unit,
     this.onTap,
@@ -115,6 +116,9 @@ class PriceRow extends StatelessWidget {
   final String number;
   final String sub;
   final String mark;
+
+  /// 小字写不下时换行，不省略。
+  final bool wrap;
 
   /// 服务器给的样子，不再算。
   final String price;
@@ -132,6 +136,7 @@ class PriceRow extends StatelessWidget {
       number: number,
       sub: [TextSpan(text: sub)],
       hasSub: sub.isNotEmpty,
+      wrap: wrap,
       trailing: [
         if (mark.isNotEmpty) Plate(mark, tone: 'action'),
         Row(

@@ -34,6 +34,7 @@ void main() {
     Object? status,
     List<String> entries = const ['outsourcing.sewing', 'workshop.wages'],
     void Function(FakeAdapter server)? setUp,
+    DateTime Function()? clock,
   }) async {
     final when = at ?? DateTime(2026, 12, 30, 10, 12);
     final server =
@@ -68,7 +69,7 @@ void main() {
     setUp?.call(server);
     await tester.openApp(
       server,
-      overrides: [clockProvider.overrideWithValue(() => now)],
+      overrides: [clockProvider.overrideWithValue(clock ?? () => now)],
     );
     await tester.tap(
       find.descendant(of: find.byType(AppTabBar), matching: find.text('助手')),
@@ -328,6 +329,148 @@ void main() {
       expect(typed(tester), '有什么要我批的');
     });
 
+    testWidgets('no answer and no way to look: it looks first next time', (
+      tester,
+    ) async {
+      final server = await open(tester);
+      server
+        ..on(askTurn, offline)
+        ..replace(conversations, offline);
+      await ask(tester, '在吗');
+      expect(shown(tester), ['我 在吗', '浅 没连上']);
+      // 其实收下了：再点发送只接着看，不再问一遍。
+      server
+        ..replace(
+          conversations,
+          dataReply([conversationJson('c-9', '在吗', now)]),
+        )
+        ..on(
+          conversationOf('c-9'),
+          dataReply(
+            conversationJson(
+              'c-9',
+              '在吗',
+              now,
+              turns: [
+                turnJson(conversation: 'c-9', question: '在吗', answer: '在'),
+              ],
+            ),
+          ),
+        );
+      await tester.tap(send);
+      await tester.settle();
+      expect(server.count(askTurn), 1);
+      expect(shown(tester), ['我 在吗', '答 在']);
+    });
+
+    testWidgets('nothing can be sent until the conversation has come', (
+      tester,
+    ) async {
+      final answer = Completer<Object>();
+      final server = await open(
+        tester,
+        turns: [turnJson(answer: '在丝印')],
+        setUp: (server) => server.replace(conversationOf('c-1'), answer.future),
+      );
+      await tester.enterText(input, '车缝呢');
+      await tester.pump();
+      await tester.tap(send);
+      await tester.settle();
+      expect(server.count(askTurn), 0);
+      expect(typed(tester), '车缝呢');
+      answer.complete(
+        dataReply(
+          conversationJson('c-1', '', now, turns: [turnJson(answer: '在丝印')]),
+        ),
+      );
+      await tester.settle();
+      server.on(
+        askTurn,
+        dataReply(turnJson(id: 't-2', question: '车缝呢', answer: '没发料')),
+      );
+      await tester.tap(send);
+      await tester.settle();
+      expect(shown(tester).skip(2), ['我 车缝呢', '答 没发料']);
+    });
+
+    testWidgets('a late reply to 停止 does not undo the ending', (tester) async {
+      final server = await open(tester);
+      final stopped = Completer<Object>();
+      server
+        ..on(askTurn, dataReply(turnJson(status: 'RUNNING')))
+        ..on(pollTurn, dataReply(turnJson(status: 'STOPPED', answer: '全文')))
+        ..on(stopOf('t-1'), stopped.future);
+      await ask(tester, '0147 现在到哪了');
+      await tester.tap(send);
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.settle();
+      stopped.complete(dataReply(turnJson(status: 'RUNNING', answer: '全')));
+      await tester.settle();
+      expect(shown(tester).last, '答 全文');
+      expect(stops(tester), isFalse);
+    });
+
+    testWidgets('停止 before the server took it stops it once it has', (
+      tester,
+    ) async {
+      final server = await open(tester);
+      final created = Completer<Object>();
+      server
+        ..on(askTurn, created.future)
+        ..on(
+          stopOf('t-1'),
+          dataReply(turnJson(status: 'STOPPED', statusLabel: '已停止')),
+        );
+      await ask(tester, '0147 现在到哪了');
+      await tester.tap(send);
+      await tester.settle();
+      created.complete(dataReply(turnJson(status: 'QUEUED')));
+      await tester.settle();
+      expect(server.count(stopOf('t-1')), 1);
+      expect(shown(tester).last, '浅 已停止');
+    });
+
+    testWidgets('taken while in the background, it is quiet until back', (
+      tester,
+    ) async {
+      final server = await open(tester);
+      final created = Completer<Object>();
+      server
+        ..on(askTurn, created.future)
+        ..on(pollTurn, dataReply(turnJson(answer: '在丝印')));
+      await ask(tester, '0147 现在到哪了');
+      await tester.background();
+      created.complete(dataReply(turnJson(status: 'QUEUED')));
+      await tester.pump(const Duration(seconds: 5));
+      expect(server.count(pollTurn), 0);
+      await tester.foreground();
+      expect(shown(tester).last, '答 在丝印');
+    });
+
+    testWidgets('left open overnight, it is a blank page in the morning', (
+      tester,
+    ) async {
+      var today = now;
+      await open(
+        tester,
+        turns: [turnJson(answer: '在丝印')],
+        clock: () => today,
+      );
+      await tester.background();
+      today = DateTime(2026, 12, 31, 8);
+      await tester.foreground();
+      expect(shown(tester), isEmpty);
+      expect(find.byType(ChatInput), findsOneWidget);
+    });
+
+    testWidgets('a reply that makes no sense counts as none', (tester) async {
+      final server = await open(tester);
+      server.on(askTurn, dataReply({'x': 1}));
+      await ask(tester, '在吗');
+      expect(shown(tester), ['我 在吗', '浅 没连上']);
+      expect(stops(tester), isFalse);
+    });
+
     testWidgets('a question that failed shows what the server says', (
       tester,
     ) async {
@@ -432,6 +575,36 @@ void main() {
       await tester.tap(find.textContaining('采购跟踪'));
       await tester.settle();
       expect(find.byType(ChatPage), findsOneWidget);
+    });
+
+    testWidgets('what is done step by step is done on the computer', (
+      tester,
+    ) async {
+      // 要办的事带着电脑上的操作引导：手机开得了那个列表，也办不了这件事。
+      const guide = {'name': '新建丝印外发单', 'key': 'printing-order', 'keyword': ''};
+      await open(
+        tester,
+        turns: [
+          turnJson(
+            answer: '填的东西多。',
+            actions: [
+              {...goTo('委外加工', '/workshop/outsourcing'), 'guide': guide},
+              {
+                ...goTo('待办', ''),
+                'todos': [
+                  {
+                    'label': '该开、还没开的丝印外协单',
+                    'count': 2,
+                    'path': '/workshop/outsourcing',
+                    'guide': guide,
+                  },
+                ],
+              },
+            ],
+          ),
+        ],
+      );
+      expect(shown(tester).skip(2), ['去 委外加工｜在电脑上办', '去 该开、还没开的丝印外协单 2｜在电脑上办']);
     });
 
     testWidgets('someone without the way in does it on the computer', (
@@ -626,6 +799,36 @@ void main() {
       await tester.tap(find.text('看采购'));
       await tester.settle();
       expect(shown(tester).skip(2), ['去 采购跟踪｜在电脑上办', '问 催永兴丝印']);
+    });
+
+    testWidgets('no answer to the press: if it landed it goes on', (
+      tester,
+    ) async {
+      final server = await open(tester, turns: [last]);
+      server
+        ..on(followupOf('t-2'), offline)
+        ..replace(conversationOf('c-1'), offline);
+      await tester.tap(find.text('催永兴丝印'));
+      await tester.settle();
+      expect(shown(tester).last, '浅 没连上');
+      server.replace(
+        conversationOf('c-1'),
+        dataReply(
+          conversationJson(
+            'c-1',
+            '',
+            now,
+            turns: [
+              last,
+              turnJson(id: 't-3', question: '催一下永兴丝印', answer: '好'),
+            ],
+          ),
+        ),
+      );
+      await tester.tap(find.text('催永兴丝印'));
+      await tester.settle();
+      expect(server.count(followupOf('t-2')), 1);
+      expect(shown(tester), ['我 丝印呢', '答 还差 320。', '我 催一下永兴丝印', '答 好']);
     });
 
     testWidgets('refused, it says why and can be pressed again', (

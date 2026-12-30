@@ -3,6 +3,7 @@ import '../../core/strings.dart';
 /// 外发各屏上的字，照设计稿。
 abstract final class OutsourcingStrings {
   static const title = '外发';
+  static const onComputer = '在电脑上办';
   static const onlyOverdue = '只看超期';
   static const nothing = '没有外发单';
   static const nothingOverdue = '没有超期的';

@@ -154,6 +154,8 @@ class _WageCardPageState extends ConsumerState<WageCardPage> {
               if (line.previousPrice case final before?)
                 WageStrings.before(before),
             ].join('　'),
+            // “以前”在最后，省略了就看不出改过价。
+            wrap: true,
             price: line.price,
             unit: WageStrings.yuan,
           ),

@@ -11,7 +11,7 @@ from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
 from apps.audit.models import AuditLog
 from apps.wecom.approval_client import ELSEWHERE, form_blocks, money_text, process
 from apps.wecom.client import WeComError
-from apps.wecom.models import WeComBinding, WeComConfig, WeComDepartmentMapping
+from apps.wecom.models import WeComBinding, WeComConfig, WeComDepartmentMapping, WeComDirectorySnapshot
 
 ROOT = "/api/v1/wecom/approvals/"
 PRINT = ROOT + "print/"
@@ -91,6 +91,10 @@ class ApprovalFormTests(SimpleTestCase):
     def test_bank_account_keeps_the_whole_number(self):
         table = form_blocks(PAYMENT)[4]
         self.assertEqual(table["rows"], [["个人账户", "测试员工", "6200 0000 0000 0000", "测试银行", "浙江省/金华市", "", "代付"]])
+
+    def test_bank_account_left_empty_is_not_an_error(self):
+        empty, odd = form_blocks([field("BankAccount", "收款账户", tips=[]), field("BankAccount", "收款账户", bank_account="?")])
+        self.assertEqual((empty["kind"], empty["text"], odd["text"]), ("field", "", ELSEWHERE))
 
     def test_one_unreadable_field_does_not_lose_the_slip(self):
         blocks = form_blocks([field("Attendance", "时长", attendance={}), {"control": "Date", "title": named("日期"), "value": {"date": 3}},
@@ -179,6 +183,17 @@ class ApprovalApiTests(ScopedActorMixin, APITestCase):
         self.assertEqual([(item["id"], item["amount"]) for item in second["data"]], [("202612010003", "5600.00")])
         self.assertEqual(second["next_cursor"], "")
         self.assertNotIn("6200", str(second))
+
+    def test_department_shows_its_parent(self):
+        self.grant(CODE)
+        self.put(slip(), slip("202612010003", "付款", PAYMENT, applyer={"userid": "worker.a", "partyid": "9"}))
+        now = timezone.now()
+        WeComDirectorySnapshot.objects.create(
+            corp_id="test-corp", config_etag="x", fetched_at=now - timedelta(days=40), expires_at=now - timedelta(days=39),
+            directory={"departments": [{"id": 1, "name": "公司", "parentid": 0}, {"id": 5, "name": "技术品质部", "parentid": 1},
+                                       {"id": 7, "name": "品质部", "parentid": 5}, {"id": 9, "name": "仓库", "parentid": 1}]})
+        rows = self.client.get(ROOT, self.query).json()["data"]
+        self.assertEqual([row["department"] for row in rows], ["技术品质部/品质部", "仓库"])
 
     def test_print_reads_again_and_remembers_who_printed(self):
         self.grant(CODE)

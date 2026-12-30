@@ -118,8 +118,8 @@ def table_blocks(field):
 
 def bank_block(field):
     account = (field.get("value") or {}).get("bank_account")
-    if not isinstance(account, dict):
-        return {"kind": "field", "title": title_of(field), "text": ELSEWHERE, "control": "BankAccount"}
+    if not account or not isinstance(account, dict):  # 选填，没填时整项都不给
+        return {"kind": "field", "title": title_of(field), "text": ELSEWHERE if account else "", "control": "BankAccount"}
     bank = account.get("bank") or {}
     number = "".join(str(account.get("account_number") or "").split())
     row = [{1: "对公账户", 2: "个人账户"}.get(account.get("account_type"), ""), account.get("account_name"),

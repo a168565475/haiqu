@@ -15,7 +15,7 @@ from .approval_client import SHANGHAI, ApprovalClient
 from .approval_pdf import approval_pdf
 from .client import CACHE_ERRORS, WeComError
 from .journal_selectors import member_directory
-from .models import WeComDepartmentMapping
+from .models import WeComDepartmentMapping, WeComDirectorySnapshot
 
 PERMISSION = "wecom.print_approval"
 AUDIT = {"object_type": "WECOM_APPROVAL", "action": "PRINT"}
@@ -43,6 +43,22 @@ def _member_name(client, user_id):
         return user_id
 
 
+def department_paths(corp_id):
+    """部门带上级，写成“PMC/计划跟单”，不写公司。上级只有通讯录副本里有，没有副本时只写本部门。"""
+    paths = dict(WeComDepartmentMapping.objects.filter(corp_id=corp_id)
+                 .values_list("wecom_department_id", "wecom_department_name"))
+    snapshot = WeComDirectorySnapshot.objects.filter(corp_id=corp_id).values_list("directory", flat=True).first() or {}
+    units = {row["id"]: row for row in snapshot.get("departments") or []}
+    for unit_id in units:
+        names, current = [], unit_id
+        while units.get(current, {}).get("parentid") and len(names) < 20:
+            names.insert(0, units[current]["name"])
+            current = units[current]["parentid"]
+        if names:
+            paths[unit_id] = "/".join(names)
+    return paths
+
+
 def fill_names(client, slips):
     """把企业微信账号换成人名、部门名。"""
     people = [row for slip in slips for row in (
@@ -52,9 +68,7 @@ def fill_names(client, slips):
     names = {uid: known[uid.lower()][0] if uid.lower() in known else _member_name(client, uid) for uid in ids}
     for row in people:
         row["name"] = names.get(row["user_id"], "—")
-    units = dict(WeComDepartmentMapping.objects.filter(
-        corp_id=client.corp_id, wecom_department_id__in={slip["department_id"] for slip in slips},
-    ).values_list("wecom_department_id", "wecom_department_name"))
+    units = department_paths(client.corp_id)
     for slip in slips:
         own = known.get(slip["user_id"].lower(), ("", []))[1]
         slip["department"] = units.get(slip["department_id"]) or "/".join(own) or "—"

@@ -1032,4 +1032,5 @@ from .internal_receipt_models import (InternalReceiptStatus, InternalSemiFinishe
                                       InternalSemiFinishedReceiptLine)  # noqa: F401,E402
 from .assembly_receipt_models import AssemblyReceiptSource  # noqa: F401,E402
 from .off_task_receipt_models import OffTaskReceiptSource  # noqa: F401,E402
+from .legacy_order_models import LegacyFinishedOrder  # noqa: F401,E402
 from .consumable_models import Consumable, ConsumableMovement  # noqa: F401,E402

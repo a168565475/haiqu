@@ -35,7 +35,7 @@ const {
   submit
 } = state;
 
-const backToStock = () => router.push({ name: 'finished-goods-inventory' });
+const backToStock = () => router.push({ name: 'finished-goods-inventory', query: { tab: 'stock' } });
 onMounted(load);
 </script>
 

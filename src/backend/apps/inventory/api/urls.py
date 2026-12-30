@@ -2,6 +2,7 @@ from rest_framework.routers import SimpleRouter
 from .consumables import ConsumableViewSet
 from .internal_receipts import InternalReceiptViewSet
 from .finished_receipts import AssemblyReceiptViewSet, FinishedRecordViewSet
+from .finished_overview import FinishedOverviewViewSet, LegacyFinishedOrderViewSet
 from .off_task_receipts import OffTaskReceiptViewSet
 from .material_inbound_sources import MaterialInboundSourceViewSet
 from .material_transfers import MaterialTransferViewSet
@@ -34,6 +35,8 @@ router.register("material-inventory", MaterialInventoryViewSet, basename="materi
 router.register("material-transfers", MaterialTransferViewSet, basename="material-transfer")
 
 urlpatterns = [
+    path("finished-goods-overview/", FinishedOverviewViewSet.as_view({"get": "overview"}), name="finished-goods-overview"),
+    path("legacy-finished-orders/<uuid:pk>/", LegacyFinishedOrderViewSet.as_view({"get": "retrieve", "patch": "partial_update"}), name="legacy-finished-order-detail"),
     path("warehouse-board/", WarehouseBoardView.as_view(), name="warehouse-board"),
     path("material-stock-records/", MaterialStockRecordsView.as_view(), name="material-stock-records"),
     path("material-inbound-sources/", MaterialInboundSourceViewSet.as_view({"get": "list"}), name="material-inbound-source-list"),

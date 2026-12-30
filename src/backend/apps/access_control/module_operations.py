@@ -48,6 +48,11 @@ LEGACY_ALIASES.update({
 })
 
 ACTION_OVERRIDES = {
+    'FinishedOverviewViewSet': {'overview': 'inventory.view_finishedgoodsreceipt'},
+    'LegacyFinishedOrderViewSet': {
+        'retrieve': 'inventory.view_finishedgoodsreceipt',
+        'partial_update': 'inventory.confirm_finishedgoodsreceipt',
+    },
     'ConsumableViewSet': {
         'list': 'inventory.view_consumable', 'options': 'inventory.view_consumable',
         'movements': 'inventory.view_consumable',

@@ -12,6 +12,7 @@ import InboundRecords from '../finished-inbound-records/index.vue';
 import FinishedList from './index.vue';
 
 const api = vi.hoisted(() => ({
+  overview: vi.fn(),
   stock: vi.fn(),
   receipts: vi.fn(),
   records: vi.fn(),
@@ -21,8 +22,15 @@ const api = vi.hoisted(() => ({
   locations: vi.fn()
 }));
 const offTask = vi.hoisted(() => ({ open: vi.fn() }));
-const auth = vi.hoisted(() => ({ hasPermission: vi.fn() }));
+const auth = vi.hoisted(() => ({ hasPermission: vi.fn(), identityGeneration: 1, user: { is_superuser: false } }));
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }));
+vi.mock('@/api/finishedOverview', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  fetchFinishedOverview: api.overview
+}));
+vi.mock('@/views/inventory/finished-list/overview/modules/monthly-chart.vue', () => ({
+  default: { template: '<i />' }
+}));
 vi.mock('@/api/inventory', async importOriginal => ({
   ...(await importOriginal<object>()),
   fetchFinishedGoodsInventory: api.stock,
@@ -46,7 +54,7 @@ const keywordInput = 'input[placeholder="任务单号、品名、货号、颜色
 let wrapper: VueWrapper;
 let router: Router;
 
-async function render(query: LocationQueryRaw = {}) {
+async function render(query: LocationQueryRaw = { tab: 'stock' }) {
   router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -101,6 +109,16 @@ const instanceId = () => wrapper.getComponent(FinishedList).vm.$.uid;
 beforeEach(() => {
   vi.resetAllMocks();
   auth.hasPermission.mockReturnValue(true);
+  api.overview.mockResolvedValue({
+    as_of: '2026-12-30',
+    week_start: '2026-12-28',
+    week_end: '2027-01-03',
+    stock: { total: 0, orders: 0, old: 0, extra: 0, unknown: 0, ages: [], places: [] },
+    periods: [],
+    orders: [],
+    old_stock: [],
+    shipped: null
+  });
   api.stock.mockResolvedValue({ results: [], count: 0 });
   api.records.mockResolvedValue({ items: [], total: 0 });
   api.options.mockResolvedValue({ warehouses: [], zones: [] });
@@ -236,7 +254,7 @@ it('成品入库先选装配计划再填数量，都在本页弹窗里完成', a
   dialog.vm.$emit('closed');
   await flushPromises();
   expect(wrapper.findComponent(AssemblyFinishedReceiptDialog).exists()).toBe(false);
-  expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['库存汇总', '待确认入库']);
+  expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['概况', '库存汇总', '待确认入库']);
   await click('待确认入库');
   expect(wrapper.getComponent(InboundRecords).props('warehouseStatus')).toBe('PENDING');
   expect(activeTab()).toBe('待确认入库');
@@ -447,4 +465,14 @@ it('无配置查看权限时隐藏入口，也不加载配置数据', async () =
   expect(api.warehouses).not.toHaveBeenCalled();
   expect(api.zones).not.toHaveBeenCalled();
   expect(api.locations).not.toHaveBeenCalled();
+});
+
+it('不带 tab 参数默认打开概况页签，并保留页头操作入口', async () => {
+  await render({});
+  expect(activeTab()).toBe('概况');
+  expect(api.overview).toHaveBeenCalledOnce();
+  expect(api.stock).not.toHaveBeenCalled();
+  expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['概况', '库存汇总', '待确认入库']);
+  expect(button('仓库配置')).toBeTruthy();
+  expect(button('成品入库')).toBeTruthy();
 });

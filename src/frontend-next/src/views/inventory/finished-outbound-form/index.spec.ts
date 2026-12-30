@@ -138,7 +138,7 @@ it('按勾选的入库批次读取，没有来源时说明并给出返回入口'
     .findAll('button')
     .find(button => button.text() === '返回成品汇总')!
     .trigger('click');
-  expect(router.push).toHaveBeenCalledWith({ name: 'finished-goods-inventory' });
+  expect(router.push).toHaveBeenCalledWith({ name: 'finished-goods-inventory', query: { tab: 'stock' } });
 });
 
 it('依次提示缺负责人、跨任务和图片不合要求，不提交', async () => {

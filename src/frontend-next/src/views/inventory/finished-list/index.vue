@@ -22,15 +22,20 @@ import InboundRecords from '../finished-inbound-records/index.vue';
 import OffTaskDialog from './modules/off-task-dialog.vue';
 import StockActions from './modules/stock-actions.vue';
 import StockDetailDialog from './modules/stock-detail-dialog.vue';
+import FinishedOverview from './overview/index.vue';
 import { notCalculated, outboundQuery, stockProduct, stockQuantity } from './stock-display';
 import type { StockRow } from './stock-display';
 import { isPlacement, stockGuides } from './stock-guides';
 import type { StockGuideValue } from './stock-guides';
 import { useFinishedStock } from './use-finished-stock';
 
-type StockTab = 'stock' | 'pending';
-const tabs: Record<StockTab, string> = { stock: '库存汇总', pending: '待确认入库' };
-const readStockTab = (value: unknown): StockTab => (value === 'pending' ? 'pending' : 'stock');
+type StockTab = 'overview' | 'stock' | 'pending';
+const tabs: Record<StockTab, string> = { overview: '概况', stock: '库存汇总', pending: '待确认入库' };
+function readStockTab(value: unknown): StockTab {
+  if (value === 'stock') return 'stock';
+  if (value === 'pending') return 'pending';
+  return 'overview';
+}
 
 const route = useRoute();
 const router = useRouter();
@@ -51,6 +56,7 @@ const stock = useFinishedStock();
 const { rows, total, page, pageSize, loading, error, draft, applied, selectedRows, options, zones, hasFilters } = stock;
 
 const stockTab = ref(readStockTab(route.query.tab));
+const overview = ref<InstanceType<typeof FinishedOverview>>();
 const receiptRecords = ref<InstanceType<typeof InboundRecords>>();
 const detailDialog = ref<InstanceType<typeof StockDetailDialog>>();
 const warehouseConfiguration = ref<InstanceType<typeof WarehouseConfigurationDialogs>>();
@@ -76,6 +82,7 @@ watch(
 
 function receiptSubmitted() {
   if (stockTab.value === 'pending') receiptRecords.value?.load();
+  else if (stockTab.value === 'overview') overview.value?.refresh();
   else if (canDirect.value) stock.load();
 }
 
@@ -132,7 +139,8 @@ function configurationSaved() {
 
 onPageReturn(() => {
   if (stockTab.value === 'stock') stock.load();
-  else receiptRecords.value?.load();
+  else if (stockTab.value === 'pending') receiptRecords.value?.load();
+  else overview.value?.refresh();
 });
 onMounted(() => {
   if (stockTab.value === 'stock') stock.load();
@@ -142,7 +150,30 @@ onMounted(() => {
 
 <template>
   <div class="h-full min-h-0">
-    <InboundRecords v-if="stockTab === 'pending'" ref="receiptRecords" warehouse-status="PENDING">
+    <FinishedOverview v-if="stockTab === 'overview'" ref="overview">
+      <template #actions>
+        <StockActions
+          :can-configure="canConfigure"
+          :can-inbound="canInbound"
+          :can-direct="canDirect"
+          :guides="guides"
+          @guide="startGuide"
+          @configure="warehouseConfiguration?.open($event)"
+          @inbound="planPickerVisible = true"
+          @off-task="offTaskDialog?.open()"
+        />
+      </template>
+      <template #tabs>
+        <UnderlineTabs
+          label="成品汇总视图"
+          :items="tabs"
+          :model-value="stockTab"
+          @update:model-value="switchStockTab"
+        />
+      </template>
+    </FinishedOverview>
+
+    <InboundRecords v-else-if="stockTab === 'pending'" ref="receiptRecords" warehouse-status="PENDING">
       <template #actions>
         <StockActions
           :can-configure="canConfigure"

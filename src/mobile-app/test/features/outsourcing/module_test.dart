@@ -146,7 +146,7 @@ void main() {
   testWidgets('opening the app asks about a pickup without a result', (
     tester,
   ) async {
-    await open(tester, stored: storedPickup(pendingPickup()));
+    await open(tester, stored: storedRecord(pendingPickup()));
     expect(find.text('上次那一笔已经登记上了'), findsOneWidget);
   });
 

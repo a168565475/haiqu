@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:erp/design/components/components.dart';
-import 'package:erp/features/outsourcing/pickup_done_page.dart';
+import 'package:erp/features/outsourcing/record_done_page.dart';
 import 'package:erp/features/outsourcing/pickup_page.dart';
 import 'package:erp/features/outsourcing/printing_order_page.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -322,11 +322,11 @@ void main() {
           ],
         });
 
-        expect(find.byType(PickupDonePage), findsOneWidget);
+        expect(find.byType(RecordDonePage), findsOneWidget);
         await tester.settleImages();
         await expectShot(
           tester,
-          find.byType(PickupDonePage),
+          find.byType(RecordDonePage),
           'page_pickup_done',
         );
       },
@@ -343,7 +343,7 @@ void main() {
       expect(server.count(dispatch), 1);
       answer.complete(dataReply({}));
       await tester.settle();
-      expect(find.byType(PickupDonePage), findsOneWidget);
+      expect(find.byType(RecordDonePage), findsOneWidget);
     });
 
     testWidgets(
@@ -361,7 +361,7 @@ void main() {
           final before = server.count(printing);
           await leave();
           await tester.settle();
-          expect(find.byType(PickupDonePage), findsNothing);
+          expect(find.byType(RecordDonePage), findsNothing);
           expect(find.byType(PickupPage), findsNothing);
           expect(find.byType(PrintingOrderPage), findsOneWidget);
           expect(server.count(printing), greaterThan(before));

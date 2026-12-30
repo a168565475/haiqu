@@ -6,7 +6,7 @@ import '../../design/components/components.dart';
 import 'order_detail.dart';
 import 'order_view.dart';
 import 'outsourcing_api.dart';
-import 'pending_pickup.dart';
+import 'pending_record.dart';
 import 'pickup_page.dart';
 import 'strings.dart';
 
@@ -38,7 +38,7 @@ class PrintingOrderPage extends ConsumerWidget {
       await context.openPage(PickupPage(printingOrderId: id));
       if (!context.mounted) return;
       // 没等到结果就返回的，在这里告诉他登记上没有。
-      await resolvePendingPickup(
+      await resolvePending(
         context,
         ref,
         show: (page) => context.openPage(page).ignore(),

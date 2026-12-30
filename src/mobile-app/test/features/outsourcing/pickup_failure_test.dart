@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:erp/core/session.dart';
 import 'package:erp/design/components/components.dart';
 import 'package:erp/features/auth/login_page.dart';
-import 'package:erp/features/outsourcing/pending_pickup.dart';
-import 'package:erp/features/outsourcing/pickup_done_page.dart';
+import 'package:erp/features/outsourcing/pending_record.dart';
+import 'package:erp/features/outsourcing/record_done_page.dart';
 import 'package:erp/features/outsourcing/pickup_page.dart';
 import 'package:erp/features/outsourcing/printing_order_page.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -30,7 +30,7 @@ extension on FakeAdapter {
 
 void main() {
   /// 手机上存着的那一笔。
-  Future<PendingPickup?> stored() => PendingPickupStore().read('7');
+  Future<PendingRecord?> stored() => PendingRecordStore().read('7');
 
   /// 填好 1000 件，按“登记拉货”，得到 [reply]。
   Future<FakeAdapter> submitDrawn(WidgetTester tester, Object reply) async {
@@ -86,7 +86,7 @@ void main() {
       final [first, second] = server.all(dispatch);
       expect(second.body, first.body);
       expect(second.headers['If-Match'], first.headers['If-Match']);
-      expect(find.byType(PickupDonePage), findsOneWidget);
+      expect(find.byType(RecordDonePage), findsOneWidget);
       expect(find.text('400'), findsNWidgets(2));
     });
 
@@ -271,13 +271,13 @@ void main() {
         expect(await stored(), isNull);
         await submitDrawn(tester, offline);
         final kept = (await stored())!;
-        expect((kept.person, kept.printingOrderId), ('7', 'p-0147'));
+        expect((kept.person, kept.orderId), ('7', 'p-0147'));
         expect(kept.summary.total, 1000);
       },
     );
 
     testWidgets('it is stored before the request goes out', (tester) async {
-      PendingPickup? then;
+      PendingRecord? then;
       await submitDrawn(tester, (SentRequest request) async {
         then = await stored();
         return dataReply({}) as Object;
@@ -353,7 +353,7 @@ void main() {
       await tester.tap(find.text('再登记一次'));
       await tester.settle();
       expect(server.last(dispatch).body, pendingPickup().draft.toBody());
-      expect(find.byType(PickupDonePage), findsOneWidget);
+      expect(find.byType(RecordDonePage), findsOneWidget);
       await tester.tap(find.text('完成'));
       await tester.settle();
       expect(find.byType(PrintingOrderPage), findsOneWidget);
@@ -497,7 +497,7 @@ void main() {
         ];
         expect(ids[1], ids[0]);
         expect(ids[2], isNot(ids[0]));
-        expect(find.byType(PickupDonePage), findsOneWidget);
+        expect(find.byType(RecordDonePage), findsOneWidget);
       },
     );
 
@@ -510,7 +510,7 @@ void main() {
         ..on(pickupResult(server.requestId), dataReply({'registered': true}));
       await tester.submit();
       expect(find.byType(AppDialog), findsNothing);
-      expect(find.byType(PickupDonePage), findsOneWidget);
+      expect(find.byType(RecordDonePage), findsOneWidget);
       expect(await stored(), isNull);
     });
 
@@ -557,7 +557,7 @@ void main() {
     server.on(dispatch, dataReply({}));
     await tester.fill({'坐布': 1});
     await tester.submit();
-    expect(find.byType(PickupDonePage), findsOneWidget);
+    expect(find.byType(RecordDonePage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

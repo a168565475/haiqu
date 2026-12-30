@@ -39,6 +39,9 @@ abstract final class OutsourcingStrings {
   static const fillAll = '全部填上';
   static const pickable = '可拉';
   static const pickupDate = '拉货日期';
+  static const dispatchDate = '发料日期';
+  static const receiptDate = '回货日期';
+  static const into = '入库';
   static const today = '今天';
   static const remark = '备注';
   static const remarkHint = '可以不填';
@@ -58,6 +61,8 @@ abstract final class OutsourcingStrings {
       '$product　$pickedUp';
   static String lastWhere(String from, String to, DateTime date) =>
       '$from 送到 $to　${day(date)}';
+  static String lastInto(String warehouse, DateTime date) =>
+      '$into $warehouse　${day(date)}';
 
   static const separator = '、';
 

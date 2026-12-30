@@ -1,7 +1,7 @@
 import '../../app/feature_registry.dart';
 import 'list_page.dart';
 import 'outsourcing_api.dart';
-import 'pending_pickup.dart';
+import 'pending_record.dart';
 import 'printing_order_page.dart';
 import 'sewing_order_page.dart';
 import 'warehouse_view.dart';
@@ -24,5 +24,5 @@ final outsourcingModule = FeatureModule(
           : SewingOrderPage(id);
     },
   },
-  onShellReady: resolvePendingPickup,
+  onShellReady: resolvePending,
 );

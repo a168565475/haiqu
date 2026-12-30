@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:erp/design/components/components.dart';
 import 'package:erp/features/outsourcing/outsourcing_api.dart';
-import 'package:erp/features/outsourcing/pending_pickup.dart';
-import 'package:erp/features/outsourcing/pickup_controller.dart';
+import 'package:erp/features/outsourcing/pending_record.dart';
 import 'package:erp/features/outsourcing/printing_order_page.dart';
+import 'package:erp/features/outsourcing/record_summary.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -37,10 +37,10 @@ final drawnTargets = [
 ];
 
 /// 没收到结果就关了的一笔，照设计稿 `13` 右。登录的人在测试里是 7 号。
-PendingPickup pendingPickup({String person = '7', String requestId = 'r-1'}) =>
-    PendingPickup(
+PendingRecord pendingPickup({String person = '7', String requestId = 'r-1'}) =>
+    PendingRecord(
       person: person,
-      printingOrderId: 'p-0147',
+      orderId: 'p-0147',
       draft: PickupDraft(
         requestId: requestId,
         planId: 's-0101',
@@ -51,25 +51,25 @@ PendingPickup pendingPickup({String person = '7', String requestId = 'r-1'}) =>
         quantities: {'c-1': 800, 'c-2': 200},
         printLineIds: {'c-1': 'l-1', 'c-2': 'l-2'},
       ),
-      summary: PickupSummary(
+      summary: RecordSummary(
         productName: '露营椅',
         colorName: '卡其',
         taskNumber: 'SC-2612-0158',
-        fromFactory: '永兴丝印',
-        toFactories: '顺发车缝',
+        from: '永兴丝印',
+        to: '顺发车缝',
         orderNumber: 'CF-2612-0101',
         unit: '件',
         date: DateTime(2026, 12, 29),
         total: 1000,
         lines: const [
-          (name: '坐布', quantity: 800),
-          (name: '扶手套', quantity: 200),
+          (name: '坐布', color: '', quantity: 800),
+          (name: '扶手套', color: '', quantity: 200),
         ],
       ),
     );
 
 /// 手机上存着 [pending] 时，安全存储里的样子。
-Map<String, String> storedPickup(PendingPickup? pending) => {
+Map<String, String> storedRecord(PendingRecord? pending) => {
   if (pending != null)
     'pending_pickup:${pending.person}': jsonEncode(pending.toJson()),
 };
@@ -80,7 +80,7 @@ extension PickupTester on WidgetTester {
   Future<FakeAdapter> openPickup(
     Object reply, {
     String today = '2026-12-29',
-    PendingPickup? pending,
+    PendingRecord? pending,
     Object? pendingResult,
     bool sessionKnown = true,
   }) async {
@@ -98,7 +98,7 @@ extension PickupTester on WidgetTester {
     await openOver(
       server,
       const PrintingOrderPage('p-0147'),
-      stored: storedPickup(pending),
+      stored: storedRecord(pending),
     );
     if (!sessionKnown) {
       // 杀掉重开，这一次 me 问不到，配置却取到了。

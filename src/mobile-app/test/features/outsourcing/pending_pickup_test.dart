@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:erp/app/feature_registry.dart';
 import 'package:erp/app/routes.dart';
 import 'package:erp/design/components/components.dart';
-import 'package:erp/features/outsourcing/pending_pickup.dart';
-import 'package:erp/features/outsourcing/pickup_done_page.dart';
+import 'package:erp/features/outsourcing/pending_record.dart';
+import 'package:erp/features/outsourcing/record_done_page.dart';
 import 'package:erp/features/outsourcing/pickup_page.dart';
 import 'package:erp/features/outsourcing/printing_order_page.dart';
 import 'package:erp/features/todo/todo_page.dart';
@@ -24,12 +24,12 @@ import '../../support/todo.dart';
 const offline = SocketException('断网');
 
 void main() {
-  late PendingPickupStore store;
+  late PendingRecordStore store;
 
   setUp(() {
     TestWidgetsFlutterBinding.ensureInitialized();
     FlutterSecureStorage.setMockInitialValues({});
-    store = PendingPickupStore();
+    store = PendingRecordStore();
   });
 
   test(
@@ -37,7 +37,7 @@ void main() {
     () async {
       expect(await store.read('7'), isNull);
       await store.write(pendingPickup());
-      final read = (await PendingPickupStore().read('7'))!;
+      final read = (await PendingRecordStore().read('7'))!;
       expect(read.toJson(), pendingPickup().toJson());
       expect(read.draft.toBody(), pendingPickup().draft.toBody());
       // 只删说的那一笔：后来又存了一笔的，不能被上一笔的结果删掉。
@@ -45,14 +45,37 @@ void main() {
       expect(await store.read('7'), isNotNull);
       await store.clear(pendingPickup());
       expect(await store.read('7'), isNull);
-      expect(await PendingPickupStore().read('7'), isNull);
+      expect(await PendingRecordStore().read('7'), isNull);
+    },
+  );
+
+  test(
+    'one stored by the version that only knew pickups still reads',
+    () async {
+      // 第 2 步的 App 存下来的原样。
+      FlutterSecureStorage.setMockInitialValues({
+        'pending_pickup:7':
+            '{"person":"7","printing_order_id":"p-0147","draft":{'
+            '"request_id":"r-1","plan_id":"s-0101","etag":"\\"s-0101-v3\\"",'
+            '"merged":false,"date":"2026-12-29","remark":"",'
+            '"quantities":{"c-1":800,"c-2":200},'
+            '"print_line_ids":{"c-1":"l-1","c-2":"l-2"}},"summary":{'
+            '"product_name":"露营椅","color_name":"卡其",'
+            '"task_number":"SC-2612-0158","from_factory":"永兴丝印",'
+            '"to_factories":"顺发车缝","order_number":"CF-2612-0101",'
+            '"unit":"件","date":"2026-12-29","total":1000,"lines":['
+            '{"name":"坐布","quantity":800},{"name":"扶手套","quantity":200}]}}',
+      });
+      final read = (await store.read('7'))!;
+      expect(read.toJson(), pendingPickup().toJson());
+      expect(read.draft.toBody(), pendingPickup().draft.toBody());
     },
   );
 
   test('everybody has their own', () async {
     await store.write(pendingPickup());
     await store.write(pendingPickup(person: '8', requestId: 'r-8'));
-    for (final phone in [store, PendingPickupStore()]) {
+    for (final phone in [store, PendingRecordStore()]) {
       expect((await phone.read('7'))?.draft.requestId, 'r-1');
       expect((await phone.read('8'))?.draft.requestId, 'r-8');
       expect(await phone.read('9'), isNull);
@@ -73,7 +96,7 @@ void main() {
   Future<FakeAdapter> open(
     WidgetTester tester,
     Object result, {
-    PendingPickup? pending,
+    PendingRecord? pending,
   }) async {
     final server = signedInServer()
       ..on(printing, dataReply(printingDetail()))
@@ -81,12 +104,12 @@ void main() {
       ..on(pickupResult('r-1'), result);
     await tester.openApp(
       server,
-      stored: storedPickup(pending ?? pendingPickup()),
+      stored: storedRecord(pending ?? pendingPickup()),
       overrides: [
         clockProvider.overrideWithValue(() => DateTime(2026, 12, 29, 9)),
         withModules([
           fakeModule(kinds: ['outsourcing_list', 'outsourcing_order']),
-          const FeatureModule(id: 'pickup', onShellReady: resolvePendingPickup),
+          const FeatureModule(id: 'pickup', onShellReady: resolvePending),
         ]),
       ],
     );
@@ -102,7 +125,7 @@ void main() {
       server,
       overrides: [
         withModules([
-          const FeatureModule(id: 'pickup', onShellReady: resolvePendingPickup),
+          const FeatureModule(id: 'pickup', onShellReady: resolvePending),
         ]),
       ],
     );
@@ -146,7 +169,7 @@ void main() {
       expect(sent.body, pendingPickup().draft.toBody());
       expect(sent.headers['If-Match'], '"s-0101-v3"');
       expect(await store.read('7'), isNull);
-      expect(find.byType(PickupDonePage), findsOneWidget);
+      expect(find.byType(RecordDonePage), findsOneWidget);
 
       // 完成回丝印单，再返回才是待办。
       await tester.tap(find.text('完成'));
@@ -192,7 +215,7 @@ void main() {
         await tester.tap(find.text('再登记一次'));
         await tester.settle();
         expect(find.byType(AppDialog), findsNothing);
-        expect(find.byType(PickupDonePage), findsOneWidget);
+        expect(find.byType(RecordDonePage), findsOneWidget);
         final bodies = [for (final sent in server.all(dispatch)) sent.body];
         expect(bodies, [
           pendingPickup().draft.toBody(),
@@ -215,7 +238,7 @@ void main() {
       expect(find.byType(AppDialog), findsOneWidget);
       answer.complete(dataReply({}));
       await tester.settle();
-      expect(find.byType(PickupDonePage), findsOneWidget);
+      expect(find.byType(RecordDonePage), findsOneWidget);
     });
 
     testWidgets('不登记了 forgets it when it really did not land', (tester) async {

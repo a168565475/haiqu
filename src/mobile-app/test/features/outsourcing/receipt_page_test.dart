@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:erp/design/components/components.dart';
 import 'package:erp/features/outsourcing/receipt_page.dart';
 import 'package:erp/features/outsourcing/record_done_page.dart';
@@ -310,5 +312,57 @@ void main() {
     await tester.settle();
     expect(server.count(receiptTargets), 2);
     expect(tester.filled, [0, 0, 200, 0]);
+  });
+
+  testWidgets('while it asks again after a refusal nothing can be sent', (
+    tester,
+  ) async {
+    // 不然“比还差的多”问的是旧的数，发出去却带着新的版本号，会多入一遍库。
+    final server = await tester.openReceipt();
+    server.on(receipt, FakeReply(412, json: errorBody('这张单刚被别人改过。')));
+    await tester.fillAt({3: 450});
+    await tester.submit();
+    await tester.open('照这个登记');
+    final answer = Completer<Object>();
+    server.replace(receiptTargets, answer.future);
+    await tester.tap(find.text('知道了'));
+    await tester.settle();
+    expect(tester.canSubmit, isFalse);
+    await tester.submit();
+    expect(find.byType(AppDialog), findsNothing);
+
+    answer.complete(
+      receiptTargetsReply(
+        parts: [('坐布', 0), ('靠背', 0), ('扶手套', 0), ('收纳袋', 0)],
+      ),
+    );
+    await tester.settle();
+    expect(tester.canSubmit, isTrue);
+    await tester.submit();
+    expect(tester.dialog.strong, '收纳袋　多 450 件');
+  });
+
+  testWidgets('a merged order with one colour sewn outside still names it', (
+    tester,
+  ) async {
+    // 别的颜色都在本厂做：头上写着几色，下面得让人看清登的是哪一色。
+    final server = await tester.openMerged();
+    server
+      ..on(
+        receiptTargetsOf('s-1'),
+        receiptTargetsReply(
+          colors: {
+            '墨绿': [('坐布', 10)],
+          },
+        ),
+      )
+      ..on(receiptOf('s-1'), dataReply({}));
+    await tester.pressButton('回货');
+    expect(find.text('墨绿'), findsOneWidget);
+    await tester.fillAt({0: 11});
+    await tester.submit();
+    expect(tester.dialog.strong, '墨绿 坐布　多 1 件');
+    await tester.open('照这个登记');
+    expect(tester.widget<TableLine>(find.byType(TableLine)).sub, '墨绿');
   });
 }

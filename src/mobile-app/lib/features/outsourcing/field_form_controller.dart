@@ -36,8 +36,9 @@ abstract class FieldForm extends RecordForm {
 
   List<FieldProduct> get products => _targets?.products ?? const [];
 
-  /// 几个颜色时每一段上面的小标题；只有一个就不分段，是空的。
-  String headOf(FieldProduct product) => products.length < 2
+  /// 从整单页登合单时，每一段上面的小标题，只剩一个颜色在外面做的也写。别的是空的：
+  /// 顶上已经写着颜色。
+  String headOf(FieldProduct product) => only || !_targets!.merged
       ? ''
       : products.every((other) => other.productName == product.productName)
       ? product.colorName

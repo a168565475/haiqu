@@ -178,6 +178,7 @@ Map<String, Object?> sewingDetail({
   List<String> factories = const ['顺发车缝', '顺发车缝', '陈师傅', '陈师傅'],
   bool canDispatchCut = false,
   bool canReceive = false,
+  bool fromPieces = true,
 }) => {
   'id': 's-0158',
   'product_name': '露营椅',
@@ -258,6 +259,7 @@ Map<String, Object?> sewingDetail({
         ],
       },
   ],
+  'sewing_inputs': fromPieces,
   'permissions': {
     'can_dispatch': false,
     'can_dispatch_cut': canDispatchCut,

@@ -106,6 +106,7 @@ const drawnWarehouses = [
 
 /// 回货还差多少、能入哪些仓。不给 [colors] 就是一张单色的。
 FakeReply receiptTargetsReply({
+  List<Part> parts = drawnParts,
   Map<String, List<Part>>? colors,
   List<Map<String, Object?>> warehouses = drawnWarehouses,
   String? warehouse = 'w-done',
@@ -119,7 +120,7 @@ FakeReply receiptTargetsReply({
   'default_zone_id': zone,
   'products': [
     for (final (index, MapEntry(key: color, value: parts))
-        in (colors ?? {'卡其': drawnParts}).entries.indexed)
+        in (colors ?? {'卡其': parts}).entries.indexed)
       {
         ..._product(colors == null ? 's-0158' : 's-${index + 1}', color),
         'lines': [

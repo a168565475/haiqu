@@ -571,6 +571,15 @@ void main() {
       expect(await asked(), (false, false));
     });
 
+    test('an order not made from cut pieces cannot be received here', () async {
+      // 印在做好的部位上的丝印单也用车缝单页看，手机上收不了它。
+      server.on(
+        sewing,
+        dataReply(sewingDetail(canReceive: true, fromPieces: false)),
+      );
+      expect((await fetchSewingOrder(api, 's-0158')).canReceive, isFalse);
+    });
+
     test('what the cutting room can still send', () async {
       server.on(cutTargets, cutTargetsReply());
       final answer = await fetchCutDispatchTargets(api, 's-0158');

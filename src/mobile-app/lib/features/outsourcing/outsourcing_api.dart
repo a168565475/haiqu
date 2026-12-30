@@ -384,7 +384,8 @@ class SewingOrder implements OrderDetails {
         for (final record in _list(json['dispatch_records'])) _dispatch(record),
       ]),
       canDispatchCut: permissions['can_dispatch_cut'] == true,
-      canReceive: permissions['can_receive'] == true,
+      canReceive:
+          permissions['can_receive'] == true && json['sewing_inputs'] == true,
     );
   }
 
@@ -400,7 +401,7 @@ class SewingOrder implements OrderDetails {
   /// 能不能登记裁床直接发给车缝厂的裁片。
   final bool canDispatchCut;
 
-  /// 能不能登记回货。
+  /// 能不能登记回货。不是拿裁片做的单（如印在做好的部位上的）手机上收不了。
   final bool canReceive;
 
   @override

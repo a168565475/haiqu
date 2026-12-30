@@ -8,6 +8,7 @@ import 'record_summary.dart';
 abstract class RecordForm extends ChangeNotifier {
   DateTime? _date;
   bool _failed = false;
+  bool _loading = false;
   bool _sending = false;
   bool _unanswered = false;
   bool _disposed = false;
@@ -29,7 +30,8 @@ abstract class RecordForm extends ChangeNotifier {
 
   int get total;
 
-  bool get canSubmit => total > 0 && fits && !_sending;
+  /// 正在重取时不能发：看着的还是旧的数，发出去却会带上新的版本号。
+  bool get canSubmit => total > 0 && fits && !_sending && !_loading;
 
   /// 服务器的今天。
   DateTime get today;
@@ -53,6 +55,8 @@ abstract class RecordForm extends ChangeNotifier {
   Future<void> fetch();
 
   Future<void> load() async {
+    _loading = true;
+    changed();
     try {
       await fetch();
       _failed = false;
@@ -62,6 +66,7 @@ abstract class RecordForm extends ChangeNotifier {
     } catch (_) {
       _failed = true;
     }
+    _loading = false;
     changed();
   }
 

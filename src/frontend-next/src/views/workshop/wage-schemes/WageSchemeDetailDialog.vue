@@ -77,6 +77,22 @@ const canCreateChange = computed(() => scheme.value?.status === 'APPROVED'
   ),
   ))
 
+const isDraft = computed(() => ['DRAFT', 'RETURNED'].includes(scheme.value?.status ?? ''))
+const returnReason = computed(() => scheme.value?.status === 'RETURNED'
+  ? scheme.value.events?.filter(event => event.action === 'RETURNED').at(-1)?.comment || '没写原因，可以问一下退回的人。'
+  : '')
+/** 草稿和退回的，只有申请人、撤回人或有全模块修改权限的人能改；和保存时的规则一致 */
+const canEditDraft = computed(() => {
+  const current = scheme.value
+  if (!current || !isDraft.value) return false
+  const { user } = auth
+  if (user?.is_superuser) return true
+  const permission = 'workshop_reporting.change_wagescheme'
+  if (!auth.hasPermission(permission) || !auth.hasPermission('workshop_reporting.submit_wagescheme')) return false
+  if (current.withdrawn_by_me || current.created_by_id === user?.employee?.id) return true
+  return (user?.effective_access?.actions[permission]?.scopes ?? []).some(scope => scope === 'MODULE' || scope === 'ALL')
+})
+
 function schemeStatusClass(status: string) {
   return ({
     APPROVED: 'is-success',
@@ -100,7 +116,7 @@ function updateTableMaxHeight() {
 }
 
 async function openChange() {
-  if (!scheme.value || !canCreateChange.value) return
+  if (!scheme.value || !(canCreateChange.value || canEditDraft.value)) return
   try {
     await router.push({
       name: 'wage-scheme-change',
@@ -108,7 +124,7 @@ async function openChange() {
     })
     visible.value = false
   } catch {
-    ElMessage.error('变更页面打开失败，请稍后重试。')
+    ElMessage.error('修改页面打开失败，请稍后重试。')
   }
 }
 
@@ -214,6 +230,15 @@ onBeforeUnmount(() => linesSectionObserver?.disconnect())
       </ElAlert>
 
       <template v-else-if="scheme">
+        <ElAlert
+          v-if="returnReason"
+          type="warning"
+          show-icon
+          :closable="false"
+          data-testid="wage-return-reason"
+          :title="`退回原因：${returnReason}`"
+          :description="canEditDraft ? undefined : `由${scheme.created_by}改好再提交。`"
+        />
         <section ref="linesSectionRef" class="wage-detail-dialog__section wage-detail-dialog__section--lines">
           <h3>工价明细</h3>
           <ElTable
@@ -284,6 +309,9 @@ onBeforeUnmount(() => linesSectionObserver?.disconnect())
         <ElButton v-if="scheme?.pending_change_id" type="primary"
           @click="router.push({ name: 'wage-scheme-detail', params: { schemeId: scheme.pending_change_id } }); visible = false"
         >继续处理变更</ElButton>
+        <ElButton v-if="canEditDraft" type="primary" data-testid="wage-scheme-edit-button" @click="openChange">
+          修改再提交
+        </ElButton>
         <ElButton
           v-if="canCreateChange"
           type="primary"
@@ -398,6 +426,10 @@ onBeforeUnmount(() => linesSectionObserver?.disconnect())
   height: 100%;
   min-height: 0;
   grid-template-columns: minmax(0, 1fr);
+
+  // 上面有退回原因时，明细占剩下的高度
+  &:has(> .el-alert + .wage-detail-dialog__section) { grid-template-rows: auto minmax(0, 1fr); }
+  > .el-alert { width: auto; margin: 0 0 12px; }
 }
 
 .wage-detail-dialog__section {

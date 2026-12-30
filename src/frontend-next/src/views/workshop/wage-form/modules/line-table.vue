@@ -6,7 +6,6 @@ import type { WageSchemeLine } from '@/types/workshopReporting';
 import { injectWageForm } from '../use-wage-form';
 import { orderText, quantityText } from '../wage-line';
 import type { FormLine } from '../wage-line';
-import PartVariants from './part-variants.vue';
 
 /** 工价明细，全部在表格里直接填；向下键跳到下一行同一列。
     输入框要带 key：列加减时表格会拿旁边列的输入框来用，名称和标记会对不上 */
@@ -24,7 +23,6 @@ const {
   bomChanged,
   operationChanged,
   productsOf,
-  taskProducts,
   removeLine
 } = injectWageForm();
 
@@ -61,20 +59,13 @@ function bomPlaceholder(line: FormLine) {
           :title="row.display_name"
           @change="bomChanged(row)"
         >
+          <!-- 颜色和数量在右边两列，这里不再写 -->
           <ElOption
             v-for="item in lineParts"
             :key="item.id"
-            class="part-option"
             :label="item.variants ? item.label : item.display_label || item.label"
             :value="item.id"
-          >
-            <PartVariants
-              v-if="item.variants"
-              :label="item.label"
-              :variants="item.variants"
-              :all-count="lineParts.length > 3 ? taskProducts.length : 0"
-            />
-          </ElOption>
+          />
         </ElSelect>
         <ElInput v-else v-model="row.display_name" aria-label="名称 / 部位" maxlength="200" />
       </template>
@@ -189,15 +180,6 @@ function bomPlaceholder(line: FormLine) {
     <template #empty>暂无工价明细，可点“添加明细”</template>
   </ElTable>
 </template>
-
-<!-- 下拉浮层挂在页面最外面，样式不能加 scoped -->
-<style lang="scss">
-.el-select-dropdown__item.part-option {
-  height: auto;
-  min-width: 240px;
-  max-width: 420px;
-}
-</style>
 
 <style scoped lang="scss">
 .wage-lines {

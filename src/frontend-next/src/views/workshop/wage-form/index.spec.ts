@@ -509,8 +509,10 @@ describe('工价方案产品上下文切换', () => {
     expect(wrapper.get('[data-testid="wage-total"]').text()).toContain('¥0.5');
     await parts[0]!.get('.el-select__wrapper').trigger('click');
     await flushPromises();
-    const rows = new DOMWrapper(document.body).get('.part-option').findAll('li');
-    expect(rows.map(item => item.text())).toEqual(['暗军绿1,200 把', '藏青800 把']);
+    const [seat] = parts[0]!.findAllComponents({ name: 'ElOption' });
+    expect(seat!.text()).toBe('椅面');
+    const picker = selectByTestId(wrapper, 'wage-part-select');
+    expect(picker.findAllComponents({ name: 'ElOption' }).map(item => item.text())).toEqual(['椅面']);
     await submitForm(wrapper);
     expect(api.create.mock.calls[0]![0].lines).toEqual([
       expect.objectContaining({ operation_id: 'operation-1', bom_line_id: 'sewn-part-1', display_name: '椅面' })

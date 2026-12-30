@@ -4,7 +4,6 @@ import type { SelectInstance } from 'element-plus';
 import { useGuidedDialog, useGuidedFields } from '@/hooks/use-guided-start';
 import { injectWageForm } from '../use-wage-form';
 import { orderText } from '../wage-line';
-import PartVariants from './part-variants.vue';
 
 /** 任务单、车间、工艺和工价方案；选好任务单后产品资料显示在下面一行 */
 const {
@@ -130,19 +129,7 @@ const facts = computed(() => {
         no-data-text="这款没有可做的部位"
         @visible-change="$event || partsPicked()"
       >
-        <ElOption
-          v-for="item in bomItemsForCraft"
-          :key="item.id"
-          class="part-option"
-          :label="item.name"
-          :value="item.id"
-        >
-          <PartVariants
-            :label="item.label"
-            :variants="item.variants"
-            :all-count="bomItemsForCraft.length > 3 ? taskProducts.length : 0"
-          />
-        </ElOption>
+        <ElOption v-for="item in bomItemsForCraft" :key="item.id" :label="item.label" :value="item.id" />
       </ElSelect>
     </ElFormItem>
     <ElFormItem v-if="!isMetalWorkshop" label="工价方案" required>

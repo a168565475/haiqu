@@ -9,6 +9,7 @@ import WageSchemeDetailDialog from './WageSchemeDetailDialog.vue'
 const api = vi.hoisted(() => ({ detail: vi.fn(), withdraw: vi.fn() }))
 const router = vi.hoisted(() => ({ push: vi.fn() }))
 const auth = vi.hoisted(() => ({
+  employeeId: 'employee-me',
   isSuperuser: false,
   permissions: new Set<string>(),
 }))
@@ -19,7 +20,7 @@ vi.mock('vue-router', () => ({
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
-    user: { get is_superuser() { return auth.isSuperuser } },
+    user: { get is_superuser() { return auth.isSuperuser }, employee: { id: auth.employeeId } },
     hasPermission: (permission: string) => auth.permissions.has(permission),
   }),
 }))
@@ -67,6 +68,31 @@ afterEach(() => {
 })
 
 describe('工价详情弹窗', () => {
+  it.each([['employee-me', true], ['employee-other', false]])('退回的工价写明原因，只有能改的人有修改按钮（申请人 %s）', async (creator, editable) => {
+    api.detail.mockResolvedValueOnce({
+      data: { ...scheme, status: 'RETURNED', status_display: '已退回', can_create_change: false, created_by_id: creator, created_by: '申请人甲',
+        events: [{ ...scheme.events[0], action: 'RETURNED', comment: '单价太高' }] },
+      etag: '"3"',
+    })
+    const wrapper = mount(WageSchemeDetailDialog, {
+      attachTo: document.body,
+      props: { modelValue: true, schemeId: 'scheme-1' },
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+    const reason = document.querySelector('[data-testid="wage-return-reason"]')!
+    expect(reason.textContent).toContain('退回原因：单价太高')
+    expect(reason.textContent?.includes('由申请人甲改好再提交')).toBe(!editable)
+    const edit = document.querySelector<HTMLButtonElement>('[data-testid="wage-scheme-edit-button"]')
+    expect(Boolean(edit)).toBe(editable)
+    if (edit) {
+      edit.click()
+      await flushPromises()
+      expect(router.push).toHaveBeenCalledWith({ name: 'wage-scheme-change', params: { schemeId: 'scheme-1' } })
+    }
+    wrapper.unmount()
+  })
+
   it('待审批的原提交人从详情直接打开原申请修改', async () => {
     api.detail.mockResolvedValueOnce({
       data: { ...scheme, status: 'PENDING_APPROVAL', can_withdraw: true, can_create_change: false, scope_craft: { plan_category: 'CUTTING' }, lines: [{

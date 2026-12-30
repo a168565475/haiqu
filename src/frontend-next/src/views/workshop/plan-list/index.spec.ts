@@ -35,7 +35,9 @@ vi.mock('@/api/productionScheduling', () => ({
   fetchSchedulePlanCategories: state.fetchSchedulePlanCategories
 }));
 vi.mock('@/api/workshopReporting', () => ({ fetchPlanWageStatuses: state.fetchPlanWageStatuses }));
-vi.mock('@/views/workshop/wage-schemes/WageSchemeDetailDialog.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('@/views/workshop/wage-schemes/WageSchemeDetailDialog.vue', () => ({
+  default: { props: ['schemeId'], template: '<div data-testid="wage-dialog" :data-scheme="schemeId" />' }
+}));
 
 const item: ScheduleItem = {
   id: 'product-plan-1',
@@ -90,6 +92,29 @@ async function setup() {
 }
 
 describe('作业计划列表', () => {
+  it.each([
+    ['RETURNED', '修改退回的工价'],
+    ['PENDING_APPROVAL', '查看工价']
+  ])('工价 %s 时菜单写“%s”，点开是这份工价', async (status, label) => {
+    state.fetchPlanWageStatuses.mockResolvedValue([
+      {
+        schedule_product_id: item.id,
+        workshop_id: 'w',
+        craft_id: 'c',
+        status,
+        scheme_id: 'scheme-1',
+        can_report: false
+      }
+    ]);
+    const page = await setup();
+    const { actions } = page.getComponent({ name: 'WorkshopPlanTaskActions' }).props();
+    const action = actions.find((entry: { label: string }) => entry.label === label);
+    action.run(item);
+    await flushPromises();
+    expect(page.getComponent('[data-testid="wage-dialog"]').attributes('data-scheme')).toBe('scheme-1');
+    expect(state.push).not.toHaveBeenCalled();
+  });
+
   it('员工派工旁边能打开本车间的员工名单', async () => {
     state.route.name = 'workshop-cutting-plan';
     const page = await setup();

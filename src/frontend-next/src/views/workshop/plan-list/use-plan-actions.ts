@@ -100,7 +100,10 @@ export function usePlanActions(
     const actions: WorkshopPlanAction[] = [];
     const existing = firstByKey(members, row => wageStatus(row)?.scheme_id);
     const available = wageTargets(members, wageStatuses.value);
-    if (existing.length) actions.push({ label: '查看工价', members: existing, run: openWageScheme });
+    if (existing.length) {
+      const returned = existing.every(row => wageStatus(row)?.status === 'RETURNED');
+      actions.push({ label: returned ? '修改退回的工价' : '查看工价', members: existing, run: openWageScheme });
+    }
     if (access.canCreateWageScheme.value && (available.length || !existing.length)) {
       actions.push({
         label: '新建工价',

@@ -15,6 +15,7 @@ from .material_flow import lock_request
 from .models import TubeOutsourcingOrder
 from .part_flow_sources import input_dispatched, part_source_context
 from .plan_models import SewingGroupRecord
+from .plan_services import dispatch_request_stands
 from .sewing_groups import sewing_group_orders, visible_group_plans
 from .tube_selectors import (DISPATCH_PERMISSION, PICKUP_PERMISSION, saved_orders_for_permission, source_factories,
                              source_product)
@@ -106,11 +107,13 @@ def pickup_targets(order, request, permission):
 
 @transaction.atomic
 def pickup_result(request, request_id):
-    """他自己用这个编号登记的拉货在不在。合单那一笔的编号记在合单记录上。"""
+    """他自己用这个编号登记的拉货在不在，作废了的算不在。合单那一笔的编号记在合单记录上。"""
     # 那一笔可能还在保存（手机等不及先断了）：和保存用同一把锁，等它办完再看；等太久返回 503，手机当作还不知道。
     for kind in ('plan-dispatch', 'sewing-group-action'):
         lock_request(kind, request_id)
-    return (TubeOutsourcingOrder.objects.filter(client_request_id=request_id, source_kind='PROCESSOR', is_plan=False,
-                                                created_by_employee=request.employee).exists()
-            or SewingGroupRecord.objects.filter(client_request_id=request_id, kind='DISPATCH', voided_at__isnull=True,
-                                                actor_employee=request.employee).exists())
+    batch = TubeOutsourcingOrder.objects.filter(client_request_id=request_id, source_kind='PROCESSOR', is_plan=False,
+                                                created_by_employee=request.employee).first()
+    if batch:
+        return dispatch_request_stands(batch)
+    return SewingGroupRecord.objects.filter(client_request_id=request_id, kind='DISPATCH', voided_at__isnull=True,
+                                            actor_employee=request.employee).exists()

@@ -415,6 +415,13 @@ def update_plan_quantity(*, order_id, data, request, preview=False):
     return order
 
 
+def dispatch_request_stands(batch):
+    """batch 所在的那一次登记还算不算数：一次可以分几批，全作废了才不算。"""
+    return TubeOutsourcingOrder.objects.filter(plan_id=batch.plan_id,
+        source_snapshot__plan_dispatch_payload_hash=batch.source_snapshot.get('plan_dispatch_payload_hash'),
+    ).exclude(status='CANCELLED').exists()
+
+
 @stock_write_transaction
 def dispatch_plan(*, order_id, data, request, preview=False, permission=DISPATCH_PERMISSION):
     if not request.headers.get('If-Match'):
@@ -426,9 +433,7 @@ def dispatch_plan(*, order_id, data, request, preview=False, permission=DISPATCH
         if existing.plan_id != order_id or existing.source_snapshot.get('plan_dispatch_payload_hash') != payload_hash:
             raise Conflict('相同提交标识已用于不同的委外发货。')
         require_saved_order_access(request, existing.plan, permission)
-        # 这一次登记的各批都作废了：不能回成功，让人以为又记上了。
-        if not TubeOutsourcingOrder.objects.filter(plan_id=order_id, source_snapshot__plan_dispatch_payload_hash=payload_hash
-                                                   ).exclude(status='CANCELLED').exists():
+        if not dispatch_request_stands(existing):  # 不能回成功，让人以为又记上了
             raise Conflict(VOIDED_REQUEST_MESSAGE)
         return existing.plan, False
     order = _lock_plan(order_id, request, permission)

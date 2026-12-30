@@ -132,6 +132,25 @@ class PickupTargetsTests(TargetsFixture, APITestCase):
         self.assertEqual(self.post(body).status_code, 200)
         self.assertTrue(self.result(body['client_request_id']))
 
+    def test_pickup_result_forgets_a_voided_one(self):
+        """仓库作废了的不算登记过：手机再登记一次，会听到“这一笔已被作废，请重新登记。”。"""
+        body = self.body(5)
+        self.assertEqual(self.post(body).status_code, 200)
+        flow.PickupFlowTests.void(self, self.sewing, TubeOutsourcingOrder.objects.get(plan_id=self.sewing['id']).pk)
+        self.assertFalse(self.result(body['client_request_id']))
+        self.assertEqual(self.post(body).status_code, 409)
+
+    def test_pickup_result_goes_by_the_batches_still_standing(self):
+        """一次分两批登记、作废了第一批：剩下那批还在，和再登记一次时的说法一样，还算登记过。"""
+        head = {'client_request_id': str(uuid.uuid4()), 'actual_dispatch_date': str(timezone.localdate())}
+        body = {**head, 'batches': [self.picked(3), self.picked(2)]}
+        self.assertEqual(self.post(body).status_code, 200)
+        first = TubeOutsourcingOrder.objects.get(client_request_id=head['client_request_id'])
+        flow.PickupFlowTests.void(self, self.sewing, first.pk)
+        self.assertEqual((self.result(head['client_request_id']), self.post(body).status_code), (True, 200))
+        flow.PickupFlowTests.void(self, self.sewing, TubeOutsourcingOrder.objects.get(plan_id=self.sewing['id'], status='PROCESSING').pk)
+        self.assertEqual((self.result(head['client_request_id']), self.post(body).status_code), (False, 409))
+
     def test_pickup_result_waits_for_a_save_that_is_still_running(self):
         """手机等不及先断了，那一笔服务器上可能还在存：不能抢先答没登记上，外协会再登一笔。"""
         for kind in ('plan-dispatch', 'sewing-group-action'):  # 单产品、合单各用各的锁

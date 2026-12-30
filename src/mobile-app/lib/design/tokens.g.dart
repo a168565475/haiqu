@@ -176,6 +176,7 @@ class AppSpace {
   double get rowSub => 2;
   double get rowNumber => 8;
   double get sideNumber => 2;
+  double get priceUnit => 3;
   double get plateX => 6;
   double get plateY => 2;
   double get tabTop => 6;
@@ -235,6 +236,7 @@ class AppSpace {
   double get titleTop => 14;
   double get titleBottom => 12;
   double get titleNumber => 2;
+  double get titleNote => 6;
   double get quantity => 9;
   double get quantityGap => 10;
   double get quantityNote => 1;
@@ -251,6 +253,10 @@ class AppSpace {
   double get pickTitle => 6;
   double get pickBottom => 6;
   double get pickNumber => 8;
+  double get writeX => 12;
+  double get writeY => 10;
+  double get writeBottom => 14;
+  double get writeButton => 6;
   double get doneTop => 24;
   double get doneBottom => 18;
   double get doneNumber => 8;
@@ -305,6 +311,7 @@ class AppSize {
   double get quantityHeight => 46;
   double get focusLine => 2;
   double get quantityCursor => 26;
+  double get write => 96;
   double get search => 38;
   double get searchCursor => 21;
   double get iconClear => 20;
@@ -330,6 +337,7 @@ class AppText {
   TextStyle get rowNumber => const TextStyle(fontSize: 14.5, height: 19 / 14.5, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0.3, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
   TextStyle get side => const TextStyle(fontSize: 14, height: 20 / 14, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
   TextStyle get sideNumber => const TextStyle(fontSize: 15.5, height: 20 / 15.5, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get price => const TextStyle(fontSize: 22, height: 26 / 22, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
   TextStyle get plate => const TextStyle(fontSize: 12, height: 16 / 12, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
   TextStyle get tab => const TextStyle(fontSize: 11, height: 15 / 11, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
   TextStyle get tabOn => const TextStyle(fontSize: 11, height: 15 / 11, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);

@@ -4,18 +4,22 @@ import '../theme.dart';
 import 'label.dart';
 import 'num.dart';
 
-/// `.ttl`：登记拉货顶上的产品和任务单号。
+/// `.ttl`：表单、一份工价顶上的产品和任务单号。
 class TitleBlock extends StatelessWidget {
   const TitleBlock({
     super.key,
     required this.name,
     required this.soft,
     required this.number,
+    this.notes = const [],
   });
 
   final String name;
   final String soft;
   final String number;
+
+  /// `.by`：单号下面的小字，一样一行。
+  final List<String> notes;
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +36,16 @@ class TitleBlock extends StatelessWidget {
           bottom: BorderSide(color: tokens.line, width: tokens.size.hairline),
         ),
       ),
-      child: NameAndNumber(name: name, soft: soft, number: number),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          NameAndNumber(name: name, soft: soft, number: number),
+          for (final note in notes) ...[
+            SizedBox(height: tokens.space.titleNote),
+            Label(note, style: tokens.text.rowSub.copyWith(color: tokens.t2)),
+          ],
+        ],
+      ),
     );
   }
 }

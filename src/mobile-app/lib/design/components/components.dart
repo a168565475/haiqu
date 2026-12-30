@@ -25,5 +25,6 @@ export 'qty_row.dart';
 export 'section.dart';
 export 'sub_tabs.dart';
 export 'tab_bar.dart';
+export 'text_sheet.dart';
 export 'title_block.dart';
 export 'workbench.dart';

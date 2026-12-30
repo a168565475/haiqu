@@ -1,3 +1,5 @@
+import '../../core/strings.dart';
+
 /// 外发各屏上的字，照设计稿。
 abstract final class OutsourcingStrings {
   static const title = '外发';
@@ -67,7 +69,6 @@ abstract final class OutsourcingStrings {
 
   static const noAnswer = '没收到结果，再按一次不会登记重复';
   static const notRegistered = '没登记上';
-  static const ok = '知道了';
   static const lastRegistered = '上次那一笔已经登记上了';
   static const lastNotRegistered = '上次那一笔没登记上';
   static const giveUp = '不登记了';
@@ -99,7 +100,5 @@ abstract final class OutsourcingStrings {
   static const fromWarehouse = '仓库发出';
 
   /// `12-29`
-  static String day(DateTime date) =>
-      '${date.month.toString().padLeft(2, '0')}-'
-      '${date.day.toString().padLeft(2, '0')}';
+  static String day(DateTime date) => monthDay(date);
 }

@@ -8,6 +8,7 @@ import '../../core/api_client.dart';
 import '../../core/api_error.dart';
 import '../../core/secure_store.dart';
 import '../../core/session.dart';
+import '../../core/strings.dart';
 import '../../design/components/components.dart';
 import 'outsourcing_api.dart';
 import 'printing_order_page.dart';
@@ -309,7 +310,7 @@ Future<void> _showRegistered(BuildContext context, RecordSummary summary) =>
       context,
       summary,
       title: OutsourcingStrings.lastRegistered,
-      accept: OutsourcingStrings.ok,
+      accept: CommonStrings.ok,
     );
 
 /// “上次那一笔”的弹窗，下面写着是哪一笔。
@@ -339,5 +340,5 @@ Future<void> showNotRegistered(BuildContext context, ApiError error) =>
       context,
       title: OutsourcingStrings.notRegistered,
       text: wordsOf(error),
-      accept: OutsourcingStrings.ok,
+      accept: CommonStrings.ok,
     );

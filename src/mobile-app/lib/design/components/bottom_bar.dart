@@ -68,3 +68,25 @@ class BottomBar extends StatelessWidget {
     );
   }
 }
+
+/// `.act .said`：操作条里没有按钮、只有一句话时，和按钮一样高。
+class SaidText extends StatelessWidget {
+  const SaidText(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: tokens.size.button),
+      child: Center(
+        child: Label(
+          text,
+          textAlign: TextAlign.center,
+          style: tokens.text.kvStrong.copyWith(color: tokens.t2),
+        ),
+      ),
+    );
+  }
+}

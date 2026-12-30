@@ -4,6 +4,7 @@ import '../theme.dart';
 import 'label.dart';
 import 'num.dart';
 import 'section.dart';
+import 'sheet_frame.dart';
 import 'tap.dart';
 
 /// 从底下出来一块让人选。[rows] 里选中时调 `choose`；点外面或按返回是没选。
@@ -26,7 +27,7 @@ Future<T?> showPickSheet<T>(
   ),
 );
 
-/// `.psheet`：白色的一块，上面两个角是圆的。
+/// 从底下出来让人选的那一块。
 class PickSheet extends StatelessWidget {
   const PickSheet({super.key, required this.title, required this.children});
 
@@ -36,46 +37,15 @@ class PickSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final safe = MediaQuery.paddingOf(context);
-    return Material(
-      color: tokens.paper,
-      borderRadius: BorderRadius.vertical(
-        top: Radius.circular(tokens.radius.pickSheet),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height - safe.top,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                tokens.space.page,
-                tokens.space.pickTop,
-                tokens.space.page,
-                tokens.space.pickTitle,
-              ),
-              child: Label(
-                title,
-                style: tokens.text.pickTitle.copyWith(color: tokens.ink),
-              ),
-            ),
-            Flexible(
-              child: SingleChildScrollView(
-                child: LinedRows(
-                  indent:
-                      tokens.space.page +
-                      tokens.size.radio +
-                      tokens.space.rowGap,
-                  children: children,
-                ),
-              ),
-            ),
-            SizedBox(height: tokens.space.pickBottom + safe.bottom),
-          ],
+    return SheetFrame(
+      title: title,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: tokens.space.pickBottom),
+        child: SingleChildScrollView(
+          child: LinedRows(
+            indent: tokens.space.page + tokens.size.radio + tokens.space.rowGap,
+            children: children,
+          ),
         ),
       ),
     );

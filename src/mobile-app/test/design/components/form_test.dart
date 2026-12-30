@@ -126,6 +126,54 @@ void main() {
     expect(controller.text, '138');
   });
 
+  testWidgets('words can be typed in Chinese, passwords and quantities get a '
+      'keyboard of their own', (tester) async {
+    Future<(String, bool)> keyboardOf(Widget field) async {
+      await tester.pumpComponents([field]);
+      await tester.showKeyboard(find.byType(EditableText));
+      final asked = tester.testTextInput.setClientArgs!;
+      return (
+        (asked['inputType'] as Map)['name'] as String,
+        // 安卓上关掉联想就是安全键盘，打不了中文
+        asked['enableSuggestions'] as bool,
+      );
+    }
+
+    final input = TextEditingController();
+    expect(
+      await keyboardOf(InputRow(label: '备注', controller: input, hint: '')),
+      ('TextInputType.text', true),
+    );
+    expect(
+      await keyboardOf(
+        NavBar.search(
+          controller: input,
+          hint: '',
+          onChanged: (_) {},
+          onBack: () {},
+        ),
+      ),
+      ('TextInputType.text', true),
+    );
+    expect(
+      await keyboardOf(SecretRow(label: '密码', controller: input, hint: '')),
+      ('TextInputType.text', false),
+    );
+    expect(
+      await keyboardOf(
+        QtyRow(
+          label: '坐布',
+          note: '',
+          limit: 1,
+          unit: '件',
+          value: 0,
+          onChanged: (_) {},
+        ),
+      ),
+      ('TextInputType.number', false),
+    );
+  });
+
   testWidgets('the hint is level with the label and goes away when typing', (
     tester,
   ) async {

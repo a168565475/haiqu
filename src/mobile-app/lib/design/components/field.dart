@@ -190,7 +190,8 @@ class PlainInput extends StatelessWidget {
       inputFormatters: formatters,
       obscureText: secret,
       autocorrect: false,
-      enableSuggestions: false,
+      // 安卓上关掉联想会被当成“看得见的密码”，弹安全键盘，打不了中文。
+      enableSuggestions: !secret && !digits,
       keyboardType: digits ? TextInputType.number : TextInputType.text,
       textAlign: alignEnd ? TextAlign.end : TextAlign.start,
       style: style.copyWith(color: style.color ?? tokens.ink),

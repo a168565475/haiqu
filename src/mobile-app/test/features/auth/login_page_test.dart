@@ -51,7 +51,7 @@ void main() {
       server.on(login, const FakeReply(400, json: {'detail': '用户名或密码错误'}));
       await fillAndSend(tester);
 
-      expect(find.text('手机号或密码不对'), findsOneWidget);
+      expect(find.text('账号或密码不对'), findsOneWidget);
       expect(passwordIsRed(tester), isTrue);
       expect(typed(tester, phone), '138 0013 8000');
 
@@ -67,7 +67,7 @@ void main() {
     await fillAndSend(tester);
     await tester.enterText(password, 'abc1234');
     await tester.pump();
-    expect(find.text('手机号或密码不对'), findsNothing);
+    expect(find.text('账号或密码不对'), findsNothing);
     expect(passwordIsRed(tester), isFalse);
   });
 
@@ -172,9 +172,16 @@ void main() {
       expect((asked['inputType'] as Map)['name'], 'TextInputType.text');
       expect(asked['textCapitalization'], 'TextCapitalization.none');
       expect(asked['autocorrect'], isFalse);
-      expect(asked['enableSuggestions'], isFalse);
+      // 关掉联想，安卓会弹安全键盘，中文名字打不进去
+      expect(asked['enableSuggestions'], isTrue);
     },
   );
+
+  testWidgets('a login name in Chinese is left as it is', (tester) async {
+    await openLogin(tester);
+    await tester.enterText(phone, '张三');
+    expect(typed(tester, phone), '张三');
+  });
 
   testWidgets('a login name with letters is left as it is', (tester) async {
     await openLogin(tester);

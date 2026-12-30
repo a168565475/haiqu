@@ -62,10 +62,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       brand: CommonStrings.brand,
       children: [
         AppField(
-          label: AuthStrings.phone,
+          label: AuthStrings.account,
           controller: _phone,
           hint: CommonStrings.inputHint,
-          number: true,
           formatters: [PhoneFormat()],
           onChanged: _edited,
         ),

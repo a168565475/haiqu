@@ -4,6 +4,7 @@
 """
 from decimal import Decimal
 
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import APIException
@@ -11,9 +12,12 @@ from rest_framework.exceptions import APIException
 from apps.core.api.concurrency import etag_for_instance
 from apps.core.api.exceptions import _first_message
 
-from .models import TubeOutsourcingOrder
+from .material_flow import lock_request
+from .models import TubeOutsourcingOrder, TubePlanReceipt
 from .part_flow_sources import CutPieceReads, inputs_dispatched, part_source_context
+from .plan_models import SewingGroupRecord
 from .plan_selectors import plan_quantities, receipt_zones
+from .plan_services import dispatch_request_stands
 from .sewing_group_fulfillment import is_sewing_group
 from .sewing_groups import sewing_group_orders
 from .tube_selectors import (RETURN_PERMISSION, require_saved_order_access, saved_orders_for_permission, source_factories,
@@ -121,3 +125,22 @@ def receipt_targets(order, request, *, only=False):
                    'remaining_quantity': max(line.quantity - received, 0)}
     return {'today': str(timezone.localdate()), 'group': is_sewing_group(order), **_receipt_places(),
             'products': [{**_head(plan), 'lines': list(lines(plan))} for plan in plans]}
+
+
+@transaction.atomic
+def request_result(request, request_id, kind):
+    """他自己用这个编号登记的发料（dispatch）、回货（receipt）在不在、在哪张单上；作废了的算不在。"""
+    # 那一笔可能还在保存（手机等不及先断了）：和保存用同一把锁，等它办完再看；等太久返回 503，手机当作还不知道。
+    for lock in (f'plan-{kind}', 'sewing-group-action'):
+        lock_request(lock, request_id)
+    if kind == 'dispatch':
+        batch = TubeOutsourcingOrder.objects.filter(client_request_id=request_id, plan__isnull=False,
+                                                    created_by_employee=request.employee).first()
+        order_id = batch.plan_id if batch and dispatch_request_stands(batch) else None
+    else:
+        order_id = TubePlanReceipt.objects.filter(client_request_id=request_id, voided_at__isnull=True,
+                                                  actor_employee=request.employee).values_list('order_id', flat=True).first()
+    if not order_id:  # 合单那一笔的编号记在合单记录上
+        order_id = SewingGroupRecord.objects.filter(client_request_id=request_id, kind=kind.upper(), voided_at__isnull=True,
+                                                    actor_employee=request.employee).values_list('order_id', flat=True).first()
+    return {'registered': bool(order_id), 'order_id': str(order_id or '')}

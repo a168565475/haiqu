@@ -518,6 +518,8 @@ def receive_plan(*, order_id, data, request, preview=False):
         if existing.order_id != order_id or existing.request_payload_hash != payload_hash:
             raise Conflict('相同提交标识已用于不同的委外入库。')
         require_saved_order_access(request, existing.order, RETURN_PERMISSION)
+        if existing.voided_at:
+            raise Conflict(VOIDED_REQUEST_MESSAGE)
         return existing.order, False
     order = _lock_plan(order_id, request, RETURN_PERMISSION)
     return receive_locked_plan(order, data, request, payload_hash, preview=preview)

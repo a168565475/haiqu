@@ -99,7 +99,7 @@ def group_fulfillment(*, order_id, data, request, kind, permission=None):
     if existing:
         if existing.request_payload_hash != digest:
             raise CorrectionRequestConflict('该提交编号已用于另一笔收发。')
-        if kind == 'DISPATCH' and existing.voided_at:
+        if existing.voided_at:
             raise Conflict(VOIDED_REQUEST_MESSAGE)
         return host, False
     require_matching_etag(request, host)

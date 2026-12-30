@@ -22,7 +22,7 @@ from ..tube_selectors import (powder_stock_fields, CANCEL_PERMISSION, CREATE_PER
 from ..tube_services import create_tube_order
 from ..tube_action_services import confirm_tube_action
 from ..field_dispatch import dispatch_permission, held_permission
-from ..field_selectors import cut_dispatch_targets, receipt_targets, sewing_order
+from ..field_selectors import cut_dispatch_targets, receipt_targets, request_result, sewing_order
 from ..plan_selectors import plan_receipt_preview
 from ..tube_kinds import CUTTING_SOURCES, source_category, output_unit
 from ..warehouse_access import warehouse_read_permission, warehouse_stage, warehouse_tube_orders
@@ -64,6 +64,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
                              'receipt_preview': (VIEW_PERMISSION, RETURN_PERMISSION),
                              'plan_dispatch': (DISPATCH_PERMISSION, PICKUP_PERMISSION, CUT_DISPATCH_PERMISSION), 'plan_receipt': RETURN_PERMISSION,
                              'cut_dispatch_targets': (DISPATCH_PERMISSION, CUT_DISPATCH_PERMISSION), 'receipt_targets': RETURN_PERMISSION,
+                             'request_result': (DISPATCH_PERMISSION, PICKUP_PERMISSION, CUT_DISPATCH_PERMISSION, RETURN_PERMISSION),
                              'sewing_group_materials': DISPATCH_PERMISSION,
                              'plan_quantity': 'outsourcing.change_outsourcingorder',
                              'plan_record_correction': (DISPATCH_PERMISSION, RETURN_PERMISSION),
@@ -369,6 +370,16 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         """登记回货前看的：每个颜色每个部位还差多少，能入哪些仓、默认哪个。"""
         order, only = self._field_order(request, pk, RETURN_PERMISSION)
         return Response({'data': receipt_targets(order, request, only=only)})
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT, parameters=[
+        OpenApiParameter('request_id', OpenApiTypes.UUID, location=OpenApiParameter.PATH),
+        OpenApiParameter('kind', str, location=OpenApiParameter.QUERY, required=True, enum=['dispatch', 'receipt'])])
+    @action(detail=False, methods=['get'], url_path=r'request-result/(?P<request_id>[^/.]+)')
+    def request_result(self, request, request_id=None):
+        """上一笔没收到结果时来问：本人用这个编号登记的发料或回货在不在。"""
+        request_id = serializers.UUIDField().run_validation(request_id)
+        kind = serializers.ChoiceField(choices=['dispatch', 'receipt']).run_validation(request.query_params.get('kind'))
+        return Response({'data': request_result(request, request_id, kind)})
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=['get'], url_path='sewing-group-materials')

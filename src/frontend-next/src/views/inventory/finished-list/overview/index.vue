@@ -5,6 +5,7 @@ import { useElementSize } from '@vueuse/core';
 import { useAuthStore } from '@/stores/auth';
 import PageState from '@/components/page/page-state.vue';
 import type { FinishedOverviewOrder, FinishedPeriodKey } from '@/types/finishedOverview';
+import ClosedOrders from './modules/closed-orders.vue';
 import DispatchSummary from './modules/dispatch-summary.vue';
 import LegacyOrderDialog from './modules/legacy-order-dialog.vue';
 import OrderTable from './modules/order-table.vue';
@@ -80,6 +81,11 @@ defineExpose({ refresh });
               :can-outbound="canOutbound"
               :can-edit-legacy="canEditLegacy"
               @outbound="openOutbound"
+              @edit-legacy="legacyDialog?.open($event)"
+            />
+            <ClosedOrders
+              v-if="canEditLegacy && data.closed_orders?.length"
+              :orders="data.closed_orders"
               @edit-legacy="legacyDialog?.open($event)"
             />
           </section>

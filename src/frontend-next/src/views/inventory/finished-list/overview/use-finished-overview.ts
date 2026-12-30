@@ -26,6 +26,7 @@ export const PERIOD_LABELS: Record<FinishedPeriodKey, string> = {
 };
 
 export const OLD_STOCK_REASONS: Record<OldStockReason, string> = {
+  closed: '不再出了',
   extra: '订单出够了',
   unknown: '不知道订单数',
   waiting: '订单还要'

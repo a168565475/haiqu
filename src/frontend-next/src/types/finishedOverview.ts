@@ -1,6 +1,6 @@
 export type FinishedPeriodKey = 'late' | 'week' | 'next_week' | 'later' | 'undated';
 
-export type OldStockReason = 'extra' | 'unknown' | 'waiting';
+export type OldStockReason = 'closed' | 'extra' | 'unknown' | 'waiting';
 
 export interface FinishedOverviewAge {
   key: '30' | '90' | '180' | '365' | 'more';
@@ -59,6 +59,17 @@ export interface FinishedOverviewOrder {
   note: string;
 }
 
+export interface FinishedOverviewClosedOrder {
+  legacy_id: string;
+  key: string;
+  number: string;
+  products: string;
+  ship_date: string | null;
+  ordered: number | null;
+  shipped: number;
+  stock: number;
+}
+
 export interface FinishedOverviewOldStock {
   key: string;
   number: string;
@@ -110,6 +121,7 @@ export interface FinishedGoodsOverview {
   stock: FinishedOverviewStock;
   periods: FinishedOverviewPeriod[];
   orders: FinishedOverviewOrder[];
+  closed_orders: FinishedOverviewClosedOrder[];
   old_stock: FinishedOverviewOldStock[];
   shipped: FinishedOverviewShipped | null;
 }

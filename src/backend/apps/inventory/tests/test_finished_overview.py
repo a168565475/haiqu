@@ -101,7 +101,7 @@ class FinishedOverviewTests(ScopedActorMixin, APITestCase):
         task = self.task()
         legacy = LegacyFinishedOrder.objects.create(order_number='T9001', order_quantity=99, closed=True)
         self.ship(self.receipt(task.task_number, 4, line=task.products.get()), 2)
-        self.ship(self.receipt('T9001', 3), 1)
+        self.ship(self.receipt('T9001', 3, days=100), 1)
         self.receipt('T90010', 5)
         data = self.read()
         row, = data['orders']
@@ -111,6 +111,8 @@ class FinishedOverviewTests(ScopedActorMixin, APITestCase):
                          [10, 3, 4, 7, 4, 3, 0])
         self.assertEqual(row['places'], [dict(zone='一楼', location='A1-1-1', product='测试椅', color='蓝色', quantity=4)])
         self.assertEqual(data['stock']['unknown'], 5)
+        self.assertEqual(data['closed_orders'], [])
+        self.assertEqual(data['old_stock'][0]['reason'], 'waiting')
         self.assertEqual(self.client.get(detail(legacy)).status_code, 404)
         self.assertEqual(self.client.patch(detail(legacy), {'closed': False}, format='json').status_code, 404)
 
@@ -210,6 +212,30 @@ class FinishedOverviewTests(ScopedActorMixin, APITestCase):
         self.assertEqual(sum(period['need'] for period in data['periods']), 70)
         self.assertEqual(data['stock']['total'], 7)
 
+    def test_closed_orders_include_empty_orders_and_can_be_reopened(self):
+        empty = LegacyFinishedOrder.objects.create(order_number='T9702', closed=True)
+        row = LegacyFinishedOrder.objects.create(order_number='T9701', order_quantity=12, ship_date=TODAY, closed=True)
+        self.ship(self.receipt('HTT9701', 8, days=120), 3)
+        data = self.read()
+        self.assertEqual(data['closed_orders'], [
+            dict(legacy_id=str(row.pk), key='T9701', number='T9701', products='测试椅',
+                 ship_date=str(TODAY), ordered=12, shipped=3, stock=5),
+            dict(legacy_id=str(empty.pk), key='T9702', number='T9702', products='',
+                 ship_date=None, ordered=None, shipped=0, stock=0),
+        ])
+        self.assertEqual(data['orders'], [])
+        self.assertEqual(data['shipped']['partial'], [])
+        self.assertEqual(data['old_stock'][0]['reason'], 'closed')
+
+        url = detail(row)
+        etag = self.client.get(url)['ETag']
+        response = self.client.patch(url, {'closed': False}, format='json', HTTP_IF_MATCH=etag)
+        self.assertEqual(response.status_code, 200, response.data)
+        reopened = self.read()
+        self.assertEqual([r['legacy_id'] for r in reopened['closed_orders']], [str(empty.pk)])
+        self.assertEqual([r['legacy_id'] for r in reopened['orders']], [str(row.pk)])
+        self.assertEqual(reopened['old_stock'][0]['reason'], 'waiting')
+
     def test_unknown_closed_overshipped_samples_and_age_boundaries(self):
         LegacyFinishedOrder.objects.create(order_number='T9001')
         LegacyFinishedOrder.objects.create(order_number='T9002', order_quantity=100, closed=True)
@@ -227,7 +253,7 @@ class FinishedOverviewTests(ScopedActorMixin, APITestCase):
         self.assertEqual([stock[k] for k in ('total', 'orders', 'old', 'unknown', 'extra')], [13, 3, 10, 8, 5])
         self.assertEqual([r['quantity'] for r in stock['ages']], [1, 2, 6, 3, 1])
         self.assertEqual([(r['quantity'], r['days'], r['reason']) for r in data['old_stock']],
-                         [(5, 366, 'unknown'), (4, 100, 'extra'), (1, 200, 'extra')])
+                         [(5, 366, 'unknown'), (4, 100, 'closed'), (1, 200, 'extra')])
 
     def test_sunday_monday_and_undated(self):
         sunday = date(2027, 1, 3)
@@ -268,6 +294,7 @@ class FinishedOverviewTests(ScopedActorMixin, APITestCase):
 
     def test_read_permissions_and_workshop_only(self):
         legacy = LegacyFinishedOrder.objects.create(order_number='T9001', order_quantity=15)
+        closed = LegacyFinishedOrder.objects.create(order_number='T9701', closed=True)
         self.ship(self.receipt('T9001', 6), 2)
         self.scoped_actor()
         self.assertEqual(self.client.get(ROOT).status_code, 403)
@@ -279,12 +306,14 @@ class FinishedOverviewTests(ScopedActorMixin, APITestCase):
         data = self.read()
         self.assertIsNone(data['shipped'])
         self.assertEqual(data['orders'][0]['need'], 13)
+        self.assertEqual([r['legacy_id'] for r in data['closed_orders']], [str(closed.pk)])
         self.assertEqual(self.client.patch(detail(legacy), {'closed': True}, format='json').status_code, 403)
 
     def test_followed_does_not_reveal_legacy_other_tasks_or_mixed_outbound(self):
         task = self.task()
         other = self.task('HTT9002')
         legacy = LegacyFinishedOrder.objects.create(order_number='T9003', order_quantity=15)
+        LegacyFinishedOrder.objects.create(order_number='T9701', closed=True)
         self.receipt('T9003', 6)
         mixed = self.ship(self.receipt(task.task_number, 5, line=task.products.get()), 1)
         self.ship(self.receipt(other.task_number, 10, line=other.products.get()), 1, outbound=mixed)
@@ -294,6 +323,7 @@ class FinishedOverviewTests(ScopedActorMixin, APITestCase):
         self.grant(VIEW_OUT, 'FOLLOWED')
         data = self.read()
         self.assertEqual([r['key'] for r in data['orders']], ['T9001'])
+        self.assertEqual(data['closed_orders'], [])
         self.assertEqual(data['stock']['total'], 4)
         self.assertEqual(data['shipped']['recent'], [])
         self.assertEqual(data['shipped']['partial'], [])
@@ -327,8 +357,10 @@ class FinishedOverviewTests(ScopedActorMixin, APITestCase):
             task = self.task(f'HTT92{i}')
             self.ship(self.receipt(task.task_number, 6, line=task.products.get()), 1)
             LegacyFinishedOrder.objects.create(order_number=f'T93{i}', order_quantity=2)
+            LegacyFinishedOrder.objects.create(order_number=f'T97{i}', closed=True)
             if i in (0, 20):
                 with self.assertNumQueries(5):
                     data = finished_overview(request)
                 self.assertEqual(len(data['orders']), (i + 1) * 2)
+                self.assertEqual(len(data['closed_orders']), i + 1)
                 self.assertEqual(len(data['shipped']['recent']), min(i + 1, 20))

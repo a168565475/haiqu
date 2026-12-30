@@ -47,7 +47,7 @@ async function load(id: string) {
   }
 }
 
-function open(order: FinishedOverviewOrder) {
+function open(order: Pick<FinishedOverviewOrder, 'legacy_id' | 'number'>) {
   if (!order.legacy_id) return;
   orderId.value = order.legacy_id;
   orderNumber.value = order.number;

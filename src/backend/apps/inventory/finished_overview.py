@@ -246,7 +246,7 @@ def finished_overview(request):
     stock = _stock(request, orders, today)
     shipped, visible_totals = _shipments(request, orders, today, monday, unrestricted)
     periods = {key: dict(key=key, orders=0, need=0, ready=0, short=0) for key in PERIODS}
-    pending, old = [], []
+    pending, closed_orders, old = [], [], []
     for key, order in orders.items():
         amounts = order.quantities()
         identity = dict(key=key, number=order.number, products='、'.join(filter(None, order.products)))
@@ -255,8 +255,16 @@ def finished_overview(request):
             stock['extra'] += amounts['extra'] or 0
             if order.ordered is None:
                 stock['unknown'] += amounts['stock']
+        if order.closed:
+            closed_orders.append(dict(**identity, legacy_id=order.legacy_id, ship_date=order.ship_date,
+                                      ordered=order.ordered, shipped=amounts['shipped'], stock=amounts['stock']))
         if order.days:
-            reason = 'unknown' if amounts['need'] is None else 'waiting' if amounts['need'] else 'extra'
+            if order.closed:
+                reason = 'closed'
+            elif amounts['need'] is None:
+                reason = 'unknown'
+            else:
+                reason = 'waiting' if amounts['need'] else 'extra'
             old.append(dict(**identity, quantity=order.old_zones.total(), days=order.days,
                             zones='、'.join(order.old_zones), reason=reason))
         if not amounts['need']:
@@ -270,13 +278,14 @@ def finished_overview(request):
         pending.append(dict(**identity, **amounts, period=period, ship_date=order.ship_date, places=places,
                             task_id=order.task_id, legacy_id=order.legacy_id, receipt_ids=order.receipt_ids, note=order.note))
     pending.sort(key=lambda row: (row['ship_date'] or date.max, row['number']))
+    closed_orders.sort(key=lambda row: row['number'])
     if shipped is not None:
         fields = ('key', 'number', 'products', 'ordered', 'shipped', 'stock', 'short')
         shipped['partial'] = [{k: row[k] for k in fields} for row in pending
                               if row['shipped'] and visible_totals[row['key']] == row['shipped']]
     old.sort(key=lambda row: (-row['quantity'], row['number']))
     return dict(as_of=today, week_start=monday, week_end=sunday, stock=stock, periods=list(periods.values()),
-                orders=pending, old_stock=old[:50], shipped=shipped)
+                orders=pending, closed_orders=closed_orders, old_stock=old[:50], shipped=shipped)
 
 
 def legacy_order(request, pk, *, lock=False):

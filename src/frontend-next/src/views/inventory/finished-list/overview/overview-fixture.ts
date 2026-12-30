@@ -111,6 +111,7 @@ export function sampleOverview(overrides: Partial<FinishedGoodsOverview> = {}): 
         note: ''
       }
     ],
+    closed_orders: [],
     old_stock: Array.from({ length: 12 }, (_, idx) => ({
       key: `T800${idx}`,
       number: `T800${idx}`,

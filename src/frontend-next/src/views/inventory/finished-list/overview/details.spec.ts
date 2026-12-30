@@ -133,9 +133,10 @@ describe('按单找货', () => {
 });
 
 describe('库存和出库', () => {
-  it('按在库总量显示 90 天占比，五档、各楼层和长品名均可读，三种原因和全部单可展开', async () => {
+  it('按在库总量显示 90 天占比，五档、各楼层和长品名均可读，四种原因和全部单可展开', async () => {
     const { stock, old_stock: oldStock } = sampleOverview();
     oldStock[0].products = '测试品甲、测试品乙、'.repeat(8);
+    oldStock[3].reason = 'closed';
     const view = mount(StockSection, { props: { stock, oldStock } });
     expect(view.get('.older').text()).toContain('64%');
     expect(view.get('.older').text()).toContain('3,200 件');
@@ -147,6 +148,7 @@ describe('库存和出库', () => {
     expect(old.text()).toContain('订单出够了');
     expect(old.text()).toContain('不知道订单数');
     expect(old.text()).toContain('订单还要');
+    expect(old.findAll('li')[3].text()).toContain('不再出了');
     await old.get('header button').trigger('click');
     expect(old.findAll('li')).toHaveLength(12);
     await old.get('header button').trigger('click');

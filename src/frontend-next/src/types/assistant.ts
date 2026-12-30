@@ -76,19 +76,15 @@ export interface AssistantTodoGroup {
   hint: string;
   /** 打开页面后接着带他办；没有引导或他办不了的不给 */
   guide?: AssistantGuide;
+  /** 已经过了日子的：单独列，不算进数字 */
+  late?: boolean;
 }
 
-/** 小助手上的数字：每类只有条数，没有明细。菜单角标已经有的不再算，写明用哪一个 */
 export interface AssistantTodoNumbers {
-  groups: Array<
-    Pick<AssistantTodoGroup, 'label' | 'path' | 'guide'> & {
-      count?: number;
-      /** 在菜单角标的哪一份里、叫什么 */
-      badge?: ['counts' | 'plans' | 'outsourcing', string];
-    }
-  >;
   /** 没看的消息有几条 */
   unread: number;
+  /** “查我的待办”开着没有；关了的，小助手上不放待办的数字 */
+  listed: boolean;
 }
 
 export interface AssistantFile {

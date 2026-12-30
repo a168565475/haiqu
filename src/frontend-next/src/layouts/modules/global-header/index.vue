@@ -16,6 +16,7 @@ import BrandLogo from '../global-menu/brand-logo.vue';
 import TopMenu from '../global-menu/top-menu.vue';
 import ThemeDrawer from '../theme-drawer/index.vue';
 import HeaderBreadcrumb from './header-breadcrumb.vue';
+import MyTodosLink from './my-todos-link.vue';
 import RefreshButton from './refresh-button.vue';
 
 const props = defineProps<{ menu: ErpMenu; switchBusy: boolean; switchError: string }>();
@@ -88,6 +89,7 @@ function handleCommand(command: string) {
       <div class="flex-1"></div>
     </template>
     <RefreshButton />
+    <MyTodosLink />
     <AssistantButton />
     <!-- 用得了智能体的，消息在智能体里看 -->
     <HeaderMessages v-if="assistant.checked && !assistant.hasMessages" />

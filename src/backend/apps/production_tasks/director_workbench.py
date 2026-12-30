@@ -125,16 +125,17 @@ def group_progress(plans, craft, shop, schemes, sewing, totals, last, today):
 
 
 def late_plan_tasks(request, today):
-    """各车间计划里逾期没做完的生产任务，键是计划类别；没有报工查看权限的车间无法判断，不返回。"""
+    """各车间计划里逾期没做完的生产任务：{计划类别: {任务: 最早该哪天做完}}；没有报工查看权限的车间无法判断，不返回。"""
     result = {}
     for workshop in director_scopes(request):
         board = DirectorWorkbench(request, workshop, today)
         if not board.can_report:
             continue
-        result.update({category: set() for category in CATEGORY_GROUPS[workshop]})
+        result.update({category: {} for category in CATEGORY_GROUPS[workshop]})
         for row in board.plans():
             if in_category(row, "late", today):
-                result[row["category"]].add(row["task_id"])
+                late = result[row["category"]]
+                late[row["task_id"]] = min(row["due_date"], late.get(row["task_id"], row["due_date"]))
     return result
 
 

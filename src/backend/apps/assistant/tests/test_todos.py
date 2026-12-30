@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.response import Response
 
 from apps.ai_gateway.llm.chat import FakeChatClient
@@ -94,6 +95,46 @@ class NumbersTests(TodoCase):
             filled = [(row["label"], count, row["path"]) for row in rows if (count := row["count"] if "count" in row else badges[row["badge"][0]].get(row["badge"][1]))]
             with self.subTest(who):
                 self.assertEqual(filled, [(row["label"], row["count"], row["path"]) for row in self.groups(who).values()])
+
+    def test_my_todos_page_needs_no_assistant(self):
+        """“我的待办”页：没开智能体的人也有，条数和待办卡一样；过了日子的几类标出来，“去办”不带筛选。"""
+        self.assertEqual(self.client_for(Employee.objects.get(pk=self.people["buyer"])).get(BASE + "todos/").status_code, 403)
+        for who in EVERYONE:
+            client = self.client_for(Employee.objects.get(pk=self.people[who]))
+            page, numbers = (client.get("/api/v1/my-todos/", query).data["data"] for query in ({}, {"own": "1"}))
+            badges = menu_todos(actor_for(self.people[who]))
+            filled = {row["label"]: count for row in numbers["groups"] if (count := row["count"] if "count" in row else badges[row["badge"][0]].get(row["badge"][1]))}
+            with self.subTest(who):
+                self.assertEqual((page["failed"], {row["label"]: row["count"] for row in page["groups"]}), ([], filled))
+                self.assertEqual(filled, {row["label"]: row["count"] for row in self.groups(who).values()})
+                self.assertEqual({row["label"] for row in page["groups"] if row["late"]}, {label for label in filled if label.startswith("逾期")})
+                self.assertFalse([row["path"] for row in page["groups"] if "?" in row["path"]])
+
+    def test_the_robot_may_ask_for_unread_only(self):
+        with patch("apps.assistant.todos.numbers", side_effect=AssertionError("又算了一遍")):
+            found = self.boss.get(BASE + "todos/", {"unread": "1"}).data["data"]
+        self.assertEqual((found["groups"], found["listed"]), ([], True))
+        AssistantSettings.objects.update(disabled_tools=["my_todos"])
+        self.assertFalse(self.boss.get(BASE + "todos/", {"unread": "1"}).data["data"]["listed"])
+
+    def test_wages_to_approve_are_listed_on_the_page_only(self):
+        rows = [{"id": "7", "production_task": {"task_number": "HT90001"}, "product": {"name": "折叠椅"}, "scope_craft": {"name": "车缝"}, "created_by": "主管甲", "declared_total": "7.77"}]
+        with patch("apps.workshop_reporting.api.views.WageSchemeViewSet.list", lambda view, request: Response({"data": rows, "meta": {"total": 1}})):
+            page = todos.page(actor_for(self.people["manager"]))[0]
+            told = self.todos("manager")
+        self.assertEqual(next(row["rows"] for row in page if row["label"] == "待审批的工价方案"),
+                         [{"number": "HT90001", "title": "折叠椅 车缝", "note": "主管甲 交的", "path": "/workshop/wage-schemes?detail=7"}])
+        self.assertNotIn("主管甲", json.dumps([told.result, told.action], ensure_ascii=False))
+
+    def test_late_plans_say_the_planned_day(self):
+        """逾期的是计划日期，不是交期：写计划哪天做完，早的在前。"""
+        for group in todos.page(actor_for(self.people["manager"]))[0]:
+            if "作业计划" in group["label"]:
+                notes = [row["note"].split("，")[0] for row in group["rows"]]
+                days = [note.removeprefix("计划 ").removesuffix(" 做完") for note in notes]
+                with self.subTest(group["label"]):
+                    self.assertEqual(notes, [f"计划 {day} 做完" for day in sorted(days)])
+                    self.assertLess(max(days), str(timezone.localdate()))
 
     def test_one_badge_is_counted_once(self):
         seen = []
@@ -335,7 +376,8 @@ class WhatHeSeesTests(TodoCase):
             "purchase-inbounds": "/purchase-inbound?status=WAITING_RECEIPT", "purchase-receipt-records": "/purchase-inbound/records",
             "warehouse-outsourcing": "/warehouse/outsourcing?waiting=1", "material-issues": "/workshop/material-issues?status=PENDING_REVIEW",
             "semi-receipt-records": "/inventory/semi-finished/receipts?pending=1", "workshop-outsourcing": "/workshop/outsourcing",
-            "outreach-sequences": "/outreach/sequences", "待审批的工价方案": "/workshop/wage-schemes?status=TO_APPROVE", "等着核实的打卡报工": "/workshop/work-reports"})
+            "outreach-sequences": "/outreach/sequences", "待审批的工价方案": "/workshop/wage-schemes?status=TO_APPROVE", "等着核实的打卡报工": "/workshop/work-reports",
+            "等我审的合同": "/business-purchasing/orders", "等我批的付款": "/business-purchasing/payments"})
         for kind in todos.KINDS:  # 打开的就是接得住引导的那一页
             if kind.guide:
                 self.assertEqual(LIST_PAGES[GUIDES[kind.guide].pages[0]].path, kind.path, kind.label)

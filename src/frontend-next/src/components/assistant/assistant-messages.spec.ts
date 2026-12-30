@@ -4,19 +4,15 @@ import { createPinia, setActivePinia } from 'pinia';
 import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/assistant';
+import { fetchMyTodoNumbers } from '@/api/myTodos';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { CHECK_EVERY, useAssistantMessagesStore } from '@/store/modules/assistant-messages';
 import { useMenuTodoStore } from '@/store/modules/menu-todos';
 import { localStg } from '@/utils/storage';
 import { useAuthStore } from '@/stores/auth';
 import { guideRequested, requestGuide } from '@/components/guide/guide-request';
-import type {
-  AssistantMessage,
-  AssistantPick,
-  AssistantPickField,
-  AssistantShortcuts,
-  AssistantTodoNumbers
-} from '@/types/assistant';
+import type { MyTodoNumber } from '@/types/myTodos';
+import type { AssistantMessage, AssistantPick, AssistantPickField, AssistantShortcuts } from '@/types/assistant';
 import AssistantWindow from './assistant-window.vue';
 import { message, runningTurn } from './message-fixture';
 import MascotFace from './mascot-face.vue';
@@ -25,7 +21,9 @@ import { HOP, IDLE, TALK } from './use-mascot-talk';
 
 vi.mock('@/api/assistant');
 vi.mock('@/api/menuTodos');
+vi.mock('@/api/myTodos');
 const mocked = vi.mocked(api);
+const numbers = vi.mocked(fetchMyTodoNumbers);
 const page = { template: '<div />' };
 const report = { title: '登记报工', path: '/workshop/reports', guide: { name: '报工', key: 'report', keyword: '' } };
 const wage = { title: '新建工价', path: '/workshop/wages', guide: { name: '定工价', key: 'wage', keyword: '' } };
@@ -41,9 +39,13 @@ const watched = (values: Partial<AssistantMessage> = {}) =>
   message({ source: 'WATCH', source_label: '我帮你盯的', title: 'HT90001 的喷塑回齐了', ...values });
 
 let mounted: Awaited<ReturnType<typeof start>>;
-const noTodos: AssistantTodoNumbers = { groups: [], unread: 0 };
+interface Given {
+  groups: MyTodoNumber[];
+  unread: number;
+}
+const noTodos: Given = { groups: [], unread: 0 };
 /** 前两类用菜单角标的数，第三类是另算的，第四类他没有权限（角标里没有） */
-const waiting = (unread = 0): AssistantTodoNumbers => ({
+const waiting = (unread = 0): Given => ({
   unread,
   groups: [
     { label: '逾期没到的采购', path: '/other', badge: ['counts', 'purchase-tracking'] },
@@ -74,7 +76,10 @@ async function start({
   });
   await router.push(path);
   mocked.fetchShortcuts.mockResolvedValue(given);
-  mocked.fetchTodoNumbers.mockResolvedValue(todos);
+  if (todos) {
+    mocked.fetchTodoNumbers.mockResolvedValue({ unread: todos.unread, listed: true });
+    numbers.mockResolvedValue(todos.groups);
+  } else numbers.mockRejectedValue(new Error('没取到'));
   mocked.fetchNewMessages.mockResolvedValueOnce(news).mockResolvedValue([]);
   mocked.fetchMessages.mockResolvedValue({ data: news, count: news.length, page: 1, unread: news.length });
   mocked.fetchAssistantStatus.mockResolvedValue({
@@ -187,11 +192,11 @@ describe('小助手提醒等着办的事', () => {
     menu.outsourcing = { SEWING: 1 }; // 角标一变就跟着变，不用再取
     await flushPromises();
     expect(count().text()).toBe('4');
-    expect(mocked.fetchTodoNumbers).toHaveBeenCalledOnce();
-    mocked.fetchTodoNumbers.mockResolvedValue({
-      groups: [{ label: '派给我的工作', count: 3, path: '/other' }],
-      unread: 3
-    });
+    expect(numbers).toHaveBeenCalledOnce();
+    numbers.mockResolvedValue([
+      { label: '派给我的工作', count: 3, path: '/other' },
+      { label: '逾期的车缝作业计划', count: 9, path: '/other', late: true } // 过了日子的不算进数字
+    ]);
     menu.changes += 1;
     await flushPromises();
     expect(count().text()).toBe('3');
@@ -215,6 +220,7 @@ describe('小助手提醒等着办的事', () => {
     mounted.wrapper.unmount();
     localStorage.clear();
     mocked.fetchTodoNumbers.mockReset();
+    numbers.mockReset();
     mounted = await start({ news: [watched()], todos: undefined as never });
     await wait(HOP);
     expect(mounted.bubble().text()).toBe('HT90001 的喷塑回齐了');

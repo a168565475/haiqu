@@ -14,6 +14,7 @@ import { message } from '@/components/assistant/message-fixture';
 import DesktopBridge from './desktop-bridge.vue';
 
 vi.mock('@/api/assistant');
+vi.mock('@/api/myTodos', () => ({ fetchMyTodoNumbers: async () => [] }));
 vi.mock('@/api/notifications');
 
 const now = Date.parse('2026-12-01T01:00:00Z');
@@ -102,7 +103,7 @@ beforeEach(() => {
       return vi.fn();
     }
   });
-  vi.mocked(api.fetchTodoNumbers).mockResolvedValue({ groups: [], unread: 0 });
+  vi.mocked(api.fetchTodoNumbers).mockResolvedValue({ unread: 0, listed: true });
   vi.mocked(api.fetchMessages).mockResolvedValue({ data: [], count: 0, page: 1, unread: 0 });
   read.mockResolvedValue([]);
   unread.mockResolvedValue(0);

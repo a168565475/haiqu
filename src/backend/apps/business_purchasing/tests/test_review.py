@@ -160,3 +160,20 @@ class ReviewTests(BusinessPurchasingCase):
         saved = self.save(self.sales, saved, purchaser=None)
         self.save(self.sales, saved, purchaser=str(self.buyer_person.employee.pk))
         self.assertEqual(NotificationEvent.objects.count(), 1)
+
+    def test_my_todos_follow_whose_turn_it_is(self):
+        """“我的待办”：交上来的在审的人那里，审完就没有；自己交的不算，业务员没有这一类。"""
+        def todos(client):
+            rows = client.get("/api/v1/my-todos/").data["data"]["groups"]
+            return {row["label"]: row for row in rows}
+
+        pk = self.handed_over()
+        self.assertNotIn("等我审的合同", todos(self.one))
+        self.assertEqual(self.hand_in(pk).status_code, 200)
+        found = todos(self.one)["等我审的合同"]
+        self.assertEqual((found["count"], found["late"], found["path"]), (1, False, "/business-purchasing/orders"))
+        self.assertEqual((found["rows"][0]["number"], found["rows"][0]["path"]), ("T1", f"/business-purchasing/orders/{pk}"))
+        for client in (self.sales, self.buyer_person):
+            self.assertNotIn("等我审的合同", todos(client))
+        self.assertEqual(self.act(self.one, pk, "review/approve").status_code, 200)
+        self.assertNotIn("等我审的合同", todos(self.one))

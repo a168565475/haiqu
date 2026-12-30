@@ -117,6 +117,12 @@ export const workbenchRoutes: RouteRecordRaw[] = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/my-todos',
+    name: 'my-todos',
+    component: () => import('@/views/my-todos/index.vue'),
+    meta: { requiresAuth: true, layout: 'erp', headerTitle: '我的待办', breadcrumbs: [{ label: '我的待办' }] }
+  },
+  {
     path: '/factory-work',
     name: 'factory-work',
     component: () => import('@/views/factory-work/list/index.vue'),

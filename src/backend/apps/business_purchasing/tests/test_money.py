@@ -258,6 +258,20 @@ class ApprovalStepTests(MoneyCase):
         self.assertEqual(self.act(self.cashier, self.payment, "pay", paid_on=TODAY, file_ids=[]).data["data"]["status"], "PAID")
         self.assertIn("T26001 的定金 1,000.20 已经付了", self.titles(self.follower))
 
+    def test_my_todos_go_from_one_to_the_next(self):
+        """“我的待办”里等我批的付款：只在轮到的那一级，批完到下一级；申请的人、付款的人没有。"""
+        def todo(client):
+            return next((row for row in client.get("/api/v1/my-todos/").data["data"]["groups"] if row["label"] == "等我批的付款"), None)
+
+        found = todo(self.first)
+        self.assertEqual((found["count"], found["path"], found["rows"]), (1, "/business-purchasing/payments", [
+            {"number": "T26001", "title": "定金 1,000.20", "note": f"{self.follower.employee.display_name} 申请的", "path": "/business-purchasing/payments"}]))
+        self.assertEqual([todo(client) for client in (self.last, self.cashier, self.follower)], [None] * 3)
+        self.act(self.first, self.payment, "approve")
+        self.assertEqual((todo(self.first), todo(self.last)["count"]), (None, 1))
+        self.act(self.last, self.payment, "approve")
+        self.assertIsNone(todo(self.last))
+
     def test_who_approves_can_open_the_contract(self):
         self.assertEqual(self.first.get(f"{ROOT}orders/{self.pk}/").status_code, 403)
         checker = self.person("只看自己的", {"view_bizorder": "OWN"})

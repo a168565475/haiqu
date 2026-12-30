@@ -27,6 +27,8 @@ from .tool_queries import PAUSED, Found, paused_among
 
 logger = logging.getLogger(__name__)
 SOME = 8  # 每类最多列几条
+WAGES = "/workshop/wage-schemes"
+PAYMENTS = "/business-purchasing/payments"
 MANY = 20  # 后面能一起办的，多列一些，好说“这几项都……”
 
 
@@ -37,6 +39,11 @@ def _row(number, title="", note="", path="") -> dict:
 
 def _text(*parts) -> str:
     return " ".join(filter(None, parts))
+
+
+def _names(names) -> str:
+    """同名的几款只写一次，最多写三个。"""
+    return "、".join(list(dict.fromkeys(names))[:3])
 
 
 def _by_task(rows, title, note) -> list[dict]:
@@ -139,8 +146,9 @@ def _late_plans(category):
         from apps.production_tasks.models import ProductionTask
 
         late = late_plan_tasks(actor, today).get(category, ())
-        tasks = ProductionTask.objects.filter(pk__in=late).order_by("delivery_date", "task_number")
-        return [_row(task.task_number, "、".join(task.products.values_list("product_name_snapshot", flat=True)[:3]), f"交期 {task.delivery_date}") for task in tasks[:SOME]]
+        due = {str(pk): day for pk, day in late.items()} if late else {}
+        tasks = sorted(ProductionTask.objects.filter(pk__in=list(due)), key=lambda task: (due[str(task.pk)], task.task_number))
+        return [_row(task.task_number, _names(task.products.values_list("product_name_snapshot", flat=True)), f"计划 {due[str(task.pk)]} 做完") for task in tasks[:SOME]]
 
     return rows
 
@@ -186,22 +194,60 @@ def _to_schedule(actor, today):
         return None
     with as_page(actor, ProductionScheduleViewSet, "task_candidates", "本人没有查看排产的权限。") as view:
         page = view.task_candidates(actor).data
-    return page["meta"]["total"], [_row(task["task_number"], "、".join(product["product_name"] for product in task["product_summaries"][:3]), f"交期 {task['delivery_date']}")
+    return page["meta"]["total"], [_row(task["task_number"], _names(product["product_name"] for product in task["product_summaries"]), f"交期 {task['delivery_date']}")
                                    for task in page["data"]]
 
 
-def _wages_to_approve(actor, today):
+def _wage_page(actor, size=1):
     from apps.workshop_reporting.api.views import WageSchemeViewSet
 
     if not has_permission(actor, "workshop_reporting.approve_wagescheme"):
         return None
     with as_page(actor, WageSchemeViewSet, "list", "本人没有查看工价方案的权限。") as view:
         # 厂长和总经理各看各的：只算现在轮到本人批的
-        actor.query_params = {"status": "TO_APPROVE", "page_size": "1"}
+        actor.query_params = {"status": "TO_APPROVE", "page_size": str(size)}
         try:
-            return view.list(actor).data["meta"]["total"], []
+            return view.list(actor).data
         finally:
             actor.query_params = {}
+
+
+def _wages_to_approve(actor, today):
+    page = _wage_page(actor)
+    return None if page is None else (page["meta"]["total"], [])
+
+
+def _wage_rows(actor, today):
+    return [_row(row["production_task"]["task_number"], _text(row["product"]["name"], row["scope_craft"]["name"]), f"{row['created_by']} 交的", f"{WAGES}?detail={row['id']}")
+            for row in _wage_page(actor, SOME)["data"]]
+
+
+def _business_purchasing(what, code):
+    """业务采购的单子，只给条数；明细见 ``_business_rows``。"""
+    def query(actor, today):
+        from apps.business_purchasing import permissions, todos
+
+        if not permissions.enabled() or not getattr(todos, code)(actor):
+            return None
+        return len(getattr(todos, what)(actor)), []
+
+    return query
+
+
+def _contract_rows(actor, today):
+    from apps.business_purchasing.todos import contracts_to_review
+
+    return [_row(order.order_no, "盖章合同", f"{timezone.localdate(order.review_sent_at)} 交的" if order.review_sent_at else "", f"/business-purchasing/orders/{order.pk}")
+            for order in contracts_to_review(actor)[:SOME]]
+
+
+def _payment_rows(actor, today):
+    from apps.business_purchasing.todos import payments_to_approve
+
+    return [_row(payment.order.order_no if payment.order_id else payment.sample.sample_no, f"{payment.get_kind_display()} {payment.amount:,.2f}",
+                 f"{payment.applied_by.display_name} 申请的",
+                 PAYMENTS)  # 在付款页点开就能批；批的人不一定打得开订单
+            for payment in payments_to_approve(actor)[:SOME]]
 
 
 def _punches(actor, today):
@@ -226,6 +272,8 @@ class Kind:
     show: int = SOME
     guide: str = ""  # “去办”打开页面后接哪项操作引导，见 page_guides；他办不了的不接
     sales: bool = False  # 业务那边的：厂长查下面的人时不列
+    late: bool = False  # 已经过了日子的：单独列，不算进“我的待办”的数字
+    page_rows: Callable | None = None  # 涉及价格的，明细只给本人在“我的待办”页看，不过模型
 
 
 KINDS = (
@@ -235,21 +283,23 @@ KINDS = (
     Kind("等着排产的任务", "/workshop/scheduling/new", query=_to_schedule,
          hint=("schedule-create", "说“给某张单排产”，再说材料、金工、车缝、成品四个日期和工艺，我来备好排产单。")),
     Kind("还没下完单的采购单", "/purchase-orders", _purchases_to_order, "purchase-orders"),
-    Kind("逾期没到的采购", "/purchase-tracking?risk=OVERDUE", _overdue_purchases, "purchase-tracking"),
+    Kind("逾期没到的采购", "/purchase-tracking?risk=OVERDUE", _overdue_purchases, "purchase-tracking", late=True),
     Kind("待收货的采购", "/purchase-inbound?status=WAITING_RECEIPT", _inbounds, "purchase-inbounds"),
     Kind("待检验的到货", "/purchase-inbound/records", _checks, "purchase-receipt-records"),
     Kind("该发出或收回的委外单", "/warehouse/outsourcing?waiting=1", _warehouse_outsourcing, "warehouse-outsourcing"),
     Kind("待审核的领料", "/workshop/material-issues?status=PENDING_REVIEW", _issues, "material-issues"),
     Kind("待确认的半成品入库", "/inventory/semi-finished/receipts?pending=1", _semi_receipts, "semi-receipt-records"),
-    *(Kind(f"逾期的{name}作业计划", f"/workshop/plans/{page}?late=1", _late_plans(category), "workshop-internal-plan", category)
+    *(Kind(f"逾期的{name}作业计划", f"/workshop/plans/{page}?late=1", _late_plans(category), "workshop-internal-plan", category, late=True)
       for category, name, page in (("METAL", "金工", "metalworking"), ("CUTTING", "裁剪", "cutting"), ("SEWING", "车缝", "sewing"), ("ASSEMBLY", "装配", "assembly"))),
     Kind("等着核实的打卡报工", "/workshop/work-reports", query=_punches, guide="核实打卡报工",
          hint=("punch-submit", "说“核一下某张单的打卡报工”，我把每个人报的数放出来，你看过直接点整单提交。")),
     Kind("该开、还没开的车缝外协单", "/workshop/outsourcing", _unordered_sewing, "workshop-outsourcing", "SEWING", guide="新建车缝外发单"),
     Kind("该开、还没开的丝印外协单", "/workshop/outsourcing", _unordered_printing, "workshop-outsourcing", "SCREEN_PRINTING", guide="新建丝印外发单"),
     Kind("待审核的开发信", "/outreach/sequences", badge="outreach-sequences", sales=True),
-    Kind("待审批的工价方案", "/workshop/wage-schemes?status=TO_APPROVE", query=_wages_to_approve,
+    Kind("待审批的工价方案", f"{WAGES}?status=TO_APPROVE", query=_wages_to_approve, page_rows=_wage_rows,
          hint=("wage-decide", "说“审核某张单的工价”，我把那一份放出来，你看过直接点批准或退回。")),
+    Kind("等我审的合同", "/business-purchasing/orders", query=_business_purchasing("contracts_to_review", "may_look"), page_rows=_contract_rows, sales=True),
+    Kind("等我批的付款", PAYMENTS, query=_business_purchasing("payments_to_approve", "may_approve"), page_rows=_payment_rows, sales=True),
 )
 
 
@@ -280,21 +330,26 @@ def numbers(actor, own=False) -> list[dict]:
     不再算一遍。角标里没有的，就是他没有这一类。
     """
     groups = collect(actor, rows=False, kinds=[kind for kind in KINDS if not (own and kind.badge)])[0]
-    counted = {group["label"]: {key: group[key] for key in ("label", "count", "path", "guide") if key in group} for group in groups}
+    counted = {group["label"]: {key: group[key] for key in ("label", "count", "path", "late", "guide") if key in group} for group in groups}
     if own:
-        counted |= {kind.label: {"label": kind.label, "path": kind.path, "badge": [PARTS[kind.badge], kind.plan] if kind.plan else ["counts", kind.badge], **_guide(actor, kind)}
+        counted |= {kind.label: {"label": kind.label, "path": kind.path, "late": kind.late, "badge": [PARTS[kind.badge], kind.plan] if kind.plan else ["counts", kind.badge], **_guide(actor, kind)}
                     for kind in KINDS if kind.badge}
     return [counted[kind.label] for kind in KINDS if kind.label in counted]
 
 
-def collect(actor, rows=True, sales=True, kinds=None) -> tuple[list[dict], list[str], list[str]]:
-    """（有事的几类，查过没有的几类，没算出来的几类）。没有权限的类别三处都不出现。"""
+def collect(actor, rows=True, sales=True, kinds=None, page=False) -> tuple[list[dict], list[str], list[str]]:
+    """（有事的几类，查过没有的几类，没算出来的几类）。没有权限的类别三处都不出现。
+
+    ``page`` 是给本人在页面上看的，带上不过模型的明细。
+    """
     today, groups, empty, failed, badges = timezone.localdate(), [], [], [], {}
     kinds = [kind for kind in (KINDS if kinds is None else kinds) if sales or not kind.sales]
     for index, kind in enumerate(kinds):
         try:
             with transaction.atomic():
                 found = _count(actor, kind, today, rows, badges)
+                if page and kind.page_rows and found and found[0]:
+                    found = found[0], kind.page_rows(actor, today)
         except APIException:  # 岗位不符、功能没启用：和角标一样，等于没有这一类
             continue
         except ToolTimeout:
@@ -310,7 +365,7 @@ def collect(actor, rows=True, sales=True, kinds=None) -> tuple[list[dict], list[
         if not count:
             empty.append(kind.label)
             continue
-        groups.append({"label": kind.label, "count": count, "path": kind.path, "rows": items[:kind.show], "hint": _hint(actor, kind), **_guide(actor, kind)})
+        groups.append({"label": kind.label, "count": count, "path": kind.path, "late": kind.late, "rows": items[:kind.show], "hint": _hint(actor, kind), **_guide(actor, kind)})
     paused = set(paused_among(row["number"] for group in groups for row in group["rows"]))
     for group in groups:  # 条数照页面和角标，暂停的单也在里面，所以每条写明
         group["rows"] = [{**row, "note": "，".join(filter(None, (row["note"], f"这张单{PAUSED}")))} if row["number"] in paused else row for row in group["rows"]]
@@ -334,6 +389,13 @@ def _card(groups: list[dict], links: dict[str, str]) -> list[dict]:
     """给他看的卡：工作编号只给模型办事用，不列。点生产任务单号打开那张单；委外单、工作打开它自己。"""
     return [{**group, "rows": [{**row, "number": "" if row["path"].startswith("/factory-work/") else row["number"], "path": row["path"] or links.get(row["number"], "")}
                                for row in group["rows"]]} for group in groups]
+
+
+def page(actor) -> tuple[list[dict], list[str]]:
+    """“我的待办”页：（有事的几类，没算出来的几类）。点“去办”打开整张列表，不替他筛：自动筛过的列表会让人以为单子没了。"""
+    groups, _, failed = collect(actor, page=True)
+    return [{**{key: group[key] for key in ("label", "count", "late", "rows")}, "path": group["path"].split("?")[0]}
+            for group in _card(groups, _task_links(actor, groups))], failed
 
 
 HOW = "这些都是他本人该办、能办的。回答先照 summary 把每一类和条数说全，照抄，不要自己数，也不要漏掉、合并哪一类；再细说最急的几件。"

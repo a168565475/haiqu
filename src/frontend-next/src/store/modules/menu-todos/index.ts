@@ -122,5 +122,5 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
     { flush: 'sync' }
   );
 
-  return { counts, plans, outsourcing, ready, loaded, changes, start, stop, refreshIfStale, heartbeat };
+  return { identity, counts, plans, outsourcing, ready, loaded, changes, start, stop, refreshIfStale, heartbeat };
 });

@@ -259,14 +259,17 @@ class TodosView(APIView):
     action_permission_map = {"todos": USE}
     action = "todos"
 
-    @extend_schema(parameters=[OpenApiParameter("own", bool, description="只算菜单角标没有的几类，别的给出用哪个角标")], responses=TodoNumbersSerializer)
+    @extend_schema(parameters=[OpenApiParameter("own", bool, description="只算菜单角标没有的几类，别的给出用哪个角标"),
+                               OpenApiParameter("unread", bool, description="只要没看的消息几条；待办的数字网页从 /my-todos/ 取")], responses=TodoNumbersSerializer)
     def get(self, request):
-        config, groups, unread, own = AssistantSettings.load(), [], 0, request.query_params.get("own") == "1"
+        config, groups, unread, listed = AssistantSettings.load(), [], 0, False
         if config.enabled:
             actor = ActorContext(request.user, request.employee)
-            groups = todos.numbers(actor, own) if "my_todos" in available_tools(actor, tuple(config.disabled_tools)) else []
+            listed = "my_todos" in available_tools(actor, tuple(config.disabled_tools))
+            if listed and request.query_params.get("unread") != "1":
+                groups = todos.numbers(actor, request.query_params.get("own") == "1")
             unread = messages.unread(request.employee).count()
-        return Response({"data": TodoNumbersSerializer({"count": sum(group.get("count", 0) for group in groups), "groups": groups, "unread": unread}).data})
+        return Response({"data": TodoNumbersSerializer({"count": sum(group.get("count", 0) for group in groups), "groups": groups, "unread": unread, "listed": listed}).data})
 
 
 class MineViewSet(viewsets.GenericViewSet):

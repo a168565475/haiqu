@@ -30,11 +30,12 @@ from apps.workshop_config.models import Craft, Operation, PlanCategory, RecordSt
 from apps.workshop_config.selectors import roster_employees
 
 from ..approval import waiting_for
+from ..approval_cards import approval_card, approval_inbox
 from ..models import (
     task_wage_columns_available, WageScheme, WageSchemeAction, WageSchemeEvent, WageSchemeLineStatus, WageSchemeStatus, WorkReport, WorkReportLine,
     WorkshopPlanExecution, WorkshopPlanStatus,
 )
-from ..task_wages import apply_wage_action, cutting_choices, save_task_wage, task_bom_options, task_wage_data, task_wage_products, task_report_requirements, task_report_progress
+from ..task_wages import apply_wage_action, cutting_choices, one_per_order, save_task_wage, task_bom_options, task_wage_data, task_wage_products, task_report_requirements, task_report_progress
 from ..mobile_wage_options import mobile_wage_change_targets, mobile_wage_form, mobile_wage_target_data, mobile_wage_targets
 from ..selectors import (
     accessible_wage_schemes, accessible_work_reports, allowed_workshop_ids, search_wage_schemes, last_work_report_employees,
@@ -470,6 +471,7 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
         "change": "workshop_reporting.change_wagescheme",
         "approve": "workshop_reporting.approve_wagescheme", "return_scheme": "workshop_reporting.approve_wagescheme",
         "mobile_targets": "workshop_reporting.view_wagescheme", "mobile_form": "workshop_reporting.view_wagescheme",
+        "approval_inbox": "workshop_reporting.view_wagescheme", "approval_card": "workshop_reporting.view_wagescheme",
     }
 
     def get_queryset(self):
@@ -496,13 +498,24 @@ class WageSchemeViewSet(viewsets.GenericViewSet):
         query.is_valid(raise_exception=True)
         return Response({"data": mobile_wage_form(request, **query.validated_data)})
 
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
+    @action(detail=False, methods=["get"], url_path="approval-inbox")
+    def approval_inbox(self, request):
+        """手机上等这个人批的工价，交得早的在上面。"""
+        return Response({"data": approval_inbox(request)})
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["get"], url_path="approval-card")
+    def approval_card(self, request, pk=None):
+        """手机上的一份工价；etag 拿去当批准、退回的 If-Match。"""
+        return Response({"data": approval_card(request, _uuid(pk, "id"))})
+
     @extend_schema(parameters=[WageSchemeListFilterSerializer])
     def list(self, request):
         filters = WageSchemeListFilterSerializer(data=request.query_params)
         filters.is_valid(raise_exception=True)
         queryset = search_wage_schemes(self.get_queryset(), request.query_params.get("search", "").strip())
-        if task_wage_columns_available():
-            queryset = queryset.filter(Q(task_column__group_id__isnull=True) | Q(task_column__group_id=F("pk")))
+        queryset = one_per_order(queryset)
         submitted_by_me = filters.validated_data["submitted_by_me"]
         if submitted_by_me:
             submitted = WageSchemeEvent.objects.filter(

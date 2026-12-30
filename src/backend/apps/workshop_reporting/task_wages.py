@@ -2,7 +2,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import F, Q, Sum
 from rest_framework.exceptions import ValidationError
 
 from apps.core.api.concurrency import require_matching_etag
@@ -125,6 +125,13 @@ def task_bom_options(products):
         for _, item in matches:
             sources[item["id"]] = options
     return cutting_choices(display), sources
+
+
+def one_per_order(schemes):
+    """整单一起定价的几款只留代表整单的那一份。"""
+    if not task_wage_columns_available():
+        return schemes
+    return schemes.filter(Q(task_column__group_id__isnull=True) | Q(task_column__group_id=F("pk")))
 
 
 def group_versions(scheme):
@@ -306,7 +313,8 @@ def check_group_components(versions):
                     raise Conflict(f"{line.display_name_snapshot}的加工要求已分开，请重新核对整单工价。")
 
 
-def task_wage_data(scheme, request, *, history=False):
+def task_wage_data(scheme, request, *, history=False, metrics=True):
+    """整单一起定价的一份。metrics=False 不算已经报了多少。"""
     from .api.serializers import wage_scheme_data
     from .selectors import wage_scheme_line_metrics
 
@@ -316,7 +324,7 @@ def task_wage_data(scheme, request, *, history=False):
     cutting = defaultdict(dict)
     cutting_members = defaultdict(list)
     for version in versions:
-        data = wage_scheme_data(version, line_metrics=None if history else wage_scheme_line_metrics(request, version),
+        data = wage_scheme_data(version, line_metrics=wage_scheme_line_metrics(request, version) if metrics and not history else None,
                                 include_display_labels=not history, request=request)
         if version.pk == leader.pk:
             result = data

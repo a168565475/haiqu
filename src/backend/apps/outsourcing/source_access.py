@@ -2,12 +2,14 @@
 from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied
 
-from apps.access_control.module_operations import PICKUP_PRINTED_PIECES
+from apps.access_control.module_operations import DISPATCH_CUT_PIECES, PICKUP_PRINTED_PIECES
 from apps.access_control.module_policy import has_permission
 from apps.access_control.resource_scopes import enforcing, has_legacy_permission
 from apps.access_control.sales_policy import access_for
 
 STOCK_SOURCES = {'RAW_PIPE', 'PUBLIC_SEMI', 'PUBLIC_CUTTING', 'PUBLIC_PIECE', 'PUBLIC_PART'}
+# 只管一种来源的发料权限：登记拉货、裁床发料
+NARROW_PERMISSIONS = {'PROCESSOR': PICKUP_PRINTED_PIECES, 'CUTTING': DISPATCH_CUT_PIECES}
 DIRECT_WORKSHOPS = {'METAL': '金工车间', 'SEWING': '车缝车间', 'CUTTING': '车缝车间'}
 
 
@@ -25,8 +27,8 @@ def workshop_sources(ids):
 
 
 def allowed_source_kinds(request, permission):
-    if permission == PICKUP_PRINTED_PIECES:  # 登记拉货只有这一种来源
-        return {'PROCESSOR'} if has_permission(request, permission) else set()
+    if permission in NARROW_PERMISSIONS.values():
+        return {kind for kind, code in NARROW_PERMISSIONS.items() if code == permission and has_permission(request, code)}
     processor = {'PROCESSOR'} if permission == 'outsourcing.confirm_dispatch_outsourcingorder' else set()
     if not enforcing(request, permission):
         return STOCK_SOURCES | set(DIRECT_WORKSHOPS) | processor

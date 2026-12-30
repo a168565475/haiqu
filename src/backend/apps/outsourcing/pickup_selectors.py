@@ -8,22 +8,21 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException
 
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
-from apps.access_control.module_policy import has_permission
 from apps.core.api.concurrency import etag_for_instance
 
+from .field_dispatch import held_permission
 from .material_flow import lock_request
 from .models import TubeOutsourcingOrder
 from .part_flow_sources import input_dispatched, part_source_context
 from .plan_models import SewingGroupRecord
 from .plan_services import dispatch_request_stands
 from .sewing_groups import sewing_group_orders, visible_group_plans
-from .tube_selectors import (DISPATCH_PERMISSION, PICKUP_PERMISSION, saved_orders_for_permission, source_factories,
-                             source_product)
+from .tube_selectors import (PICKUP_PERMISSION, saved_orders_for_permission, source_factories, source_product)
 
 
 def pickup_permission(request):
     """按哪一条权限登记拉货：有发料的按发料，只有拉货的按拉货，都没有是 None。"""
-    return next((code for code in (DISPATCH_PERMISSION, PICKUP_PERMISSION) if has_permission(request, code)), None)
+    return held_permission(request, PICKUP_PERMISSION)
 
 
 def can_pickup(order, request):

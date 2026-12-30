@@ -16,15 +16,15 @@ from apps.core.api.permissions import HasActiveEmployee
 from apps.production_tasks.selectors import production_task_product_image
 
 from ..models import TubeOutsourcingAction, TubeOutsourcingOrder
-from ..tube_selectors import (powder_stock_fields, CANCEL_PERMISSION, CREATE_PERMISSION, DISPATCH_PERMISSION, PICKUP_PERMISSION, RETURN_PERMISSION, VIEW_PERMISSION,
+from ..tube_selectors import (powder_stock_fields, CANCEL_PERMISSION, CREATE_PERMISSION, CUT_DISPATCH_PERMISSION, DISPATCH_PERMISSION, PICKUP_PERMISSION, RETURN_PERMISSION, VIEW_PERMISSION,
     product_display, product_summary, require_saved_order_access, require_tube_feature, saved_order_data, source_factory_options,
     source_product, source_zone, tube_options, tube_order_queryset, visible_products)
 from ..tube_services import create_tube_order
 from ..tube_action_services import confirm_tube_action
+from ..field_dispatch import dispatch_permission
 from ..plan_selectors import plan_receipt_preview
 from ..tube_kinds import CUTTING_SOURCES, source_category, output_unit
 from ..warehouse_access import warehouse_read_permission, warehouse_stage, warehouse_tube_orders
-from .pickup import dispatch_permission
 from .print_pdf import PRINT_KIND_PARAMETER, PRINT_PDF_RESPONSES, PRINT_WAREHOUSE_PARAMETER, print_kind, print_pdf_response
 from .tube_serializers import (SewingGroupWriteSerializer, TubeCancelWriteSerializer,
     TubeOrderWriteSerializer, TubeSourceQuerySerializer, TubeReceiptWriteSerializer, TubeReceiptPreviewResponseSerializer)
@@ -57,7 +57,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
                              'retrieve': VIEW_PERMISSION, 'print_pdf': VIEW_PERMISSION,
                              'cancel': CANCEL_PERMISSION, 'action_by_request': VIEW_PERMISSION,
                              'receipt_preview': (VIEW_PERMISSION, RETURN_PERMISSION),
-                             'plan_dispatch': (DISPATCH_PERMISSION, PICKUP_PERMISSION), 'plan_receipt': RETURN_PERMISSION,
+                             'plan_dispatch': (DISPATCH_PERMISSION, PICKUP_PERMISSION, CUT_DISPATCH_PERMISSION), 'plan_receipt': RETURN_PERMISSION,
                              'sewing_group_materials': DISPATCH_PERMISSION,
                              'plan_quantity': 'outsourcing.change_outsourcingorder',
                              'plan_record_correction': (DISPATCH_PERMISSION, RETURN_PERMISSION),
@@ -423,7 +423,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         data = serializer.validated_data
         if choose_permission is None:
             permission, chosen = self.action_permission_map[self.action], {}
-        else:  # 发料：进门认两条权限，按哪一条办看提交的内容
+        else:  # 发料：进门认三条权限，按哪一条办看提交的内容
             permission = choose_permission(request, data)
             chosen = {'permission': permission}
         order, created = service(order_id=pk, data=data, request=request, **chosen)

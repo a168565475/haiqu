@@ -28,13 +28,15 @@ from .services import _json_hash
 from .processing_materials import processing_line_fields, require_saved_processing_materials
 from apps.inventory.processing_material_snapshots import KILOGRAM_TUBE_PROCESSING_MESSAGE
 from .tube_kinds import CUTTING_FIELDS, CUTTING_SOURCES, lock_source_product, output_unit, source_category
-from .tube_selectors import (CREATE_PERMISSION, DISPATCH_PERMISSION, PICKUP_PERMISSION, RETURN_PERMISSION,
+from .field_dispatch import batch_permission
+from .tube_selectors import (CREATE_PERMISSION, CUT_DISPATCH_PERMISSION, DISPATCH_PERMISSION, PICKUP_PERMISSION, RETURN_PERMISSION,
     printing_source, require_saved_order_access, require_tube_feature, source_factories, source_product, source_zone)
 from .tube_services import _json
 from .tube_prices import parse_unit_area
 
 
 RECEIPT_MOVEMENT_SOURCE = 'TUBE_OUTSOURCING_RETURN'
+FULFILLMENT_PERMISSIONS = {DISPATCH_PERMISSION, PICKUP_PERMISSION, CUT_DISPATCH_PERMISSION, RETURN_PERMISSION}
 VOIDED_REQUEST_MESSAGE = '这一笔已被作废，请重新登记。'
 
 
@@ -328,12 +330,12 @@ def _lock_plan(order_id, request, permission):
     order = TubeOutsourcingOrder.objects.select_for_update(of=('self',)).select_related('schedule_product__schedule', 'craft').get(pk=order_id)
     require_saved_order_access(request, order, permission)
     require_matching_etag(request, order)
-    if permission in {DISPATCH_PERMISSION, PICKUP_PERMISSION, RETURN_PERMISSION} and (order.sewing_group_id or order.sewing_members.exists()):
+    if permission in FULFILLMENT_PERMISSIONS and (order.sewing_group_id or order.sewing_members.exists()):
         raise Conflict('多产品外发单请按合单办理收发和更正。')
     if order.status == 'CANCELLED':
         raise Conflict('已取消的委外总单不能再办理。')
     assignment = order.source_snapshot.get('sewing_part_assignments')
-    if assignment is not None and not assignment['has_external'] and permission in {DISPATCH_PERMISSION, PICKUP_PERMISSION, RETURN_PERMISSION}:
+    if assignment is not None and not assignment['has_external'] and permission in FULFILLMENT_PERMISSIONS:
         raise Conflict('本单车缝部位均由本厂制作，无需外发或回货。')
     return order
 
@@ -455,7 +457,8 @@ def _dispatch_plan_batch(order, data, request, payload_hash, *, preview=False, p
         if preview:
             raise ValidationError('此预览仅支持管材总单。')
         from .part_flow_services import dispatch_parts
-        dispatch_parts(order=order, data=data, request=request, payload_hash=payload_hash, permission=permission)
+        dispatch_parts(order=order, data=data, request=request, payload_hash=payload_hash,
+                       permission=batch_permission(permission, data['source_kind']))
         return
     if data.get('inputs') or not data.get('lines'):
         raise ValidationError({'lines': '该历史总单须提交原部件发货明细。'})

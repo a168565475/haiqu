@@ -10,7 +10,7 @@ from django.urls import reverse
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from apps.access_control.resource_scopes import filter_crafts, require_craft
-from apps.access_control.module_operations import CUT_PIECE_PRINTING, PICKUP_PRINTED_PIECES
+from apps.access_control.module_operations import CUT_PIECE_PRINTING, DISPATCH_CUT_PIECES, PICKUP_PRINTED_PIECES
 from apps.access_control.module_policy import has_permission
 from apps.access_control.role_policy import role_scopes
 from apps.boms.models import Bom, BomStatus
@@ -37,6 +37,7 @@ DISPATCH_PERMISSION = 'outsourcing.confirm_dispatch_outsourcingorder'
 CANCEL_PERMISSION = 'outsourcing.cancel_outsourcingorder'
 RETURN_PERMISSION = 'outsourcing.confirm_return_outsourcingorder'
 PICKUP_PERMISSION = PICKUP_PRINTED_PIECES
+CUT_DISPATCH_PERMISSION = DISPATCH_CUT_PIECES
 SOURCE_LABELS = {'RAW_PIPE': '原材料', 'PUBLIC_SEMI': '未喷塑半成品', 'METAL': '未入库半成品',
                  'PUBLIC_CUTTING': '已入库裁片半成品', 'SEWING': '未入库车缝完成件',
                  'CUTTING': '车间裁片直发', 'PUBLIC_PIECE': '裁片库存', 'PUBLIC_PART': '车缝部位库存',
@@ -335,12 +336,13 @@ def saved_orders_for_permission(request, permission=VIEW_PERMISSION):
         printing = queryset.filter(Q(is_plan=True) | Q(plan__source_snapshot__screen_print_pieces=True),
             craft__outsourcing_code='SCREEN_PRINTING', source_snapshot__screen_print_pieces=True)
         return followed_printing_scope(printing, request, 'product_line__production_task')
-    if permission == PICKUP_PERMISSION:
-        # 拉货两头的总单：丝印单是从哪拉，车缝单是送到哪。
+    if permission in {PICKUP_PERMISSION, CUT_DISPATCH_PERMISSION}:
         if not has_permission(request, permission):
             return queryset.none()
-        return queryset.filter(Q(craft__outsourcing_code='SEWING', source_snapshot__sewing_inputs=True)
-            | Q(craft__outsourcing_code='SCREEN_PRINTING', source_snapshot__screen_print_pieces=True), is_plan=True)
+        reach = Q(craft__outsourcing_code='SEWING', source_snapshot__sewing_inputs=True)
+        if permission == PICKUP_PERMISSION:  # 拉货有两头：车缝单是送到哪，丝印单是从哪拉
+            reach |= Q(craft__outsourcing_code='SCREEN_PRINTING', source_snapshot__screen_print_pieces=True)
+        return queryset.filter(reach, is_plan=True)
     if permission not in {DISPATCH_PERMISSION, RETURN_PERMISSION} and not request.user.is_superuser:
         queryset = queryset.exclude(source_snapshot__contains={'screen_print_pieces': True})
     legacy = queryset.filter(schedule_product__schedule_id__in=accessible_production_schedules(request).values('id'))

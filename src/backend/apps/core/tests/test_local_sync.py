@@ -213,6 +213,8 @@ class LocalSyncDataTests(TestCase):
         harmless = {
             "bom_attribute_alias.request_digest", "bom_import_draft_receipt.key_digest",
             "bom_import_draft_receipt.request_digest", "bom_nesting_job.analysis_digest",
+            # 合同内容的指纹，用来看合同生成以后订单改没改过；抹掉了本机每份合同都会显示改过
+            "biz_contract_version.digest",
         }
         suspicious = re.compile(r"cipher|encrypt|secret|passw|credential|api_?key|digest|cookie|webhook|(^|_)token$")
         with connection.cursor() as cursor:

@@ -77,21 +77,24 @@ def _section(request, source, count):
 
 
 def _todo(request) -> dict:
+    roles = access.role_codes(request)
+    entries = workbench.allowed_entries(request)
+    on_page = [source for source in SOURCES if source.board
+               and (not source.roles or request.user.is_superuser or source.roles & roles)]
+    # 只数用得上的：待办页上给他看的，和他看得到的入口要的
+    wanted = {source.key for source in on_page} | {key for entry in entries for key in entry.todo_sources}
     counts = {}
     for source in SOURCES:
-        if not source.permission or has_permission(request, source.permission):
+        if source.key in wanted and (not source.permission or has_permission(request, source.permission)):
             count = _attempt(source, lambda: source.count(request))
             if count is not None:
                 counts[source.key] = count
 
-    roles = access.role_codes(request)
-    shown = [source for source in SOURCES if source.board and source.key in counts
-             and (not source.roles or request.user.is_superuser or source.roles & roles)]
+    shown = [source for source in on_page if source.key in counts]
     board = sorted(shown, key=lambda source: (source.board_rank is None, source.board_rank or 0))
     sections = [_attempt(source, lambda: _section(request, source, counts[source.key]))
                 for source in shown if source.rows]
-    badges = {entry.key: sum(counts.get(key, 0) for key in entry.todo_sources)
-              for entry in workbench.allowed_entries(request)}
+    badges = {entry.key: sum(counts.get(key, 0) for key in entry.todo_sources) for entry in entries}
     return {
         "board": [{"title": source.title, "value": counts[source.key], "target": source.target}
                   for source in board[:BOARD_ROWS]],

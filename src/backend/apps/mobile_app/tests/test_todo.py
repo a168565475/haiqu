@@ -20,7 +20,7 @@ VIEW = "outsourcing.view_outsourcingorder"
 
 
 def source(key, count=1, **changes):
-    values = {"title": key, "permission": VIEW, "count": lambda request: count, **changes}
+    values = {"title": key, "permission": VIEW, "count": count if callable(count) else lambda request: count, **changes}
     return todo.TodoSource(key=key, **values)
 
 
@@ -113,6 +113,21 @@ class AppTodoTests(APITestCase):
         self.assertEqual(data["board"], [])
         self.assertEqual(data["sections"], [])
         self.assertEqual(data["badges"], {"outsourcing.printing": 2})
+
+    def test_what_he_does_not_see_is_not_counted(self):
+        """不给他看、入口上也用不到的，不去数。"""
+        asked = []
+
+        def count(key):
+            return lambda request: asked.append(key) or 1
+        self.get([source("他的", count=count("他的"), roles=frozenset({"FACTORY_MANAGER"})),
+                  source("别的岗位", count=count("别的岗位"), roles=frozenset({"OUTSOURCING"})),
+                  source("入口用", count=count("入口用"), board=False), source("没人用", count=count("没人用"), board=False),
+                  source("看不到的入口用", count=count("看不到的入口用"), board=False)],
+                 [workbench.Entry("a", "outsourcing", "甲", VIEW, ("入口用",)),
+                  workbench.Entry("b", "outsourcing", "乙", VIEW, ("看不到的入口用",), visible=lambda request: False)],
+                 roles={"FACTORY_MANAGER"})
+        self.assertEqual(asked, ["他的", "入口用"])
 
     def test_the_named_role_sees_the_source(self):
         data = self.get([source("late", 2, roles=frozenset({"OUTSOURCING"}))], roles={"OUTSOURCING"})

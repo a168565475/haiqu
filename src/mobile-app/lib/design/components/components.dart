@@ -1,11 +1,15 @@
 /// 页面只引这一个文件。每个组件对应设计稿 app.css 的一段。
 library;
 
+export 'answer_blocks.dart';
+export 'answer_table.dart';
 export 'app_page.dart';
 export 'board.dart';
 export 'bottom_bar.dart';
 export 'brand_scaffold.dart';
 export 'buttons.dart';
+export 'chat_bubble.dart';
+export 'chat_input.dart';
 export 'chip.dart';
 export 'dark_header.dart';
 export 'detail_table.dart';
@@ -13,6 +17,7 @@ export 'dialog.dart';
 export 'done_header.dart';
 export 'empty_state.dart';
 export 'field.dart';
+export 'go_button.dart';
 export 'kv_row.dart';
 export 'list_row.dart';
 export 'nav_bar.dart';
@@ -22,8 +27,10 @@ export 'order_ticket.dart';
 export 'pick_sheet.dart';
 export 'plate.dart';
 export 'qty_row.dart';
+export 'rich_answer.dart';
 export 'section.dart';
 export 'sub_tabs.dart';
+export 'suggestion_chips.dart';
 export 'tab_bar.dart';
 export 'text_sheet.dart';
 export 'title_block.dart';

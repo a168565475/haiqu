@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../icons.dart';
 import '../theme.dart';
 import 'label.dart';
 import 'tap.dart';
@@ -22,6 +23,7 @@ class DarkHeader extends StatelessWidget {
     required this.title,
     this.sub,
     this.plain = false,
+    this.actions = const [],
     this.child,
   });
 
@@ -31,26 +33,46 @@ class DarkHeader extends StatelessWidget {
   /// 下面不接看板时，底下多留一点（`.top.plain`）。
   final bool plain;
 
+  /// 标题右边能按的图标，按先后从左到右。
+  final List<(String icon, VoidCallback onTap)> actions;
+
   /// 顶部里标题下面的东西，如分组名。
   final Widget? child;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    // 两个图标之间的空一人一半，算进各自能点的范围。
+    final half = tokens.space.headerIcon / 2;
     return _BrandTop(
       bottom: plain ? tokens.space.headerPlain : 0,
       children: [
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: tokens.space.header),
+          padding: EdgeInsets.only(
+            left: tokens.space.header,
+            right: tokens.space.header - (actions.isEmpty ? 0 : half),
+          ),
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: tokens.size.bar),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              heightFactor: 1,
-              child: Label(
-                title,
-                style: tokens.text.title.copyWith(color: tokens.onBrand),
-              ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Label(
+                    title,
+                    style: tokens.text.title.copyWith(color: tokens.onBrand),
+                  ),
+                ),
+                for (final (icon, onTap) in actions)
+                  Tap(
+                    onTap: onTap,
+                    child: Container(
+                      height: tokens.size.bar,
+                      padding: EdgeInsets.symmetric(horizontal: half),
+                      alignment: Alignment.center,
+                      child: AppIcon(icon, color: tokens.onBrand),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),

@@ -16,8 +16,8 @@ class Label extends StatelessWidget {
     super.key,
     required this.style,
     this.maxLines,
-  }) : text = null,
-       textAlign = null;
+    this.textAlign,
+  }) : text = null;
 
   final String? text;
   final InlineSpan? span;

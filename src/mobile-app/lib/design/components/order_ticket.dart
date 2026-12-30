@@ -169,13 +169,14 @@ class OrderTicket extends StatelessWidget {
               children: [
                 if (number.isNotEmpty)
                   Num(number, style: tokens.text.rowNumber, color: tokens.t2),
-                Flexible(
-                  child: Label(
-                    factories,
-                    maxLines: 1,
-                    style: tokens.text.rowSub.copyWith(color: tokens.t2),
+                if (factories.isNotEmpty)
+                  Flexible(
+                    child: Label(
+                      factories,
+                      maxLines: 1,
+                      style: tokens.text.rowSub.copyWith(color: tokens.t2),
+                    ),
                   ),
-                ),
                 if (side.isNotEmpty) DueLabel(side, tone: tone),
               ],
             ),

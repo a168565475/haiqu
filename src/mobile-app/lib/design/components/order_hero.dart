@@ -63,13 +63,14 @@ class OrderHero extends StatelessWidget {
             spacing: tokens.space.ticketMetaGap,
             children: [
               Num(number, style: tokens.text.taskNumber, color: tokens.t2),
-              Flexible(
-                child: Label(
-                  factories,
-                  maxLines: 1,
-                  style: tokens.text.side.copyWith(color: tokens.t2),
+              if (factories.isNotEmpty)
+                Flexible(
+                  child: Label(
+                    factories,
+                    maxLines: 1,
+                    style: tokens.text.side.copyWith(color: tokens.t2),
+                  ),
                 ),
-              ),
               if (side.isNotEmpty) DueLabel.inHero(side, tone: tone),
             ],
           ),

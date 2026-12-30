@@ -227,6 +227,49 @@ void main() {
     );
   });
 
+  testWidgets('without a factory the date follows the number', (tester) async {
+    Future<double> gap(Widget widget, String number) async {
+      await tester.pumpComponents([widget]);
+      return tester.getTopLeft(find.text('01-02 交')).dx -
+          tester.getTopRight(find.text(number)).dx;
+    }
+
+    expect(
+      await gap(
+        const OrderTicket(
+          name: '露营椅',
+          soft: '卡其',
+          number: 'SC-2612-0158',
+          factories: '',
+          done: 0,
+          outOf: 10,
+          side: '01-02 交',
+        ),
+        'SC-2612-0158',
+      ),
+      tokens.space.ticketMetaGap,
+    );
+    expect(
+      await gap(
+        const OrderHero(
+          name: '露营椅',
+          soft: '卡其',
+          number: 'SC-2612-0158',
+          factories: '',
+          side: '01-02 交',
+          done: 0,
+          doneLabel: '已回',
+          outOf: 10,
+          outOfLabel: '计划',
+          missing: 10,
+          missingLabel: '还差',
+        ),
+        'SC-2612-0158',
+      ),
+      tokens.space.ticketMetaGap,
+    );
+  });
+
   testWidgets('a bar never runs past its end', (tester) async {
     for (final (done, outOf, part) in [
       (1300, 1200, 1.0),

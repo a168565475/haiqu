@@ -22,6 +22,19 @@ final craftsReply = dataReply({
   'factories': <Object>[],
 });
 
+/// 列表行上的名字。排产时存的那份可能是旧名，厂名里还混着本厂：手机不用它们，
+/// 用和单子详情同一个来源的 `current_product` 和 `line_factory_names`。
+Map<String, Object?> _names(
+  String product,
+  String color,
+  List<String> factories,
+) => {
+  'product': {'product_name': '旧名$product', 'color_name': '旧色$color'},
+  'factory_names': ['本厂', ...factories],
+  'current_product': {'product_name': product, 'color_name': color},
+  'line_factory_names': factories,
+};
+
 Map<String, Object?> printingRow({
   String id = 'p-0147',
   String task = 'SC-2612-0147',
@@ -43,8 +56,7 @@ Map<String, Object?> printingRow({
     'outsourcing_code': 'SCREEN_PRINTING',
   },
   'production_task_number': task,
-  'product': {'product_name': product, 'color_name': color},
-  'factory_names': factories,
+  ..._names(product, color, factories),
   'delivery_date': due,
   'overdue_days': overdue,
   'status': status,
@@ -82,8 +94,7 @@ Map<String, Object?> sewingRow({
   'detail_access': 'TUBE',
   'craft': {'id': 'c-sew', 'name': '车缝', 'outsourcing_code': 'SEWING'},
   'production_task_number': task,
-  'product': {'product_name': product, 'color_name': color},
-  'factory_names': factories,
+  ..._names(product, color, factories),
   'delivery_date': due,
   'overdue_days': overdue,
   'status': status,
@@ -440,7 +451,8 @@ List<Map<String, Object?>> _members(List<Shade> shades) => [
       'order_number': 'CF-2612-0101',
       'status': shade.status,
       'product_name': shade.product,
-      'product_color_display': shade.color,
+      'color_name': shade.color,
+      'product_color_display': '${shade.color}（11-0601）',
       'etag': '"${shade.id}"',
     },
 ];

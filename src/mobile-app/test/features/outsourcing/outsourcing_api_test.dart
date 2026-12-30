@@ -212,6 +212,29 @@ void main() {
     });
   });
 
+  test('a row and the head behind it say the same', () async {
+    server.on(printing, dataReply(printingDetail()));
+    final row = await only(printingRow());
+    final head = (await fetchPrintingOrder(api, 'p-0147')).head;
+    for (final read in <Object? Function(OrderRow)>[
+      (order) => order.productName,
+      (order) => order.colorName,
+      (order) => order.taskNumber,
+      (order) => order.factoryNames.join('、'),
+      (order) => (order.done, order.outOf),
+      (order) => (order.dueDate, order.overdueDays, order.status),
+    ]) {
+      expect(read(row), read(head));
+    }
+  });
+
+  test('a row done entirely in house has no factory', () async {
+    final row = await only(sewingRow(factories: []));
+    expect(row.factoryNames, isEmpty);
+    final blank = await only(sewingRow(factories: ['', '顺发车缝']));
+    expect(blank.factoryNames, ['顺发车缝']);
+  });
+
   test('an order without a due date has none', () async {
     final row = await only({...printingRow(), 'delivery_date': null});
     expect(row.dueDate, isNull);

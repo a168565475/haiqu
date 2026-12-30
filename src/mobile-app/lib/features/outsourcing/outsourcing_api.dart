@@ -29,7 +29,7 @@ class OrderColor {
   factory OrderColor.fromJson(Json json) => OrderColor(
     id: json['id'] as String,
     product: json['product_name'] as String? ?? '',
-    color: json['product_color_display'] as String? ?? '',
+    color: json['color_name'] as String? ?? '',
   );
 
   final String id;
@@ -73,7 +73,9 @@ class OrderRow {
 
   factory OrderRow.fromJson(Json json) {
     final craft = json['craft'] as Json;
-    final product = json['product'] as Json;
+    // 和单子详情同一个来源的名字和加工厂。行上另有一份排产时存的 product 和混着
+    // 本厂的 factory_names，用了会和点进去的头对不上。
+    final product = json['current_product'] as Json;
     final summary = json['plan_summary'] as Json;
     final code = craft['outsourcing_code'] as String;
     // 待办里也是这样认的：超级管理员看裁片丝印单，列表给的是 TUBE；印在车缝好
@@ -91,7 +93,10 @@ class OrderRow {
       productName: merged?.name ?? product['product_name'] as String? ?? '',
       colorName: merged?.soft ?? product['color_name'] as String? ?? '',
       status: json['status'] as String,
-      factoryNames: (json['factory_names'] as List).cast<String>(),
+      factoryNames: [
+        for (final name in json['line_factory_names'] as List)
+          if (name != '') name as String,
+      ],
       dueDate: _date(json['delivery_date']),
       overdueDays: json['overdue_days'] as int,
       done:
@@ -264,10 +269,9 @@ class WholeOrder<T extends OrderDetails> {
   ({String name, String soft}) nameOf(T part) {
     final colors = parts.first.colors;
     final color = colors.firstWhere((color) => color.id == part.head.id);
-    final shown = color.color.isEmpty ? part.head.colorName : color.color;
     return _sameProduct(colors)
-        ? (name: shown, soft: '')
-        : (name: color.product, soft: shown);
+        ? (name: color.color, soft: '')
+        : (name: color.product, soft: color.color);
   }
 }
 

@@ -28,6 +28,20 @@ const matching = computed(() => {
   const key = search.value.trim().toLowerCase()
   return props.lines.filter(line => line.purchase_group_line_id && [materialName(line), line.specification].join(' ').toLowerCase().includes(key))
 })
+/** 发起的那一项必选；没有数量的、已在其他套餐里的不能选 */
+const locked = (line: Candidate) => line.purchase_group_line_id === anchorId
+  || (!line.eligible && !members.value.includes(line.purchase_group_line_id!))
+  || Boolean(line.set_pricing && line.set_pricing.anchor_id !== anchorId)
+const choices = computed(() => matching.value.filter(line => !locked(line)).map(line => line.purchase_group_line_id!))
+const chosenCount = computed(() => choices.value.filter(id => members.value.includes(id)).length)
+/** 搜索时只管搜到的那些，别的已选的不动 */
+const allChosen = computed({
+  get: () => choices.value.length > 0 && chosenCount.value === choices.value.length,
+  set: checked => {
+    const others = members.value.filter(id => !choices.value.includes(id))
+    members.value = checked ? [...others, ...choices.value] : others
+  },
+})
 const selected = computed(() => props.lines.filter(line => members.value.includes(line.purchase_group_line_id || '')))
 const valid = computed(() => selected.value.length >= 2 && selected.value.every(line => line.eligible)
   && /^\d{1,14}$/.test(quantity.value) && Number(quantity.value) > 0
@@ -49,11 +63,14 @@ function submit(split: boolean) {
     :close-on-click-modal="false" @update:model-value="value => { if (!value) emit('close') }">
     <div class="set-form">
       <section class="part-selection" aria-label="关联部件">
-        <div class="selection-heading"><strong>关联部件{{ category ? `（${category}）` : '' }}</strong><span>已选 {{ selected.length }} 项</span></div>
+        <div class="selection-heading"><strong>关联部件{{ category ? `（${category}）` : '' }}</strong>
+          <span class="selection-count">已选 {{ selected.length }} 项</span>
+          <ElCheckbox v-model="allChosen" :indeterminate="chosenCount > 0 && !allChosen" :disabled="!choices.length">全选</ElCheckbox>
+        </div>
         <ElInput v-model="search" :prefix-icon="Search" aria-label="搜索本单部件" placeholder="搜索品名或规格" clearable />
         <ElCheckboxGroup v-model="members" class="materials" aria-label="可选部件">
           <ElCheckbox v-for="line in matching" :key="line.purchase_group_line_id!" :value="line.purchase_group_line_id!"
-            :disabled="line.purchase_group_line_id === anchorId || (!line.eligible && !members.includes(line.purchase_group_line_id!)) || Boolean(line.set_pricing && line.set_pricing.anchor_id !== anchorId)">
+            :disabled="locked(line)">
             <span class="part-description"><strong>{{ materialName(line) }}</strong><small v-if="line.specification">{{ line.specification }}</small></span>
             <span class="part-quantity">{{ line.set_pricing && line.set_pricing.anchor_id !== anchorId ? '已在其他套餐' : (line.quantityText || '0') + ' ' + line.source_unit_text }}</span>
           </ElCheckbox>
@@ -93,8 +110,10 @@ function submit(split: boolean) {
 .set-form { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 24px; align-items: start; }
 .part-selection { display: grid; gap: 10px; min-width: 0; }
 .selection-heading, .footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.selection-heading .el-checkbox { height: 24px; margin: 0; }
+.selection-count { margin-left: auto; }
 .selection-heading strong, .part-description strong { font-weight: 600; }
-.selection-heading span, .part-description small, .chosen, .terms small, .empty { color: var(--el-text-color-secondary); font-size: 12px; }
+.selection-count, .part-description small, .chosen, .terms small, .empty { color: var(--el-text-color-secondary); font-size: 12px; }
 .materials { border: 1px solid var(--erp-color-border); border-radius: var(--erp-radius-control); max-height: clamp(200px, 39vh, 360px); overflow: auto; }
 .materials .el-checkbox { display: flex; margin: 0; height: auto; min-height: 43px; padding: 6px 12px; box-sizing: border-box; white-space: normal; }
 .materials .el-checkbox + .el-checkbox { border-top: 1px solid var(--el-border-color-lighter); }

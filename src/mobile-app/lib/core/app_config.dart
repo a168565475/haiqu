@@ -4,15 +4,19 @@ import 'api_error.dart';
 import 'session.dart';
 
 class WorkbenchEntry {
-  WorkbenchEntry({required this.key, required this.title});
+  WorkbenchEntry({required this.key, required this.title, this.scope = ''});
 
   factory WorkbenchEntry.fromJson(Map<String, dynamic> json) => WorkbenchEntry(
     key: json['key'] as String,
     title: json['title'] as String,
+    scope: json['scope'] as String? ?? '',
   );
 
   final String key;
   final String title;
+
+  /// 这个人进去以后按哪条路看，一般是空的。
+  final String scope;
 }
 
 class WorkbenchGroup {

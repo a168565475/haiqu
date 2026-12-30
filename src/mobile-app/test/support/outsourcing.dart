@@ -176,6 +176,8 @@ Map<String, Object?> printingDetail({
 /// 车缝单详情，照 `09`。[factories] 是四个部位各归哪一家。
 Map<String, Object?> sewingDetail({
   List<String> factories = const ['顺发车缝', '顺发车缝', '陈师傅', '陈师傅'],
+  bool canDispatchCut = false,
+  bool canReceive = false,
 }) => {
   'id': 's-0158',
   'product_name': '露营椅',
@@ -256,7 +258,11 @@ Map<String, Object?> sewingDetail({
         ],
       },
   ],
-  'permissions': {'can_dispatch': false},
+  'permissions': {
+    'can_dispatch': false,
+    'can_dispatch_cut': canDispatchCut,
+    'can_receive': canReceive,
+  },
 };
 
 Map<String, Object?> pickupLine(

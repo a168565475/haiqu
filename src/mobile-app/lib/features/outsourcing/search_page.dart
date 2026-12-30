@@ -12,6 +12,7 @@ import 'order_feed.dart';
 import 'order_view.dart';
 import 'outsourcing_api.dart';
 import 'strings.dart';
+import 'warehouse_view.dart';
 
 /// 停手这么久才去搜。
 const _pause = Duration(milliseconds: 400);
@@ -60,17 +61,21 @@ class _OutsourcingSearchPageState extends ConsumerState<OutsourcingSearchPage> {
     return _show(() => OrderFeed.load((page) => _fetch(words, page)));
   }
 
-  /// 手机上只有丝印、车缝两种单，别的工艺搜到了也不列。
+  /// 手机上只有丝印、车缝两种单，别的工艺搜到了也不列。仓库那条路看不了丝印单。
   Future<OrderPage> _fetch(String words, int page) async {
+    final warehouse = ref.read(warehouseViewProvider);
     final found = await fetchOrders(
       ref.read(apiClientProvider),
       search: words,
+      warehouse: warehouse,
       page: page,
     );
     return OrderPage(
       rows: [
         for (final row in found.rows)
-          if (row.craftCode == printingCode || row.craftCode == sewingCode) row,
+          if (row.craftCode == sewingCode ||
+              row.craftCode == printingCode && !warehouse)
+            row,
       ],
       total: found.total,
       hasMore: found.hasMore,

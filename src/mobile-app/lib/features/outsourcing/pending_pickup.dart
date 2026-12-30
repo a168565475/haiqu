@@ -134,7 +134,7 @@ class PickupSender {
   }) async {
     await _store.write(pending);
     try {
-      await submitPickup(_api, pending.draft);
+      await submitRecord(_api, pending.draft);
       return PickupRegistered();
     } on ApiError catch (error) {
       // 登录过期、退出、换了人的，也不算有结果：重新登录以后再问。
@@ -146,7 +146,11 @@ class PickupSender {
       if (!again) return PickupRefused(error);
       // 这一次不让登记，不等于上一次没登记上。
       try {
-        return await fetchPickupResult(_api, pending.draft.requestId)
+        return await fetchRequestResult(
+              _api,
+              RecordKind.pickup,
+              pending.draft.requestId,
+            )
             ? PickupRegistered()
             : PickupRefused(error);
       } catch (_) {
@@ -215,7 +219,11 @@ Future<PendingOutcome> _resolve(
     if (person == null) return PendingOutcome.unknown;
     pending = await store.read(person);
     if (pending == null) return PendingOutcome.clear;
-    registered = await fetchPickupResult(api, pending.draft.requestId);
+    registered = await fetchRequestResult(
+      api,
+      RecordKind.pickup,
+      pending.draft.requestId,
+    );
   } catch (_) {
     return PendingOutcome.unknown;
   }
@@ -246,7 +254,11 @@ Future<PendingOutcome> _resolve(
     // 刚才那一下也许登上了，弄清楚才能不要。
     final bool landed;
     try {
-      landed = await fetchPickupResult(api, pending.draft.requestId);
+      landed = await fetchRequestResult(
+        api,
+        RecordKind.pickup,
+        pending.draft.requestId,
+      );
     } catch (_) {
       return PendingOutcome.unknown;
     }

@@ -6,6 +6,7 @@ import 'package:erp/features/outsourcing/outsourcing_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/fake_adapter.dart';
+import '../../support/field.dart';
 import '../../support/outsourcing.dart';
 
 void main() {
@@ -494,20 +495,291 @@ void main() {
       expect((read.etag, read.planId), (draft.etag, draft.planId));
     });
 
-    test('submitPickup posts to the sewing order with If-Match', () async {
+    test('submitRecord posts to the sewing order with If-Match', () async {
       server.on(dispatch, dataReply({}));
-      await submitPickup(api, draft);
+      await submitRecord(api, draft);
       final sent = server.last(dispatch);
       expect(sent.headers['If-Match'], '"s-0101-v3"');
       expect(sent.body, draft.toBody());
     });
 
-    test('fetchPickupResult asks for that very request', () async {
+    test('fetchRequestResult asks for that very request', () async {
       server
         ..on(pickupResult('r-1'), dataReply({'registered': true}))
         ..on(pickupResult('r-2'), dataReply({'registered': false}));
-      expect(await fetchPickupResult(api, 'r-1'), isTrue);
-      expect(await fetchPickupResult(api, 'r-2'), isFalse);
+      expect(await fetchRequestResult(api, RecordKind.pickup, 'r-1'), isTrue);
+      expect(await fetchRequestResult(api, RecordKind.pickup, 'r-2'), isFalse);
+    });
+  });
+
+  group('仓管看车缝', () {
+    test('lists, crafts and details go the warehouse way', () async {
+      server
+        ..on(options, craftsReply)
+        ..on(orders, pageReply([]))
+        ..on(sewing, dataReply(sewingDetail()));
+      // 仓库那条路上丝印单的详情他看不了，只列车缝。
+      final crafts = await fetchCrafts(api, warehouse: true);
+      expect([for (final craft in crafts) craft.code], [sewingCode]);
+      expect(server.last(options).query, {'warehouse_stage': 'all'});
+
+      await fetchOrders(api, craftId: 'c-sew', warehouse: true);
+      expect(server.last(orders).query, {
+        'open_only': 'true',
+        'ordering': 'delivery_date',
+        'craft_id': 'c-sew',
+        'warehouse_stage': 'all',
+        'page': '1',
+      });
+      await fetchOrders(api, search: '0158', warehouse: true);
+      expect(server.last(orders).query['warehouse_stage'], 'all');
+
+      await fetchSewingOrder(api, 's-0158', warehouse: true);
+      expect(server.last(sewing).query, {'warehouse_stage': 'all'});
+    });
+
+    test('nobody else asks that way', () async {
+      server
+        ..on(options, craftsReply)
+        ..on(sewing, dataReply(sewingDetail()));
+      await fetchCrafts(api);
+      expect(server.last(options).query, isEmpty);
+      await fetchSewingOrder(api, 's-0158');
+      expect(server.last(sewing).query, isEmpty);
+    });
+  });
+
+  group('发料、回货', () {
+    test('车缝单 says whether this person may dispatch and receive', () async {
+      server
+        ..on(
+          sewing,
+          dataReply(sewingDetail(canDispatchCut: true, canReceive: false)),
+        )
+        ..on(
+          sewing,
+          dataReply(sewingDetail(canDispatchCut: false, canReceive: true)),
+        )
+        ..on(sewing, dataReply({...sewingDetail(), 'permissions': {}}));
+      Future<(bool, bool)> asked() async {
+        final order = await fetchSewingOrder(api, 's-0158');
+        return (order.canDispatchCut, order.canReceive);
+      }
+
+      expect(await asked(), (true, false));
+      expect(await asked(), (false, true));
+      expect(await asked(), (false, false));
+    });
+
+    test('what the cutting room can still send', () async {
+      server.on(cutTargets, cutTargetsReply());
+      final answer = await fetchCutDispatchTargets(api, 's-0158');
+      expect(server.last(cutTargets).query, isEmpty);
+      expect(answer.today, DateTime(2026, 12, 30));
+      expect(answer.merged, isFalse);
+      expect(answer.factoryNames, ['顺发车缝', '陈师傅']);
+      final product = answer.products.single;
+      expect((product.planId, product.etag), ('s-0158', '"s-0158-v3"'));
+      expect((product.productName, product.colorName), ('露营椅', '卡其'));
+      expect(
+        [
+          for (final line in product.lines)
+            (line.id, line.name, line.parentName, line.unit, line.open),
+        ],
+        [
+          ('c-坐布面片', '面片', '坐布', '片', 600),
+          ('c-靠背面片', '面片', '靠背', '片', 600),
+          ('c-扶手套套片', '套片', '扶手套', '片', 1200),
+          ('c-收纳袋袋身', '袋身', '收纳袋', '片', 0),
+        ],
+      );
+    });
+
+    test('what is still to come back, and which warehouses take it', () async {
+      server.on(receiptTargets, receiptTargetsReply());
+      final answer = await fetchReceiptTargets(api, 's-0158');
+      expect(server.last(receiptTargets).query, isEmpty);
+      expect((answer.today, answer.merged), (DateTime(2026, 12, 30), false));
+      expect(
+        [
+          for (final line in answer.products.single.lines)
+            (line.id, line.name, line.unit, line.open),
+        ],
+        [
+          ('l-卡其坐布', '坐布', '件', 0),
+          ('l-卡其靠背', '靠背', '件', 0),
+          ('l-卡其扶手套', '扶手套', '件', 200),
+          ('l-卡其收纳袋', '收纳袋', '件', 400),
+        ],
+      );
+      expect(
+        [
+          for (final warehouse in answer.warehouses)
+            (warehouse.id, warehouse.name, warehouse.zones.single.id),
+        ],
+        [('w-cloth', '裁剪布面仓', 'z-cloth'), ('w-done', '成品布面仓', 'z-done')],
+      );
+      expect((answer.warehouseId, answer.zoneId), ('w-done', 'z-done'));
+    });
+
+    test('a factory with no warehouse yet has no default', () async {
+      server.on(
+        receiptTargets,
+        receiptTargetsReply(warehouses: [], warehouse: null, zone: null),
+      );
+      final answer = await fetchReceiptTargets(api, 's-0158');
+      expect((answer.warehouseId, answer.zoneId), (null, null));
+      expect(answer.warehouses, isEmpty);
+    });
+
+    test('a merged order lists its colours; one colour alone is asked for '
+        'with only', () async {
+      server
+        ..on(
+          cutTargets,
+          cutTargetsReply(colors: {'卡其': drawnPieces, '墨绿': drawnPieces}),
+        )
+        ..on(receiptTargets, receiptTargetsReply(colors: {'墨绿': drawnParts}));
+      final whole = await fetchCutDispatchTargets(api, 's-0158');
+      expect(whole.merged, isTrue);
+      expect(
+        [for (final one in whole.products) (one.planId, one.colorName)],
+        [('s-1', '卡其'), ('s-2', '墨绿')],
+      );
+      final one = await fetchReceiptTargets(api, 's-0158', only: true);
+      expect(server.last(receiptTargets).query, {'only': '1'});
+      // 只剩一个颜色也还是合单，提交要用合单的写法。
+      expect((one.merged, one.products.length), (true, 1));
+      await fetchCutDispatchTargets(api, 's-0158', only: true);
+      expect(server.last(cutTargets).query, {'only': '1'});
+    });
+
+    FieldDraft draft(RecordKind kind, {required bool merged}) => FieldDraft(
+      kind: kind,
+      requestId: 'r-1',
+      etag: '"s-0158-v3"',
+      merged: merged,
+      date: DateTime(2026, 12, 9),
+      remark: '少一包',
+      warehouseId: kind == RecordKind.receipt ? 'w-done' : '',
+      zoneId: kind == RecordKind.receipt ? 'z-done' : '',
+      quantities: {
+        's-0158': {'a': 400, 'b': 200},
+        if (merged) 's-2': {'a': 5},
+      },
+    );
+
+    test('发料 is sent as pieces straight from the cutting room', () {
+      final head = {
+        'client_request_id': 'r-1',
+        'actual_dispatch_date': '2026-12-09',
+        'remark': '少一包',
+      };
+      const inputs = [
+        {'component_identity': 'a', 'quantity': 400},
+        {'component_identity': 'b', 'quantity': 200},
+      ];
+      expect(draft(RecordKind.dispatch, merged: false).toBody(), {
+        ...head,
+        'source_kind': 'CUTTING',
+        'inputs': inputs,
+      });
+      expect(draft(RecordKind.dispatch, merged: true).toBody(), {
+        ...head,
+        'products': [
+          {
+            'plan_id': 's-0158',
+            'batches': [
+              {'source_kind': 'CUTTING', 'inputs': inputs},
+            ],
+          },
+          {
+            'plan_id': 's-2',
+            'batches': [
+              {
+                'source_kind': 'CUTTING',
+                'inputs': [
+                  {'component_identity': 'a', 'quantity': 5},
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    test('回货 is sent as parts into one zone of a warehouse', () {
+      final head = {
+        'client_request_id': 'r-1',
+        'receipt_date': '2026-12-09',
+        'warehouse_id': 'w-done',
+        'remark': '少一包',
+      };
+      const lines = [
+        {'order_line_id': 'a', 'received_quantity': 400, 'zone_id': 'z-done'},
+        {'order_line_id': 'b', 'received_quantity': 200, 'zone_id': 'z-done'},
+      ];
+      expect(draft(RecordKind.receipt, merged: false).toBody(), {
+        ...head,
+        'lines': lines,
+      });
+      expect(draft(RecordKind.receipt, merged: true).toBody(), {
+        ...head,
+        'products': [
+          {'plan_id': 's-0158', 'lines': lines},
+          {
+            'plan_id': 's-2',
+            'lines': [
+              {
+                'order_line_id': 'a',
+                'received_quantity': 5,
+                'zone_id': 'z-done',
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    test('each goes to its own address, on the first order filled in, with '
+        'If-Match', () async {
+      server
+        ..on(cutDispatch, dataReply({}))
+        ..on(receipt, dataReply({}));
+      for (final (kind, address) in [
+        (RecordKind.dispatch, cutDispatch),
+        (RecordKind.receipt, receipt),
+      ]) {
+        final sending = draft(kind, merged: true);
+        await submitRecord(api, sending);
+        final sent = server.last(address);
+        expect(sent.headers['If-Match'], '"s-0158-v3"');
+        expect(sent.body, sending.toBody());
+      }
+    });
+
+    test('a draft survives toJson and RecordDraft.fromJson', () {
+      for (final kind in [RecordKind.dispatch, RecordKind.receipt]) {
+        final kept = draft(kind, merged: true);
+        final read = RecordDraft.fromJson(
+          jsonDecode(jsonEncode(kept.toJson())) as Map<String, dynamic>,
+        );
+        expect(read.kind, kind);
+        expect(read.toBody(), kept.toBody());
+        expect((read.requestId, read.etag), ('r-1', '"s-0158-v3"'));
+      }
+    });
+
+    test('whether one landed is asked by its kind', () async {
+      server
+        ..on(requestResult('r-1'), dataReply({'registered': true}))
+        ..on(pickupResult('r-1'), dataReply({'registered': false}));
+      expect(await fetchRequestResult(api, RecordKind.dispatch, 'r-1'), isTrue);
+      expect(server.last(requestResult('r-1')).query, {'kind': 'dispatch'});
+      await fetchRequestResult(api, RecordKind.receipt, 'r-1');
+      expect(server.last(requestResult('r-1')).query, {'kind': 'receipt'});
+      // 拉货那一笔还问原来的地址。
+      expect(await fetchRequestResult(api, RecordKind.pickup, 'r-1'), isFalse);
     });
   });
 }

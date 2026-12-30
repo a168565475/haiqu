@@ -8,6 +8,7 @@ import '../../design/components/components.dart';
 import 'order_view.dart';
 import 'outsourcing_api.dart';
 import 'strings.dart';
+import 'warehouse_view.dart';
 
 final printingOrderProvider = FutureProvider.family<PrintingOrder, String>(
   (ref, id) => fetchPrintingOrder(ref.watch(apiClientProvider), id),
@@ -16,7 +17,11 @@ final printingOrderProvider = FutureProvider.family<PrintingOrder, String>(
 );
 
 final sewingOrderProvider = FutureProvider.family<SewingOrder, String>(
-  (ref, id) => fetchSewingOrder(ref.watch(apiClientProvider), id),
+  (ref, id) => fetchSewingOrder(
+    ref.watch(apiClientProvider),
+    id,
+    warehouse: ref.watch(warehouseViewProvider),
+  ),
   isAutoDispose: true,
   retry: (_, _) => null,
 );

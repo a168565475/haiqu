@@ -14,6 +14,7 @@ import 'order_view.dart';
 import 'outsourcing_api.dart';
 import 'search_page.dart';
 import 'strings.dart';
+import 'warehouse_view.dart';
 
 class OutsourcingListPage extends ConsumerStatefulWidget {
   const OutsourcingListPage({
@@ -38,6 +39,7 @@ class _OutsourcingListPageState extends ConsumerState<OutsourcingListPage> {
   late final _list = OrderListController(
     ref.read(apiClientProvider),
     overdue: widget.overdue,
+    warehouse: ref.read(warehouseViewProvider),
   );
   final _scroll = ScrollController();
   late String? _code = widget.initialCode;

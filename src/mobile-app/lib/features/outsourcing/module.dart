@@ -4,6 +4,7 @@ import 'outsourcing_api.dart';
 import 'pending_pickup.dart';
 import 'printing_order_page.dart';
 import 'sewing_order_page.dart';
+import 'warehouse_view.dart';
 
 /// 外发：看丝印和车缝的外发单，在丝印厂登记拉货。
 final outsourcingModule = FeatureModule(
@@ -11,8 +12,7 @@ final outsourcingModule = FeatureModule(
   entries: {
     'outsourcing.printing': (_) =>
         const OutsourcingListPage(initialCode: printingCode),
-    'outsourcing.sewing': (_) =>
-        const OutsourcingListPage(initialCode: sewingCode),
+    sewingEntry: (_) => const OutsourcingListPage(initialCode: sewingCode),
   },
   targets: {
     'outsourcing_list': (_, target) =>

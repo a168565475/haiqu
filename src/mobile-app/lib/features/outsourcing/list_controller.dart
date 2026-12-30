@@ -7,9 +7,16 @@ import 'outsourcing_api.dart';
 
 /// 外发列表：几个工艺标签一起取，换标签不用再等。
 class OrderListController extends ChangeNotifier {
-  OrderListController(this._api, {required this._overdue});
+  OrderListController(
+    this._api, {
+    required this._overdue,
+    required this._warehouse,
+  });
 
   final ApiClient _api;
+
+  /// 走不走仓库那条路。
+  final bool _warehouse;
   bool _overdue;
   bool _failed = false;
   bool _gettingMore = false;
@@ -44,7 +51,7 @@ class OrderListController extends ChangeNotifier {
     final round = ++_round;
     try {
       if (_crafts == null || _crafts!.isEmpty) {
-        final crafts = await fetchCrafts(_api);
+        final crafts = await fetchCrafts(_api, warehouse: _warehouse);
         if (round != _round) return;
         _crafts = crafts;
         _feeds = List.filled(crafts.length, null);
@@ -95,7 +102,12 @@ class OrderListController extends ChangeNotifier {
 
   FetchPage _pages(Craft craft) {
     final overdue = _overdue;
-    return (page) =>
-        fetchOrders(_api, craftId: craft.id, overdue: overdue, page: page);
+    return (page) => fetchOrders(
+      _api,
+      craftId: craft.id,
+      overdue: overdue,
+      warehouse: _warehouse,
+      page: page,
+    );
   }
 }

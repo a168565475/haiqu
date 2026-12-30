@@ -93,10 +93,7 @@ class OrderRow {
       productName: merged?.name ?? product['product_name'] as String? ?? '',
       colorName: merged?.soft ?? product['color_name'] as String? ?? '',
       status: json['status'] as String,
-      factoryNames: [
-        for (final name in json['line_factory_names'] as List)
-          if (name != '') name as String,
-      ],
+      factoryNames: _names(json['line_factory_names']),
       dueDate: _date(json['delivery_date']),
       overdueDays: json['overdue_days'] as int,
       done:
@@ -350,11 +347,14 @@ class SewingOrder implements OrderDetails {
     required this.pieces,
     required this.receipts,
     required this.dispatches,
+    required this.canDispatchCut,
+    required this.canReceive,
   });
 
   factory SewingOrder.fromJson(Json json) {
     final lines = _list(json['lines']);
     final several = _factories(lines).length > 1;
+    final permissions = json['permissions'] as Json;
     final parts = [for (final line in lines) _part(line, factory: several)];
     return SewingOrder(
       head: OrderRow._ofDetail(
@@ -383,6 +383,8 @@ class SewingOrder implements OrderDetails {
       dispatches: _newestFirst([
         for (final record in _list(json['dispatch_records'])) _dispatch(record),
       ]),
+      canDispatchCut: permissions['can_dispatch_cut'] == true,
+      canReceive: permissions['can_receive'] == true,
     );
   }
 
@@ -394,6 +396,12 @@ class SewingOrder implements OrderDetails {
   final List<PartLine> pieces;
   final List<RecordRow> receipts;
   final List<RecordRow> dispatches;
+
+  /// 能不能登记裁床直接发给车缝厂的裁片。
+  final bool canDispatchCut;
+
+  /// 能不能登记回货。
+  final bool canReceive;
 
   @override
   int get missing => _sum(parts, (part) => part.missing);
@@ -560,8 +568,251 @@ class PickupTargets {
   final List<PickupTarget> targets;
 }
 
+/// 发料、回货表单上的一行：发料是一种裁片，回货是一个部位。
+class FieldLine {
+  FieldLine({
+    required this.id,
+    required this.name,
+    this.parentName = '',
+    required this.unit,
+    required this.open,
+  });
+
+  final String id;
+  final String name;
+
+  /// 裁片属于哪个部位。
+  final String parentName;
+  final String unit;
+
+  /// 发料是可发多少，回货是还差多少。
+  final int open;
+}
+
+/// 发料、回货表单上的一张单；合单的是一个颜色。
+class FieldProduct {
+  FieldProduct._(Json json, this.lines)
+    : planId = json['plan_id'] as String,
+      etag = json['etag'] as String,
+      productName = json['product_name'] as String,
+      colorName = json['color_name'] as String;
+
+  final String planId;
+  final String etag;
+  final String productName;
+  final String colorName;
+  final List<FieldLine> lines;
+}
+
+class Zone {
+  Zone.fromJson(Json json)
+    : id = json['id'] as String,
+      name = json['name'] as String;
+
+  final String id;
+  final String name;
+}
+
+/// 回货能入的一个仓，和它的库区。
+class Warehouse {
+  Warehouse.fromJson(Json json)
+    : id = json['id'] as String,
+      name = json['name'] as String,
+      zones = [for (final zone in _list(json['zones'])) Zone.fromJson(zone)];
+
+  final String id;
+  final String name;
+  final List<Zone> zones;
+}
+
+/// 一张车缝单现在能发多少裁片，或者各部位还差多少没回。
+class FieldTargets {
+  FieldTargets.dispatch(Json json)
+    : this._(json, [
+        for (final product in _list(json['products']))
+          FieldProduct._(product, [
+            for (final input in _list(product['inputs']))
+              FieldLine(
+                id: input['component_identity'] as String,
+                name: input['name'] as String,
+                parentName: input['parent_name'] as String? ?? '',
+                unit: input['unit'] as String,
+                open: _whole(input['max_quantity']),
+              ),
+          ]),
+      ]);
+
+  FieldTargets.receipt(Json json)
+    : this._(json, [
+        for (final product in _list(json['products']))
+          FieldProduct._(product, [
+            for (final line in _list(product['lines']))
+              FieldLine(
+                id: line['order_line_id'] as String,
+                name: line['name'] as String,
+                unit: line['unit'] as String,
+                open: _whole(line['remaining_quantity']),
+              ),
+          ]),
+      ]);
+
+  FieldTargets._(Json json, this.products)
+    : today = _date(json['today'])!,
+      merged = json['group'] as bool,
+      factoryNames = _names(json['factory_names']),
+      warehouses = [
+        for (final warehouse in _list(json['warehouses'] ?? const []))
+          Warehouse.fromJson(warehouse),
+      ],
+      warehouseId = json['default_warehouse_id'] as String?,
+      zoneId = json['default_zone_id'] as String?;
+
+  /// 服务器的今天。
+  final DateTime today;
+
+  /// 多颜色合单，只看一个颜色时也是；提交要用合单的写法。
+  final bool merged;
+  final List<FieldProduct> products;
+
+  /// 发料送到哪几家。
+  final List<String> factoryNames;
+
+  /// 回货能入哪些仓，默认哪个仓、哪个库区。
+  final List<Warehouse> warehouses;
+  final String? warehouseId;
+  final String? zoneId;
+}
+
+/// 手机上能登记的三种。
+enum RecordKind { pickup, dispatch, receipt }
+
 /// 要登记的一笔。没收到结果时原样再发，所以能存下来。
-class PickupDraft {
+sealed class RecordDraft {
+  /// 第 2 步存下来的没写是哪一种，都是拉货。
+  factory RecordDraft.fromJson(Json json) =>
+      switch (RecordKind.values.byName(json['kind'] as String? ?? 'pickup')) {
+        RecordKind.pickup => PickupDraft.fromJson(json),
+        final kind => FieldDraft._read(kind, json),
+      };
+
+  RecordKind get kind;
+  String get requestId;
+
+  /// 提交到哪张车缝单，和取的时候它的版本。
+  String get planId;
+  String get etag;
+
+  Map<String, dynamic> toBody();
+
+  Map<String, dynamic> toJson();
+}
+
+/// 发料、回货的一笔。
+class FieldDraft implements RecordDraft {
+  FieldDraft({
+    required this.kind,
+    required this.requestId,
+    required this.etag,
+    required this.merged,
+    required this.date,
+    required this.remark,
+    required this.quantities,
+    this.warehouseId = '',
+    this.zoneId = '',
+  });
+
+  FieldDraft._read(this.kind, Json json)
+    : requestId = json['request_id'] as String,
+      etag = json['etag'] as String,
+      merged = json['merged'] as bool,
+      date = _date(json['date'])!,
+      remark = json['remark'] as String,
+      quantities = {
+        for (final MapEntry(:key, :value)
+            in (json['quantities'] as Json).entries)
+          key: (value as Json).cast<String, int>(),
+      },
+      warehouseId = json['warehouse_id'] as String,
+      zoneId = json['zone_id'] as String;
+
+  @override
+  final RecordKind kind;
+  @override
+  final String requestId;
+  @override
+  final String etag;
+  final bool merged;
+  final DateTime date;
+  final String remark;
+
+  /// 哪张单（合单的是哪个颜色）→ 哪一行 → 数量，只有大于 0 的。
+  final Map<String, Map<String, int>> quantities;
+
+  /// 回货入哪个仓、哪个库区。
+  final String warehouseId;
+  final String zoneId;
+
+  @override
+  String get planId => quantities.keys.first;
+
+  bool get _receipt => kind == RecordKind.receipt;
+
+  @override
+  Map<String, dynamic> toBody() => {
+    'client_request_id': requestId,
+    if (_receipt) ...{
+      'receipt_date': isoDate(date),
+      'warehouse_id': warehouseId,
+    } else
+      'actual_dispatch_date': isoDate(date),
+    'remark': remark,
+    if (merged)
+      'products': [
+        for (final MapEntry(:key, :value) in quantities.entries)
+          {
+            'plan_id': key,
+            if (_receipt) ..._lines(value) else 'batches': [_lines(value)],
+          },
+      ]
+    else
+      ..._lines(quantities.values.single),
+  };
+
+  Map<String, dynamic> _lines(Map<String, int> quantities) => _receipt
+      ? {
+          'lines': [
+            for (final MapEntry(:key, :value) in quantities.entries)
+              {
+                'order_line_id': key,
+                'received_quantity': value,
+                'zone_id': zoneId,
+              },
+          ],
+        }
+      : {
+          'source_kind': 'CUTTING',
+          'inputs': [
+            for (final MapEntry(:key, :value) in quantities.entries)
+              {'component_identity': key, 'quantity': value},
+          ],
+        };
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'kind': kind.name,
+    'request_id': requestId,
+    'etag': etag,
+    'merged': merged,
+    'date': isoDate(date),
+    'remark': remark,
+    'quantities': quantities,
+    'warehouse_id': warehouseId,
+    'zone_id': zoneId,
+  };
+}
+
+/// 拉货的一笔。
+class PickupDraft implements RecordDraft {
   PickupDraft({
     required this.requestId,
     required this.planId,
@@ -584,8 +835,13 @@ class PickupDraft {
     printLineIds: (json['print_line_ids'] as Json).cast<String, String>(),
   );
 
+  @override
+  RecordKind get kind => RecordKind.pickup;
+  @override
   final String requestId;
+  @override
   final String planId;
+  @override
   final String etag;
   final bool merged;
   final DateTime date;
@@ -597,6 +853,7 @@ class PickupDraft {
   /// 裁片 → 丝印单里的哪一行。
   final Map<String, String> printLineIds;
 
+  @override
   Map<String, dynamic> toBody() {
     final batch = {
       'source_kind': 'PROCESSOR',
@@ -625,7 +882,9 @@ class PickupDraft {
     };
   }
 
+  @override
   Map<String, dynamic> toJson() => {
+    'kind': kind.name,
     'request_id': requestId,
     'plan_id': planId,
     'etag': etag,
@@ -637,12 +896,20 @@ class PickupDraft {
   };
 }
 
-/// 只留丝印、车缝，丝印在前。
-Future<List<Craft>> fetchCrafts(ApiClient api) async {
-  final data = (await api.get('${_orders}options/'))['data'] as Json;
-  final crafts = _list(data['crafts']);
+/// 仓管没有“查看外发单”，靠仓库那条路看；别人不带。
+Map<String, String> _scope({required bool warehouse}) => {
+  if (warehouse) 'warehouse_stage': 'all',
+};
+
+/// 只留丝印、车缝，丝印在前。仓库那条路看不了丝印单的详情，只留车缝。
+Future<List<Craft>> fetchCrafts(ApiClient api, {bool warehouse = false}) async {
+  final answer = await api.get(
+    '${_orders}options/',
+    query: _scope(warehouse: warehouse),
+  );
+  final crafts = _list((answer['data'] as Json)['crafts']);
   return [
-    for (final code in [printingCode, sewingCode])
+    for (final code in [if (!warehouse) printingCode, sewingCode])
       for (final craft in crafts)
         if (craft['outsourcing_code'] == code)
           Craft(
@@ -659,6 +926,7 @@ Future<OrderPage> fetchOrders(
   String? craftId,
   String? search,
   bool overdue = false,
+  bool warehouse = false,
   int page = 1,
 }) async {
   final answer = await api.get(
@@ -672,6 +940,7 @@ Future<OrderPage> fetchOrders(
         if (overdue) 'overdue': true,
       },
       'ordering': 'delivery_date',
+      ..._scope(warehouse: warehouse),
       'page': page,
     },
   );
@@ -686,8 +955,17 @@ Future<OrderPage> fetchOrders(
 Future<PrintingOrder> fetchPrintingOrder(ApiClient api, String id) async =>
     PrintingOrder.fromJson((await api.get('$_printing$id/'))['data'] as Json);
 
-Future<SewingOrder> fetchSewingOrder(ApiClient api, String id) async =>
-    SewingOrder.fromJson((await api.get('$_sewing$id/'))['data'] as Json);
+Future<SewingOrder> fetchSewingOrder(
+  ApiClient api,
+  String id, {
+  bool warehouse = false,
+}) async {
+  final answer = await api.get(
+    '$_sewing$id/',
+    query: _scope(warehouse: warehouse),
+  );
+  return SewingOrder.fromJson(answer['data'] as Json);
+}
 
 Future<PickupTargets> fetchPickupTargets(
   ApiClient api,
@@ -696,15 +974,49 @@ Future<PickupTargets> fetchPickupTargets(
   (await api.get('$_printing$printingOrderId/pickup-targets/'))['data'] as Json,
 );
 
-Future<void> submitPickup(ApiClient api, PickupDraft draft) => api.post(
-  '$_sewing${draft.planId}/plan-dispatch/',
+/// 裁床现在能发多少。合单的给哪一款的编号都是整单，[only] 才只看这一款。
+Future<FieldTargets> fetchCutDispatchTargets(
+  ApiClient api,
+  String id, {
+  bool only = false,
+}) async => FieldTargets.dispatch(
+  await _fieldTargets(api, '$_sewing$id/cut-dispatch-targets/', only: only),
+);
+
+/// 各部位还差多少，能入哪些仓。
+Future<FieldTargets> fetchReceiptTargets(
+  ApiClient api,
+  String id, {
+  bool only = false,
+}) async => FieldTargets.receipt(
+  await _fieldTargets(api, '$_sewing$id/receipt-targets/', only: only),
+);
+
+Future<Json> _fieldTargets(
+  ApiClient api,
+  String path, {
+  required bool only,
+}) async => (await api.get(path, query: {if (only) 'only': 1}))['data'] as Json;
+
+Future<void> submitRecord(ApiClient api, RecordDraft draft) => api.post(
+  '$_sewing${draft.planId}/'
+  '${draft.kind == RecordKind.receipt ? 'plan-receipt' : 'plan-dispatch'}/',
   body: draft.toBody(),
   headers: {'If-Match': draft.etag},
 );
 
-/// 这个人用这个编号登记的那一笔，服务器上有没有。
-Future<bool> fetchPickupResult(ApiClient api, String requestId) async {
-  final answer = await api.get('${_printing}pickup-result/$requestId/');
+/// 这个人用这个编号登记的那一笔，服务器上有没有。作废了的算没有。
+Future<bool> fetchRequestResult(
+  ApiClient api,
+  RecordKind kind,
+  String requestId,
+) async {
+  final answer = kind == RecordKind.pickup
+      ? await api.get('${_printing}pickup-result/$requestId/')
+      : await api.get(
+          '${_sewing}request-result/$requestId/',
+          query: {'kind': kind.name},
+        );
   return (answer['data'] as Json)['registered'] as bool;
 }
 
@@ -719,6 +1031,12 @@ DateTime? _date(Object? value) =>
     value == null ? null : DateTime.parse(value as String);
 
 List<Json> _list(Object? value) => (value as List).cast<Json>();
+
+/// 空的名字不要。
+List<String> _names(Object? value) => [
+  for (final name in value as List? ?? const [])
+    if (name != '') name as String,
+];
 
 /// 接口里的数量是字符串，没有的是空。
 int _whole(Object? value) => value == null ? 0 : num.parse('$value').round();

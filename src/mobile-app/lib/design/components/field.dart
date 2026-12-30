@@ -136,6 +136,7 @@ class PlainInput extends StatelessWidget {
     this.autofocus = false,
     this.digits = false,
     this.cursorHeight,
+    this.onTap,
     this.onChanged,
     this.onSubmitted,
     this.formatters,
@@ -162,6 +163,9 @@ class PlainInput extends StatelessWidget {
   /// 弹数字键盘。
   final bool digits;
   final double? cursorHeight;
+
+  /// 点进来、光标放好以后调。
+  final VoidCallback? onTap;
   final ValueChanged<String>? onChanged;
   final VoidCallback? onSubmitted;
   final List<TextInputFormatter>? formatters;
@@ -182,6 +186,7 @@ class PlainInput extends StatelessWidget {
       enabled: enabled,
       autofocus: autofocus,
       cursorHeight: cursorHeight,
+      onTap: onTap,
       onChanged: onChanged,
       onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
       textInputAction: onSubmitted == null

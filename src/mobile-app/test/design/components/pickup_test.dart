@@ -295,6 +295,22 @@ void main() {
     expect(find.text('0'), findsNothing);
   });
 
+  testWidgets('wherever a filled box is tapped, typing goes on at the end', (
+    tester,
+  ) async {
+    // “全部填上”以后点进去改：光标停在数字前面的话，按删除什么都删不掉。
+    await tester.pumpComponents([const _Quantity(limit: 9999, value: 1200)]);
+    final number = tester.getRect(find.byType(EditableText));
+    for (final spot in [number.centerRight, number.centerLeft, number.center]) {
+      await tester.tapAt(
+        Offset(spot.dx.clamp(number.left + 1, number.right - 6), spot.dy),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      final input = tester.widget<EditableText>(find.byType(EditableText));
+      expect(input.controller.selection.baseOffset, 4);
+    }
+  });
+
   testWidgets('QtyRow in the bad state reddens the box and the 可拉 line', (
     tester,
   ) async {

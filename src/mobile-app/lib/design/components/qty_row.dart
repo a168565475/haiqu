@@ -69,6 +69,10 @@ class _QtyRowState extends State<QtyRow> {
     _focus.addListener(() => setState(() {}));
   }
 
+  /// 点在哪都从数字后面接着改：停在前面的话，按删除什么都删不掉。
+  void _toEnd() =>
+      _input.selection = TextSelection.collapsed(offset: _input.text.length);
+
   /// 外面改了数（如“全部填上”），框里跟着改；自己打的字不动它。
   @override
   void didUpdateWidget(QtyRow old) {
@@ -196,6 +200,7 @@ class _QtyRowState extends State<QtyRow> {
           digits: true,
           enabled: !closed && !widget.locked,
           cursorHeight: tokens.size.quantityCursor,
+          onTap: _toEnd,
           formatters: const [_WholeNumber()],
           onChanged: (text) => widget.onChanged(int.tryParse(text) ?? 0),
         ),

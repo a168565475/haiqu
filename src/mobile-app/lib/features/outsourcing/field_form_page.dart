@@ -39,24 +39,25 @@ abstract class FieldFormState<P extends FieldFormPage, F extends FieldForm>
     children: [
       QtyGroups([
         for (final product in form.products)
-          (
-            form.headOf(product),
-            [
-              for (final line in product.lines)
-                QtyRow(
-                  key: ValueKey((product.planId, line.id)),
-                  label: line.name,
-                  note: note(line),
-                  limit: line.open,
-                  capped: form.capped,
-                  unit: line.unit,
-                  value: form.quantityOf(product, line),
-                  locked: form.locked,
-                  onChanged: (quantity) =>
-                      form.setQuantity(product, line, quantity),
-                ),
-            ],
-          ),
+          if (product.lines.isNotEmpty)
+            (
+              form.headOf(product),
+              [
+                for (final line in product.lines)
+                  QtyRow(
+                    key: ValueKey((product.planId, line.id)),
+                    label: line.name,
+                    note: note(line),
+                    limit: line.open,
+                    capped: form.capped,
+                    unit: line.unit,
+                    value: form.quantityOf(product, line),
+                    locked: form.locked,
+                    onChanged: (quantity) =>
+                        form.setQuantity(product, line, quantity),
+                  ),
+              ],
+            ),
       ]),
     ],
   );

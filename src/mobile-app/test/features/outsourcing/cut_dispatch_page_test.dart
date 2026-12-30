@@ -184,6 +184,25 @@ void main() {
     );
   });
 
+  testWidgets('a colour with no pieces to send has no title either', (
+    tester,
+  ) async {
+    // 这一色的裁片全要丝印，走登记拉货。
+    final server = await tester.openMerged();
+    server.on(
+      cutTargetsOf('s-1'),
+      cutTargetsReply(
+        colors: {
+          '卡其': [],
+          '墨绿': [('面片', '坐布', 500)],
+        },
+      ),
+    );
+    await tester.pressButton('发料');
+    expect(find.text('卡其'), findsNothing);
+    expect(find.text('墨绿'), findsOneWidget);
+  });
+
   testWidgets("from one colour's page only that colour is asked for", (
     tester,
   ) async {

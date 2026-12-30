@@ -13,6 +13,7 @@
 - 数据库与缓存：PostgreSQL 17、Redis 7.4
 - 文件扫描：ClamAV
 - 前端：Vue 3、TypeScript、Vite、Element Plus、Vue Router、Pinia、Axios
+- 电脑端程序：Electron，外壳打开正式站，工程在 `src/desktop-app/`
 - 运行方式：Docker Compose
 - 认证方式：Django Session + CSRF，不是 JWT
 - 生产部署方案：UNKNOWN

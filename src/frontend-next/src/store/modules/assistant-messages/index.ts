@@ -1,8 +1,9 @@
-import { computed, ref, watch } from 'vue';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { fetchMessages, fetchNewMessages, openMessage, readAllMessages } from '@/api/assistant';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { apiErrorMessage } from '@/utils/api-error';
+import { desktop } from '@/utils/desktop';
 import { localStg } from '@/utils/storage';
 import { useAuthStore } from '@/stores/auth';
 import type { AssistantMessage } from '@/types/assistant';
@@ -27,14 +28,20 @@ export const useAssistantMessagesStore = defineStore('assistant-messages', () =>
   /** 来过几次新的；小助手据此跳 */
   const arrivals = ref(0);
 
-  const owner = computed(() => (assistant.hasMessages && auth.user ? String(auth.user.id) : ''));
+  const driven = typeof desktop()?.onHeartbeat === 'function';
+  const owner = computed(() => {
+    if (driven && (!auth.identityReady || auth.accountSwitch?.active || auth.waitingForRole)) return '';
+    return assistant.hasMessages && auth.user ? String(auth.user.id) : '';
+  });
   const hasMore = computed(() => items.value.length < count.value);
 
   let after = '';
+  let generation = 0;
   let checkedAt = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
 
-  const reading = computed(() => assistant.opened && assistant.view === 'messages');
+  const visible = ref(document.visibilityState === 'visible');
+  const reading = computed(() => assistant.opened && assistant.view === 'messages' && (!driven || visible.value));
 
   function remember(moment: string) {
     if (owner.value) localStg.set('assistantSeen', { ...localStg.get('assistantSeen'), [owner.value]: moment });
@@ -46,17 +53,17 @@ export const useAssistantMessagesStore = defineStore('assistant-messages', () =>
     fresh.value = [];
   }
 
-  async function check() {
-    const current = owner.value;
-    if (!current) return;
+  async function check(): Promise<AssistantMessage[]> {
+    if (!owner.value) return [];
+    const current = generation;
     checkedAt = Date.now();
     try {
       const rows = await fetchNewMessages(after);
-      if (current !== owner.value || !rows.length) return;
+      if (current !== generation || !rows.length) return [];
       after = rows[0]!.created_at;
       const known = new Set([...fresh.value, ...items.value].map(row => row.id));
       const added = rows.filter(row => !known.has(row.id));
-      if (!added.length) return;
+      if (!added.length) return rows;
       fresh.value = [...added, ...fresh.value];
       unread.value += added.length;
       if (page.value) {
@@ -65,32 +72,38 @@ export const useAssistantMessagesStore = defineStore('assistant-messages', () =>
       }
       if (reading.value) markSeen();
       else arrivals.value += 1;
-    } catch {
-      // 下次再看
+      return rows;
+    } catch (error) {
+      if (driven && current === generation) throw error;
+      return [];
     }
   }
 
   function checkIfDue() {
+    if (driven) {
+      visible.value = document.visibilityState === 'visible';
+      return;
+    }
     if (document.visibilityState === 'visible' && Date.now() - checkedAt >= CHECK_EVERY) check();
   }
 
   async function load(next = 1) {
     if (loading.value || !owner.value) return;
-    const current = owner.value;
+    const current = generation;
     loading.value = true;
     errorText.value = '';
     try {
       const result = await fetchMessages(next);
-      if (current !== owner.value) return;
+      if (current !== generation) return;
       const known = new Set(next === 1 ? [] : items.value.map(row => row.id));
       items.value = [...(next === 1 ? [] : items.value), ...result.data.filter(row => !known.has(row.id))];
       count.value = result.count;
       unread.value = result.unread;
       page.value = next;
     } catch (error) {
-      if (current === owner.value) errorText.value = apiErrorMessage(error, { fallback: '消息加载失败，请重试。' });
+      if (current === generation) errorText.value = apiErrorMessage(error, { fallback: '消息加载失败，请重试。' });
     } finally {
-      loading.value = false;
+      if (current === generation) loading.value = false;
     }
   }
 
@@ -106,7 +119,9 @@ export const useAssistantMessagesStore = defineStore('assistant-messages', () =>
 
   /** 点开一条：定时报的、后台做完的打开那段对话，别的放在新对话最上面 */
   async function open(id: string) {
+    const current = generation;
     const opened = await openMessage(id);
+    if (current !== generation) return;
     putRead(id, opened.read_at);
     assistant.opened = true;
     if (opened.conversation_id) await assistant.openConversation(opened.conversation_id);
@@ -114,7 +129,9 @@ export const useAssistantMessagesStore = defineStore('assistant-messages', () =>
   }
 
   async function readAll() {
+    const current = generation;
     await readAllMessages();
+    if (current !== generation) return;
     const now = new Date().toISOString();
     items.value.forEach(row => {
       row.read_at ??= now;
@@ -138,24 +155,36 @@ export const useAssistantMessagesStore = defineStore('assistant-messages', () =>
     { immediate: true }
   );
 
+  function stop() {
+    generation += 1;
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', checkIfDue);
+  }
+  onScopeDispose(stop);
+
   watch(
     owner,
     value => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', checkIfDue);
+      stop();
       items.value = [];
       fresh.value = [];
+      arrivals.value = 0;
+      errorText.value = '';
+      loading.value = false;
       count.value = 0;
       unread.value = 0;
       page.value = 0;
       if (!value) return;
       after = localStg.get('assistantSeen')?.[value] ?? new Date(Date.now() - FIRST_LOOK).toISOString();
-      timer = setInterval(checkIfDue, CHECK_EVERY / 4);
+      visible.value = document.visibilityState === 'visible';
       document.addEventListener('visibilitychange', checkIfDue);
-      check();
+      if (!driven) {
+        timer = setInterval(checkIfDue, CHECK_EVERY / 4);
+        check();
+      }
       if (reading.value) load();
     },
-    { immediate: true }
+    { immediate: true, flush: driven ? 'sync' : 'pre' }
   );
 
   return {

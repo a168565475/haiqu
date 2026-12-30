@@ -32,12 +32,15 @@ from apps.attendance.workbench_selectors import build_matrix, directory_nodes
 from apps.attendance.workbench_services import (
     build_nightly_report_text,
     export_matrix_xlsx,
+    send_nightly_attendance_push,
     sync_wecom_employees_auto,
 )
 from apps.audit.models import AuditLog
 from apps.organizations.models import Employee, EmployeeOrganizationAssignment, EmployeeRoleAssignment, OrganizationUnit, RoleProfile
+from apps.wecom.client import WeComError
 from apps.wecom.credentials import encrypt_secret
-from apps.wecom.models import WeComBinding, WeComConfig, WeComDepartmentMapping
+from apps.wecom.models import NotificationEvent, WeComBinding, WeComConfig, WeComDepartmentMapping
+from apps.wecom.notification_selectors import inbox_queryset, recipient_payload, recipient_target, unread_count
 from apps.workshop_config.models import Workshop
 
 
@@ -297,6 +300,93 @@ class AttendanceWorkbenchTests(TestCase):
             self.assertEqual(self.client.post(submit, {**month, "action": "RECALL"}, format="json").status_code, 200)
             self.assertFalse(self.client.get(root + "matrix/", month).json()["data"]["submission"]["submitted"])
             self.assertEqual(AuditLog.objects.filter(object_type="ATTENDANCE_MONTH_SUBMISSION").count(), 2)
+
+    def _finance_recipient(self, *, bound=True):
+        user = get_user_model().objects.create_user("month-test-finance")
+        user.user_permissions.add(Permission.objects.get(content_type__app_label="attendance", codename="view_payroll"))
+        person = Employee.objects.create(user=user, employee_code="MONTH_FINANCE", display_name="测试月表收件人")
+        if bound:
+            WeComBinding.objects.create(corp_id=self.config.corp_id, user_id="test_month_finance",
+                                        member_name=person.display_name, employee=person, source="MANUAL")
+        return person
+
+    def _submit_for_notice(self):
+        with patch("apps.attendance.notices.MONTH_RECIPIENT_NAME", "测试月表收件人"), \
+                patch("apps.attendance.workbench_services.timezone.now", return_value=datetime(2026, 12, 1, tzinfo=BEIJING)), \
+                self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post("/api/v1/attendance/matrix/submit/",
+                                        {"month": self.period.month, "remark": "测试说明"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.json()["data"]["wecom_notified"]
+
+    @override_settings(WECOM_NOTIFICATIONS_ENABLED=True)
+    @patch("apps.attendance.workbench_services.WeComClient")
+    def test_month_notice_on_sends_both_and_only_wecom_has_url(self, client):
+        person = self._finance_recipient()
+        self.assertEqual(self._submit_for_notice(), [person.display_name])
+        row = inbox_queryset(person.pk).get()
+        self.assertEqual(row.event.event_code, "ATTENDANCE_MONTH_SUBMITTED")
+        self.assertEqual(row.event.rendered_title, "2026-11 考勤月表已提交")
+        body = "2026-11 考勤月表已由管理员核对并提交给财务。\n请前往 ERP「行政 → 工资管理」核算该月工资。\n行政说明：测试说明"
+        self.assertEqual(row.event.rendered_body, body)
+        client.return_value.send_text.assert_called_once_with("test_month_finance", body + "\nhttps://example.test/payroll?month=2026-11")
+
+    @override_settings(WECOM_NOTIFICATIONS_ENABLED=False, MODULE_ACCESS_ENABLED=True)
+    @patch("apps.attendance.workbench_services.WeComClient")
+    def test_month_notice_off_checks_recipient_and_current_payroll_access(self, client):
+        person = self._finance_recipient()
+        self.assertEqual(self._submit_for_notice(), [person.display_name])
+        client.assert_not_called()
+        row = inbox_queryset(person.pk).get()
+        shown = recipient_payload(row, person.user)
+        self.assertEqual(shown["channel_status"], {"IN_APP": {"status": "ACCEPTED", "error_code": ""}})
+        self.assertEqual(shown["target"], {"target_key": "factory-payroll", "route_name": "factory-payroll",
+                                          "object_id": str(self.period.pk), "params": {"month": self.period.month}})
+        self.assertEqual(unread_count(person.pk), 1)
+        self.assertIsNone(recipient_target(row, self.user))
+        person.user.user_permissions.clear()
+        hidden = recipient_payload(row, person.user)
+        self.assertEqual(hidden["title"], "通知内容不可访问")
+        self.assertNotIn("测试说明", hidden["body"])
+        self.assertIsNone(hidden["target"])
+        self.assertIsNone(recipient_target(row, person.user))
+        self.assertEqual(unread_count(person.pk), 0)
+
+    @override_settings(WECOM_NOTIFICATIONS_ENABLED=True)
+    @patch("apps.attendance.workbench_services.WeComClient")
+    def test_month_notice_without_binding_ignores_departed_namesake(self, client):
+        person = self._finance_recipient(bound=False)
+        Employee.objects.create(employee_code="MONTH_LEFT", display_name=person.display_name, status="LEFT")
+        self.assertEqual(self._submit_for_notice(), [person.display_name])
+        client.assert_not_called()
+        self.assertEqual(unread_count(person.pk), 1)
+
+    @override_settings(WECOM_NOTIFICATIONS_ENABLED=True)
+    @patch("apps.attendance.workbench_services.WeComClient")
+    def test_month_notice_same_name_does_not_choose_the_bound_employee(self, client):
+        person = self._finance_recipient()
+        Employee.objects.create(employee_code="MONTH_OTHER", display_name=person.display_name)
+        self.assertEqual(self._submit_for_notice(), [])
+        client.assert_not_called()
+        self.assertFalse(NotificationEvent.objects.filter(event_code="ATTENDANCE_MONTH_SUBMITTED").exists())
+
+    @override_settings(WECOM_NOTIFICATIONS_ENABLED=True)
+    @patch("apps.attendance.workbench_services.WeComClient")
+    def test_month_notice_wecom_failure_keeps_erp_recipient(self, client):
+        person = self._finance_recipient()
+        client.return_value.send_text.side_effect = WeComError("UPSTREAM_UNAVAILABLE", "测试发送失败")
+        with self.assertLogs("apps.attendance.workbench_services", level="WARNING"):
+            self.assertEqual(self._submit_for_notice(), [person.display_name])
+        self.assertEqual(unread_count(person.pk), 1)
+
+    @override_settings(WECOM_NOTIFICATIONS_ENABLED=False)
+    def test_off_nightly_push_skips_before_configuration(self):
+        with patch("apps.attendance.workbench_services.get_config") as config, \
+                patch("apps.attendance.workbench_services.WeComClient") as client:
+            result = send_nightly_attendance_push(user_ids=["test_nightly"])
+        self.assertEqual(result, {"sent": 0, "skipped_reason": "企业微信通知已停用"})
+        config.assert_not_called()
+        client.assert_not_called()
 
     def test_tax_settings_validate_employee_and_global_rules_and_preserve_manual_amounts(self):
         root = "/api/v1/attendance/"

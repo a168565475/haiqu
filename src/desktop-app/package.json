@@ -1,0 +1,25 @@
+{
+  "name": "haiqu-erp-desktop",
+  "productName": "海趣 ERP",
+  "version": "1.1.0",
+  "private": true,
+  "description": "海趣 ERP 电脑端",
+  "author": "海趣 ERP",
+  "type": "commonjs",
+  "main": "dist-js/main.js",
+  "scripts": {
+    "start": "tsc && electron .",
+    "type-check": "tsc --noEmit",
+    "test": "tsc && node --test",
+    "build:win": "tsc && node scripts/build.js"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -2,6 +2,7 @@ import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { fetchMenuTodos } from '@/api/menuTodos';
 import { apiClient } from '@/api/request';
+import { desktop } from '@/utils/desktop';
 import { useAuthStore } from '@/stores/auth';
 import type { MenuTodos } from '@/types/menuTodos';
 
@@ -75,6 +76,11 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
     if (document.visibilityState === 'visible' && Date.now() - loadedAt > STALE) refresh();
   }
 
+  function heartbeat(arrived: boolean) {
+    if (arrived || Date.now() - loadedAt >= POLL) return refresh(arrived);
+    return undefined;
+  }
+
   /** 收了货、下了单，数字跟着变 */
   function refreshAfterWrite() {
     afterWrite ??= setTimeout(() => refresh(true), Math.max(AFTER_WRITE, loadedAt + GAP - Date.now()));
@@ -87,7 +93,7 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
       if (!readOnly.includes((response.config.method ?? 'get').toLowerCase())) refreshAfterWrite();
       return response;
     });
-    poll = setInterval(refreshIfStale, POLL);
+    if (typeof desktop()?.onHeartbeat !== 'function') poll = setInterval(refreshIfStale, POLL);
     document.addEventListener('visibilitychange', refreshIfStale);
     refresh();
   }
@@ -116,5 +122,5 @@ export const useMenuTodoStore = defineStore('menu-todos', () => {
     { flush: 'sync' }
   );
 
-  return { counts, plans, outsourcing, ready, loaded, changes, start, stop, refreshIfStale };
+  return { counts, plans, outsourcing, ready, loaded, changes, start, stop, refreshIfStale, heartbeat };
 });

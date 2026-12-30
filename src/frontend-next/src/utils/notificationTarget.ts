@@ -6,6 +6,7 @@ const routes: Record<string, [string, string?]> = {
   FACTORY_WORK: ['factory-work-detail', 'id'],
   ASSISTANT_TASK: ['assistant-mine'],
   BIZ_PURCHASING: ['biz-workbench'],
+  ATTENDANCE_MONTH_SUBMITTED: ['factory-payroll', 'month'],
   OUTREACH_CUSTOMER_REPLIED: ['outreach-inbound'],
   PRODUCTION_TASK_CONFIRMED: ['production-task-detail', 'taskId'],
   BOM_CONFIRMED: ['bom-preview', 'bomId'],
@@ -109,6 +110,14 @@ export function notificationRoute(eventCode: string, target: NotificationTarget)
   }
   const parameter = allowed[1]
   const keys = Object.keys(target.params)
+  if (eventCode === 'ATTENDANCE_MONTH_SUBMITTED') {
+    const month = target.params.month
+    if (target.target_key !== 'factory-payroll' || keys.length !== 1
+      || typeof month !== 'string' || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) {
+      throw new Error('通知跳转参数无效。')
+    }
+    return { name: allowed[0], params: {}, query: { month } }
+  }
   if (!parameter) {
     if (keys.length) throw new Error('通知跳转参数无效。')
     if (eventCode === 'PACKAGING_BOMS_CONFIRMED' || (eventCode === 'PRODUCTION_TASK_BOMS_CONFIRMED' && allowed[0] === 'purchase-order-create')) {

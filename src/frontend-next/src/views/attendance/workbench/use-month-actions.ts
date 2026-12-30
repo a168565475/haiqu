@@ -40,7 +40,7 @@ export function useMonthActions(state: MatrixState) {
 
   async function confirmSubmission(isSubmit: boolean) {
     const text = isSubmit
-      ? `确认 ${month.value} 考勤已核对无误并提交给财务吗？提交后将通过企业微信自动通知邵晓丽开始核算本月工资。`
+      ? `确认 ${month.value} 考勤已核对无误并提交给财务吗？提交后会通知邵晓丽开始核算本月工资。`
       : `确认将 ${month.value} 考勤撤回重新核对吗？`;
     try {
       await ElMessageBox.confirm(text, isSubmit ? '提交考勤给财务' : '撤回考勤提交', {
@@ -54,8 +54,8 @@ export function useMonthActions(state: MatrixState) {
 
   function announceSubmission(isSubmit: boolean, notified: string[]) {
     if (!isSubmit) ElMessage.success(`已撤回 ${month.value} 考勤提交，可继续修改`);
-    else if (notified.length) ElMessage.success('考勤已提交给财务，已通过企微通知邵晓丽');
-    else ElMessage.warning('考勤已提交给财务，企微通知未确认送达，请联系邵晓丽核对');
+    else if (notified.length) ElMessage.success('考勤已提交给财务，已通知邵晓丽');
+    else ElMessage.warning('考勤已提交给财务，没能通知到邵晓丽，请联系邵晓丽核对');
   }
 
   async function triggerMonthSubmission(action: 'SUBMIT' | 'RECALL') {

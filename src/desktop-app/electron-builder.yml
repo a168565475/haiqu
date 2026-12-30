@@ -1,0 +1,41 @@
+appId: com.haiqu.erp.desktop
+productName: 海趣 ERP
+directories:
+  output: release
+asar: true
+asarUnpack:
+  - assets/**/*
+files:
+  - assets/**/*
+  - dist-js/*.js
+  - config.json
+  - package.json
+publish:
+  provider: generic
+  url: "${env.ERP_URL}/desktop/"
+win:
+  icon: assets/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  requestedExecutionLevel: asInvoker
+nsis:
+  artifactName: "haiqu-erp-setup-${version}.${ext}"
+  include: installer.nsh
+  installerIcon: assets/icon.ico
+  installerHeaderIcon: assets/icon.ico
+  uninstallerIcon: assets/icon.ico
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  allowElevation: false
+  packElevateHelper: false
+  language: "2052"
+  installerLanguages:
+    - zh_CN
+  displayLanguageSelector: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false

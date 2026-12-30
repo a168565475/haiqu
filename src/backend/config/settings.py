@@ -367,6 +367,8 @@ EMAIL_ACCOUNT_FERNET_KEYS = env_list("EMAIL_ACCOUNT_FERNET_KEYS")
 
 # 企业微信应用及消息回调凭据；与邮件账户密钥独立，首个写入、其余轮换解密。
 WECOM_FERNET_KEYS = env_list("WECOM_FERNET_KEYS")
+# 只控制企业微信业务通知，站内消息、登录和考勤同步不受影响。
+WECOM_NOTIFICATIONS_ENABLED = env_bool("WECOM_NOTIFICATIONS_ENABLED", True)
 
 # 仅用于本机开发演示。生产环境即使误设环境变量，也会因 DEBUG=False 而保持关闭。
 DEV_AUTO_LOGIN_ENABLED = DEBUG and env_bool("DEV_AUTO_LOGIN_ENABLED", False)

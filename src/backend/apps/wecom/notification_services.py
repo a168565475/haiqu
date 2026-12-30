@@ -5,6 +5,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 from uuid import UUID
 
+from django.conf import settings
 from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -32,6 +33,7 @@ from .services import require_etag
 
 
 RULE_FIELDS = ("name", "title_template", "body_template", "recipient_role_codes", "recipient_scope", "enabled")
+WECOM_NOTIFICATIONS_OFF = "WECOM_NOTIFICATIONS_OFF"
 
 
 def _hash(value):
@@ -389,6 +391,11 @@ def register_business_event(*, event_code, idempotency_key, object_type, object_
     return notification
 
 
+def wecom_off_snapshot():
+    # 仍要留 PENDING 给 BOM 合并。若等候期间开关重开，到期也不补发关闭时生成的通知。
+    return {} if settings.WECOM_NOTIFICATIONS_ENABLED else {"wecom_notifications_off": True}
+
+
 def create_recipient_deliveries(notification, recipients, *, scope, permissions, wecom_skip=""):
     """业务事务内保存接收人、站内信和企微投递快照，绝不在这里调用外部接口。"""
     config = WeComConfig.objects.first()
@@ -403,6 +410,7 @@ def create_recipient_deliveries(notification, recipients, *, scope, permissions,
             role_codes=sorted(set(item["roles"])), scope=scope,
             eligibility_snapshot={"required_permissions": list(permissions),
                                   "corp_id": config.corp_id if config else "", "agent_id": config.agent_id if config else "",
+                                  **wecom_off_snapshot(),
                                   **({'target': item['target'], 'policy_version': '20261102'} if 'target' in item else {})},
         ))
     # UUID 在构造时生成；两类批量写入仍由外层事件事务保证全部成功或回滚。
@@ -438,6 +446,15 @@ def _fail_delivery(delivery, code):
     return delivery
 
 
+def skip_if_wecom_off(delivery):
+    """调用方已锁定企微投递并核对状态。跳过不消耗次数，也不改写已有的发送回执。"""
+    if settings.WECOM_NOTIFICATIONS_ENABLED and not delivery.recipient.eligibility_snapshot.get("wecom_notifications_off"):
+        return False
+    delivery.status, delivery.error_code, delivery.finished_at = "SKIPPED", WECOM_NOTIFICATIONS_OFF, timezone.now()
+    delivery.save(update_fields=["status", "error_code", "finished_at", "updated_at"])
+    return True
+
+
 def process_delivery(delivery, *, allow_uncertain=False, allow_failed=False, defer_unconfigured=False):
     if delivery.recipient.event.event_code in {'PURCHASE_TRACKING_RISK', 'PURCHASE_TRACKING_DIGEST'}:
         from apps.procurement.tracking_notifications import process_tracking_delivery
@@ -451,6 +468,8 @@ def process_delivery(delivery, *, allow_uncertain=False, allow_failed=False, def
         if locked.attempt_count != delivery.attempt_count:
             return locked
         if locked.channel != "WECOM" or locked.status not in allowed:
+            return locked
+        if skip_if_wecom_off(locked):
             return locked
         recipient, event = locked.recipient, locked.recipient.event
         if event.status == "STALE":

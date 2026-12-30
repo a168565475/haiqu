@@ -202,6 +202,8 @@ def rule_enabled(code):
 
 def create_event(owner, employee, items, *, now, digest=False, channels=('IN_APP', 'WECOM'), roles_cache=None):
     """仅内部可信来源调用；通用业务事件注册入口拒绝这些系统代码。"""
+    from apps.wecom.notification_services import wecom_off_snapshot
+
     code = "PURCHASE_TRACKING_DIGEST" if digest else "PURCHASE_TRACKING_RISK"
     rule = NotificationRule.objects.filter(event_code=code, enabled=True).first()
     if rule is None or not items:
@@ -225,7 +227,7 @@ def create_event(owner, employee, items, *, now, digest=False, channels=('IN_APP
     roles = sorted({role for item in items for role in recipient_roles(employee, item["production_task_id"],
         now, event_code=code, purchase_scope=item['snapshot'].get('purchase_scope'), cache=roles_cache)})
     recipient = NotificationRecipient.objects.create(event=event, employee=employee, employee_name=employee.display_name,
-        role_codes=roles, scope="ROLE_POLICY", eligibility_snapshot={"tracking": True,
+        role_codes=roles, scope="ROLE_POLICY", eligibility_snapshot={"tracking": True, **wecom_off_snapshot(),
             "corp_id": config.corp_id if config else "", "agent_id": config.agent_id if config else ""})
     binding = WeComBinding.objects.filter(employee=employee).first()
     for channel in channels:
@@ -349,7 +351,7 @@ def tracking_recipient_payload(recipient, user, *, qualification_cache=None):
 
 def process_tracking_delivery(delivery, *, allow_uncertain=False, allow_failed=False, defer_unconfigured=False):
     from apps.wecom.client import WeComClient, WeComError, WeComSendUncertain
-    from apps.wecom.notification_services import _lock_key
+    from apps.wecom.notification_services import _lock_key, skip_if_wecom_off
     from apps.wecom.selectors import configuration_complete
     if connection.in_atomic_block:
         raise RuntimeError("外部通知只能在业务事务提交后执行。")
@@ -358,6 +360,8 @@ def process_tracking_delivery(delivery, *, allow_uncertain=False, allow_failed=F
         _lock_key("purchase-tracking:recompute")
         locked = NotificationDelivery.objects.select_for_update(of=('self',)).select_related("recipient__event", "recipient__employee__user").get(pk=delivery.pk)
         if locked.channel != "WECOM" or locked.status not in allowed or locked.attempt_count != delivery.attempt_count:
+            return locked
+        if skip_if_wecom_off(locked):
             return locked
         if not tracking_wecom_enabled():
             # 人工重试也受开关约束；FAILED/UNCERTAIN 的既有尝试事实不得覆盖。
@@ -435,13 +439,15 @@ def process_tracking_delivery(delivery, *, allow_uncertain=False, allow_failed=F
     status, error_code = "ACCEPTED", ""
     try:
         for index in range(len(accepted_parts), len(content.parts)):
-            if index or not tracking_wecom_enabled():
+            if index or not settings.WECOM_NOTIFICATIONS_ENABLED or not tracking_wecom_enabled():
                 # 长摘要分段之间也重验，不能在撤权或问题解除后继续外发余下旧正文。
                 with transaction.atomic():
                     _lock_key('purchase-tracking:recompute')
                     current = NotificationDelivery.objects.select_for_update().select_related(
                         'recipient__event', 'recipient__employee').get(pk=locked.pk)
                     if current.status != 'PROCESSING' or current.attempt_count != attempt:
+                        return current
+                    if skip_if_wecom_off(current):
                         return current
                     if not tracking_wecom_enabled():
                         current.status, current.error_code, current.finished_at = 'SKIPPED', 'TRACKING_WECOM_DISABLED', timezone.now()

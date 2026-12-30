@@ -104,6 +104,66 @@ class TrackingDeliveryFixture(fixtures.TrackingFixture):
             member_name='测试',source='MANUAL',created_by_employee=self.member)
 
 
+@override_settings(**SETTINGS, WECOM_NOTIFICATIONS_ENABLED=False)
+class TrackingNotificationSwitchTests(TrackingDeliveryFixture, TransactionTestCase):
+    def test_off_skips_risk_and_digest_but_keeps_both_in_app(self):
+        self.configure()
+        with patch("apps.wecom.client.WeComClient") as client:
+            for code, now in (("PURCHASE_TRACKING_RISK", self.now),
+                              ("PURCHASE_TRACKING_DIGEST", self.now.replace(hour=1, minute=0))):
+                self.run_tracking(now=now)
+                delivery = NotificationDelivery.objects.get(channel="WECOM", recipient__event__event_code=code)
+                self.assertEqual(delivery.status, "PENDING")
+                process_delivery(delivery)
+                delivery.refresh_from_db()
+                self.assertEqual((delivery.status, delivery.error_code, delivery.attempt_count),
+                                 ("SKIPPED", "WECOM_NOTIFICATIONS_OFF", 0))
+                self.assertEqual(delivery.recipient.deliveries.get(channel="IN_APP").status, "ACCEPTED")
+        client.assert_not_called()
+
+    def test_off_worker_drains_existing_risk_even_when_tracking_is_paused(self):
+        with override_settings(WECOM_NOTIFICATIONS_ENABLED=True):
+            self.run_tracking()
+        with override_settings(PURCHASE_TRACKING_ENABLED=False), patch("apps.wecom.client.WeComClient") as client:
+            call_command("process_notification_deliveries", execute=True, stdout=StringIO())
+        client.assert_not_called()
+        delivery = NotificationDelivery.objects.get(channel="WECOM")
+        self.assertEqual((delivery.status, delivery.error_code), ("SKIPPED", "WECOM_NOTIFICATIONS_OFF"))
+
+    def test_off_blocks_tracking_retries_without_losing_accepted_parts(self):
+        self.configure()
+        self.run_tracking()
+        delivery = NotificationDelivery.objects.get(channel="WECOM")
+        parts = [{"part": 1, "msgid": "already-accepted"}]
+        with patch("apps.wecom.client.WeComClient") as client:
+            for status in ("FAILED", "UNCERTAIN"):
+                delivery.status, delivery.attempt_count, delivery.tracking_part_results = status, 1, parts
+                delivery.save(update_fields=["status", "attempt_count", "tracking_part_results"])
+                process_delivery(delivery, allow_failed=True, allow_uncertain=True)
+                delivery.refresh_from_db()
+                self.assertEqual((delivery.status, delivery.error_code, delivery.attempt_count),
+                                 ("SKIPPED", "WECOM_NOTIFICATIONS_OFF", 1))
+                self.assertEqual(delivery.tracking_part_results, parts)
+        client.assert_not_called()
+
+    def test_switch_off_between_tracking_parts_stops_the_rest(self):
+        self.configure()
+        self.rows[0]["snapshot"]["material_name"] = "测试长材料" * 500
+
+        def disable_after_first(*args, **kwargs):
+            settings.WECOM_NOTIFICATIONS_ENABLED = False
+            return {"msgid": "accepted-first"}
+
+        with override_settings(WECOM_NOTIFICATIONS_ENABLED=True):
+            self.run_tracking()
+            delivery = NotificationDelivery.objects.get(channel="WECOM")
+            with patch("apps.wecom.client.WeComClient.send_text_notice", side_effect=disable_after_first) as send:
+                result = process_delivery(delivery)
+        send.assert_called_once()
+        self.assertEqual((result.status, result.error_code), ("SKIPPED", "WECOM_NOTIFICATIONS_OFF"))
+        self.assertEqual(len(result.tracking_part_results), 1)
+
+
 @override_settings(**SETTINGS)
 class TrackingConcurrentDeliveryTests(TrackingDeliveryFixture, TransactionTestCase):
 

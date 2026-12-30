@@ -13,7 +13,7 @@ from django.utils import timezone
 from apps.boms.notification_events import MERGE_WINDOW, TASK_BOM_EVENTS
 from apps.wecom.models import NotificationDelivery, WeComConfig
 from apps.wecom.notification_audit_events import BOM_UPDATED
-from apps.wecom.notification_services import process_delivery, recover_abandoned_deliveries
+from apps.wecom.notification_services import WECOM_NOTIFICATIONS_OFF, process_delivery, recover_abandoned_deliveries
 from apps.wecom.selectors import configuration_complete
 
 
@@ -73,13 +73,14 @@ class Command(BaseCommand):
                     reminded_at = time.monotonic()
                     self._daily_reminders()
                 self._dingtalk()
-                config = WeComConfig.objects.first()
-                if config is None or not config.enabled or not configuration_complete(config):
+                enabled = settings.WECOM_NOTIFICATIONS_ENABLED
+                config = WeComConfig.objects.first() if enabled else None
+                if enabled and (config is None or not config.enabled or not configuration_complete(config)):
                     if not waiting_configuration:
                         self.stdout.write("WAITING_CONFIGURATION：企业微信应用未配置、未启用或凭据不可用；保留待发送记录，不消耗发送次数。")
                     waiting_configuration = True
                 else:
-                    if waiting_configuration:
+                    if waiting_configuration and enabled:
                         self.stdout.write("CONFIGURATION_READY：企业微信配置可用，恢复处理待发送记录。")
                     waiting_configuration = False
                     self._process_batch(options, delivery_ids=[], watch=True)
@@ -123,15 +124,16 @@ class Command(BaseCommand):
         candidates = NotificationDelivery.objects.filter(
             channel=NotificationDelivery.Channel.WECOM, status__in=statuses,
         ).order_by("created_at", "pk")
-        if not delivery_ids:
+        if not delivery_ids and settings.WECOM_NOTIFICATIONS_ENABLED:
             from apps.wecom.models import NotificationRule
             tracking_codes = {'PURCHASE_TRACKING_RISK', 'PURCHASE_TRACKING_DIGEST'}
             enabled_codes = set(NotificationRule.objects.filter(event_code__in=tracking_codes,
                 enabled=True).values_list('event_code', flat=True)) if (
                     getattr(settings, 'PURCHASE_TRACKING_ENABLED', False)
                     and getattr(settings, 'PURCHASE_TRACKING_WECOM_ENABLED', False)) else set()
-            # 停用的采购队列暂缓处理，不占满前limit条而阻塞其他业务通知。
+            # 采购单独停用时暂缓处理。总开关关闭时，采购积压也要结束，防止重开后补发。
             candidates = candidates.exclude(recipient__event__event_code__in=tracking_codes - enabled_codes)
+        if not delivery_ids:
             # BOM 确认和资料变更先等一段时间，短时间内反复操作只发最后一次。
             candidates = candidates.exclude(recipient__event__event_code__in=(*TASK_BOM_EVENTS, BOM_UPDATED),
                                             recipient__event__created_at__gt=timezone.now() - MERGE_WINDOW)
@@ -171,6 +173,7 @@ class Command(BaseCommand):
             return
 
         results = Counter()
+        needs_review = False
         try:
             if options["recover_processing"]:
                 summary["recovered_count"] = recover_abandoned_deliveries()
@@ -182,6 +185,10 @@ class Command(BaseCommand):
                     defer_unconfigured=watch,
                 )
                 results[result.status] += 1
+                if result.status != NotificationDelivery.Status.ACCEPTED and not (
+                    result.status == NotificationDelivery.Status.SKIPPED and result.error_code == WECOM_NOTIFICATIONS_OFF
+                ):
+                    needs_review = True
                 summary["checked_count"] += 1
             summary["execution_finished"] = True
         finally:
@@ -190,5 +197,5 @@ class Command(BaseCommand):
             if not watch or rows or summary["recovered_count"]:
                 self.stdout.write(json.dumps(summary, ensure_ascii=False))
                 self.stdout.write("状态统计为各记录执行后返回状态；ACCEPTED 仅代表企微受理，不代表送达或已读。UNCERTAIN 须先核对，禁止盲目重发。")
-        if not watch and any(status != NotificationDelivery.Status.ACCEPTED for status in results):
+        if not watch and needs_review:
             raise CommandError("本次检查仍有未受理或待核对的投递，详情见 result_status_counts；未自动再次重试。")

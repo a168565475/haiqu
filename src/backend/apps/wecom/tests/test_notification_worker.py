@@ -11,6 +11,7 @@ from django.utils import timezone
 from apps.wecom import notification_services
 from apps.wecom.client import WeComError
 from apps.wecom.models import NotificationDelivery, WeComConfig
+from apps.wecom.notification_selectors import inbox_queryset, recipient_payload, unread_count
 from apps.wecom.tests.test_notifications import NotificationFixture, SETTINGS
 
 
@@ -47,6 +48,59 @@ class NotificationWorkerTests(NotificationFixture, TransactionTestCase):
             call_command("process_notification_deliveries", execute=True, watch=True,
                 stdout=output, **options)
         return output.getvalue()
+
+    def test_off_keeps_inbox_and_reopening_sends_only_new_events(self):
+        with override_settings(WECOM_NOTIFICATIONS_ENABLED=False), patch.object(notification_services, "WeComClient") as client:
+            call_command("process_notification_deliveries", execute=True, stdout=StringIO())
+        client.assert_not_called()
+        self.delivery.refresh_from_db()
+        self.assertEqual((self.delivery.status, self.delivery.error_code, self.delivery.attempt_count),
+                         ("SKIPPED", "WECOM_NOTIFICATIONS_OFF", 0))
+        self.assertIsNotNone(self.delivery.finished_at)
+        self.assertIsNone(self.delivery.last_attempt_at)
+        row = inbox_queryset(self.member.pk, unread_only=True).get()
+        self.assertEqual(row.event_id, self.event.pk)
+        shown = recipient_payload(row, self.member.user)
+        self.assertEqual(shown["title"], self.event.rendered_title)
+        self.assertEqual(shown["channel_status"]["IN_APP"]["status"], "ACCEPTED")
+        self.assertEqual(unread_count(self.member.pk), 1)
+
+        with override_settings(WECOM_NOTIFICATIONS_ENABLED=True), patch.object(notification_services, "WeComClient") as client:
+            call_command("process_notification_deliveries", execute=True, stdout=StringIO())
+            client.assert_not_called()
+            new = self.register(idempotency_key="after-reopening")
+            client.return_value.send_text_notice.return_value = {"msgid": "new-only"}
+            call_command("process_notification_deliveries", execute=True, stdout=StringIO())
+            client.return_value.send_text_notice.assert_called_once()
+        accepted = NotificationDelivery.objects.get(channel="WECOM", recipient__event=new)
+        self.assertEqual((accepted.status, accepted.msgid), ("ACCEPTED", "new-only"))
+
+    @override_settings(WECOM_NOTIFICATIONS_ENABLED=False)
+    def test_off_watch_drains_without_configuration_and_runs_other_jobs(self):
+        WeComConfig.objects.filter(pk=self.config.pk).delete()
+        with patch.object(notification_services, "WeComClient") as client, \
+                patch(f"{COMMAND}.Command._daily_reminders") as daily, patch(f"{COMMAND}.Command._dingtalk") as dingtalk:
+            output = self.run_one_cycle()
+        self.assertNotIn("WAITING_CONFIGURATION", output)
+        daily.assert_called_once()
+        dingtalk.assert_called_once()
+        client.assert_not_called()
+        self.delivery.refresh_from_db()
+        self.assertEqual((self.delivery.status, self.delivery.error_code), ("SKIPPED", "WECOM_NOTIFICATIONS_OFF"))
+
+    @override_settings(WECOM_NOTIFICATIONS_ENABLED=False)
+    def test_off_blocks_explicit_failed_and_uncertain_retries(self):
+        other = self.register(idempotency_key="uncertain-retry")
+        rows = [self.delivery, NotificationDelivery.objects.get(channel="WECOM", recipient__event=other)]
+        for row, status in zip(rows, ("FAILED", "UNCERTAIN")):
+            NotificationDelivery.objects.filter(pk=row.pk).update(status=status, attempt_count=1)
+        with patch.object(notification_services, "WeComClient") as client:
+            call_command("process_notification_deliveries", execute=True, retry_failed=True, retry_uncertain=True,
+                         delivery_id=[str(row.pk) for row in rows], stdout=StringIO())
+        client.assert_not_called()
+        for row in rows:
+            row.refresh_from_db()
+            self.assertEqual((row.status, row.error_code, row.attempt_count), ("SKIPPED", "WECOM_NOTIFICATIONS_OFF", 1))
 
     def test_missing_disabled_or_incomplete_configuration_preserves_pending(self):
         for state in ["disabled", "incomplete", "missing"]:

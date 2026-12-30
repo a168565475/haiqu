@@ -61,6 +61,35 @@ class BomUpdateMergeTests(TransactionTestCase):
     def listed(self, member):
         return set(inbox_queryset(member.pk).values_list("event_id", flat=True))
 
+    @override_settings(WECOM_NOTIFICATIONS_ENABLED=False)
+    def test_off_merges_three_saves_before_skipping_the_last(self):
+        for _ in range(3):
+            self.f.bom.refresh_from_db()
+            update_bom_lines(bom=self.f.bom, sections=[], actor_employee=self.f.employee,
+                             request=request_for(self.f, self.f.bom))
+            self.assertEqual(self.send(), [])
+        first, second, last = NotificationEvent.objects.filter(event_code="BOM_UPDATED").order_by("created_at", "pk")
+        for member in (self.first, self.second):
+            for old in (first, second):
+                self.assertEqual(self.wecom(old, member), ("SKIPPED", "EVENT_STALE", 0))
+            self.assertEqual(self.wecom(last, member), ("PENDING", "", 0))
+        self.age(11)
+        self.assertEqual(self.send(), [])
+        for member in (self.first, self.second):
+            self.assertEqual(self.wecom(last, member), ("SKIPPED", "WECOM_NOTIFICATIONS_OFF", 0))
+            self.assertEqual(self.listed(member), {last.pk})
+            self.assertEqual(unread_count(member.pk), 1)
+
+    def test_reopening_during_bom_wait_does_not_backfill(self):
+        with override_settings(WECOM_NOTIFICATIONS_ENABLED=False):
+            event = self.edited()
+            self.assertEqual(self.wecom(event, self.first), ("PENDING", "", 0))
+        with override_settings(WECOM_NOTIFICATIONS_ENABLED=True):
+            self.age(11)
+            self.assertEqual(self.send(), [])
+        self.assertEqual(self.wecom(event, self.first), ("SKIPPED", "WECOM_NOTIFICATIONS_OFF", 0))
+        self.assertEqual(self.listed(self.first), {event.pk})
+
     def test_repeated_saves_send_and_list_only_the_last_one(self):
         for _ in range(3):
             self.f.bom.refresh_from_db()

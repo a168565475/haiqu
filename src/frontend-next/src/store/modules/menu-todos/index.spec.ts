@@ -33,6 +33,7 @@ describe('菜单角标的数字', () => {
   });
   afterEach(() => {
     store.stop();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -52,6 +53,30 @@ describe('菜单角标的数字', () => {
   it('停在同一页，隔五分钟更新一次', () => {
     vi.advanceTimersByTime(300_000);
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('电脑端由心跳计时，后台五分钟更新一次，有消息马上重读，停用后不再读取', async () => {
+    store.stop();
+    vi.stubGlobal('erpDesktop', { version: 2, onHeartbeat: vi.fn() });
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      read.mockClear();
+      store.start();
+      await flushPromises();
+      vi.advanceTimersByTime(299_999);
+      await store.heartbeat(false);
+      expect(read).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      await store.heartbeat(false);
+      expect(read).toHaveBeenCalledTimes(2);
+      await store.heartbeat(true);
+      expect(read).toHaveBeenCalledTimes(3);
+      store.stop();
+      await store.heartbeat(true);
+      expect(read).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('保存以后很快更新，连着保存只读一次；只是查询不触发', async () => {

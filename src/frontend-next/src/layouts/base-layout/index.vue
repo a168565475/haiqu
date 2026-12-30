@@ -8,6 +8,7 @@ import { useThemeStore } from '@/store/modules/theme';
 import { useAssistantStore } from '@/store/modules/assistant';
 import { vGlassSpotlight } from '@/directives/glassSpotlight';
 import AssistantWindow from '@/components/assistant/assistant-window.vue';
+import DesktopBridge from '@/components/desktop/desktop-bridge.vue';
 import { useAuthStore } from '@/stores/auth';
 import AccountSwitchTransitionView from '@/views/auth/AccountSwitchTransitionView.vue';
 import GlobalContent from '../modules/global-content/index.vue';
@@ -51,6 +52,7 @@ onBeforeUnmount(menuTodos.stop);
 
 <template>
   <div class="h-full flex">
+    <DesktopBridge :identity-current="identityCurrent" />
     <AdminLayout
       class="min-w-0 flex-1"
       scroll-el-id="erp-main-content"

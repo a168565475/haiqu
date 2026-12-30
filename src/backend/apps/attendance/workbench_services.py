@@ -1,5 +1,6 @@
 """新版考勤月表工作台业务服务：自动员工同步、一站式考勤同步、人工修正、薪资调整、Excel 导出与夜间日报推送。"""
 import io
+import logging
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -29,6 +30,7 @@ from apps.wecom.employee_department_snapshots import department_snapshot
 from apps.wecom.employee_onboarding import assign_initial_workshop, assign_mapped_departments
 from apps.wecom.models import WeComBinding, WeComConfig
 from apps.wecom.selectors import get_config
+from . import notices
 from .models import (
     AttendanceDayAttachment,
     AttendanceDayOverride,
@@ -46,6 +48,9 @@ from .services import (
 )
 from .source import BEIJING
 from .workbench_selectors import build_matrix, get_month_submission, get_workbench_config
+
+
+logger = logging.getLogger(__name__)
 
 
 def can_sync_employees(request, workbench_config):
@@ -691,7 +696,7 @@ def build_nightly_report_text(month=None, target_date=None):
 @sensitive_variables()
 @transaction.atomic
 def submit_attendance_month(request, *, month, action="SUBMIT", remark=""):
-    """只允许提交已有的历史月表。事务成功后单独提醒财务，重复提交不重复通知。"""
+    """历史月表和站内消息一起提交，成功后再发企业微信。"""
     actor = require_access(request, sync=True, fresh=True)
     config = get_config()
     corp_id = config.corp_id
@@ -710,46 +715,44 @@ def submit_attendance_month(request, *, month, action="SUBMIT", remark=""):
     period.submitted_by_employee = actor if submit else None
     period.submission_remark = remark.strip() if submit else ""
     period.save(update_fields=["submitted_at", "submitted_by_employee", "submission_remark", "updated_at"])
-    write_audit_log(
+    log = write_audit_log(
         object_type="ATTENDANCE_MONTH_SUBMISSION", object_id=period.pk, action=action,
         actor_employee=actor, request=request, after_data={"month": month, "remark": period.submission_remark},
     )
     notified = []
     if submit:
-        transaction.on_commit(lambda: _notify_month_submitted(config, period, actor, notified))
+        recipient = notices.tell_month_submitted(period, actor, log.pk)
+        if recipient is not None:
+            notified.append(recipient.employee_name)
+            if settings.WECOM_NOTIFICATIONS_ENABLED:
+                transaction.on_commit(lambda: _send_month_wecom(config, period, recipient))
     return {"submission": get_month_submission(corp_id, month), "wecom_notified": notified}
 
 
 @sensitive_variables()
-def _notify_month_submitted(config, period, actor, notified):
-    if not valid_configuration(config):
+def _send_month_wecom(config, period, recipient):
+    if not settings.WECOM_NOTIFICATIONS_ENABLED or not valid_configuration(config):
         return
-    # 不按角色广播，同名或无绑定时不猜收件人。
-    recipients = list(WeComBinding.objects.filter(
-        corp_id=config.corp_id, employee__display_name="邵晓丽", employee__status="ACTIVE",
-        employee__archived_at__isnull=True,
-    ).exclude(user_id="").values_list("user_id", flat=True)[:2])
-    if len(recipients) != 1:
+    user_id = WeComBinding.objects.filter(
+        corp_id=config.corp_id, employee_id=recipient.employee_id,
+        employee__status="ACTIVE", employee__archived_at__isnull=True,
+    ).exclude(user_id="").values_list("user_id", flat=True).first()
+    if not user_id:
         return
-    lines = [
-        f"{period.month} 考勤月表已由{actor.display_name}核对并提交给财务。",
-        "请前往 ERP「行政 → 工资管理」核算该月工资。",
-    ]
-    if period.submission_remark:
-        lines.append(f"行政说明：{period.submission_remark}")
+    body = recipient.event.rendered_body
     origin = (config.erp_origin or "").rstrip("/")
     if origin:
-        lines.append(f"{origin}/payroll?month={period.month}")
+        body += f"\n{origin}/payroll?month={period.month}"
     try:
-        WeComClient(config).send_text(recipients[0], "\n".join(lines))
-    except WeComError:
-        # 提交已生效，接口返回空的已通知名单，页面明确提示人工确认。
-        return
-    notified.append("邵晓丽")
+        WeComClient(config).send_text(user_id, body)
+    except WeComError as exc:
+        logger.warning("考勤月表已发站内消息，企业微信发送未确认：%s", exc.code)
 
 
 @sensitive_variables()
 def send_nightly_attendance_push(user_ids=None, *, month=None, target_date=None):
+    if not settings.WECOM_NOTIFICATIONS_ENABLED:
+        return {"sent": 0, "skipped_reason": "企业微信通知已停用"}
     config = get_config()
     if not valid_configuration(config):
         raise Conflict("企业微信应用未启用或配置不完整，无法发送考勤日报。")

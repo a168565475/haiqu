@@ -591,6 +591,33 @@ describe('企微成员进入现有员工角色分配', () => {
     expect(wrapper.get('[aria-label="本模块全选"]').attributes('disabled')).toBeDefined();
     expect(wrapper.get('[aria-label="任务本行全选"]').attributes('disabled')).toBeDefined();
   });
+  it('下级部门紧跟在上级后面往里缩，点上级连下级的角色一起列', async () => {
+    const unit = (id: string, code: string, name: string, parent: string | null) => ({
+      id,
+      unit_code: code,
+      unit_name: name,
+      parent_id: parent,
+      status: 'ACTIVE',
+      sort_order: 0,
+      etag: id
+    });
+    api.getDepartments.mockResolvedValue([
+      unit('root', 'HAIQU', '海趣', null),
+      unit('sub', 'SUB', '仓储部', 'production'),
+      unit('business', 'DEPT_BUSINESS', '业务部', 'root'),
+      unit('production', 'DEPT_PRODUCTION', '生产部', 'root')
+    ]);
+    api.getRoles.mockResolvedValue([{ ...role, department_id: 'sub' }]);
+    const { wrapper } = await render();
+    const items = wrapper.findAll('.access-department-list .role-item');
+    expect(items.map(item => item.text())).toEqual(['全部部门1', '业务部0', '生产部1', '仓储部1', '未分类0']);
+    expect(items[3].attributes('style')).toContain('28px');
+    const roles = () => wrapper.get('.access-role-list:not(.access-department-list)').text();
+    await items[2].trigger('click');
+    expect(roles()).toContain('测试角色');
+    await items[1].trigger('click');
+    expect(roles()).toContain('此部门暂无角色');
+  });
   it('部门筛选显示空部门和未分类，切换不产生写请求', async () => {
     const { wrapper } = await render();
     await wrapper

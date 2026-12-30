@@ -1,59 +1,40 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue';
+import { computed, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Close } from '@element-plus/icons-vue';
-import { actOnPayment, applyOrderPayment, fetchBizOrder, removeOrderRecord } from '@/api/businessPurchasing';
+import { actOnPayment, fetchBizOrder, removeOrderRecord } from '@/api/businessPurchasing';
 import { formatDate, formatQuantity } from '@/utils/format';
-import type { OrderDetail, Payment, PaymentKind, RecordKind, Versioned } from '@/types/businessPurchasing';
+import type { OrderDetail, Payment, RecordKind, Versioned } from '@/types/businessPurchasing';
 import StatusTag from '@/components/list/status-tag.vue';
-import ApplyDialog from '../../shared/apply-dialog.vue';
+import ApprovalLine from '../../shared/approval-line.vue';
 import { bizError } from '../../shared/biz-access';
 import FilePicker from '../../shared/file-picker.vue';
-import { paymentTone, yuan } from '../../shared/payment-status';
-import RecordDialog from './record-dialog.vue';
+import { paymentTermOf, paymentTone, yuan } from '../../shared/payment-status';
+import SlipCell from '../../shared/slip-cell.vue';
+import SlipSheet from '../../shared/slip-sheet.vue';
+import { isLive } from './flow';
 
-/** 流转单下半截：钱付了多少、货出了多少、票收到没 */
-const props = defineProps<{ order: OrderDetail }>();
-const emit = defineEmits<{ changed: [result: Versioned<OrderDetail>] }>();
-const applyDialog = useTemplateRef<InstanceType<typeof ApplyDialog>>('applyDialog');
-const recordDialog = useTemplateRef<InstanceType<typeof RecordDialog>>('recordDialog');
+/** 钱付了多少、货出了多少、票收到没，一次看一样 */
+const props = defineProps<{ order: OrderDetail; only: 'pay' | 'ship' | 'invoice' }>();
+const emit = defineEmits<{
+  changed: [result: Versioned<OrderDetail>];
+  open: [payment: Payment];
+}>();
 const busy = ref('');
 
 const can = (action: OrderDetail['allowed_actions'][number]) => props.order.allowed_actions.includes(action);
 const money = computed(() => props.order.money);
-const owing = computed(() => Number(money.value.owing));
-const deposited = computed(() => props.order.payments.some(row => row.kind === 'DEPOSIT' && isLive(row)));
+const owed = computed(() => {
+  const owing = Number(money.value.owing);
+  if (props.order.status === 'CANCELLED') return { label: '供应商退了', text: yuan(money.value.refunded), off: false };
+  return { label: owing < 0 ? '多付' : '还欠', text: yuan(Math.abs(owing)), off: owing < 0 };
+});
+/** 扣款、加款、退款；样品费抵的也在里面 */
+const adjusted = (row: OrderDetail['adjustments'][number]) => {
+  if (row.kind !== 'ADJUST') return row.kind_label;
+  return Number(row.amount) < 0 ? '扣款' : '加款';
+};
+const INVOICES = { UNTAXED: '不含税', RECEIVED: '收齐了', PART: '收到一部分', MISSING: '没收到' };
 const difference = computed(() => props.order.row.difference ?? 0);
-const canApply = computed(() => can('apply') && Number(money.value.available) > 0);
-
-function isLive(payment: Payment) {
-  return !['REJECTED', 'WITHDRAWN'].includes(payment.status);
-}
-const paymentNote = (row: Payment) =>
-  [
-    row.paid_on && `${formatDate(row.paid_on)} 付`,
-    row.status === 'REJECTED' && `${row.decided_by || '钉钉'}：${row.reason}`,
-    row.status === 'WITHDRAWN' && row.reason,
-    row.approval_error && `没发到钉钉：${row.approval_error}`,
-    row.note
-  ]
-    .filter(Boolean)
-    .join('，');
-
-function apply(kind: Exclude<PaymentKind, 'SAMPLE'>) {
-  const { available } = money.value;
-  const wanted =
-    kind === 'DEPOSIT' ? Math.min(Number(props.order.deposit_amount), Number(available)) : Number(available);
-  applyDialog.value?.open({
-    title: kind === 'DEPOSIT' ? '申请定金' : '申请尾款',
-    amount: wanted.toFixed(2),
-    limit: available,
-    hasAccount: props.order.has_account,
-    done: '已提交，等审批。',
-    submit: async (body, key) => emit('changed', await applyOrderPayment(props.order.id, { ...body, kind }, key))
-  });
-}
-
 async function run(name: string, action: () => Promise<Versioned<OrderDetail>>) {
   if (busy.value) return;
   busy.value = name;
@@ -81,238 +62,203 @@ async function remove(kind: RecordKind, id: string, text: string) {
 
 <template>
   <section class="progress" aria-label="付款、出货、发票">
-    <section aria-label="付款">
-      <header>
-        <h2>付款</h2>
-        <strong v-if="order.status === 'CANCELLED'">已付 {{ yuan(money.paid) }}</strong>
-        <strong v-else-if="order.imported_from && !Number(money.paid)" class="is-none">没登记过</strong>
-        <strong v-else-if="owing > 0">还欠 {{ yuan(owing) }}</strong>
-        <strong v-else-if="owing < 0" class="is-off">多付 {{ yuan(-owing) }}</strong>
-        <strong v-else class="is-done">付清了</strong>
-      </header>
-      <p class="minor">
-        <template v-if="order.status === 'CANCELLED'">供应商退了 {{ yuan(money.refunded) }}</template>
-        <template v-else>应付 {{ yuan(money.payable) }}，已付 {{ yuan(money.paid) }}</template>
-      </p>
-      <ul>
-        <li v-for="row in order.payments" :key="row.id" :class="{ 'is-dropped': !isLive(row) }">
-          <span>{{ row.kind_label }}</span>
-          <span class="is-number">{{ yuan(row.amount) }}</span>
-          <StatusTag :label="row.status_label" :tone="paymentTone[row.status]" />
-          <ElButton
-            v-if="row.allowed_actions.includes('withdraw')"
-            link
-            type="primary"
-            :loading="busy === row.id"
-            @click="withdraw(row)"
-          >
-            撤回
-          </ElButton>
-          <p v-if="paymentNote(row)" class="minor">{{ paymentNote(row) }}</p>
-          <FilePicker v-if="row.receipts.length" :model-value="row.receipts" label="回单" readonly />
-        </li>
-        <li v-for="row in order.adjustments" :key="row.id">
-          <span>{{ row.kind === 'ADJUST' ? (Number(row.amount) < 0 ? '扣款' : '加款') : row.kind_label }}</span>
-          <span class="is-number">{{ yuan(row.amount) }}</span>
-          <span class="minor">{{ formatDate(row.happened_on) }}</span>
-          <button
-            v-if="!row.fixed && can(row.kind === 'REFUND' ? 'refund' : 'record')"
-            type="button"
-            class="remove"
-            :aria-label="`删掉这笔${row.kind_label}`"
-            @click="
-              remove(row.kind === 'REFUND' ? 'refund' : 'adjustment', row.id, `${row.reason} ${yuan(row.amount)}`)
-            "
-          >
-            <ElIcon :size="12"><Close /></ElIcon>
-          </button>
-          <p class="minor">{{ row.reason }}</p>
-        </li>
-      </ul>
-      <footer>
-        <ElButton
-          v-if="canApply && !deposited && Number(order.deposit_amount)"
-          type="primary"
-          @click="apply('DEPOSIT')"
-        >
-          申请定金
-        </ElButton>
-        <ElButton v-if="canApply" @click="apply('BALANCE')">申请尾款</ElButton>
-        <ElButton v-if="can('record') && order.status === 'ACTIVE'" @click="recordDialog?.open('adjustment')">
-          扣款、加款
-        </ElButton>
-        <ElButton v-if="can('refund') && Number(money.paid)" @click="recordDialog?.open('refund')">供应商退款</ElButton>
-      </footer>
-    </section>
+    <template v-if="only === 'pay'">
+      <SlipSheet label="付款">
+        <SlipCell label="应付">{{ yuan(money.payable) }}</SlipCell>
+        <SlipCell label="已付">{{ yuan(money.paid) }}</SlipCell>
+        <SlipCell :label="owed.label">
+          <strong :class="{ 'is-off': owed.off }">{{ owed.text }}</strong>
+        </SlipCell>
+        <SlipCell label="付款方式">{{ paymentTermOf(order) }}</SlipCell>
+      </SlipSheet>
+      <table v-if="order.payments.length" class="ledger">
+        <thead>
+          <tr>
+            <th>款项</th>
+            <th class="is-number">金额</th>
+            <th>付款公司</th>
+            <th>审批</th>
+            <th>付款日期</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in order.payments" :key="row.id" :class="{ 'is-dropped': !isLive(row) }">
+            <td>{{ row.kind_label }}</td>
+            <td class="is-number">{{ yuan(row.amount) }}</td>
+            <td>{{ row.payer?.name || '—' }}</td>
+            <td><ApprovalLine :steps="row.steps" /></td>
+            <td>{{ formatDate(row.paid_on) }}</td>
+            <td><StatusTag :label="row.status_label" :tone="paymentTone[row.status]" /></td>
+            <td>
+              <ElButton size="small" @click="emit('open', row)">
+                {{ row.allowed_actions.includes('approve') ? '审批' : '查看' }}
+              </ElButton>
+              <ElButton
+                v-if="row.allowed_actions.includes('withdraw')"
+                size="small"
+                :loading="busy === row.id"
+                @click="withdraw(row)"
+              >
+                撤回
+              </ElButton>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <table v-if="order.adjustments.length" class="ledger">
+        <thead>
+          <tr>
+            <th>扣款、加款</th>
+            <th class="is-number">金额</th>
+            <th>日期</th>
+            <th>原因</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in order.adjustments" :key="row.id">
+            <td>{{ adjusted(row) }}</td>
+            <td class="is-number">{{ yuan(row.amount) }}</td>
+            <td>{{ formatDate(row.happened_on) }}</td>
+            <td>{{ row.reason }}</td>
+            <td>
+              <ElButton
+                v-if="!row.fixed && can(row.kind === 'REFUND' ? 'refund' : 'record')"
+                size="small"
+                :aria-label="`删掉这笔${row.kind_label}`"
+                @click="
+                  remove(row.kind === 'REFUND' ? 'refund' : 'adjustment', row.id, `${row.reason} ${yuan(row.amount)}`)
+                "
+              >
+                删除
+              </ElButton>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
 
-    <section aria-label="出货">
-      <header>
-        <h2>出货</h2>
-        <strong v-if="!order.row.shipped" class="is-none">{{ order.imported_from ? '没登记过' : '还没出' }}</strong>
-        <strong v-else-if="difference < 0">还差 {{ formatQuantity(-difference) }}</strong>
-        <strong v-else-if="difference > 0" class="is-off">多 {{ formatQuantity(difference) }}</strong>
-        <strong v-else class="is-done">出齐了</strong>
-      </header>
-      <p class="minor">
-        数量 {{ formatQuantity(order.totals.quantity) }}，出了 {{ formatQuantity(order.row.shipped) }}
-      </p>
-      <p v-for="(batch, index) in order.batch_progress" :key="batch.id" class="minor">
-        第 {{ index + 1 }} 批 {{ formatDate(batch.delivery_on) }}，出了 {{ formatQuantity(batch.shipped) }}/{{
-          formatQuantity(batch.quantity)
-        }}
-      </p>
-      <ul>
-        <li v-for="row in order.shipments" :key="row.id">
-          <span>{{ formatDate(row.shipped_on) }}</span>
-          <span class="is-number">{{ formatQuantity(row.quantity) }}</span>
-          <span class="minor">{{ row.batch ? `第 ${row.batch} 批` : '' }}</span>
-          <button
-            v-if="can('record')"
-            type="button"
-            class="remove"
-            aria-label="删掉这次出货"
-            @click="remove('shipment', row.id, `${formatDate(row.shipped_on)} 出货 ${formatQuantity(row.quantity)}`)"
-          >
-            <ElIcon :size="12"><Close /></ElIcon>
-          </button>
-          <p v-if="row.note" class="minor">{{ row.note }}</p>
-        </li>
-      </ul>
-      <footer>
-        <ElButton v-if="can('record')" @click="recordDialog?.open('shipment')">登记出货</ElButton>
-      </footer>
-    </section>
+    <template v-if="only === 'ship'">
+      <SlipSheet label="出货">
+        <SlipCell label="订单数量">{{ formatQuantity(order.totals.quantity) }}</SlipCell>
+        <SlipCell label="已出">{{ formatQuantity(order.row.shipped) }}</SlipCell>
+        <SlipCell :label="difference > 0 ? '多出' : '还差'" wide>
+          <strong :class="{ 'is-off': difference > 0 }">
+            {{ formatQuantity(order.row.shipped ? Math.abs(difference) : order.totals.quantity) }}
+          </strong>
+        </SlipCell>
+      </SlipSheet>
+      <table v-if="order.batch_progress.length" class="ledger">
+        <thead>
+          <tr>
+            <th>分批</th>
+            <th>交期</th>
+            <th class="is-number">数量</th>
+            <th class="is-number">已出</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(batch, index) in order.batch_progress" :key="batch.id">
+            <td>第 {{ index + 1 }} 批</td>
+            <td>{{ formatDate(batch.delivery_on) }}</td>
+            <td class="is-number">{{ formatQuantity(batch.quantity) }}</td>
+            <td class="is-number">{{ formatQuantity(batch.shipped) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <table v-if="order.shipments.length" class="ledger">
+        <thead>
+          <tr>
+            <th>出货日期</th>
+            <th class="is-number">数量</th>
+            <th v-if="order.batch_progress.length">分批</th>
+            <th>备注</th>
+            <th v-if="can('record')">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in order.shipments" :key="row.id">
+            <td>{{ formatDate(row.shipped_on) }}</td>
+            <td class="is-number">{{ formatQuantity(row.quantity) }}</td>
+            <td v-if="order.batch_progress.length">{{ row.batch ? `第 ${row.batch} 批` : '—' }}</td>
+            <td>{{ row.note || '—' }}</td>
+            <td v-if="can('record')">
+              <ElButton
+                size="small"
+                aria-label="删掉这次出货"
+                @click="
+                  remove('shipment', row.id, `${formatDate(row.shipped_on)} 出货 ${formatQuantity(row.quantity)}`)
+                "
+              >
+                删除
+              </ElButton>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
 
-    <section aria-label="发票">
-      <header>
-        <h2>发票</h2>
-        <strong v-if="order.row.invoice === 'UNTAXED'" class="is-none">不含税</strong>
-        <strong v-else-if="order.row.invoice === 'RECEIVED'" class="is-done">收齐了</strong>
-        <strong v-else-if="order.row.invoice === 'PART'">
-          差 {{ yuan(Number(money.payable) - Number(money.invoiced)) }}
-        </strong>
-        <strong v-else class="is-none">没收到</strong>
-      </header>
-      <ul>
-        <li v-for="row in order.invoices" :key="row.id">
-          <span>{{ formatDate(row.received_on) }}</span>
-          <span class="is-number">{{ yuan(row.amount) }}</span>
-          <span></span>
-          <button
-            v-if="can('record')"
-            type="button"
-            class="remove"
-            aria-label="删掉这张发票"
-            @click="remove('invoice', row.id, `${formatDate(row.received_on)} 发票 ${yuan(row.amount)}`)"
-          >
-            <ElIcon :size="12"><Close /></ElIcon>
-          </button>
-          <FilePicker v-if="row.files.length" :model-value="row.files" label="发票" readonly />
-        </li>
-      </ul>
-      <footer v-if="order.taxed">
-        <ElButton v-if="can('record')" @click="recordDialog?.open('invoice')">登记发票</ElButton>
-      </footer>
-    </section>
-    <ApplyDialog ref="applyDialog" />
-    <RecordDialog ref="recordDialog" :order="order" @saved="emit('changed', $event)" />
+    <template v-if="only === 'invoice'">
+      <SlipSheet label="发票">
+        <SlipCell label="状态" :wide="!order.taxed">{{ INVOICES[order.row.invoice] }}</SlipCell>
+        <template v-if="order.taxed">
+          <SlipCell label="应收票">{{ yuan(money.payable) }}</SlipCell>
+          <SlipCell label="已收票">{{ yuan(money.invoiced) }}</SlipCell>
+          <SlipCell label="还差">
+            <strong>{{ yuan(Math.max(Number(money.payable) - Number(money.invoiced), 0)) }}</strong>
+          </SlipCell>
+        </template>
+      </SlipSheet>
+      <table v-if="order.invoices.length" class="ledger">
+        <thead>
+          <tr>
+            <th>收到日期</th>
+            <th class="is-number">金额</th>
+            <th>发票</th>
+            <th v-if="can('record')">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in order.invoices" :key="row.id">
+            <td>{{ formatDate(row.received_on) }}</td>
+            <td class="is-number">{{ yuan(row.amount) }}</td>
+            <td><FilePicker v-if="row.files.length" :model-value="row.files" label="发票" readonly tiny /></td>
+            <td v-if="can('record')">
+              <ElButton
+                size="small"
+                aria-label="删掉这张发票"
+                @click="remove('invoice', row.id, `${formatDate(row.received_on)} 发票 ${yuan(row.amount)}`)"
+              >
+                删除
+              </ElButton>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
   </section>
 </template>
 
 <style scoped lang="scss">
-.progress > section {
-  padding-bottom: 12px;
+@use '../../shared/ledger';
 
-  + section {
-    border-top: 1px solid var(--erp-color-border);
-  }
+.progress {
+  display: grid;
+  gap: 16px;
 }
 
-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 16px 4px;
-
-  h2 {
-    font-weight: 600;
-    line-height: 24px;
-  }
-
-  strong {
-    font-weight: 600;
-  }
-}
-
-.is-done {
-  color: var(--erp-color-success);
+strong {
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .is-off {
   color: var(--erp-color-danger);
 }
 
-.is-none {
-  color: var(--erp-color-text-secondary);
-  font-weight: 400;
-}
-
-.minor {
-  color: var(--erp-color-text-secondary);
-  font-size: 12px;
-  line-height: 20px;
-}
-
-section > .minor {
-  padding: 0 16px 4px;
-}
-
-li {
-  display: grid;
-  align-items: center;
-  gap: 2px 12px;
-  grid-template-columns: 84px minmax(0, 1fr) 76px 32px;
-  padding: 5px 16px;
-  line-height: 22px;
-
-  p,
-  .picker {
-    grid-column: 1 / -1;
-  }
-
-  &.is-dropped {
-    color: var(--erp-color-text-secondary);
-  }
-}
-
-.is-number {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.remove {
-  width: 24px;
-  height: 24px;
-  color: var(--erp-color-text-secondary);
-  background: transparent;
-  cursor: pointer;
-  opacity: 0;
-}
-
-li:hover .remove,
-.remove:focus-visible {
-  opacity: 1;
-}
-
-footer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 16px 0;
-
-  .el-button {
-    margin-left: 0;
-  }
+.ledger .el-button + .el-button {
+  margin-left: 8px;
 }
 </style>

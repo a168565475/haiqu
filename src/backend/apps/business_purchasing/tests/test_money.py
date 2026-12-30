@@ -5,7 +5,7 @@ from uuid import uuid4
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from apps.business_purchasing.models import BizApprover, BizOrder, BizPayment, BizSupplier
+from apps.business_purchasing.models import BizApprover, BizOrder, BizPayment, BizSample, BizSupplier, BuyerCompany
 from apps.core.api.concurrency import etag_for_instance
 
 from .support import FINANCE, FOLLOWER, OWN_ORDER, PNG, ROOT, BusinessPurchasingCase
@@ -213,7 +213,83 @@ class OrderMoneyTests(MoneyCase):
 
     def test_approvers_are_set_in_settings(self):
         manager = self.person("主管", {"manage_bizsettings": "MODULE"})
-        wanted = str(self.finance.employee.pk)
-        self.assertEqual(self.post(manager, "approvers/", {"employee_ids": [wanted]}, method="put").status_code, 200)
-        self.assertEqual(manager.get(f"{ROOT}settings/").data["data"]["approvers"], [wanted])
-        self.assertEqual(self.post(self.follower, "approvers/", {"employee_ids": []}, method="put").status_code, 403)
+        one, two, payer = (str(self.person(name).employee.pk) for name in ("初审", "终审", "付款"))
+        wanted = {"steps": [[one], [], [two]], "payers": [payer]}
+        self.assertEqual(self.post(manager, "approvers/", wanted, method="put").status_code, 200)
+        self.assertEqual(manager.get(f"{ROOT}settings/").data["data"]["approvers"], {"steps": [[one], [two]], "payers": [payer]})
+        self.assertEqual(self.post(self.follower, "approvers/", {"steps": [], "payers": []}, method="put").status_code, 403)
+
+
+class ApprovalStepTests(MoneyCase):
+    """王会计核对、定哪家付 → 老板 → 出纳付款；和客户在钉钉里走的一样。"""
+
+    def setUp(self):
+        super().setUp()
+        BizApprover.objects.all().delete()
+        self.first, self.last, self.cashier = self.person("会计"), self.person("老板"), self.person("出纳")
+        for step, client in ((1, self.first), (2, self.last), (0, self.cashier)):
+            BizApprover.objects.create(step=step, employee=client.employee)
+        self.other = BuyerCompany.objects.create(full_name="乙公司", short_name="乙")
+        self.pk = self.signed(self.follower)
+        self.payment = self.apply(self.follower, self.pk).data["data"]["payments"][0]["id"]
+
+    def line(self):
+        payment = next(row for row in self.order(self.follower, self.pk)["payments"] if row["id"] == self.payment)
+        return payment["status"], [(row["state"], row["who"]) for row in payment["steps"]]
+
+    def titles(self, client):
+        return [row["title"] for row in client.get("/api/v1/notifications/inbox/").data["data"]]
+
+    def test_one_after_another(self):
+        self.assertEqual(self.line(), ("PENDING", [("now", ["会计"]), ("later", ["老板"])]))
+        self.assertEqual(self.order(self.follower, self.pk)["payments"][0]["cashiers"], ["出纳"])
+        self.assertEqual((self.titles(self.first), self.titles(self.last)), (["T26001 的定金 1,000.20 等你审批"], []))
+        self.assertEqual(self.act(self.last, self.payment, "approve").status_code, 403)
+        done = self.act(self.first, self.payment, "approve", payer=str(self.other.pk))
+        self.assertEqual((done.data["data"]["status"], done.data["data"]["payer"]["name"]), ("PENDING", "乙"))
+        self.assertEqual(self.line(), ("PENDING", [("done", ["会计"]), ("now", ["老板"])]))
+        self.assertEqual(self.act(self.first, self.payment, "approve").status_code, 403)
+        self.assertEqual(self.titles(self.last), ["T26001 的定金 1,000.20 等你审批"])
+        self.assertEqual(self.act(self.last, self.payment, "approve").data["data"]["status"], "APPROVED")
+        self.assertEqual(self.titles(self.cashier), ["T26001 的定金 1,000.20 可以付款了"])
+        # 选进付款名单就能登记，不用再开权限；看得到完整账号
+        waiting = self.cashier.get(f"{ROOT}payments/?status=APPROVED").data["data"][0]
+        self.assertEqual((waiting["allowed_actions"], waiting["payee"]["number"], waiting["payer"]["name"]), (["pay"], "0000111122223333", "乙"))
+        self.assertEqual(self.act(self.cashier, self.payment, "pay", paid_on=TODAY, file_ids=[]).data["data"]["status"], "PAID")
+        self.assertIn("T26001 的定金 1,000.20 已经付了", self.titles(self.follower))
+
+    def test_who_approves_can_open_the_contract(self):
+        self.assertEqual(self.first.get(f"{ROOT}orders/{self.pk}/").status_code, 403)
+        checker = self.person("只看自己的", {"view_bizorder": "OWN"})
+        self.assertEqual(checker.get(f"{ROOT}orders/{self.pk}/").status_code, 404)
+        BizApprover.objects.create(step=1, employee=checker.employee)
+        self.assertEqual(self.order(checker, self.pk)["supplier"], str(self.supplier.pk))
+        untouched = self.signed(self.follower, order_no="T26002")
+        self.assertEqual(checker.get(f"{ROOT}orders/{untouched}/").status_code, 404)
+
+    def test_sent_back_from_either_step(self):
+        self.act(self.first, self.payment, "approve")
+        self.assertEqual(self.act(self.last, self.payment, "reject", reason="金额不对").data["data"]["status"], "REJECTED")
+        self.assertEqual(self.line(), ("REJECTED", [("done", ["会计"]), ("rejected", ["老板"])]))
+        self.assertIn("T26001 的定金 1,000.20 被退回了", self.titles(self.follower))
+        self.payment = self.apply(self.follower, self.pk).data["data"]["payments"][0]["id"]
+        self.assertEqual(self.line()[1][0], ("now", ["会计"]))
+
+    def test_pays_from_the_company_on_the_contract_unless_changed(self):
+        done = self.act(self.first, self.payment, "approve")
+        self.assertEqual(done.data["data"]["payer"]["id"], str(self.buyer.pk))
+
+    def test_nobody_approves_their_own(self):
+        BizPayment.objects.update(applied_by=self.first.employee)
+        self.assertEqual(self.act(self.first, self.payment, "approve").status_code, 403)
+
+    def test_fewer_steps_do_not_leave_one_stuck(self):
+        self.act(self.first, self.payment, "approve")
+        manager = self.person("主管", {"manage_bizsettings": "MODULE"})
+        self.post(manager, "approvers/", {"steps": [[str(self.last.employee.pk)]], "payers": []}, method="put")
+        self.assertEqual(self.act(self.last, self.payment, "approve").data["data"]["status"], "APPROVED")
+
+    def test_sample_fees_go_straight_to_the_cashier(self):
+        sample = BizSample.objects.create(sample_no="YP1", name="样椅", supplier=self.supplier, fee="50", purchaser=self.follower.employee, created_by=self.follower.employee)
+        self.assertEqual(self.post(self.follower, f"samples/{sample.pk}/payments/", {}).status_code, 200)
+        self.assertIn("YP1 的样品费 50.00 可以付款了", self.titles(self.cashier))

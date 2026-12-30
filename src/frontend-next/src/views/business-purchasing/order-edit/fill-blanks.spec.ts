@@ -75,7 +75,16 @@ describe('定金', () => {
 });
 
 describe('还差哪里', () => {
-  const options = { buyers: [], suppliers: [], employees: [], payment_terms: [], template: null, phrases: [], me: '' };
+  const options = {
+    buyers: [],
+    suppliers: [],
+    employees: [],
+    payment_terms: [],
+    template: null,
+    phrases: [],
+    me: '',
+    sees_supplier: true
+  };
 
   it('空白新单列出全部，填一样少一样', () => {
     const draft = newDraft(options, since);

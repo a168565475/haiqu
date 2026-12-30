@@ -1,8 +1,8 @@
-import { flushPromises, mount } from '@vue/test-utils';
-import ElementPlus, { ElMessageBox } from 'element-plus';
+import { mount } from '@vue/test-utils';
+import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import * as api from '@/api/businessPurchasing';
 import type { OrderDetail } from '@/types/businessPurchasing';
+import type { StepKey } from './flow';
 import { flowSteps } from './flow';
 import FlowSlip from './flow-slip.vue';
 
@@ -20,7 +20,6 @@ const review = {
   reason: '',
   reviewers: ['经理一', '经理二']
 };
-const picture = { id: 'f1', name: '章.png', content_type: 'image/png', url: '/f1' };
 const version = { version_number: 1, created_at: '2026-12-30T02:00:00Z', created_by: '采购丙', signed: [] };
 const order = (changes: object = {}) =>
   ({
@@ -36,24 +35,18 @@ const order = (changes: object = {}) =>
     contract_outdated: false,
     review,
     allowed_actions: [],
+    steps: { supplier: { state: 'supplier' in changes ? 'now' : 'done' } },
     ...changes
   }) as unknown as OrderDetail;
 
 let wrapper: ReturnType<typeof mount<typeof FlowSlip>>;
-function open(changes: object = {}) {
+function open(only: StepKey, changes: object = {}) {
   wrapper = mount(FlowSlip, {
-    props: { order: order(changes), etag: 'e', busy: '' },
+    props: { order: order(changes), busy: '', only },
     attachTo: document.body,
     global: { plugins: [ElementPlus] }
   });
 }
-const press = async (text: string) => {
-  await wrapper
-    .findAll('button')
-    .find(item => item.text() === text)!
-    .trigger('click');
-  await flushPromises();
-};
 const states = (changes: object) => flowSteps(order(changes)).map(step => step.state);
 
 beforeEach(() => vi.clearAllMocks());
@@ -76,38 +69,16 @@ it('轮到哪一步', () => {
 });
 
 it('不归自己办的，写着在等谁', () => {
-  open({ status: 'DRAFT', supplier: null, supplier_name: '', contracts: [] });
-  expect(wrapper.find('[aria-current="step"]').text()).toContain('等采购丙选');
+  open('supplier', { status: 'DRAFT', supplier: null, supplier_name: '', contracts: [] });
+  expect(wrapper.text()).toContain('等采购丙选');
   expect(wrapper.findAll('button')).toHaveLength(0);
 });
 
-it('没传图不能交；传了交上去', async () => {
-  open({ allowed_actions: ['submit_review'] });
-  await press('交经理审核');
-  expect(api.sendSignedContract).not.toHaveBeenCalled();
-  await wrapper.setProps({
-    order: order({ allowed_actions: ['submit_review'], review: { ...review, files: [picture] } })
-  });
-  vi.mocked(api.sendSignedContract).mockResolvedValue({ data: order(), etag: 'e2' });
-  await press('交经理审核');
-  expect(api.sendSignedContract).toHaveBeenCalledWith('o1', ['f1'], 'e');
-  expect(wrapper.emitted('changed')).toHaveLength(1);
-});
-
-it('经理：通过，或者写原因退回', async () => {
-  open({
-    allowed_actions: ['review_approve', 'review_reject'],
-    review: { ...review, status: 'PENDING', files: [picture], sent_by: '采购丙', sent_at: '2026-12-30T03:00:00Z' }
-  });
-  vi.mocked(api.reviewContract).mockResolvedValue({ data: order(), etag: 'e2' });
-  await press('通过');
-  expect(api.reviewContract).toHaveBeenLastCalledWith('o1', 'e');
-  vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '章不清楚' } as never);
-  await press('退回');
-  expect(api.reviewContract).toHaveBeenLastCalledWith('o1', 'e', '章不清楚');
-});
-
-it('退回的原因写在盖章那一行', () => {
-  open({ review: { ...review, status: 'REJECTED', by: '经理一', reason: '章不清楚' } });
-  expect(wrapper.find('[aria-current="step"]').text()).toContain('经理一退回：章不清楚');
+it('业务员看得到走到哪、谁办的，下载不了合同', () => {
+  open('contract');
+  expect(wrapper.text()).toContain('第 1 版');
+  expect(wrapper.findAll('button')).toHaveLength(0);
+  wrapper.unmount();
+  open('contract', { allowed_actions: ['download'] });
+  expect(wrapper.findAll('button').map(item => item.text())).toEqual(['PDF', 'Excel']);
 });

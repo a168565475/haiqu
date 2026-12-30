@@ -4,6 +4,7 @@ from io import StringIO
 from django.core.management import call_command
 
 from apps.access_control.models import RoleActionGrant, SalesTeam, SalesTeamMembership
+from apps.access_control.catalog import projected_permission_ids, validate_grants
 from apps.business_purchasing.models import BizOrder, BizReviewer, BizSample
 
 from .support import OWN_ORDER, ROOT, SALES_ORDER, BusinessPurchasingCase
@@ -81,9 +82,19 @@ class TeamTests(BusinessPurchasingCase):
         from apps.organizations.models import RoleProfile
         role = RoleProfile.objects.filter(role_code="ACCOUNT_MANAGER").first() or RoleProfile.objects.create(
             role_code="ACCOUNT_MANAGER", display_name="客户经理", auth_group=Group.objects.create(name="biz-manager"))
+        factory = RoleProfile.objects.filter(role_code="FINANCE").first() or RoleProfile.objects.create(
+            role_code="FINANCE", display_name="财务", auth_group=Group.objects.create(name="factory-finance"))
+        grants = validate_grants([{"permission": "business_purchasing.pay_bizpayment", "scope": "MODULE"}])
+        RoleActionGrant.objects.create(role=factory, permission=grants[0][0], scope="MODULE")
+        kept = [(grant.permission, grant.scope) for grant in RoleActionGrant.objects.filter(role=factory)]
+        factory.auth_group.permissions.set(projected_permission_ids(kept))
         admin, out = self.person("管理员", superuser=True), StringIO()
         call_command("setup_biz_roles", stdout=out)
         self.assertFalse(role.action_grants.exists())
+        self.assertTrue(factory.action_grants.filter(permission__codename="pay_bizpayment").exists())
         for _ in range(2):
             call_command("setup_biz_roles", execute=True, actor=admin.employee.employee_code, stdout=out)
-        self.assertEqual(sorted(RoleActionGrant.objects.filter(role=role).values_list("permission__codename", "scope")), [("change_bizorder", "TEAM"), ("view_bizorder", "TEAM")])
+        self.assertEqual(sorted(RoleActionGrant.objects.filter(role=role).values_list("permission__codename", "scope")), [("change_bizorder", "TEAM"), ("view_bizorder", "TEAM"), ("view_bizsupplier", "MODULE")])
+        # 工厂的财务不管业务部付款，给错的收回来
+        self.assertFalse(factory.action_grants.filter(permission__codename="pay_bizpayment").exists())
+        self.assertFalse(factory.auth_group.permissions.filter(codename="pay_bizpayment").exists())

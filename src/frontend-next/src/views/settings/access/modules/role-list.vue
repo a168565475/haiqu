@@ -2,7 +2,7 @@
 /** 左侧竖排名单：部门、角色、团队共用 */
 defineProps<{
   title: string;
-  items: Array<{ id: string; name: string; note?: string | number }>;
+  items: Array<{ id: string; name: string; note?: string | number; depth?: number }>;
   current: string;
   emptyText?: string;
 }>();
@@ -24,6 +24,7 @@ defineSlots<{ actions?: () => unknown; search?: () => unknown; footer?: () => un
         type="button"
         class="role-item"
         :class="{ current: item.id === current }"
+        :style="{ paddingLeft: `${12 + (item.depth ?? 0) * 16}px` }"
         :aria-pressed="item.id === current"
         @click="emit('select', item.id)"
       >

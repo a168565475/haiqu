@@ -6,13 +6,13 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from django.contrib.auth.models import Group
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase
 from django.utils import timezone
 
 from apps.business_purchasing.models import BizSupplier
 from apps.business_purchasing.pinyin import search_pinyin
-from apps.business_purchasing.staff import MIDDLE_ROLES
+from apps.business_purchasing.staff import BRANCHES, MIDDLE_ROLE
 from apps.business_purchasing.supplier_import import short_name
 from apps.organizations.models import EmployeeOrganizationAssignment, EmployeeRoleAssignment, OrganizationUnit, RoleProfile
 
@@ -62,11 +62,55 @@ class StaffTests(BusinessPurchasingCase):
         business, _ = OrganizationUnit.objects.get_or_create(unit_code="DEPT_BUSINESS", defaults={"unit_name": "业务部"})
         other, _ = OrganizationUnit.objects.get_or_create(unit_code="DEPT_TEST_OTHER", defaults={"unit_name": "别的部门"})
         viewer = self.person("看的人", ALL_ORDER)
-        for name, code, department in (("业务甲", "SALESPERSON", business), ("经理乙", "ACCOUNT_MANAGER", business), ("中台丙", MIDDLE_ROLES[0], business),
+        for name, code, department in (("业务甲", "SALESPERSON", business), ("经理乙", "ACCOUNT_MANAGER", business), ("采购丙", "BIZ_PURCHASER", business), ("跟单己", "BIZ_FOLLOWER", business), ("验货庚", "BIZ_INSPECTOR", business),
                                        ("别处丁", "SALESPERSON", other), ("财务戊", "FINANCE", business)):
             self.place(self.person(name), code, department)
-        people = {row["name"]: (row["is_sales"], row["is_middle"]) for row in viewer.get(f"{ROOT}options/").data["data"]["employees"]}
-        self.assertEqual(people, {"业务甲": (True, False), "经理乙": (True, False), "中台丙": (False, True)})
+        people = {row["name"]: row["jobs"] for row in viewer.get(f"{ROOT}options/").data["data"]["employees"]}
+        self.assertEqual(people, {"业务甲": ["salesperson"], "经理乙": ["salesperson"], "采购丙": ["purchaser"], "跟单己": ["order_follower"], "验货庚": ["inspector"]})
+
+    def test_middle_is_split_into_departments(self):
+        OrganizationUnit.objects.get_or_create(unit_code="HAIQU", defaults={"unit_name": "公司"})
+        business, _ = OrganizationUnit.objects.get_or_create(unit_code="DEPT_BUSINESS", defaults={"unit_name": "业务部"})
+        admin = self.person("管理员", superuser=True)
+        buyer, cashier, left = (self.person(name) for name in ("采购丙", "出纳辛", "没认出的"))
+        for person in (buyer, cashier, left):
+            self.place(person, MIDDLE_ROLE, business)
+        middle = RoleProfile.objects.get(role_code=MIDDLE_ROLE)
+        RoleProfile.objects.filter(pk=middle.pk).update(display_name="中台")
+        # 没有岗位的也能搬
+        inspector = self.person("验货庚")
+        EmployeeOrganizationAssignment.objects.create(employee=inspector.employee, organization_unit=business, is_primary=True, effective_from=timezone.now())
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "people.json"
+
+            def run(names, **options):
+                path.write_text(json.dumps(names), encoding="utf-8")
+                output = StringIO()
+                call_command("split_biz_middle", people=str(path), actor=admin.employee.employee_code, stdout=output, **options)
+                return output.getvalue()
+
+            wanted = {"业务采购": ["采购丙"], "业务财务": ["出纳辛"], "业务验货": ["验货庚"]}
+            for wrong in ({"业务采购": ["没这个人"]}, {"没这个部门": []}, {"业务采购": ["采购丙"], "业务财务": ["采购丙"]}):
+                with self.assertRaises(CommandError):
+                    run(wrong)
+            self.assertIn("采购丙 → 业务采购", run(wanted))
+            self.assertFalse(OrganizationUnit.objects.filter(unit_code__in=BRANCHES).exists())
+            self.assertIn("还在“中台”里的：没认出的", run(wanted, execute=True))
+            self.assertIn("采购丙：已经在业务采购", run(wanted, execute=True))
+            self.assertIn("采购丙 → 业务运营", run({"业务运营": ["采购丙"]}, execute=True))
+
+        def now(client):
+            units = client.employee.organization_assignments.filter(effective_to__isnull=True).order_by("-is_primary")
+            roles = client.employee.role_assignments.filter(effective_to__isnull=True)
+            return (list(units.values_list("organization_unit__unit_name", flat=True))[1:], list(units.filter(is_primary=True).values_list("organization_unit__unit_code", flat=True)),
+                    list(roles.values_list("role_profile__role_code", flat=True)))
+
+        self.assertEqual(now(buyer), (["业务运营"], ["DEPT_BUSINESS"], ["BIZ_OPERATOR"]))
+        self.assertEqual(now(cashier), (["业务财务"], ["DEPT_BUSINESS"], ["BIZ_FINANCE"]))
+        self.assertEqual(now(inspector)[2], ["BIZ_INSPECTOR"])
+        self.assertEqual(now(left), ([], ["DEPT_BUSINESS"], [MIDDLE_ROLE]))
+        given = dict(RoleProfile.objects.get(role_code="BIZ_FINANCE").action_grants.values_list("permission__codename", "scope"))
+        self.assertEqual((given["view_bizorder"], given["pay_bizpayment"], "change_bizorder" in given), ("ALL", "MODULE", False))
 
 
 class ImportTests(BusinessPurchasingCase):

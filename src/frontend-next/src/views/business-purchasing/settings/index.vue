@@ -40,7 +40,8 @@ const tab = ref<
 const buyers = ref<BuyerCompany[]>([]);
 const phrases = ref<Phrase[]>([]);
 const aliases = ref<StaffAlias[]>([]);
-const approvers = ref<string[]>([]);
+const approvers = ref<BizSettings['approvers']>({ steps: [[]], payers: [] });
+const dingtalk = ref(false);
 const reviewers = ref<string[]>([]);
 const everyone = ref<BizSettings['everyone']>([]);
 const options = ref<BizOptions>();
@@ -69,7 +70,10 @@ async function load() {
     buyers.value = settings.buyers;
     phrases.value = settings.phrases;
     aliases.value = settings.aliases;
-    approvers.value = settings.approvers;
+    // 一步都没设的，先给一个空的让人填
+    const { steps, payers } = settings.approvers;
+    approvers.value = { steps: steps.length ? steps : [[]], payers };
+    dingtalk.value = settings.dingtalk;
     reviewers.value = settings.reviewers;
     everyone.value = settings.everyone;
     options.value = choices;
@@ -123,7 +127,7 @@ onMounted(load);
             <ElTabPane label="审批人" name="approvers" />
             <ElTabPane label="提醒" name="reminders" />
             <ElTabPane label="钉钉群" name="robot" />
-            <ElTabPane label="钉钉审批" name="approval" />
+            <ElTabPane v-if="dingtalk" label="钉钉审批" name="approval" />
           </ElTabs>
           <ElButton v-if="tab === 'phrases'" type="primary" @click="phrasesPanel?.open()">添加</ElButton>
           <ElButton v-else-if="tab === 'buyers'" type="primary" @click="buyersPanel?.open()">添加</ElButton>

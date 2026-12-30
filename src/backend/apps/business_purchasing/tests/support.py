@@ -18,9 +18,9 @@ from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProf
 
 ROOT = "/api/v1/business-purchasing/"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=")
-ALL_ORDER = {"view_bizorder": "ALL", "change_bizorder": "ALL", "follow_bizorder": "ALL"}
+ALL_ORDER = {"view_bizorder": "ALL", "change_bizorder": "ALL", "follow_bizorder": "ALL", "view_bizsupplier": "MODULE"}
 SALES_ORDER = {"view_bizorder": "OWN", "change_bizorder": "OWN"}
-OWN_ORDER = {**SALES_ORDER, "follow_bizorder": "OWN"}  # 采购：只管自己的单子，能选供应商
+OWN_ORDER = {**SALES_ORDER, "follow_bizorder": "OWN", "view_bizsupplier": "MODULE"}  # 采购：只管自己的单子，看得到、能选供应商
 FOLLOWER = ALL_ORDER
 FINANCE = {"view_bizorder": "ALL", "pay_bizpayment": "MODULE"}
 SUPPLIER = {"view_bizsupplier": "MODULE", "change_bizsupplier": "MODULE"}

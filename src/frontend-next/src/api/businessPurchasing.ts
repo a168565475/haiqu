@@ -146,7 +146,7 @@ export const saveReminderRule = async (body: Pick<ReminderRule, 'enabled' | 'del
 export const sendReminders = async () =>
   (await apiClient.post<Data<{ sent: number }>>(`${root}reminders/send/`)).data.data.sent;
 export const saveReviewers = (employee_ids: string[]) => apiClient.put(`${root}reviewers/`, { employee_ids });
-export const saveApprovers = (employee_ids: string[]) => apiClient.put(`${root}approvers/`, { employee_ids });
+export const saveApprovers = (body: BizSettings['approvers']) => apiClient.put(`${root}approvers/`, body);
 
 export const fetchBizSamples = async (params: object) =>
   (await apiClient.get<BizPage<Sample>>(`${root}samples/`, { params })).data;

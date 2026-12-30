@@ -14,7 +14,7 @@ from apps.wecom.notification_catalog import BIZ_PURCHASING, BIZ_PURCHASING_NAME
 from .ledger import ledger
 from .models import BizOrder, BizReminderRule, BizSample, DeliveryKind, OrderStatus, SampleRefund
 from .orders import loaded
-from .permissions import VIEW_ORDER, enabled, employee_can
+from .permissions import VIEW_ORDER, employee_can, employee_sees_supplier, employee_told, enabled
 
 SEND_AT = time(9)
 MAX_GAP = 7  # 停了很久再开，最多回头看七天
@@ -26,8 +26,14 @@ KINDS = (("SOON", "快到交期"), ("OVERDUE", "过了交期"), ("INVOICE", "催
 @dataclass(frozen=True)
 class Reminder:
     kind: str
-    text: str
+    name: str
+    supplier: str
+    tail: str
     people: tuple
+
+    def text(self, known):
+        """业务员不能看供应商是哪家。"""
+        return " ".join(filter(None, (self.name, self.supplier if known else "", self.tail)))
 
 
 def rule():
@@ -65,11 +71,11 @@ def _unshipped(order):
 def _delivery(order, days, today, setting):
     owner = _people(order.salesperson, order.order_follower) or _people(order.created_by)
     for due, batch in _unshipped(order):
-        name, left = f"{order.order_no}{batch} {_supplier(order)}".strip(), (due - today).days
+        name, left = (f"{order.order_no}{batch}", _supplier(order)), (due - today).days
         if left >= 0 and any((due - day).days in setting.delivery_days for day in days):
-            yield Reminder("SOON", f"{name} {'今天' if left == 0 else f'还有 {left} 天'}", owner)
+            yield Reminder("SOON", *name, "今天" if left == 0 else f"还有 {left} 天", owner)
         elif left < 0 and any((day - due).days > 0 and ((day - due).days - 1) % OVERDUE_EVERY == 0 for day in days):
-            yield Reminder("OVERDUE", f"{name} 过了 {-left} 天", _people(*owner, order.purchaser))
+            yield Reminder("OVERDUE", *name, f"过了 {-left} 天", _people(*owner, order.purchaser))
 
 
 def _invoice(order, days, setting):
@@ -79,13 +85,13 @@ def _invoice(order, days, setting):
     first = min(shipments) + timedelta(days=setting.invoice_days)
     if any(day == first or (day > first and day.weekday() == 0) for day in days):
         people = _people(order.order_follower, order.purchaser) or _people(order.salesperson, order.created_by)
-        yield Reminder("INVOICE", f"{order.order_no} {_supplier(order)}", people)
+        yield Reminder("INVOICE", order.order_no, _supplier(order), "", people)
 
 
 def _refund(sample, days):
     since = sample.refund_due_on
     if any(since is None or day == since + timedelta(days=1) or (day > since and day.weekday() == 0) for day in days):
-        yield Reminder("REFUND", f"{sample.sample_no} {_supplier(sample)} {sample.fee:,.2f}", _people(sample.purchaser) or _people(sample.salesperson, sample.created_by))
+        yield Reminder("REFUND", sample.sample_no, _supplier(sample), f"{sample.fee:,.2f}", _people(sample.purchaser) or _people(sample.salesperson, sample.created_by))
 
 
 def due_reminders(today, setting, *, last_run_on=None):
@@ -102,14 +108,15 @@ def digests(today, setting, *, last_run_on=None, missed=None):
     found = {}
     for reminder in due_reminders(today, setting, last_run_on=last_run_on):
         for person in reminder.people:
-            found.setdefault(person, {}).setdefault(reminder.kind, []).append(reminder.text)
+            found.setdefault(person, {}).setdefault(reminder.kind, []).append(reminder)
     result = []
     for person, kinds in found.items():
         if not employee_can(person, VIEW_ORDER):
             if missed is not None:
                 missed.append(person.display_name)
             continue
-        rows = [(label, kinds[kind]) for kind, label in KINDS if kind in kinds]
+        known = employee_sees_supplier(person)
+        rows = [(label, [row.text(known) for row in kinds[kind]]) for kind, label in KINDS if kind in kinds]
         title = "，".join(f"{label} {len(texts)} 张" for label, texts in rows)
         body = "\n".join(f"{label}：{'；'.join(texts[:SHOWN])}{f'；等 {len(texts)} 张' if len(texts) > SHOWN else ''}" for label, texts in rows)
         result.append((person, f"采购提醒：{title}", body))
@@ -155,5 +162,5 @@ def run_if_due():
 
 
 def accessible(recipient, user):
-    """只有本人，而且现在还能看采购订单。"""
-    return enabled() and recipient.employee.user_id == user.pk and employee_can(recipient.employee, VIEW_ORDER)
+    """只有本人，而且现在还能看采购订单，或者还在审批名单里。"""
+    return enabled() and recipient.employee.user_id == user.pk and employee_told(recipient.employee)

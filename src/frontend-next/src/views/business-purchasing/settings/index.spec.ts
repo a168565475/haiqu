@@ -21,6 +21,14 @@ const settings = {
   buyers: [{ id: 'b1', full_name: '甲公司', short_name: '甲', return_address: '', is_disabled: false }],
   template: { id: 't1', version_number: 3, created_at: '', content: newTemplate() },
   aliases: [{ employee_id: 'e1', name: '业务甲', alias: 'YJ' }],
+  approvers: { steps: [['e1'], ['e2']], payers: ['e3'] },
+  reviewers: [],
+  everyone: [
+    { id: 'e1', name: '会计', pinyin: 'kj' },
+    { id: 'e2', name: '老板', pinyin: 'lb' },
+    { id: 'e3', name: '出纳', pinyin: 'cn' }
+  ],
+  dingtalk: false,
   phrases: [phrase('a', 'PACKING', '五层纸箱'), phrase('b', 'PACKING', '全盖纸箱'), phrase('c', 'SPEC', '600D', '布料')]
 };
 
@@ -48,6 +56,21 @@ beforeEach(() => {
 });
 
 describe('采购设置', () => {
+  it('付款一步一步批：能加一步、去掉一步；没走钉钉的不给设置', async () => {
+    const { wrapper, click } = await open();
+    expect(wrapper.text()).not.toContain('钉钉审批');
+    await click('.el-tabs__item', '审批人');
+    expect(wrapper.text()).toContain('第 2 步');
+    await click('button', '加一步');
+    expect(wrapper.text()).toContain('第 3 步');
+    await wrapper
+      .findAll('button')
+      .filter(item => item.text() === '去掉')[0]
+      .trigger('click');
+    await click('button', '保存');
+    expect(api.saveApprovers).toHaveBeenCalledWith({ steps: [['e2'], []], payers: ['e3'] });
+  });
+
   it('点标签切换，一次只显示一块', async () => {
     const { wrapper, click } = await open();
     expect(wrapper.text()).toContain('全盖纸箱');

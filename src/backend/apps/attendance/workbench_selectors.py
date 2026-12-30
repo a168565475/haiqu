@@ -423,7 +423,8 @@ def directory_nodes(row, units):
         unit = units.get(unit_id)
         while unit and unit["id"] not in nodes:
             nodes.add(unit["id"])
-            if unit["unit_code"] == "DEPT_PRODUCTION":
+            # 财务、仓储这些挂在生产部下面的没有车间，不算进“未分配车间”
+            if unit["unit_code"] == "DEPT_PRODUCTION" and (row["workshop_name"] or unit["id"] in row["department_ids"]):
                 nodes.add("workshop:" + row["workshop_name"])
             unit = units.get(unit["parent_id"])
             if unit and unit["unit_code"] == "HAIQU":

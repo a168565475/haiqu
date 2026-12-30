@@ -14,7 +14,8 @@ import StatusTag from '@/components/list/status-tag.vue';
 import { bizError, isStale } from '../shared/biz-access';
 import FilePicker from '../shared/file-picker.vue';
 import { paymentTone, yuan } from '../shared/payment-status';
-import PayDialog from './modules/pay-dialog.vue';
+import ApprovalLine from '../shared/approval-line.vue';
+import PaymentDialog from '../shared/payment-dialog.vue';
 
 type Tab = 'PENDING' | 'APPROVED' | 'PAID' | 'CLOSED';
 const counts = ref({ PENDING: 0, APPROVED: 0 });
@@ -53,7 +54,19 @@ const source = (row: Payment) =>
     ? { name: 'biz-order-detail', params: { orderId: row.order_id } }
     : { name: 'biz-samples', query: { sample: row.sample_id } };
 
-const payDialog = useTemplateRef<InstanceType<typeof PayDialog>>('payDialog');
+const paymentDialog = useTemplateRef<InstanceType<typeof PaymentDialog>>('paymentDialog');
+const OPEN = { approve: '审批', pay: '登记付款' } as const;
+/** 点开付款单：轮到自己批、付的是蓝按钮，别的只是查看 */
+const opening = (row: Payment) => (['approve', 'pay'] as const).find(name => row.allowed_actions.includes(name));
+const others = (row: Payment) => row.allowed_actions.filter(name => !['approve', 'reject', 'pay'].includes(name));
+/** 一行只说一件最要紧的：没发出去、退回、要注意、说明 */
+function remark(row: Payment): { text: string; tone?: 'danger' | 'warning' } {
+  if (row.approval_error) return { text: `没发到钉钉：${row.approval_error}`, tone: 'danger' };
+  if (row.robot_error) return { text: `没发到钉钉群：${row.robot_error}`, tone: 'danger' };
+  if (row.reason) return { text: row.reason, tone: 'danger' };
+  if (row.warnings.length && !row.paid_on) return { text: row.warnings.join('；'), tone: 'warning' };
+  return { text: row.note || '—' };
+}
 const busy = ref('');
 async function act(row: Payment, action: PaymentAction, body = {}) {
   if (busy.value) return;
@@ -69,14 +82,6 @@ async function act(row: Payment, action: PaymentAction, body = {}) {
     busy.value = '';
     list.load();
   }
-}
-async function reject(row: Payment) {
-  const answer = await ElMessageBox.prompt('退回的原因', `退回 ${row.source_no} 的${row.kind_label}`, {
-    inputValidator: value => Boolean(value?.trim()) || '请填写原因。',
-    confirmButtonText: '退回',
-    cancelButtonText: '取消'
-  }).catch(() => null);
-  if (answer) await act(row, 'reject', { reason: (answer as { value: string }).value });
 }
 async function undo(row: Payment) {
   const agreed = await ElMessageBox.confirm('这笔会回到“等付款”，可以重新登记。', '付款登记错了？', {
@@ -112,7 +117,6 @@ onMounted(list.load);
       :loading="loading"
       :error="listError"
       error-title="付款加载失败"
-      class="is-two-line"
       @retry="list.load"
       @update:page="list.changePage"
       @update:page-size="list.changePageSize"
@@ -120,47 +124,23 @@ onMounted(list.load);
       <ElTableColumn label="单号" min-width="130" fixed="left">
         <template #default="{ row }"><CellLink :to="source(row as Payment)" :text="row.source_no" /></template>
       </ElTableColumn>
-      <ElTableColumn label="申请什么" prop="kind_label" width="90" />
+      <ElTableColumn label="款项" prop="kind_label" width="80" />
       <ElTableColumn label="金额" width="120" align="right">
         <template #default="{ row }">
           <strong class="font-600">{{ yuan(row.amount) }}</strong>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="付给谁" min-width="230">
-        <template #default="{ row }">
-          <p>{{ row.supplier_name }}</p>
-          <p class="text-12px text-secondary">{{ row.payee.bank }} {{ row.payee.number }}</p>
-        </template>
+      <ElTableColumn label="收款单位" prop="supplier_name" min-width="180" show-overflow-tooltip />
+      <ElTableColumn label="付款公司" width="90" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.payer?.name || '—' }}</template>
       </ElTableColumn>
-      <ElTableColumn label="哪家付" prop="buyer_name" width="90" show-overflow-tooltip />
-      <ElTableColumn label="品名" prop="product_name" min-width="130" show-overflow-tooltip />
-      <ElTableColumn label="申请" width="110">
-        <template #default="{ row }">
-          <p>{{ row.applied_by }}</p>
-          <p class="text-12px text-secondary">{{ formatDate(row.applied_at) }}</p>
-        </template>
-      </ElTableColumn>
-      <ElTableColumn label="说明" min-width="200">
-        <template #default="{ row }">
-          <p v-if="row.note">{{ row.note }}</p>
-          <p v-if="row.warnings.length" class="text-12px text-warning">{{ row.warnings.join('；') }}</p>
-          <p v-if="row.approval_error" class="text-12px text-danger">没发到钉钉：{{ row.approval_error }}</p>
-          <p v-if="row.in_dingtalk && row.status === 'PENDING' && !row.approval_error" class="text-12px text-secondary">
-            {{ row.status_label }}
-          </p>
-          <p v-if="row.robot_error" class="text-12px text-danger">没发到钉钉群：{{ row.robot_error }}</p>
-          <p v-if="row.reason" class="text-12px text-danger">
-            {{ row.status === 'REJECTED' ? `${row.decided_by || '钉钉'}退回：` : '' }}{{ row.reason }}
-          </p>
-        </template>
-      </ElTableColumn>
-      <ElTableColumn v-if="status === 'APPROVED' || status === 'PAID'" label="批的人" width="90">
-        <template #default="{ row }">{{ row.decided_by || (row.in_dingtalk ? '钉钉' : '') }}</template>
+      <ElTableColumn v-if="status !== 'PAID'" label="审批" width="180">
+        <template #default="{ row }"><ApprovalLine :steps="(row as Payment).steps" /></template>
       </ElTableColumn>
       <ElTableColumn v-if="status === 'PAID'" label="付款日期" width="110">
         <template #default="{ row }">{{ formatDate(row.paid_on) }}</template>
       </ElTableColumn>
-      <ElTableColumn v-if="status === 'PAID'" label="回单" width="120">
+      <ElTableColumn v-if="status === 'PAID'" label="回单" width="110">
         <template #default="{ row }">
           <FilePicker v-if="row.receipts.length" :model-value="row.receipts" label="回单" tiny readonly />
           <template v-else>—</template>
@@ -171,24 +151,24 @@ onMounted(list.load);
           <StatusTag :label="row.status_label" :tone="paymentTone[(row as Payment).status]" />
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="status !== 'CLOSED'" label="操作" width="240" fixed="right">
+      <ElTableColumn label="品名" prop="product_name" min-width="130" show-overflow-tooltip />
+      <ElTableColumn label="申请人" prop="applied_by" width="80" show-overflow-tooltip />
+      <ElTableColumn label="申请日期" width="110">
+        <template #default="{ row }">{{ formatDate(row.applied_at) }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="备注" min-width="180" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span :class="`is-${remark(row as Payment).tone}`">{{ remark(row as Payment).text }}</span>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="操作" width="160" fixed="right">
         <template #default="{ row }">
           <div class="actions">
-            <template v-for="action in (row as Payment).allowed_actions" :key="action">
-              <ElButton
-                v-if="action === 'approve'"
-                size="small"
-                type="primary"
-                :loading="busy === row.id + action"
-                @click="act(row, action)"
-              >
-                同意
-              </ElButton>
-              <ElButton v-else-if="action === 'reject'" size="small" @click="reject(row)">退回</ElButton>
-              <ElButton v-else-if="action === 'pay'" size="small" type="primary" @click="payDialog?.open(row)">
-                登记付款
-              </ElButton>
-              <ElButton v-else-if="action === 'undo'" size="small" @click="undo(row)">登记错了</ElButton>
+            <ElButton size="small" :type="opening(row as Payment) && 'primary'" @click="paymentDialog?.open(row)">
+              {{ opening(row as Payment) ? OPEN[opening(row as Payment)!] : '查看' }}
+            </ElButton>
+            <template v-for="action in others(row as Payment)" :key="action">
+              <ElButton v-if="action === 'undo'" size="small" @click="undo(row)">登记错了</ElButton>
               <ElButton v-else size="small" :loading="busy === row.id + action" @click="act(row, action)">
                 {{ action === 'withdraw' ? '撤回' : row.approval_error ? '重发到钉钉' : '重发到群' }}
               </ElButton>
@@ -200,7 +180,7 @@ onMounted(list.load);
         <strong class="text-ink font-600">{{ EMPTY[status] }}</strong>
       </template>
     </ListTable>
-    <PayDialog ref="payDialog" @saved="list.load" />
+    <PaymentDialog ref="paymentDialog" @saved="list.load" />
   </ListPage>
 </template>
 
@@ -223,11 +203,11 @@ onMounted(list.load);
   }
 }
 
-.text-warning {
+.is-warning {
   color: var(--erp-color-warning);
 }
 
-.text-danger {
+.is-danger {
   color: var(--erp-color-danger);
 }
 </style>

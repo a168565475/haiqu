@@ -391,13 +391,15 @@ class SampleRefund(models.TextChoices):
 
 
 class BizApprover(TimeStampedModel):
-    """接钉钉以前，付款申请由名单里的人批，任一人批就行；超级管理员也能批。"""
+    """付款一级一级批：step 从 1 起，同一级里任一人批就到下一级。step 是 0 的不批，是批完以后付款的人。"""
 
-    employee = models.OneToOneField(EMPLOYEE, on_delete=models.CASCADE, related_name="+")
+    employee = models.ForeignKey(EMPLOYEE, on_delete=models.CASCADE, related_name="+")
+    step = models.PositiveSmallIntegerField(default=1)
 
     class Meta:
         db_table = "biz_approver"
         default_permissions = ()
+        constraints = [models.UniqueConstraint(fields=["step", "employee"], name="biz_approver_once_a_step")]
 
 
 class BizReviewer(TimeStampedModel):
@@ -476,6 +478,9 @@ class BizPayment(TimeStampedModel):
     warnings = models.JSONField(default=list, blank=True)
     # 申请时的收款账户，以后改了供应商资料也不影响这一笔
     payee = models.JSONField(default=dict)
+    # 用哪家公司付，审批的人定；不一定是合同上的购货单位
+    payer = models.ForeignKey(BuyerCompany, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    step = models.PositiveSmallIntegerField("批到第几级", default=1)
     applied_by = _employee(null=False)
     # 走哪种审批；接了钉钉，在途的照旧走原来的
     channel = models.CharField(max_length=20, default="ERP")
@@ -502,6 +507,21 @@ class BizPayment(TimeStampedModel):
                                    name="biz_payment_paid_on"),
             models.UniqueConstraint(fields=["sample"], condition=Q(status__in=["PENDING", "APPROVED", "PAID"]), name="biz_payment_one_per_sample"),
         ]
+
+
+class BizPaymentDecision(TimeStampedModel):
+    """每一级谁批的、什么时候批的。"""
+
+    payment = models.ForeignKey(BizPayment, on_delete=models.CASCADE, related_name="decisions")
+    step = models.PositiveSmallIntegerField()
+    employee = _employee()
+    approved = models.BooleanField()
+    reason = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        db_table = "biz_payment_decision"
+        ordering = ["created_at", "id"]
+        default_permissions = ()
 
 
 class BizShipment(TimeStampedModel):

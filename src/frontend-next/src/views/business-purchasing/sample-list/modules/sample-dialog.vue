@@ -79,8 +79,8 @@ const suppliers = computed(() =>
   )
 );
 const staff = computed(() => ({
-  purchaser: props.options.employees.filter(row => row.is_middle),
-  salesperson: props.options.employees.filter(row => row.is_sales)
+  purchaser: props.options.employees.filter(row => row.jobs.includes('purchaser')),
+  salesperson: props.options.employees.filter(row => row.jobs.includes('salesperson'))
 }));
 
 const orders = ref<{ id: string; order_no: string; product_name: string }[]>([]);
@@ -107,8 +107,8 @@ function show(data: Sample) {
 async function open(id = '') {
   Object.assign(form, empty());
   const me = props.options.employees.find(row => row.id === props.options.me);
-  if (me?.is_sales) form.salesperson = me.id;
-  if (me?.is_middle) form.purchaser = me.id;
+  if (me?.jobs.includes('salesperson')) form.salesperson = me.id;
+  if (me?.jobs.includes('purchaser')) form.purchaser = me.id;
   images.value = [];
   orders.value = [];
   sample.value = undefined;
@@ -180,6 +180,10 @@ const apply = () =>
     if (!saved?.fee) return;
     applyDialog.value?.open({
       title: `申请样品费 ${saved.sample_no}`,
+      facts: [
+        { label: '样品', text: saved.name || '—' },
+        { label: '供应商', text: saved.supplier_name || '—' }
+      ],
       amount: Number(saved.fee).toFixed(2),
       hasAccount: saved.has_account,
       done: '已申请，等付款。',
@@ -221,7 +225,7 @@ defineExpose({ open });
         <ElFormItem label="样品单编号" required>
           <ElInput v-model="form.sample_no" maxlength="50" aria-label="样品单编号" />
         </ElFormItem>
-        <ElFormItem label="供应商" class="is-wide">
+        <ElFormItem v-if="options.sees_supplier" label="供应商" class="is-wide">
           <ElSelect
             v-model="form.supplier"
             filterable

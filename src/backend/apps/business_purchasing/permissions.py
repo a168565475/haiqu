@@ -37,9 +37,24 @@ class BusinessPurchasingEnabled(BasePermission):
         return True
 
 
+PAYER_STEP = 0  # 审批名单里的第 0 级是付款的人
+
+
 def can(request, code):
     from apps.access_control.module_policy import has_permission
-    return has_permission(request, f"{APP}.{code}")
+    # 设置里选了谁付款，谁就能登记付款，不用再去权限页开一遍
+    return has_permission(request, f"{APP}.{code}") or (code == PAY and bool(PAYER_STEP in listed_steps(request)))
+
+
+def listed_steps(request):
+    """这个人在付款审批名单里管哪几级。"""
+    from .models import BizApprover
+    employee = getattr(request, "employee", None)
+    if employee is None:
+        return set()
+    if not hasattr(request, "_biz_steps"):
+        request._biz_steps = set(BizApprover.objects.filter(employee=employee).values_list("step", flat=True))
+    return request._biz_steps
 
 
 def require(request, code):
@@ -47,13 +62,29 @@ def require(request, code):
         raise PermissionDenied("当前账号没有执行此操作的权限。")
 
 
-def employee_can(employee, code):
-    """后台程序里没有请求，按这个人现在的授权重新判断。"""
+def _as_request(employee):
+    """后台程序里没有请求，按这个人现在的授权重新判断；离职的、停用的返回 None。"""
     from types import SimpleNamespace
     user = employee.user
     if user is None or not user.is_active or employee.status != "ACTIVE" or employee.archived_at:
-        return False
-    return can(SimpleNamespace(user=user, employee=employee, method="GET", query_params={}), code)
+        return None
+    return SimpleNamespace(user=user, employee=employee, method="GET", query_params={})
+
+
+def employee_can(employee, code):
+    request = _as_request(employee)
+    return request is not None and can(request, code)
+
+
+def employee_told(employee):
+    """采购的消息能不能发给他、他点不点得开：能看订单的，或者在付款审批名单里的。"""
+    request = _as_request(employee)
+    return request is not None and (can(request, VIEW_ORDER) or bool(listed_steps(request)))
+
+
+def employee_sees_supplier(employee):
+    request = _as_request(employee)
+    return request is not None and sees_supplier(request)
 
 
 def sees_all(request, code):
@@ -127,7 +158,7 @@ def _visible(request, code, roles):
 
 
 def visible_orders(request, code=VIEW_ORDER):
-    from .models import BizOrder, BizReviewer
+    from .models import BizOrder, BizPayment, BizReviewer
     if not can(request, code):
         return BizOrder.objects.none()
     if code == PAY or sees_all(request, code):  # 财务登记的是全公司的付款，没有“自己的”
@@ -135,6 +166,8 @@ def visible_orders(request, code=VIEW_ORDER):
     found = _visible(request, code, ORDER_ROLES)
     if code == VIEW_ORDER and BizReviewer.objects.filter(employee=request.employee).exists():
         found |= _without_team()
+    if code == VIEW_ORDER and listed_steps(request):  # 批款、付款的人要对着合同看
+        found |= Q(pk__in=BizPayment.objects.filter(order__isnull=False).values("order_id"))
     return BizOrder.objects.filter(found)
 
 
@@ -147,9 +180,15 @@ def visible_samples(request, code=VIEW_ORDER):
     return BizSample.objects.filter(_visible(request, code, ("salesperson", "purchaser")))
 
 
+def sees_supplier(request):
+    """供应商是哪家，业务员不能看（用户定的）。看得到的：客户经理、采购、财务，和名单里审合同、批付款的人。"""
+    from .models import BizReviewer
+    if not hasattr(request, "_biz_sees_supplier"):
+        request._biz_sees_supplier = (can(request, VIEW_SUPPLIER) or can(request, PAY) or leads_team(request) or is_approver(request)
+                                      or BizReviewer.objects.filter(employee=request.employee).exists())
+    return request._biz_sees_supplier
+
+
 def is_approver(request):
     """审批不是权限，是设置里的名单；超级管理员也能批。"""
-    from .models import BizApprover
-    if not hasattr(request, "_biz_approver"):
-        request._biz_approver = request.user.is_superuser or BizApprover.objects.filter(employee=request.employee).exists()
-    return request._biz_approver
+    return request.user.is_superuser or bool(listed_steps(request) - {PAYER_STEP})

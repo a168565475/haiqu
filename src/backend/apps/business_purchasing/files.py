@@ -8,8 +8,8 @@ from rest_framework.exceptions import NotFound, ValidationError
 from apps.files.models import is_file_scan_usable
 from apps.files.uploads import save_scanned_document, save_scanned_image
 
-from .models import BizOrder, BizPayment, BizSample, BizSupplierPhoto, BizUpload, BuyerCompany
-from .permissions import MANAGE_SETTINGS, PAY, VIEW_SUPPLIER, can, is_approver, visible_orders, visible_samples
+from .models import AttachmentUse, BizOrder, BizOrderAttachment, BizPayment, BizSample, BizSupplierPhoto, BizUpload, BuyerCompany
+from .permissions import MANAGE_SETTINGS, PAY, VIEW_SUPPLIER, can, is_approver, sees_supplier, visible_orders, visible_samples
 
 FOLDER = "business_purchasing"
 
@@ -30,9 +30,12 @@ def file_payload(file):
             "url": f"/api/v1/business-purchasing/files/{file.pk}/"}
 
 
-def _on_order(file_id):
-    return (Q(products__images__file_id=file_id) | Q(products__lines__color_image_id=file_id)
-            | Q(attachments__file_id=file_id) | Q(invoices__files=file_id) | Q(payments__receipts=file_id))
+def _on_order(file_id, full):
+    """盖章合同、发票、付款回单上印着供应商，看不到供应商的人也不能看。"""
+    found = Q(products__images__file_id=file_id) | Q(products__lines__color_image_id=file_id)
+    if full:
+        return found | Q(attachments__file_id=file_id) | Q(invoices__files=file_id) | Q(payments__receipts=file_id)
+    return found | Q(attachments__in=BizOrderAttachment.objects.filter(file_id=file_id).exclude(use=AttachmentUse.SIGNED))
 
 
 def readable_upload(request, file_id):
@@ -49,10 +52,11 @@ def readable_upload(request, file_id):
         return row.file
     if BizPayment.objects.filter(receipts=file_id).exists() and (can(request, PAY) or is_approver(request)):
         return row.file
-    on_samples = BizSample.objects.filter(Q(images=file_id) | Q(payments__receipts=file_id)).values("pk")
+    full = sees_supplier(request)
+    on_samples = BizSample.objects.filter(Q(images=file_id) | Q(payments__receipts=file_id) if full else Q(images=file_id)).values("pk")
     if visible_samples(request).filter(pk__in=on_samples).exists():
         return row.file
-    on_orders = BizOrder.objects.filter(_on_order(file_id)).values("pk")
+    on_orders = BizOrder.objects.filter(_on_order(file_id, full)).values("pk")
     return row.file if visible_orders(request).filter(pk__in=on_orders).exists() else None
 
 

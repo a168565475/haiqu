@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/businessPurchasing';
 import { openAfterLoad } from '../shared/open-after-load';
 import { uploading } from '../shared/uploads';
+import OrderFlow from '../order-detail/modules/order-flow.vue';
 import OrderEdit from './index.vue';
 
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
@@ -32,8 +33,14 @@ const options = {
     { id: 's1', full_name: '一号工厂', short_name: '一号', pinyin: 'yhgc yihaogongchang yh yihao', is_disabled: false }
   ],
   employees: [
-    { id: 'e1', name: '业务甲', alias: '', pinyin: 'ywj yewujia', is_sales: true, is_middle: false },
-    { id: 'e2', name: '中台乙', alias: '', pinyin: 'zty zhongtaiyi', is_sales: false, is_middle: true }
+    { id: 'e1', name: '业务甲', alias: '', pinyin: 'ywj yewujia', jobs: ['salesperson'] },
+    {
+      id: 'e2',
+      name: '中台乙',
+      alias: '',
+      pinyin: 'zty zhongtaiyi',
+      jobs: ['purchaser', 'order_follower', 'inspector']
+    }
   ],
   payment_terms: [
     { value: 'D20_ON_DELIVERY', label: '20% 定金 + 80% 尾款现结' },
@@ -120,8 +127,15 @@ const detail = {
   created_at: '2026-12-30T01:00:00Z',
   contracts: [],
   contract_outdated: false,
+  payments: [],
   changed_clauses: [],
-  review: { status: '', files: [], reviewers: [], sent_at: null, at: null, by: '', reason: '', sent_by: '' }
+  review: { status: '', files: [], reviewers: [], sent_at: null, at: null, by: '', reason: '', sent_by: '' },
+  steps: Object.fromEntries(
+    ['supplier', 'contract', 'signed', 'review', 'pay', 'ship', 'invoice'].map(key => [
+      key,
+      { state: 'todo', note: '', percent: null, late: false }
+    ])
+  )
 };
 
 let wrapper: VueWrapper;
@@ -136,6 +150,14 @@ const click = async (text: string) => {
     .findAll('button')
     .find(item => item.text() === text)!
     .trigger('click');
+  await flushPromises();
+};
+/** 点操作栏下拉里的一项 */
+const act = async (label: string) => {
+  wrapper
+    .findComponent(OrderFlow)
+    .vm.actions.find(row => row.label === label)!
+    .run();
   await flushPromises();
 };
 
@@ -221,7 +243,7 @@ describe('录订单', () => {
       etag: 'e'
     } as never);
     await open({ orderId: 'o1' });
-    await click('生成合同');
+    await act('生成合同');
     expect(wrapper.find('[data-testid="problems"]').text()).toContain('交期比签约日期还早');
     expect(api.generateBizContract).not.toHaveBeenCalled();
   });
@@ -256,18 +278,18 @@ describe('录订单', () => {
     await open({ orderId: 'o1' });
     const made = { ...structuredClone(detail), row: { ...detail.row, stage: 'TO_SIGN', stage_label: '待盖章' } };
     vi.mocked(api.generateBizContract).mockResolvedValue({ data: made, etag: 'e2' } as never);
-    await click('生成合同');
+    await act('生成合同');
     expect(api.updateBizOrder).not.toHaveBeenCalled();
     expect(api.generateBizContract).toHaveBeenCalledWith('o1', 'e');
     expect(wrapper.text()).toContain('待盖章');
     expect(router.replace).not.toHaveBeenCalled();
     await input('order-no').setValue('T2');
     vi.mocked(api.updateBizOrder).mockResolvedValue({ data: detail, etag: 'e3' } as never);
-    await click('生成合同');
+    await act('生成合同');
     expect(api.generateBizContract).toHaveBeenLastCalledWith('o1', 'e3');
   });
 
-  it('左边办事不动右边正在改的；放弃修改就回到存过的', async () => {
+  it('办流程不动合同上正在改的；放弃修改就回到存过的', async () => {
     const active = {
       ...structuredClone(detail),
       allowed_actions: ['edit', 'submit_review'],
@@ -279,7 +301,9 @@ describe('录订单', () => {
     await open({ orderId: 'o1' });
     await input('order-no').setValue('T2');
     vi.mocked(api.sendSignedContract).mockResolvedValue({ data: active, etag: 'e2' } as never);
-    await click('交经理审核');
+    await act('上传盖章合同');
+    [...document.querySelectorAll('button')].find(item => item.textContent?.trim() === '交经理审核')!.click();
+    await flushPromises();
     expect(input('order-no').element.value).toBe('T2');
     vi.mocked(api.updateBizOrder).mockResolvedValue({ data: active, etag: 'e3' } as never);
     await click('保存');
@@ -299,7 +323,9 @@ describe('录订单', () => {
     };
     vi.mocked(api.fetchBizOrder).mockResolvedValue({ data: seen, etag: 'e' } as never);
     await open({ orderId: 'o1' });
-    expect(wrapper.find('[aria-label="合同内容"]').text()).toContain('甲公司');
+    expect(wrapper.find('.contract-page').classes()).toContain('is-readonly');
+    expect(wrapper.find('.contract-sheet').attributes('inert')).toBeDefined();
+    expect(input('order-no').element.value).toBe('T1');
     expect(wrapper.findAll('button').some(item => item.text() === '保存')).toBe(false);
   });
 

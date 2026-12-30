@@ -8,7 +8,8 @@ defineProps<{
   status?: { label: string; tone: StatusTone };
   facts?: Array<{ label: string; value: string }>;
 }>();
-defineSlots<{ actions?: () => unknown }>();
+/** 默认插槽放在关键字段下面，比如流程 */
+defineSlots<{ actions?: () => unknown; default?: () => unknown }>();
 </script>
 
 <template>
@@ -24,5 +25,6 @@ defineSlots<{ actions?: () => unknown }>();
         <dd>{{ fact.value }}</dd>
       </div>
     </dl>
+    <slot />
   </header>
 </template>

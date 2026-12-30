@@ -24,7 +24,7 @@ export const getScopeOptions = async () => (await apiClient.get<ScopeOptions>(ro
 export const getRoles = () => all<AccessRole>('roles/')
 export const getDepartments = () => all<AccessDepartment>('departments/')
 export const createDepartment = async (data: {unit_code: string; unit_name: string; parent_id: string | null; sort_order: number}) => (await apiClient.post<AccessDepartment>(root + 'departments/', data, options())).data
-export const updateDepartment = async (department: AccessDepartment, data: {unit_name?: string; status?: 'ACTIVE' | 'INACTIVE'; sort_order?: number}) => (await apiClient.patch<AccessDepartment>(root + `departments/${department.id}/`, data, options(department.etag))).data
+export const updateDepartment = async (department: AccessDepartment, data: {unit_name?: string; parent_id?: string; status?: 'ACTIVE' | 'INACTIVE'; sort_order?: number}) => (await apiClient.patch<AccessDepartment>(root + `departments/${department.id}/`, data, options(department.etag))).data
 export const setRoleDepartment = async (role: AccessRole, department_id: string | null) => (await apiClient.put<AccessRole>(root + `roles/${role.id}/department/`, {department_id}, options(role.etag))).data
 export const getEmployeeDepartments = async (employee: AccessEmployee) => (await apiClient.get<EmployeeDepartments>(root + `employees/${employee.id}/departments/`, options())).data
 export const assignDepartments = async (employee: AccessEmployee, departments: EmployeeDepartmentInput[], etag: string) => (await apiClient.put<EmployeeDepartments>(root + `employees/${employee.id}/departments/`, {departments}, options(etag))).data

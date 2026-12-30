@@ -268,6 +268,15 @@ class ApproversSerializer(serializers.Serializer):
     employee_ids = serializers.ListField(child=serializers.UUIDField(), max_length=50)
 
 
+class ApprovalStepsSerializer(serializers.Serializer):
+    steps = serializers.ListField(child=serializers.ListField(child=serializers.UUIDField(), max_length=20), max_length=9)
+    payers = serializers.ListField(child=serializers.UUIDField(), max_length=20)
+
+
+class ApproveSerializer(serializers.Serializer):
+    payer = serializers.UUIDField(allow_null=True, required=False, default=None)
+
+
 class SampleWriteSerializer(serializers.Serializer):
     sample_no = CleanCharField(max_length=50)
     name = CleanCharField(max_length=200)

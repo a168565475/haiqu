@@ -90,10 +90,12 @@ export function notificationRoute(eventCode: string, target: NotificationTarget)
     const { tab, ...pageQuery } = query
     return { name: tab === 'coverage' ? 'purchase-alerts' : 'purchase-tracking', params: {}, query: pageQuery }
   }
-  // 业务采购：每天的提醒进工作台，轮到谁办的进那张订单
+  // 业务采购：每天的提醒进工作台，轮到谁办的进那张订单，付款的进付款页
   const bizOrder = eventCode === 'BIZ_PURCHASING' && target?.route_name === 'biz-order-detail'
+  const bizPayment = eventCode === 'BIZ_PURCHASING' && target?.route_name === 'biz-payments'
   const original: [string, string?] | undefined = bizOrder
     ? ['biz-order-detail', 'orderId']
+    : bizPayment ? ['biz-payments']
     : Object.hasOwn(routes, eventCode) ? routes[eventCode] : undefined
   const policy = target?.target_key === 'role-policy'
   const alternatives = policy && Object.hasOwn(rolePolicyRoutes, eventCode) ? rolePolicyRoutes[eventCode]! : []

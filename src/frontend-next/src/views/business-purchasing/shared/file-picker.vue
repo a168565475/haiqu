@@ -20,10 +20,12 @@ const props = withDefaults(
     pasting?: boolean;
     large?: boolean;
     tiny?: boolean;
+    /** 给了就是挑一张来看，不是点开附件 */
+    current?: string;
   }>(),
-  { limit: 10, kind: 'image', readonly: false, pasting: false, large: false, tiny: false }
+  { limit: 10, kind: 'image', readonly: false, pasting: false, large: false, tiny: false, current: undefined }
 );
-const emit = defineEmits<{ added: [file: BizFile] }>();
+const emit = defineEmits<{ added: [file: BizFile]; 'update:current': [id: string] }>();
 const files = defineModel<BizFile[]>({ required: true });
 const input = useTemplateRef<HTMLInputElement>('input');
 const uploading = ref(false);
@@ -57,6 +59,7 @@ function choose(event: Event) {
 const remove = (id: string) => {
   files.value = files.value.filter(file => file.id !== id);
 };
+defineExpose({ choose: () => input.value?.click() });
 const isImage = (file: BizFile) => file.content_type.startsWith('image/');
 
 useImagePaste(() => props.pasting && !props.readonly && files.value.length < props.limit, add);
@@ -69,8 +72,18 @@ useImagePaste(() => props.pasting && !props.readonly && files.value.length < pro
     role="group"
     :aria-label="label"
   >
-    <div v-for="file in files" :key="file.id" class="thumb" :class="{ 'is-file': !isImage(file) }">
-      <ProtectedAttachmentLink :src="file.url" :filename="file.name" :title="file.name">
+    <div v-for="(file, index) in files" :key="file.id" class="thumb" :class="{ 'is-file': !isImage(file) }">
+      <button
+        v-if="current !== undefined"
+        type="button"
+        class="pick"
+        :aria-pressed="current === file.id"
+        :aria-label="`看第 ${index + 1} 张`"
+        @click="emit('update:current', file.id)"
+      >
+        <ProtectedImage :src="file.url" :alt="file.name" />
+      </button>
+      <ProtectedAttachmentLink v-else :src="file.url" :filename="file.name" :title="file.name">
         <ProtectedImage v-if="isImage(file)" :src="file.url" :alt="file.name" />
         <template v-else>{{ file.name }}</template>
       </ProtectedAttachmentLink>
@@ -126,6 +139,17 @@ useImagePaste(() => props.pasting && !props.readonly && files.value.length < pro
   width: calc(var(--size) - 2px);
   height: calc(var(--size) - 2px);
   object-fit: contain;
+}
+
+.pick {
+  display: block;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+
+  &[aria-pressed='true'] {
+    outline: 2px solid var(--erp-color-brand);
+  }
 }
 
 .thumb.is-file {

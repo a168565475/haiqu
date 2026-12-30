@@ -15,9 +15,9 @@ import ListSearch from '@/components/list/list-search.vue';
 import ListTable from '@/components/list/list-table.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import { bizError, useBizAccess } from '../shared/biz-access';
-import { removeOrder } from '../shared/delete';
 import { STAGE_OPTIONS, stageTone } from '../shared/order-status';
 import { invoiceLabels, invoiceTone } from '../shared/payment-status';
+import RowActions from './modules/row-actions.vue';
 
 const router = useRouter();
 const can = useBizAccess();
@@ -63,6 +63,8 @@ const list = useListPage<
   refreshOnReturn: true
 });
 const { rows, total, loading, error: listError, draft, state, hasFilters } = list;
+/** 业务员看不到供应商是哪家，相关的列和筛选也不给 */
+const known = computed(() => options.value?.sees_supplier ?? false);
 const exporting = ref(false);
 async function download() {
   exporting.value = true;
@@ -75,9 +77,6 @@ async function download() {
     exporting.value = false;
   }
 }
-const remove = async (id: string) => {
-  if (await removeOrder(id)) list.load();
-};
 const deliveryRange = computed<[string, string] | null>({
   get: () =>
     draft.delivery_from && draft.delivery_to ? ([draft.delivery_from, draft.delivery_to] as [string, string]) : null,
@@ -85,8 +84,8 @@ const deliveryRange = computed<[string, string] | null>({
     [draft.delivery_from, draft.delivery_to] = value ?? ['', ''];
   }
 });
-const sales = computed(() => options.value?.employees.filter(row => row.is_sales) ?? []);
-const middle = computed(() => options.value?.employees.filter(row => row.is_middle) ?? []);
+const sales = computed(() => options.value?.employees.filter(row => row.jobs.includes('salesperson')) ?? []);
+const purchasers = computed(() => options.value?.employees.filter(row => row.jobs.includes('purchaser')) ?? []);
 const unitPrice = (value: string) => (/^\d/.test(value) ? formatAmount(value, '') : value || '—');
 const rowClass = ({ row }: { row: OrderRow }) => (row.status === 'CANCELLED' ? 'is-cancelled' : '');
 
@@ -113,8 +112,20 @@ onMounted(async () => {
     </template>
     <template #filters>
       <ListFilters label="订单查询" @search="list.search" @reset="list.reset">
-        <ListSearch v-model="draft.q" label="搜索订单" placeholder="订单号、供应商、品名" @search="list.search" />
-        <ElSelect v-model="draft.supplier" clearable filterable aria-label="供应商" placeholder="供应商：全部">
+        <ListSearch
+          v-model="draft.q"
+          label="搜索订单"
+          :placeholder="known ? '订单号、供应商、品名' : '订单号、品名'"
+          @search="list.search"
+        />
+        <ElSelect
+          v-if="known"
+          v-model="draft.supplier"
+          clearable
+          filterable
+          aria-label="供应商"
+          placeholder="供应商：全部"
+        >
           <ElOption
             v-for="row in options?.suppliers"
             :key="row.id"
@@ -126,7 +137,7 @@ onMounted(async () => {
           <ElOption v-for="row in sales" :key="row.id" :label="row.name" :value="row.id" />
         </ElSelect>
         <ElSelect v-model="draft.order_follower" clearable filterable aria-label="跟单" placeholder="跟单：全部">
-          <ElOption v-for="row in middle" :key="row.id" :label="row.name" :value="row.id" />
+          <ElOption v-for="row in purchasers" :key="row.id" :label="row.name" :value="row.id" />
         </ElSelect>
         <ElSelect v-model="draft.stage" clearable aria-label="走到哪一步" placeholder="走到哪：全部">
           <ElOption v-for="row in STAGE_OPTIONS" :key="row.value" :label="row.label" :value="row.value" />
@@ -178,7 +189,7 @@ onMounted(async () => {
           <StatusTag :label="row.stage_label" :tone="stageTone[(row as OrderRow).stage]" />
         </template>
       </ElTableColumn>
-      <ElTableColumn label="供应商" prop="supplier_full_name" min-width="180" show-overflow-tooltip />
+      <ElTableColumn v-if="known" label="供应商" prop="supplier_full_name" min-width="180" show-overflow-tooltip />
       <ElTableColumn label="业务" prop="salesperson" width="90" show-overflow-tooltip />
       <ElTableColumn label="跟单" prop="order_follower" width="90" show-overflow-tooltip />
       <ElTableColumn label="验货" prop="inspector" width="90" show-overflow-tooltip />
@@ -239,16 +250,9 @@ onMounted(async () => {
         </template>
       </ElTableColumn>
       <ElTableColumn label="备注" prop="internal_note" min-width="160" show-overflow-tooltip />
-      <ElTableColumn v-if="can('change_bizorder')" label="操作" width="136" align="center" fixed="right">
+      <ElTableColumn label="操作" width="104" align="center" fixed="right">
         <template #default="{ row }">
-          <ElButton
-            size="small"
-            plain
-            @click="router.push({ name: 'biz-order-copy-create', params: { sourceId: row.id } })"
-          >
-            复制
-          </ElButton>
-          <ElButton class="ml-8px!" size="small" plain type="danger" @click="remove(row.id)">删除</ElButton>
+          <RowActions :id="row.id" :key="row.id" :order-no="row.order_no" @changed="list.load" />
         </template>
       </ElTableColumn>
       <template #empty>

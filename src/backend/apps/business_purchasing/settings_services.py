@@ -2,6 +2,7 @@
 import re
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.core.api.concurrency import require_matching_etag
@@ -11,8 +12,9 @@ from apps.organizations.models import Employee
 
 from .files import claim_file
 from .lookup import find_or_404
-from .models import BizApprover, BizReminderRule, BizReviewer, BuyerCompany, ContractTemplate, ContractTemplateVersion, StaffAlias
+from .models import BizApprover, BizPayment, BizReminderRule, BizReviewer, BuyerCompany, ContractTemplate, ContractTemplateVersion, PaymentStatus, StaffAlias
 from .payment_terms import TERMS
+from .permissions import PAYER_STEP
 from .suppliers import clean_name
 
 TEMPLATE_NAME = "购销合同"
@@ -158,8 +160,30 @@ def save_aliases(rows, employee, request=None):
                     after_data={"count": len(wanted)}, request=request)
 
 
-def save_approvers(employee_ids, employee, request=None):
-    _save_names(BizApprover, "BIZ_APPROVER", employee_ids, employee, request)
+def approval_names():
+    """[[第一级的人], [第二级的人]] 和付款的人。"""
+    steps, payers = {}, []
+    for row in BizApprover.objects.order_by("step", "created_at"):
+        (payers if row.step == PAYER_STEP else steps.setdefault(row.step, [])).append(str(row.employee_id))
+    return {"steps": list(steps.values()), "payers": payers}
+
+
+@transaction.atomic
+def save_approvers(steps, payers, employee, request=None):
+    """空着的一级不算。级数少了以后，正批到后面的回到最后一级，不会卡住。"""
+    wanted = {PAYER_STEP: payers, **dict(enumerate([people for people in steps if people], 1))}
+    everyone = {pk for people in wanted.values() for pk in people}
+    known = {person.pk: person for person in Employee.objects.filter(pk__in=everyone, archived_at__isnull=True, status="ACTIVE")}
+    if len(known) != len(everyone):
+        raise ValidationError("有员工不存在或已停用，请刷新后重试。")
+    BizApprover.objects.all().delete()
+    for step, people in wanted.items():
+        for pk in dict.fromkeys(people):
+            BizApprover.objects.create(step=step, employee=known[pk])
+    last = max(wanted)
+    BizPayment.objects.filter(status=PaymentStatus.PENDING, channel="ERP", step__gt=max(last, 1)).update(step=max(last, 1), updated_at=timezone.now())
+    write_audit_log(object_type="BIZ_APPROVER", object_id=employee.pk, action="UPDATE", actor_employee=employee, request=request,
+                    after_data={str(step): [known[pk].display_name for pk in people] for step, people in wanted.items()})
 
 
 def save_reviewers(employee_ids, employee, request=None):

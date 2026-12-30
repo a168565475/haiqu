@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import StatusTag from '@/components/list/status-tag.vue';
+import { withDescendants } from '@/components/access/department-tree';
 import { useAccessContext } from '../access-context';
 import type { DialogKind } from '../access-text';
 import PermissionMatrix from './permission-matrix.vue';
@@ -12,13 +13,17 @@ const { departmentId, roleId, role, dirty, changes, roleQuery, roleFilter, visib
 const { chooseDepartment, chooseRole, resetDraft } = roleGrants;
 
 const departmentItems = computed(() => {
-  const count = (id: string | null) => roles.value.filter(item => item.department_id === id).length;
+  const count = (id: string) => {
+    const ids = withDescendants(departmentList.value, id);
+    return roles.value.filter(item => item.department_id && ids.has(item.department_id)).length;
+  };
   return [
     { id: 'all', name: '全部部门', note: roles.value.length },
     ...departmentList.value.map(item => ({
       id: item.id,
       name: item.status === 'INACTIVE' ? `${item.unit_name}（停用）` : item.unit_name,
-      note: count(item.id)
+      note: count(item.id),
+      depth: item.depth
     })),
     { id: 'unclassified', name: '未分类', note: roles.value.filter(item => !item.department_id).length }
   ];

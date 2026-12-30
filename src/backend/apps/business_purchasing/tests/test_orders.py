@@ -151,7 +151,7 @@ class OrderTests(BusinessPurchasingCase):
         active = self.post(self.sales, f"{path}contracts/", etag=response["ETag"])
         self.assertEqual(active.data["data"]["status"], "ACTIVE")
         self.assertEqual(self.save(self.sales, active, supplier=None).status_code, 400)
-        self.assertEqual(active.data["data"]["allowed_actions"], ["edit", "generate", "complete", "cancel", "delete", "choose_supplier", "submit_review", "record"])
+        self.assertEqual(active.data["data"]["allowed_actions"], ["edit", "generate", "complete", "cancel", "delete", "choose_supplier", "submit_review", "record", "download"])
         self.assertEqual(self.post(self.person("业务丙", SALES_ORDER), f"{path}complete/", etag=active["ETag"]).status_code, 403)
         done = self.post(boss, f"{path}complete/", etag=active["ETag"])
         self.assertEqual(self.save(self.sales, done).status_code, 409)
@@ -159,7 +159,7 @@ class OrderTests(BusinessPurchasingCase):
         again = self.post(boss, f"{path}reopen/", {"reason": "点错了"}, etag=done["ETag"])
         self.assertEqual(self.post(self.sales, f"{path}cancel/", etag=again["ETag"]).status_code, 400)
         cancelled = self.post(self.sales, f"{path}cancel/", {"reason": "客户取消"}, etag=again["ETag"])
-        self.assertEqual((cancelled.data["data"]["status"], cancelled.data["data"]["allowed_actions"]), ("CANCELLED", ["delete"]))
+        self.assertEqual((cancelled.data["data"]["status"], cancelled.data["data"]["allowed_actions"]), ("CANCELLED", ["delete", "download"]))
 
     def test_switching_from_other_to_a_percentage(self):
         for amount in (None, "9"):

@@ -39,14 +39,14 @@ const last = computed(() => found.value.same_supplier[0]);
 const groups = computed(() =>
   [
     { label: '这家', rows: found.value.same_supplier },
-    { label: '别家', rows: found.value.others }
+    { label: props.supplier ? '别家' : '最近', rows: found.value.others }
   ].filter(group => group.rows.length)
 );
 </script>
 
 <template>
   <ElTooltip v-if="groups.length" placement="left">
-    <span data-testid="last-price">{{ last ? price(last.unit_price) : '看别家' }}</span>
+    <span data-testid="last-price">{{ last ? price(last.unit_price) : supplier ? '看别家' : '看最近的' }}</span>
     <template #content>
       <div v-for="group in groups" :key="group.label">
         <strong>{{ group.label }}</strong>

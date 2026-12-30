@@ -77,7 +77,9 @@ export function newDraft(options: BizOptions, today: string): Draft {
     order_no: '',
     buyer: buyers.length === 1 ? buyers[0].id : null,
     supplier: null,
-    salesperson: options.employees.some(row => row.id === options.me && row.is_sales) ? options.me : null,
+    salesperson: options.employees.some(row => row.id === options.me && row.jobs.includes('salesperson'))
+      ? options.me
+      : null,
     purchaser: null,
     inspector: null,
     order_follower: null,

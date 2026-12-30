@@ -1,9 +1,11 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.utils import timezone
 
 from apps.business_purchasing.models import BizOrder, BizPayment
+
+from apps.business_purchasing.plan import next_new_year
 
 from .support import FOLLOWER, OWN_ORDER, ROOT, SUPPLIER, BusinessPurchasingCase
 
@@ -28,36 +30,97 @@ class WorkbenchTests(BusinessPurchasingCase):
         return response.data["data"]
 
     def steps(self, order_no="T1"):
-        row = next(row for row in self.board(self.boss)["orders"] if row["order_no"] == order_no)
-        return {key: (step["state"], step["note"]) for key, step in row["steps"].items()}
+        order = BizOrder.objects.get(order_no=order_no)
+        return {key: (step["state"], step["note"]) for key, step in self.order(self.boss, order.pk)["steps"].items()}
 
-    def test_nearest_delivery_first_and_undated_last(self):
-        self.make(self.boss, "T3", delivery_on=str(self.today + timedelta(days=20)))
-        self.make(self.boss, "T4", delivery_kind="AFTER_READY", delivery_days=45, delivery_on=None)
-        self.make(self.boss, "T1")
-        board = self.board(self.boss)
-        self.assertEqual([row["order_no"] for row in board["orders"]], ["T1", "T3", "T4"])
-        self.assertIsNone(board["orders"][-1]["delivery_on"])
-        self.assertEqual(board["active"], {"count": 3, "amount": "15003.00"})
+    def day(self, offset):
+        return str(self.today + timedelta(days=offset))
 
-    def test_batches_show_the_earliest_one_not_shipped(self):
-        def day(offset):
-            return str(self.today + timedelta(days=offset))
+    def goods(self):
+        return [(str(row["on"]) if row["on"] else None, row["batch"], row["quantity"], row["amount"]) for row in self.board(self.boss)["goods"]]
 
-        order = self.make(self.boss, "T1", signed_on=day(-30), delivery_kind="BATCHES", batches=[
-            {"delivery_on": day(-3), "quantities": {"a": 100, "b": 300, "c": 3}}, {"delivery_on": day(9), "quantities": {"a": 100}}]).data["data"]
+    def bills(self):
+        return [(str(row["on"]) if row["on"] else None, row["deposit"], row["amount"]) for row in self.board(self.boss)["bills"]]
+
+    def ship(self, order, quantity, **changes):
+        done = self.post(self.boss, f"orders/{order}/records/shipment/", {"shipped_on": self.day(0), "quantity": quantity, **changes})
+        self.assertEqual(done.status_code, 200, done.data)
+
+    def pay(self, order, amount):
+        BizOrder.objects.filter(pk=order).update(review="APPROVED")
+        self.assertEqual(self.post(self.boss, f"orders/{order}/payments/", {"kind": "DEPOSIT", "amount": amount}).status_code, 200)
+        BizPayment.objects.update(status="PAID", paid_on=self.today)
+
+    def test_goods_and_bills_by_the_day_they_are_due(self):
+        order = self.make(self.boss, "T1").data["data"]["id"]
+        self.assertEqual(self.goods(), [(self.day(5), None, 503, "5001.00")])
+        self.assertEqual(self.bills(), [(self.day(0), True, "1000.20"), (self.day(5), False, "4000.80")])
+        self.pay(order, "1000.20")
+        self.assertEqual(self.bills(), [(self.day(5), False, "4000.80")])
+        self.ship(order, 203)
+        self.assertEqual(self.goods(), [(self.day(5), None, 300, "2982.70")])
+        # 出了的那部分今天该付，付过的定金先抵它
+        self.assertEqual(self.bills(), [(self.day(0), False, "1018.10"), (self.day(5), False, "2982.70")])
+        money = self.board(self.boss)["money"]
+        self.assertEqual(money, {"payable": "5001.00", "paid": "1000.20", "in_flight": "0.00", "owing": "4000.80", "unrecorded": 0})
+
+    def test_monthly_terms_are_paid_a_month_later_and_no_date_stays_open(self):
+        self.make(self.boss, "T1", payment_term="FULL_MONTHLY")
+        self.make(self.boss, "T2", payment_term="FULL_MONTHLY", delivery_kind="AFTER_READY", delivery_days=45, delivery_on=None)
+        self.assertEqual(sorted(self.bills(), key=str), sorted([(self.day(35), False, "5001.00"), (None, False, "5001.00")], key=str))
+
+    def test_batches_are_due_one_by_one(self):
+        order = self.make(self.boss, "T1", signed_on=self.day(-30), payment_term="FULL_ON_DELIVERY", delivery_kind="BATCHES", batches=[
+            {"delivery_on": self.day(-3), "quantities": {"a": 100, "b": 300, "c": 3}}, {"delivery_on": self.day(9), "quantities": {"a": 100}}]).data["data"]
+        self.assertEqual(self.goods(), [(self.day(-3), 1, 403, "4001.00"), (self.day(9), 2, 100, "1000.00")])
+        self.assertEqual(self.bills(), [(self.day(-3), False, "4001.00"), (self.day(9), False, "1000.00")])
         BizOrder.objects.update(review="APPROVED")
+        self.ship(order["id"], 403, batch=order["batches"][0]["id"])
+        self.assertEqual(self.goods(), [(self.day(9), 2, 100, "1000.00")])
 
-        def ship(batch, quantity):
-            done = self.post(self.boss, f"orders/{order['id']}/records/shipment/", {
-                "shipped_on": day(0), "quantity": quantity, "batch": order["batches"][batch]["id"]})
-            self.assertEqual(done.status_code, 200, done.data)
-            row = self.board(self.boss)["orders"][0]
-            return row["batch"], row["steps"]["ship"]["state"], row["steps"]["ship"]["late"]
+    def test_old_contracts_are_owed_in_full_and_counted_as_unrecorded(self):
+        self.make(self.boss, "T1")
+        BizOrder.objects.update(imported_from="旧.xls", review="")
+        self.assertEqual(self.bills(), [(self.day(5), False, "5001.00")])
+        self.assertEqual(self.board(self.boss)["money"]["unrecorded"], 1)
 
-        self.assertEqual(ship(0, 3), (1, "now", True))
-        self.assertEqual(ship(0, 400), (2, "now", False))
-        self.assertEqual(ship(1, 100), (None, "done", False))
+    def test_who_has_how_much_and_where_it_waits(self):
+        other = self.person("业务乙")
+        self.make(self.boss, "T1")
+        self.make(self.boss, "T2", salesperson=str(other.employee.pk))
+        self.create_order(self.boss, order_no="T9")
+        board = self.board(self.boss)
+        self.assertEqual([(row["name"], row["orders"], row["quantity"], row["amount"]) for row in board["people"]],
+                         [("业务乙", 1, 503, "5001.00"), ("主管", 1, 503, "5001.00")])
+        self.assertEqual((board["active"], board["waiting"]["contract"], board["waiting"]["signed"]), (2, 1, 2))
+
+    def test_finance_sees_everyones_money(self):
+        self.make(self.boss, "T1")
+        board = self.board(self.person("财务", {"pay_bizpayment": "MODULE"}))
+        self.assertEqual((board["scope"], board["active"], board["money"]["owing"]), ("ALL", 1, "5001.00"))
+
+    def test_next_new_year(self):
+        self.assertEqual([str(next_new_year(date(*day))) for day in ((2026, 12, 30), (2027, 2, 6), (2040, 1, 1))], ["2027-02-06", "2028-01-26", "None"])
+
+    def test_each_step_says_when_it_was_done(self):
+        order = self.make(self.boss, "T1").data["data"]["id"]
+
+        def when():
+            return {key: str(step["on"])[:10] if step["on"] else None for key, step in self.order(self.boss, order)["steps"].items()}
+
+        utc = str(timezone.now())[:10]
+        self.assertEqual(when(), {"supplier": utc, "contract": utc, "signed": None, "review": None, "pay": None, "ship": None, "invoice": None})
+        self.pay(order, "1000.20")
+        self.ship(order, 100)
+        self.post(self.boss, f"orders/{order}/records/invoice/", {"received_on": self.day(0), "amount": "5001"})
+        self.assertEqual([when()[key] for key in ("pay", "ship", "invoice")], [self.day(0)] * 3)
+        BizOrder.objects.update(imported_from="旧.xls")
+        self.assertEqual([when()[key] for key in ("contract", "signed", "review")], [self.day(0), None, None])
+
+    def test_nothing_is_pressed_once_finished(self):
+        self.make(self.boss, "T1")
+        BizOrder.objects.update(status="COMPLETED", imported_from="旧.xls")
+        self.assertEqual([state for state, _note in self.steps().values()], ["done"] * 4 + ["none"] * 3)
 
     def test_contract_steps_one_after_another(self):
         self.post(self.boss, "orders/", {"order_no": "T0", "purchaser": str(self.boss.employee.pk)})
@@ -103,14 +166,12 @@ class WorkbenchTests(BusinessPurchasingCase):
         board = self.board(self.boss)
         self.assertEqual(len(board["months"]), 12)
         self.assertEqual((board["months"][-1]["month"], Decimal(board["months"][-1]["amount"])), (str(self.today)[:7], Decimal("10002")))
-        self.assertEqual([(row["name"], Decimal(row["amount"]), row["orders"]) for row in board["suppliers"]],
-                         [("一号工厂有限公司", Decimal("10002"), 2)])
 
     def test_only_own_orders_and_only_with_permission(self):
         mine = self.person("业务甲", OWN_ORDER)
         self.make(self.boss, "T1")
         self.make(mine, "T2")
         board = self.board(mine)
-        self.assertEqual(([row["order_no"] for row in board["orders"]], board["active"]["count"], board["scope"]), (["T2"], 1, "OWN"))
+        self.assertEqual(([row["order_no"] for row in board["goods"]], board["active"], board["scope"]), (["T2"], 1, "OWN"))
         self.assertEqual(self.board(self.boss)["scope"], "ALL")
         self.assertEqual(self.person("只管供应商", SUPPLIER).get(f"{ROOT}orders/workbench/").status_code, 403)

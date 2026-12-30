@@ -11,7 +11,7 @@ import type { Draft } from '../order-model';
 import DateBlank from './date-blank.vue';
 
 /** 合同最上面：编号、几个人、日期、双方公司 */
-const props = defineProps<{ options: BizOptions; focusNumber?: boolean }>();
+const props = defineProps<{ options: BizOptions; focusNumber?: boolean; supplierChosen?: boolean }>();
 const emit = defineEmits<{ supplierAdded: [supplier: BizSupplier] }>();
 const form = defineModel<Draft>({ required: true });
 const can = useBizAccess();
@@ -27,9 +27,8 @@ const suppliers = computed(() => {
   return searchByPinyin(usable, keyword.value, row => [row.full_name, row.short_name]);
 });
 const chosenSupplier = computed(() => props.options.suppliers.find(row => row.id === form.value.supplier)?.full_name);
-/** 业务从业务员和客户经理里选，其他都从中台选 */
-const staffFor = (role: OrderRole) =>
-  props.options.employees.filter(row => (role === 'salesperson' ? row.is_sales : row.is_middle));
+/** 每一格只列干这个的人 */
+const staffFor = (role: OrderRole) => props.options.employees.filter(row => row.jobs.includes(role));
 /** 补录前些天签的，打“12.20”认成刚过去的那天，不认成明年 */
 const halfYearAgo = new Date(Date.now() - 182 * 86400000).toISOString().slice(0, 10);
 const search = (text: string) => {
@@ -73,7 +72,9 @@ onMounted(() => {
     </div>
     <span class="sheet-label">供货单位</span>
     <div v-if="!can('follow_bizorder')" class="sheet-cell">
-      <span class="sheet-text" :class="{ 'text-secondary': !form.supplier }">{{ chosenSupplier || '由采购来选' }}</span>
+      <span class="sheet-text" :class="{ 'text-secondary': !form.supplier }">
+        {{ chosenSupplier || (supplierChosen ? '采购已选' : '由采购来选') }}
+      </span>
     </div>
     <div v-else v-bind="blank('supplier')" class="sheet-cell">
       <ElSelect

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue'
 import * as api from '@/api/access'
+import { departmentTree } from './department-tree'
 import type { AccessDepartment, AccessEmployee, EmployeeDepartmentInput, EmployeeDepartments } from '@/types/access'
 
 const props = defineProps<{ employee?: AccessEmployee; departments: AccessDepartment[] }>()
@@ -11,7 +12,10 @@ const loading = ref(false), saving = ref(false), error = ref('')
 const history = ref<EmployeeDepartments>(), rows = ref<EmployeeDepartmentInput[]>([])
 const primaryId = ref('')
 let requestId = 0
-const choices = computed(() => props.departments.filter(d => d.unit_code !== 'HAIQU' || rows.value.some(r => r.department_id === d.id)))
+const choices = computed(() => [
+  ...props.departments.filter(d => d.unit_code === 'HAIQU' && rows.value.some(r => r.department_id === d.id)).map(d => ({ ...d, depth: 0 })),
+  ...departmentTree(props.departments),
+])
 function close() { if (!saving.value) { requestId++; emit('close') } }
 async function load() {
   const employee = props.employee
@@ -53,7 +57,7 @@ function time(value: string | null) { return value ? new Date(value).toLocaleStr
       <div v-if="error" class="access-warning" role="alert">{{ error }}<button :disabled="saving || loading" @click="load">重新读取部门（丢弃修改）</button></div>
       <template v-if="history && !loading">
         <p class="muted">勾选当前部门并选择一个主部门。取消全部部门会结束当前归属；历史、角色与销售团队保留。</p>
-        <div v-for="department in choices" :key="department.id" class="access-department-row">
+        <div v-for="department in choices" :key="department.id" class="access-department-row" :style="{ paddingLeft: `${department.depth * 20}px` }">
           <label><input type="checkbox" :checked="rows.some(r => r.department_id === department.id)" :disabled="saving || (department.status !== 'ACTIVE' && !rows.some(r => r.department_id === department.id))" @change="toggle(department.id, ($event.target as HTMLInputElement).checked)">{{ department.unit_name }}{{ department.status === 'INACTIVE' ? '（已停用）' : '' }}</label>
           <template v-for="row in rows.filter(r => r.department_id === department.id)" :key="row.department_id">
             <label><input v-model="primaryId" type="radio" name="primary-department" :value="department.id" :disabled="saving">主部门</label>

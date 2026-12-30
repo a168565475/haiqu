@@ -4,17 +4,19 @@ from django.db.models import Case, F, Max, Q, When, Window
 from .ledger import HISTORIC, INVOICE_FILTERS, PAY_FILTERS, with_ledger
 from .models import BizOrder, BizOrderLine, OrderStatus, PaymentStatus
 from .payments import loaded as loaded_payments
-from .permissions import ORDER_ROLES, visible_orders
+from .permissions import ORDER_ROLES, sees_supplier, visible_orders
 from .stages import STAGES
 
 
 def order_list(request, filters):
     rows = visible_orders(request)
+    known = sees_supplier(request)  # 看不到供应商的人，也不能靠搜索猜出来
     if q := filters.get("q"):
-        rows = rows.filter(Q(order_no__icontains=q) | Q(supplier__full_name__icontains=q)
-                           | Q(supplier__short_name__icontains=q) | Q(supplier__pinyin__contains=q.lower())
-                           | Q(products__name__icontains=q)).distinct()
-    for name in ("supplier", "status", *ORDER_ROLES):
+        found = Q(order_no__icontains=q) | Q(products__name__icontains=q)
+        if known:
+            found |= Q(supplier__full_name__icontains=q) | Q(supplier__short_name__icontains=q) | Q(supplier__pinyin__contains=q.lower())
+        rows = rows.filter(found).distinct()
+    for name in (*(["supplier"] if known else []), "status", *ORDER_ROLES):
         if filters.get(name):
             rows = rows.filter(**{name: filters[name]})
     if filters.get("original") == "RECEIVED":
@@ -43,10 +45,12 @@ def order_list(request, filters):
 
 
 def last_prices(request, supplier_id, product_name, exclude_order=None):
-    """同一个品名最近的价：这家的和别家的各五次。自己看不到的单子只给价，不给订单号。"""
+    """看不到供应商的人不分哪家，名字在返回时遮掉。同一个品名最近的价：这家的和别家的各五次。自己看不到的单子只给价，不给订单号。"""
     name = " ".join(str(product_name or "").split())
     if not name:
         return {"same_supplier": [], "others": []}
+    if not sees_supplier(request):
+        supplier_id = None
     lines = (BizOrderLine.objects.filter(product__name__iexact=name, is_sample=False, unit_price__gt=0,
                                          product__order__supplier__isnull=False,
                                          product__order__status__in=[OrderStatus.ACTIVE, OrderStatus.COMPLETED])
@@ -67,13 +71,15 @@ def last_prices(request, supplier_id, product_name, exclude_order=None):
     return {"same_supplier": rows(same), "others": rows(others)}
 
 
-def payment_list(visible, query):
+def payment_list(visible, query, *, by_supplier=True):
     status = query["status"]
     rows = visible.filter(status__in=[PaymentStatus.REJECTED, PaymentStatus.WITHDRAWN] if status == "CLOSED" else [status])
     if q := query.get("q"):
-        rows = rows.filter(Q(order__order_no__icontains=q) | Q(sample__sample_no__icontains=q) | Q(payee__name__icontains=q)
-                           | Q(order__supplier__short_name__icontains=q) | Q(order__supplier__pinyin__contains=q.lower())
-                           | Q(sample__supplier__short_name__icontains=q) | Q(sample__supplier__pinyin__contains=q.lower()))
+        found = Q(order__order_no__icontains=q) | Q(sample__sample_no__icontains=q)
+        if by_supplier:
+            found |= (Q(payee__name__icontains=q) | Q(order__supplier__short_name__icontains=q) | Q(order__supplier__pinyin__contains=q.lower())
+                      | Q(sample__supplier__short_name__icontains=q) | Q(sample__supplier__pinyin__contains=q.lower()))
+        rows = rows.filter(found)
     # 等着办的先来的在前，办完的新的在前
     order = {"PAID": ("-paid_on", "-updated_at"), "CLOSED": ("-updated_at",)}.get(status, ("created_at",))
     return loaded_payments(rows).order_by(*order, "id")

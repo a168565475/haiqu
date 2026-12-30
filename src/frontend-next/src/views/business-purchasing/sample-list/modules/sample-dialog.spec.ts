@@ -10,7 +10,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { is_superuser: t
 
 const options = {
   suppliers: [{ id: 's1', full_name: '一号工厂', short_name: '一号', pinyin: 'yh', is_disabled: false }],
-  employees: [{ id: 'e1', name: '业务甲', alias: '', pinyin: 'ywj', is_sales: true, is_middle: false }],
+  employees: [{ id: 'e1', name: '业务甲', alias: '', pinyin: 'ywj', jobs: ['salesperson'] }],
   me: 'e1'
 } as unknown as BizOptions;
 const sample = (changes: object = {}) =>
@@ -93,8 +93,8 @@ describe('样品单', () => {
     await fill('样品费', '280');
     vi.mocked(api.updateBizSample).mockResolvedValue(sample({ fee: '280.00' }));
     await press('申请样品费');
-    expect(field('申请金额').value).toBe('280.00');
-    expect(field('申请金额').disabled).toBe(true);
+    expect(document.querySelector('[aria-label="付款申请"]')?.textContent).toMatch(/申请金额.*280\.00/s);
+    expect(document.querySelector('[aria-label="申请金额"]')).toBeNull();
     vi.mocked(api.applySampleFee).mockResolvedValue(
       sample({ payment_status: 'APPROVED', payment_label: '等付款', robot_error: '连不上钉钉' })
     );

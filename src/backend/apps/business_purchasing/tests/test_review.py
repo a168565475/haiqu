@@ -67,13 +67,13 @@ class ReviewTests(BusinessPurchasingCase):
         done = self.act(self.two, pk, "review/approve")
         self.assertEqual((done.data["data"]["row"]["stage"], done.data["data"]["review"]["by"]), ("PAYABLE", "经理二"))
         self.assertEqual(self.act(self.one, pk, "review/approve").status_code, 409)
-        self.assertEqual(self.post(self.sales, f"orders/{pk}/payments/", DEPOSIT).status_code, 200)
+        self.assertEqual([self.post(client, f"orders/{pk}/payments/", DEPOSIT).status_code for client in (self.sales, self.buyer_person)], [403, 200])
         self.assertEqual(self.act(self.one, pk, "review/reject", {"reason": "晚了"}).status_code, 409)
 
     def test_salespeople_keep_whatever_supplier_was_chosen(self):
         pk = self.handed_over()
         kept = self.save(self.sales, self.get(self.sales, pk), supplier=None, internal_note="备注")
-        self.assertEqual((kept.status_code, kept.data["data"]["supplier"]), (200, str(self.supplier.pk)))
+        self.assertEqual((kept.status_code, kept.data["data"]["supplier"], BizOrder.objects.get().supplier_id), (200, None, self.supplier.pk))
         self.assertIsNone(self.sales.get(f"{ROOT}orders/{pk}/copy/").data["data"]["supplier"])
 
     def test_changing_the_contract_starts_over(self):

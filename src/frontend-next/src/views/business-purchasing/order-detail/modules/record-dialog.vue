@@ -6,7 +6,9 @@ import type { BizFile, OrderDetail, RecordKind, Versioned } from '@/types/busine
 import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import { bizError, isConflict } from '../../shared/biz-access';
 import FilePicker from '../../shared/file-picker.vue';
-import { today } from '../../shared/payment-status';
+import { today, yuan } from '../../shared/payment-status';
+import SlipCell from '../../shared/slip-cell.vue';
+import SlipSheet from '../../shared/slip-sheet.vue';
 
 /** 登记出货、发票、扣款加款、供应商退款 */
 const props = defineProps<{ order: OrderDetail }>();
@@ -17,10 +19,36 @@ const TITLES: Record<RecordKind, string> = {
   adjustment: '扣款、加款',
   refund: '供应商退款'
 };
+const DAYS: Record<RecordKind, string> = {
+  shipment: '出货日期',
+  invoice: '收到日期',
+  adjustment: '日期',
+  refund: '退款日期'
+};
+const kind = ref<RecordKind>('shipment');
+/** 填之前要看一眼的两个数 */
+const facts = computed(() => {
+  const { money, row, totals } = props.order;
+  if (kind.value === 'shipment')
+    return [
+      { label: '订单数量', text: formatQuantity(totals.quantity) },
+      { label: '已出', text: formatQuantity(row.shipped) }
+    ];
+  if (kind.value === 'refund')
+    return [
+      { label: '已付', text: yuan(money.paid) },
+      { label: '已退', text: yuan(money.refunded) }
+    ];
+  return [
+    { label: '应付', text: yuan(money.payable) },
+    kind.value === 'invoice'
+      ? { label: '已收票', text: yuan(money.invoiced) }
+      : { label: '已付', text: yuan(money.paid) }
+  ];
+});
 const visible = ref(false);
 const saving = ref(false);
 const error = ref('');
-const kind = ref<RecordKind>('shipment');
 const form = reactive({ day: '', amount: '', reason: '', batch: '', sign: -1 });
 const files = ref<BizFile[]>([]);
 let key = '';
@@ -76,38 +104,47 @@ defineExpose({ open });
 </script>
 
 <template>
-  <AppWindowDialog v-model="visible" :title="TITLES[kind]" :width="460">
-    <ElForm label-position="top" @submit.prevent="submit">
+  <AppWindowDialog v-model="visible" :title="`${TITLES[kind]} ${order.order_no}`" :width="640">
+    <form @submit.prevent="submit">
       <ElAlert v-if="error" class="mb-12px" type="error" :title="error" :closable="false" show-icon />
-      <ElFormItem v-if="kind === 'shipment' && batches.length" label="第几批" required>
-        <ElSelect v-model="form.batch" aria-label="第几批" @change="form.amount = suggest('shipment', form.batch)">
-          <ElOption
-            v-for="(batch, index) in batches"
-            :key="batch.id"
-            :value="batch.id"
-            :label="`第 ${index + 1} 批，${formatDate(batch.delivery_on)}，出了 ${formatQuantity(batch.shipped)}/${formatQuantity(batch.quantity)}`"
-          />
-        </ElSelect>
-      </ElFormItem>
-      <ElRadioGroup v-if="kind === 'adjustment'" v-model="form.sign" class="mb-12px">
-        <ElRadioButton :value="-1">扣款（少付）</ElRadioButton>
-        <ElRadioButton :value="1">加款（多付）</ElRadioButton>
-      </ElRadioGroup>
-      <div class="grid grid-cols-2 gap-x-16px">
-        <ElFormItem :label="kind === 'shipment' ? '出货数量' : '金额'" required>
+      <SlipSheet :label="TITLES[kind]">
+        <SlipCell v-for="row in facts" :key="row.label" :label="row.label">{{ row.text }}</SlipCell>
+        <SlipCell v-if="kind === 'shipment' && batches.length" label="第几批" wide required fill>
+          <ElSelect v-model="form.batch" aria-label="第几批" @change="form.amount = suggest('shipment', form.batch)">
+            <ElOption
+              v-for="(batch, index) in batches"
+              :key="batch.id"
+              :value="batch.id"
+              :label="`第 ${index + 1} 批，${formatDate(batch.delivery_on)}，出了 ${formatQuantity(batch.shipped)}/${formatQuantity(batch.quantity)}`"
+            />
+          </ElSelect>
+        </SlipCell>
+        <SlipCell v-if="kind === 'adjustment'" label="类型" wide required>
+          <ElRadioGroup v-model="form.sign" aria-label="类型">
+            <ElRadio :value="-1">扣款，少付</ElRadio>
+            <ElRadio :value="1">加款，多付</ElRadio>
+          </ElRadioGroup>
+        </SlipCell>
+        <SlipCell :label="kind === 'shipment' ? '出货数量' : '金额'" required fill>
           <ElInput v-model="form.amount" inputmode="decimal" :aria-label="kind === 'shipment' ? '出货数量' : '金额'" />
-        </ElFormItem>
-        <ElFormItem :label="kind === 'invoice' ? '收到日期' : kind === 'shipment' ? '出货日期' : '日期'" required>
-          <ElDatePicker v-model="form.day" class="w-full!" value-format="YYYY-MM-DD" :clearable="false" />
-        </ElFormItem>
-      </div>
-      <ElFormItem v-if="kind === 'invoice'" label="发票照片或 PDF">
-        <FilePicker v-model="files" label="发票" kind="document" :pasting="visible" />
-      </ElFormItem>
-      <ElFormItem v-else :label="kind === 'shipment' ? '备注' : '原因'" :required="kind !== 'shipment'">
-        <ElInput v-model="form.reason" type="textarea" autosize maxlength="500" aria-label="原因或备注" />
-      </ElFormItem>
-    </ElForm>
+        </SlipCell>
+        <SlipCell :label="DAYS[kind]" required fill>
+          <ElDatePicker v-model="form.day" value-format="YYYY-MM-DD" :clearable="false" :aria-label="DAYS[kind]" />
+        </SlipCell>
+        <SlipCell v-if="kind === 'invoice'" label="发票" wide>
+          <FilePicker v-model="files" label="发票" kind="document" :pasting="visible" />
+        </SlipCell>
+        <SlipCell v-else :label="kind === 'shipment' ? '备注' : '原因'" :required="kind !== 'shipment'" wide fill>
+          <ElInput
+            v-model="form.reason"
+            type="textarea"
+            :autosize="{ minRows: 2 }"
+            maxlength="500"
+            aria-label="原因或备注"
+          />
+        </SlipCell>
+      </SlipSheet>
+    </form>
     <template #footer>
       <ElButton @click="visible = false">取消</ElButton>
       <ElButton type="primary" :loading="saving" @click="submit">保存</ElButton>

@@ -14,7 +14,7 @@ from .lookup import find_or_404
 from .models import AdjustmentKind, BizAdjustment, BizOrder, BizPayment, BizSample, OrderStatus, PaymentStatus, SampleRefund
 from .orders import order_no_text
 from .payments import OPEN
-from .permissions import CHANGE_ORDER, visible_orders, visible_samples
+from .permissions import CHANGE_ORDER, sees_supplier, visible_orders, visible_samples
 from .records import _check_money
 
 PLAIN = ("supplier", "purchaser", "salesperson", "name", "quantity", "fee", "ordered_on", "due_on", "is_ordered", "refund", "refunded_on",
@@ -29,11 +29,13 @@ def loaded(queryset):
 
 
 def sample_list(request, filters):
-    rows = loaded(visible_samples(request))
+    rows, known = loaded(visible_samples(request)), sees_supplier(request)
     if q := filters.get("q"):
-        rows = rows.filter(Q(sample_no__icontains=q) | Q(name__icontains=q) | Q(supplier__full_name__icontains=q)
-                           | Q(supplier__short_name__icontains=q) | Q(supplier__pinyin__contains=q.lower()))
-    for name in ("supplier", "purchaser", "salesperson"):
+        found = Q(sample_no__icontains=q) | Q(name__icontains=q)
+        if known:
+            found |= Q(supplier__full_name__icontains=q) | Q(supplier__short_name__icontains=q) | Q(supplier__pinyin__contains=q.lower())
+        rows = rows.filter(found)
+    for name in (*(["supplier"] if known else []), "purchaser", "salesperson"):
         if filters.get(name):
             rows = rows.filter(**{name: filters[name]})
     if ordered := filters.get("ordered"):
@@ -89,6 +91,9 @@ def save_sample(request, data, pk=None):
         sample = BizSample.objects.select_for_update().get(pk=pk)
         require_matching_etag(request, sample)
         payment = sample.payments.filter(status__in=[*OPEN, PaymentStatus.PAID]).first()
+    if not sees_supplier(request):  # 供应商由采购来填，业务员存的时候原样留着
+        data["supplier"] = sample.supplier
+    if pk is not None:
         if payment and (data["fee"], data["supplier"] and data["supplier"].pk) != (sample.fee, sample.supplier_id):
             raise Conflict("样品费已经申请过，供应商和样品费不能改；要改请先撤回申请。")
     paid = bool(payment and payment.status == PaymentStatus.PAID)

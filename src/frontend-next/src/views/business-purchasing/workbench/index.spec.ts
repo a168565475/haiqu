@@ -3,51 +3,62 @@ import { createPinia, setActivePinia } from 'pinia';
 import ElementPlus from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/api/businessPurchasing';
-import type { BizWorkbench, WorkbenchOrder } from '@/types/businessPurchasing';
-import { boardGroups, daysLeft } from './order-board';
+import type { BizWorkbench } from '@/types/businessPurchasing';
+import { periodsOf, timelineOf, wan } from './overview';
 import Workbench from './index.vue';
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('vue-router', async original => ({ ...(await original<object>()), useRouter: () => router }));
 vi.mock('@/api/businessPurchasing');
+const access = vi.hoisted(() => ({ codes: [] as string[] }));
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({
+    identityGeneration: 1,
+    user: { is_superuser: false },
+    hasPermission: (code: string) => access.codes.some(name => code.endsWith(name))
+  })
+}));
 vi.mock('@/views/workbench/components/line-chart.vue', () => ({ default: { template: '<i />' } }));
 
-const STEP_KEYS = ['supplier', 'contract', 'signed', 'review', 'pay', 'ship', 'invoice'] as const;
-/** 写法：七个字母，d 办完 n 该办 p 一部分 t 没轮到 x 没记录 */
-const steps = (text: string, notes: Record<string, string> = {}) =>
-  Object.fromEntries(
-    STEP_KEYS.map((key, index) => {
-      const state = { d: 'done', n: 'now', p: 'part', t: 'todo', x: 'none' }[text[index]];
-      return [key, { state, note: notes[key] ?? '', percent: null, late: false }];
-    })
-  ) as WorkbenchOrder['steps'];
-const row = (order_no: string, delivery_on: string | null, look: string, notes = {}): WorkbenchOrder => ({
-  id: order_no,
-  order_no,
-  supplier_name: '一号',
-  product_name: '折叠椅',
-  quantity: 100,
-  delivery_on,
+const today = '2026-12-30';
+const who = (order: string) => ({ order, order_no: order, supplier: 's1', supplier_name: '一号' });
+const goods = (order: string, on: string | null, quantity: number, amount: number) => ({
+  ...who(order),
+  on,
   batch: null,
-  batch_count: 0,
-  steps: steps(look, notes)
+  quantity,
+  amount: String(amount)
 });
-const today = '2026-12-29';
+const bill = (order: string, on: string | null, amount: number, deposit = false) => ({
+  ...who(order),
+  on,
+  deposit,
+  amount: String(amount)
+});
 const summary: BizWorkbench = {
   as_of: today,
   scope: 'OWN',
-  active: { count: 3, amount: '15003.00' },
-  orders: [
-    row('T1', '2026-12-26', 'ddddnnt', { pay: '付定金' }),
-    row('T4', '2026-12-27', 'ddddddn', { invoice: '没收到' }),
-    { ...row('T2', '2027-01-05', 'ddddpnt'), batch: 2, batch_count: 3 },
-    row('T5', '2027-01-06', 'ddntttt', { signed: '等 12 天' }),
-    row('T3', null, 'ddddxnt')
+  sees_supplier: true,
+  new_year: '2027-02-06',
+  active: 5,
+  goods: [
+    goods('T1', '2026-12-26', 100, 20_000),
+    goods('T2', '2027-01-06', 200, 50_000),
+    goods('T2', '2027-02-05', 300, 60_000),
+    goods('T3', '2027-02-06', 400, 1_500_000),
+    goods('T4', null, 500, 8_000)
   ],
+  bills: [
+    bill('T1', today, 5_000, true),
+    { ...bill('T2', '2027-01-06', 45_000), supplier: 's2', supplier_name: '二号' },
+    bill('T4', null, 8_000)
+  ],
+  money: { payable: '100000', paid: '42000', in_flight: '5000', owing: '58000', unrecorded: 2 },
+  waiting: { supplier: 0, contract: 0, signed: 3, review: 0, pay: 1, ship: 4, invoice: 0 },
   payments: { pending: { count: 2, amount: '1300.20' }, approved: { count: 0, amount: '0' } },
   refunds: { count: 1, amount: '300' },
-  months: [{ month: '2026-12', amount: '15003.00' }],
-  suppliers: [{ supplier: 's1', name: '一号工厂有限公司', amount: '15003.00', orders: 3 }]
+  people: [],
+  months: [{ month: '2026-12', amount: '15003.00' }]
 };
 
 const links = { RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' } };
@@ -59,64 +70,107 @@ async function open() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  access.codes = ['view_bizorder', 'change_bizorder'];
   setActivePinia(createPinia());
 });
 
 describe('采购工作台', () => {
-  it('按离交期几天分段，边上那天算进前一段；合同没办好的在最前，出完的在最后', () => {
-    const days = ['2026-12-28', '2026-12-29', '2027-01-05', '2027-01-06', '2027-01-13', '2027-01-28', '2027-01-29'];
-    const groups = boardGroups([...days.map(on => row(on, on, 'ddddnnt')), row('x', null, 'ddddnnt')], today);
-    expect(groups.map(group => [group.key, group.rows.length])).toEqual([
+  it('五个时间段都算到那天为止，过了交期的也在里面；年初一那天不算年前', () => {
+    const rows = periodsOf(summary).map(row => [row.label, row.orders, row.quantity, row.goods, row.bills]);
+    expect(rows).toEqual([
+      ['过了交期', 1, 100, 20_000, 0],
+      ['7 天内', 2, 300, 70_000, 50_000],
+      ['15 天内', 2, 300, 70_000, 50_000],
+      ['年前', 2, 600, 130_000, 50_000],
+      ['全部', 4, 1500, 1_638_000, 58_000]
+    ]);
+    expect(periodsOf({ ...summary, as_of: '2027-03-10', new_year: '2028-01-26' })[3]).toMatchObject({
+      label: '4 月底前',
+      until: '2027-04-30'
+    });
+    expect(periodsOf({ ...summary, as_of: '2026-12-31', new_year: null })[3].until).toBe('2027-01-31');
+  });
+
+  it('日子轴：过期的和没定日期的放两边，货和钱用同一把尺子', () => {
+    const line = timelineOf(summary);
+    expect(line.goods.map(mark => [mark.key, Math.round(mark.height)])).toEqual([
       ['late', 1],
-      ['week', 2],
-      ['fortnight', 2],
-      ['month', 1],
-      ['later', 1],
-      ['open', 1]
+      ['open', 1],
+      ['2027-01-06', 3],
+      ['2027-02-05', 4],
+      ['2027-02-06', 100]
     ]);
-    expect(boardGroups(summary.orders, today).map(group => group.key)).toEqual([
-      'paper',
-      'late',
-      'week',
-      'open',
-      'shipped'
-    ]);
-    expect([-3, 0, 5, null].map(daysLeft)).toEqual(['过 3 天', '今天', '还有 5 天', '']);
+    expect(line.bills.find(mark => mark.key === '2027-01-06')!.height).toBeCloseTo(3);
+    expect(line.months.map(month => month.label)).toEqual(['2月']);
+    expect(line.newYear).toBeGreaterThan(line.goods.find(mark => mark.on === '2027-02-05')!.at!);
+    expect(line.newYear).toBeLessThan(line.goods.find(mark => mark.on === '2027-02-06')!.at!);
   });
 
-  it('一张一行，表头写每一步卡着几张，点了只看这些，再点回来', async () => {
-    vi.mocked(api.fetchBizWorkbench).mockResolvedValue(summary);
-    const wrapper = await open();
-    const head = (label: string) => wrapper.findAll('thead button').find(item => item.text().startsWith(label))!;
-    const numbers = () => wrapper.findAll('tr.order a').map(item => item.text());
-    expect(['选供应商', '盖章', '付款', '出货', '收票'].map(label => head(label).find('b').text())).toEqual([
-      '0',
-      '1',
-      '1',
-      '3',
-      '1'
-    ]);
-    expect(head('选供应商').attributes('disabled')).toBeDefined();
-    expect(numbers()).toEqual(['T5', 'T1', 'T2', 'T3', 'T4']);
-    expect(wrapper.text()).toContain('第 2 批，共 3 批');
-    await head('盖章').trigger('click');
-    expect(numbers()).toEqual(['T5']);
-    expect(wrapper.text()).toContain('等 12 天');
-    await head('盖章').trigger('click');
-    expect(numbers()).toHaveLength(5);
-    await wrapper.find('tr.order').trigger('click');
-    expect(router.push).toHaveBeenCalledWith({ name: 'biz-order-detail', params: { orderId: 'T5' } });
+  it('大数写成万', () => {
+    expect([999, 9_999.6, 53_140, 8_726_446.5, 0].map(wan)).toEqual(['999', '10,000', '5.3万', '873万', '0']);
   });
 
-  it('等着办的钱有才写；签约金额里点供应商看他家的订单', async () => {
+  it('一句话说清楚自己的概况；默认看年前，点别的段日子轴跟着亮', async () => {
     vi.mocked(api.fetchBizWorkbench).mockResolvedValue(summary);
     const wrapper = await open();
-    expect(wrapper.find('header').text()).toContain('付款等审批 2 笔，1,300.20');
-    expect(wrapper.find('header').text()).not.toContain('批了等付款');
-    expect(wrapper.text()).toContain('只算你经手的订单');
-    await wrapper.find('[data-value="spend"]').trigger('click');
+    const said = wrapper.find('header p').text().replace(/\s/g, '');
+    expect(said).toBe('你手上有5张在办，年前要出2张、数量600，要付5万，1张过了交期');
+    const lit = () => wrapper.findAll('.axis .is-goods .is-lit').length;
+    expect(lit()).toBe(2);
+    const period = (label: string) => wrapper.findAll('.periods button').find(item => item.text().startsWith(label))!;
+    await period('7 天内').trigger('click');
+    expect(period('7 天内').attributes('aria-pressed')).toBe('true');
+    expect(lit()).toBe(1);
+    await period('全部').trigger('click');
+    expect(lit()).toBe(3);
+  });
+
+  it('点供应商、点步骤去看是哪几张；没登记付款的旧合同说明白', async () => {
+    vi.mocked(api.fetchBizWorkbench).mockResolvedValue(summary);
+    const wrapper = await open();
+    expect(wrapper.text()).toContain('2 张旧合同没登记过付款，按还没付算');
     await wrapper.find('button.rank').trigger('click');
-    expect(router.push).toHaveBeenCalledWith({ name: 'biz-orders', query: { supplier: 's1' } });
+    expect(router.push).toHaveBeenCalledWith({ name: 'biz-orders', query: { supplier: 's2', status: 'ACTIVE' } });
+    const step = (label: string) => wrapper.findAll('button.step').find(item => item.text().startsWith(label))!;
+    expect(step('审核').attributes('disabled')).toBeDefined();
+    await step('盖章').trigger('click');
+    expect(router.push).toHaveBeenCalledWith({ name: 'biz-orders', query: { stage: 'TO_SIGN' } });
+    expect(wrapper.text()).not.toContain('批了等付款');
+    expect(wrapper.text()).not.toContain('每人手上');
+  });
+
+  it('带团队的多一块每人手上；人多了合成一行', async () => {
+    const people = Array.from({ length: 11 }, (_, index) => ({
+      id: `e${index}`,
+      name: `业务${index}`,
+      orders: 1,
+      quantity: 10,
+      amount: String(100_000 - index)
+    }));
+    vi.mocked(api.fetchBizWorkbench).mockResolvedValue({ ...summary, scope: 'TEAM', people });
+    const wrapper = await open();
+    const panel = wrapper.find('section[aria-label="每人手上没出的货款"]');
+    expect(panel.findAll('.rank')).toHaveLength(9);
+    expect(panel.text()).toContain('其他 3 人');
+    await panel.find('.rank').trigger('click');
+    expect(router.push).toHaveBeenCalledWith({ name: 'biz-orders', query: { salesperson: 'e0', status: 'ACTIVE' } });
+  });
+
+  it('只能登记付款的财务看得到数，点不进订单', async () => {
+    access.codes = ['pay_bizpayment'];
+    vi.mocked(api.fetchBizWorkbench).mockResolvedValue({ ...summary, scope: 'ALL' });
+    const wrapper = await open();
+    expect(wrapper.text()).toContain('还欠');
+    expect(wrapper.find('button.rank').exists()).toBe(false);
+    await wrapper.find('.axis .bar').trigger('click');
+    expect(router.push).not.toHaveBeenCalled();
+    expect(wrapper.text()).not.toContain('新建订单');
+  });
+
+  it('什么都没有的新人，不画空图', async () => {
+    vi.mocked(api.fetchBizWorkbench).mockResolvedValue({ ...summary, active: 0, goods: [], bills: [] });
+    const wrapper = await open();
+    expect(wrapper.text()).toContain('没有要出的货，也没有要付的钱');
   });
 
   it('加载失败说清楚，能重试', async () => {
@@ -125,6 +179,6 @@ describe('采购工作台', () => {
     expect(wrapper.text()).toContain('采购工作台加载失败');
     await wrapper.find('[role="alert"] button').trigger('click');
     await flushPromises();
-    expect(wrapper.findAll('tr.order')).toHaveLength(5);
+    expect(wrapper.text()).toContain('卡在哪一步');
   });
 });

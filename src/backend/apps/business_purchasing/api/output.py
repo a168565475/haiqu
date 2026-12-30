@@ -1,4 +1,7 @@
 """接口返回的样子。"""
+from django.utils import timezone
+
+from apps.audit.models import AuditLog
 from apps.core.api.concurrency import etag_for_instance
 
 from .. import approvals, review, robot
@@ -6,14 +9,15 @@ from ..contracts import contract_outdated, contract_snapshot
 from ..deletion import may_delete
 from ..files import file_payload
 from ..ledger import is_historic, ledger
-from ..models import AdjustmentKind, AttachmentUse, BizOrder, OrderStatus, PaymentStatus
+from ..models import AdjustmentKind, AttachmentUse, BizOrder, OrderStatus, PaymentKind, PaymentStatus
 from ..order_checks import contract_problems
 from ..order_text import delivery_sentence
 from ..orders import CHANGES, EDITABLE
 from ..payment_terms import payment_label
-from ..payments import loaded as loaded_payments, may_decide, may_resend, may_withdraw
-from ..permissions import CHANGE_ORDER, FOLLOW_ORDER, ORDER_ROLES, PAY, SUPPLIER_ACCOUNT, can, is_approver, reviewers_for, visible_orders, visible_samples
+from ..payments import cashiers, approval_steps, loaded as loaded_payments, may_decide, may_resend, may_withdraw
+from ..permissions import CHANGE_ORDER, FOLLOW_ORDER, ORDER_ROLES, PAY, SUPPLIER_ACCOUNT, can, is_approver, reviewers_for, sees_supplier, visible_orders, visible_samples
 from ..pricing import order_totals
+from ..progress import steps_of
 from ..records import can_record
 from ..stages import STAGES, reviewed, stage
 from ..settings_services import current_template
@@ -129,6 +133,22 @@ def changed_clauses(order):
     return changed + [row["title"] for key, row in base.items() if key not in {item["key"] for item in order.clauses}]
 
 
+def _steps(order):
+    latest = order.contracts.first()
+    order.contract_at = latest.created_at if latest else None
+    steps, book = steps_of(order, timezone.localdate()), ledger(order)
+    chosen = AuditLog.objects.filter(object_type="BIZ_ORDER", object_id=order.pk, action="CHOOSE_SUPPLIER").order_by("-occurred_at").first()
+    old = bool(order.imported_from)  # 旧合同只知道签约和收到正本的日子
+    when = {
+        "supplier": chosen and chosen.occurred_at, "contract": order.signed_on if old else order.contract_at,
+        "signed": order.original_received_on if old else order.review_sent_at, "review": order.reviewed_at,
+        "pay": max(filter(None, (book.deposit_paid_on, book.balance_paid_on)), default=None), "ship": book.shipped_on,
+        "invoice": max((row.received_on for row in order.invoices.all()), default=None),
+    }
+    # 办完的、办了一部分的才写时间
+    return {name: {**step, "on": when[name] if step["state"] == "done" or step["percent"] else None} for name, step in steps.items()}
+
+
 def order_detail(request, order):
     def allowed(code):
         return visible_orders(request, code).filter(pk=order.pk).exists()
@@ -136,8 +156,9 @@ def order_detail(request, order):
     codes = {code for code in (CHANGE_ORDER, FOLLOW_ORDER) if allowed(code)}
     actions = []
     if CHANGE_ORDER in codes:
-        actions += ["edit", "generate"] if order.status in EDITABLE else []
-        actions += ["apply"] if order.status == OrderStatus.ACTIVE and reviewed(order) else []
+        if order.status in EDITABLE:
+            actions += ["edit", "generate"] if sees_supplier(request) else ["edit"]  # 合同由看得到供应商的人出
+        actions += ["apply"] if order.status == OrderStatus.ACTIVE and reviewed(order) and sees_supplier(request) else []
     actions += [name for name, (sources, *_rest, code) in CHANGES.items() if order.status in sources and code in codes]
     if CHANGE_ORDER in codes and may_delete(request, order.payments.all()):
         actions += ["delete"]
@@ -145,6 +166,7 @@ def order_detail(request, order):
         actions += ["choose_supplier"] if order.status in EDITABLE and CHANGE_ORDER in codes else []
         actions += ["submit_review"] if review.may_submit(order) else []
         actions += ["record"] if can_record(order) else []
+    actions += ["download"] if sees_supplier(request) else []
     if can(request, PAY) and order.status in (OrderStatus.ACTIVE, OrderStatus.CANCELLED):
         actions += ["refund"]
     actions += [name for name, approved in (("review_approve", True), ("review_reject", False)) if review.may_review(request, order, approved=approved)]
@@ -155,7 +177,7 @@ def order_detail(request, order):
     return {
         "paper": {name: paper[name] for name in ("clauses", "footer", "batches")},
         **order_content(order), "id": str(order.pk), "status": order.status, "status_label": order.get_status_display(),
-        "status_reason": order.status_reason, "imported_from": order.imported_from, "row": order_row(order),
+        "status_reason": order.status_reason, "steps": _steps(order), "imported_from": order.imported_from, "row": order_row(order),
         "buyer_name": order.buyer.full_name if order.buyer else "", "supplier_name": order.supplier.full_name if order.supplier else "",
         "delivery_label": delivery_sentence(order, batches),
         "totals": {"quantity": totals["quantity"], "cartons": str(totals["cartons"]), "amount": str(totals["amount"])},
@@ -201,6 +223,27 @@ def _unfinished(order, book):
         ("发票还没收齐", book.invoice in ("MISSING", "PART")), ("盖章合同还没审核", not reviewed(order))) if missing]
 
 
+def _approval_line(request, payment):
+    """批到哪了：批过的写谁、什么时候，没批的写等谁。钉钉里批的、不用批的没有。"""
+    if payment.kind == PaymentKind.SAMPLE or payment.channel != "ERP":
+        return []
+    line = [{"state": "done" if row.approved else "rejected", "who": [row.employee.display_name] if row.employee else [], "at": row.created_at, "reason": row.reason}
+            for row in payment.decisions.all()]
+    if payment.status == PaymentStatus.PENDING:
+        if not hasattr(request, "_biz_approval_steps"):
+            request._biz_approval_steps = approval_steps()
+        line += [{"state": "now" if step == payment.step else "later", "who": [person.display_name for person in people], "at": None, "reason": ""}
+                 for step, people in request._biz_approval_steps.items() if step >= payment.step]
+    return line
+
+
+def _cashiers(request):
+    """批完谁付款；一页几十笔，只查一次。"""
+    if not hasattr(request, "_biz_cashiers"):
+        request._biz_cashiers = [person.display_name for person in cashiers()]
+    return request._biz_cashiers
+
+
 def payment_payload(request, payment):
     order, sample = payment.order, payment.sample
     source = order or sample
@@ -219,7 +262,9 @@ def payment_payload(request, payment):
         "warnings": payment.warnings, "order_id": str(order.pk) if order else None, "sample_id": str(sample.pk) if sample else None,
         "source_no": order.order_no if order else sample.sample_no,
         "product_name": "、".join(product.name for product in order.products.all()) if order else sample.name,
-        "buyer_name": (order.buyer.short_name or order.buyer.full_name) if order and order.buyer else "",
+        "payer": {"id": str(payment.payer_id), "name": payment.payer.short_name or payment.payer.full_name} if payment.payer else None,
+        "steps": _approval_line(request, payment),
+        "cashiers": _cashiers(request),
         "supplier_name": payee.get("name") or (source.supplier.full_name if source.supplier else ""),
         "payee": {"holder": payee.get("holder", "") if full else "", "bank": payee.get("bank", "") if full else "",
                   "number": payee.get("number", "") if full else mask(payee.get("number", ""))},
@@ -238,7 +283,7 @@ def sample_payload(request, sample):
     current = next((row for row in payments if row.status not in (PaymentStatus.REJECTED, PaymentStatus.WITHDRAWN)), None)
     actions = []
     if editable:
-        actions = ["edit"] + (["delete"] if may_delete(request, payments) else []) + (["apply"] if sample.fee and not current else [])
+        actions = ["edit"] + (["delete"] if may_delete(request, payments) else []) + (["apply"] if sample.fee and not current and sees_supplier(request) else [])
     return {
         "id": str(sample.pk), "etag": etag_for_instance(sample), "sample_no": sample.sample_no, "name": sample.name, "quantity": sample.quantity,
         "supplier": str(sample.supplier_id) if sample.supplier_id else None,

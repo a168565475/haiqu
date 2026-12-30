@@ -59,14 +59,15 @@ function departmentBranches(departments: Department[], roster: Member[]) {
       if (!company) descendants.forEach(id => branch.ids.add(id))
     }
     if (department.unit_code === 'DEPT_PRODUCTION') {
-      // 车间仅用于浏览，保留生产部的真实部门 ID 和角色范围。
-      const workshops = new Set(roster.filter(row => matches(row, branch)).map(row => row.workshop_name || ''))
+      // 车间仅用于浏览，保留生产部的真实部门 ID 和角色范围。没车间的只算直接在生产部的，财务、仓储这些下级部门不算。
+      const direct = new Set([department.id])
+      const workshops = new Set(roster.filter(row => matches(row, row.workshop_name ? branch : { ...branch, ids: direct })).map(row => row.workshop_name || ''))
       const names = [...workshops].filter(Boolean).sort((a, b) => a.localeCompare(b, 'zh-CN'))
       if (workshops.has('')) names.push('')
       for (const workshop of names) {
         result.push({
           id: `workshop:${workshop}`, label: workshop || '未分配车间',
-          depth: depth + 1, ids: branch.ids, workshop,
+          depth: depth + 1, ids: workshop ? branch.ids : direct, workshop,
         })
       }
     }

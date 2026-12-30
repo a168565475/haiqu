@@ -222,6 +222,8 @@ def save_order(request, data, pk=None):
     if order.delivery_kind in (DeliveryKind.AFTER_READY, DeliveryKind.BATCHES):
         order.delivery_on = delivery_date(order, batches)
     order.save()
+    if order.supplier_id and order.supplier_id != supplier_before:
+        _audit(request, order, "CHOOSE_SUPPLIER")  # 进度线上“选供应商”是哪天，看这一条
     if not creating:
         _check_payments(order, supplier_before)
         _restart_review(request, order)

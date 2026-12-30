@@ -57,7 +57,7 @@ class ContractImportTests(BusinessPurchasingCase):
         self.assertEqual((order.salesperson, str(order.delivery_on), order.created_at.date().isoformat()), (self.sales.employee, "2026-04-01", "2026-03-01"))
         for query in ("payment=OWING", "invoice=MISSING", "original=MISSING"):
             self.assertEqual(self.boss.get(f"{ROOT}orders/?{query}").data["data"], [], query)
-        self.assertEqual(self.boss.get(f"{ROOT}orders/workbench/").data["data"]["orders"], [])
+        self.assertEqual(self.boss.get(f"{ROOT}orders/workbench/").data["data"]["goods"], [])
         prices = self.boss.get(f"{ROOT}orders/last-prices/?product_name=旧椅子").data["data"]["others"]
         self.assertEqual(prices[0]["order_no"], "OLD1")
 

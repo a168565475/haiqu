@@ -1,6 +1,7 @@
 """付款：申请、审批、财务登记。钱由人在银行付，这里只记。
 
-样品费不审批，申请了就等付款；定金、尾款在设置里打开了钉钉审批的，去钉钉里批（approvals.py），没打开的在 ERP 里批。
+样品费不审批，申请了就等付款。定金、尾款照设置里的名单一级一级批，同一级一个人同意就到下一级；第一个批的人定用哪家公司付。
+在设置里打开了钉钉审批的去钉钉里批（approvals.py），客户 2026-12-30 说不走钉钉，一直关着。
 
 先锁订单或样品单，再锁付款，两个人同时申请尾款也不会超过欠的数。
 """
@@ -18,8 +19,9 @@ from .files import claim_file
 from .idempotency import claim
 from .ledger import order_ledger
 from .lookup import find_or_404
-from .models import BizOrder, BizPayment, BizSample, BizSupplier, OrderStatus, PaymentKind, PaymentStatus, RobotEvent, SampleRefund
-from .permissions import CHANGE_ORDER, PAY, VIEW_ORDER, can, is_approver, require, visible_orders, visible_samples
+from .models import BizApprover, BizOrder, BizPayment, BizPaymentDecision, BizSample, BizSupplier, BuyerCompany, OrderStatus, PaymentKind, PaymentStatus, RobotEvent, SampleRefund
+from .notices import tell_payment
+from .permissions import CHANGE_ORDER, PAY, PAYER_STEP, VIEW_ORDER, can, is_approver, listed_steps, require, sees_supplier, visible_orders, visible_samples
 from .stages import reviewed
 from .suppliers import set_first_account
 
@@ -27,8 +29,8 @@ OPEN = (PaymentStatus.PENDING, PaymentStatus.APPROVED)
 
 
 def loaded(queryset):
-    return queryset.select_related("order__supplier", "order__buyer", "sample__supplier", "applied_by", "decided_by", "paid_by", "approval").prefetch_related(
-        "receipts", "order__products", "robot_messages")
+    return queryset.select_related("order__supplier", "order__buyer", "sample__supplier", "applied_by", "decided_by", "paid_by", "approval", "payer").prefetch_related(
+        "receipts", "decisions__employee", "order__products", "robot_messages")
 
 
 def visible_payments(request, code=VIEW_ORDER):
@@ -56,6 +58,8 @@ def order_warnings(kind, order, book):
 
 
 def _create(request, mutation, *, source, supplier_id, account, **values):
+    if not sees_supplier(request):  # 审批单上写着打给谁
+        raise PermissionDenied("付款由采购或客户经理申请。")
     if not supplier_id:
         raise ValidationError({"supplier": "还没填供应商，不能申请付款。"})
     supplier = BizSupplier.objects.select_for_update().get(pk=supplier_id)
@@ -88,11 +92,15 @@ def apply_for_order(request, pk, data):
     form = approvals.ready_form()
     if form:
         approvals.check_applicant(request.employee)
-    payment = _create(request, mutation, source={"order": order}, supplier_id=order.supplier_id, account=data["account"], kind=data["kind"],
+    payment = _create(request, mutation, source={"order": order}, supplier_id=order.supplier_id, account=data["account"], kind=data["kind"], payer=order.buyer,
                       amount=data["amount"], note=data["note"].strip(), warnings=order_warnings(data["kind"], order, book),
                       channel=approvals.CHANNEL if form else "ERP")
     if form:
         approvals.submit(form, payment, order, book, request.employee)
+    else:
+        payment.step = next(iter(approval_steps()), 1)
+        payment.save(update_fields=["step", "updated_at"])
+        _tell_next(payment, request.employee)
 
 
 @transaction.atomic
@@ -109,6 +117,7 @@ def apply_for_sample(request, pk, data):
     payment = _create(request, mutation, source={"sample": sample}, supplier_id=sample.supplier_id, account=data["account"], kind=PaymentKind.SAMPLE,
                       amount=sample.fee, note=data["note"].strip(), status=PaymentStatus.APPROVED)
     robot.announce(payment, RobotEvent.APPLY, request.employee)
+    _tell_next(payment, request.employee)
 
 
 def _locked(request, pk, *, check_etag=True):
@@ -128,11 +137,36 @@ def _expect(payment, status, action):
         raise Conflict(f"这笔付款{payment.get_status_display()}，不能{action}。")
 
 
+def approval_steps():
+    """{第几级: [批的人]}，照先后排好；一个人都没设的时候是空的，只有超级管理员能批。"""
+    found = {}
+    for row in BizApprover.objects.exclude(step=PAYER_STEP).select_related("employee").order_by("step", "created_at"):
+        found.setdefault(row.step, []).append(row.employee)
+    return found
+
+
+def cashiers():
+    return [row.employee for row in BizApprover.objects.filter(step=PAYER_STEP).select_related("employee").order_by("created_at")]
+
+
+def _tell_next(payment, actor):
+    """轮到谁办，就告诉谁：等审批的告诉这一级批的人，等付款的告诉付款的人，退回和付了的告诉申请人。"""
+    what = f"{(payment.order.order_no if payment.order_id else payment.sample.sample_no)} 的{payment.get_kind_display()} {payment.amount:,.2f}"
+    people, title = {
+        PaymentStatus.PENDING: (approval_steps().get(payment.step, []), f"{what} 等你审批"),
+        PaymentStatus.APPROVED: (cashiers(), f"{what} 可以付款了"),
+        PaymentStatus.REJECTED: ([payment.applied_by], f"{what} 被退回了"),
+        PaymentStatus.PAID: ([payment.applied_by], f"{what} 已经付了"),
+    }[payment.status]
+    body = f"{actor.display_name}：{payment.reason}" if payment.status == PaymentStatus.REJECTED else f"{payment.applied_by.display_name} 申请的"
+    tell_payment(people, payment, title, body, skip=actor)
+
+
 def may_decide(request, payment):
-    """自己申请的自己不能批，超级管理员除外。"""
-    if payment.status != PaymentStatus.PENDING or payment.channel != "ERP" or not is_approver(request):
+    """只有轮到的那一级能批；自己申请的自己不能批，超级管理员除外。"""
+    if payment.status != PaymentStatus.PENDING or payment.channel != "ERP":
         return False
-    return request.user.is_superuser or payment.applied_by_id != request.employee.pk
+    return request.user.is_superuser or (payment.step in listed_steps(request) and payment.applied_by_id != request.employee.pk)
 
 
 def record_decision(payment, *, approved, employee, reason="", external_id=""):
@@ -147,17 +181,29 @@ def record_decision(payment, *, approved, employee, reason="", external_id=""):
 
 
 @transaction.atomic
-def decide(request, pk, *, approved, reason=""):
+def decide(request, pk, *, approved, reason="", payer=None):
     payment = _locked(request, pk)
     _expect(payment, PaymentStatus.PENDING, "再审批")
     if payment.channel != "ERP":
         raise Conflict("这笔在钉钉里批，这里不能批。")
     if not may_decide(request, payment):
-        raise PermissionDenied("自己申请的要由别人批。" if is_approver(request) else "你不在审批人名单里。")
+        mine = payment.step in listed_steps(request)
+        raise PermissionDenied("自己申请的要由别人批。" if mine else "现在没轮到你批。" if is_approver(request) else "你不在审批人名单里。")
     if not approved and not reason.strip():
         raise ValidationError({"reason": "请填写退回的原因。"})
-    record_decision(payment, approved=approved, employee=request.employee, reason=reason.strip())
-    _audit(request, payment, "APPROVE" if approved else "REJECT", reason=payment.reason)
+    if approved:
+        payment.payer = BuyerCompany.objects.filter(pk=payer, is_disabled=False).first() if payer else payment.payer
+        if payment.payer is None:
+            raise ValidationError({"payer": "请选用哪家公司付。"})
+    BizPaymentDecision.objects.create(payment=payment, step=payment.step, employee=request.employee, approved=approved, reason=reason.strip())
+    later = [step for step in approval_steps() if step > payment.step] if approved else []
+    if later:
+        payment.step = later[0]
+        payment.save()
+    else:
+        record_decision(payment, approved=approved, employee=request.employee, reason=reason.strip())
+    _audit(request, payment, "APPROVE" if approved else "REJECT", reason=reason.strip(), step=payment.step, payer=payment.payer.short_name if payment.payer else "")
+    _tell_next(payment, request.employee)
 
 
 def may_withdraw(request, payment):
@@ -198,6 +244,7 @@ def pay(request, pk, *, paid_on, file_ids):
             refund=SampleRefund.WAITING, refund_due_on=timezone.localdate(), updated_at=timezone.now())
     _audit(request, payment, "PAY", paid_on=str(paid_on))
     robot.announce(payment, RobotEvent.PAID, request.employee)
+    _tell_next(payment, request.employee)
 
 
 def may_resend(request, payment):

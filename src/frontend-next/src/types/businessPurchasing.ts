@@ -151,7 +151,10 @@ export interface BizSettings {
   template: TemplateVersion | null;
   aliases: StaffAlias[];
   phrases: Phrase[];
-  approvers: string[];
+  /** 付款一级一级批，每级几个人都行；payers 是批完付款的人 */
+  approvers: { steps: string[][]; payers: string[] };
+  /** 打开了钉钉审批的才给设置 */
+  dingtalk: boolean;
   /** 谁审盖章合同 */
   reviewers: string[];
   everyone: { id: string; name: string; pinyin: string }[];
@@ -163,8 +166,8 @@ export interface StaffOption {
   alias: string;
   /** 首字母和全拼，打 zs 能找到张三 */
   pinyin: string;
-  is_sales: boolean;
-  is_middle: boolean;
+  /** 能填在订单的哪几格：业务员、采购、跟单、验货各从自己的部门选 */
+  jobs: OrderRole[];
 }
 
 export interface BizOptions {
@@ -175,6 +178,8 @@ export interface BizOptions {
   template: TemplateVersion | null;
   phrases: Phrase[];
   me: string;
+  /** 业务员看不到供应商是哪家 */
+  sees_supplier: boolean;
 }
 
 export type OrderRole = 'salesperson' | 'purchaser' | 'order_follower' | 'inspector';
@@ -235,6 +240,13 @@ export type PaymentKind = 'DEPOSIT' | 'BALANCE' | 'SAMPLE';
 export type PaymentStatus = 'PENDING' | 'APPROVED' | 'PAID' | 'REJECTED' | 'WITHDRAWN';
 export type PaymentAction = 'approve' | 'reject' | 'withdraw' | 'pay' | 'undo' | 'resend';
 
+export interface PaymentStep {
+  state: 'done' | 'rejected' | 'now' | 'later';
+  who: string[];
+  at: string | null;
+  reason: string;
+}
+
 export interface Payment {
   id: string;
   etag: string;
@@ -250,7 +262,12 @@ export interface Payment {
   sample_id: string | null;
   source_no: string;
   product_name: string;
-  buyer_name: string;
+  /** 用哪家公司付；第一个批的人定 */
+  payer: { id: string; name: string } | null;
+  /** 批完谁付款 */
+  cashiers: string[];
+  /** 批到哪了，照先后排；不用批的是空的 */
+  steps: PaymentStep[];
   supplier_name: string;
   payee: { holder: string; bank: string; number: string };
   applied_by: string;
@@ -368,13 +385,16 @@ export type OrderAction =
   | 'review_reject'
   | 'apply'
   | 'record'
-  | 'refund';
+  | 'refund'
+  /** 下载合同；合同上印着供应商，业务员没有 */
+  | 'download';
 
 export interface OrderDetail extends OrderContent, OrderProgress {
   id: string;
   status: OrderStatus;
   status_label: string;
   status_reason: string;
+  steps: OrderSteps;
   /** 从哪份旧 Excel 导进来的，自己录的是空的 */
   imported_from: string;
   row: OrderRow;
@@ -428,31 +448,50 @@ export interface WorkbenchStep {
   note: string;
   percent: number | null;
   late: boolean;
+  /** 办完的时间，只有订单详情里有；付款、出货、收票只到哪天 */
+  on?: string | null;
 }
-export interface WorkbenchOrder {
-  id: string;
+export type OrderSteps = Record<WorkbenchStepKey, WorkbenchStep>;
+
+interface PlannedRow {
+  order: string;
   order_no: string;
+  supplier: string;
   supplier_name: string;
-  product_name: string;
-  quantity: number;
-  delivery_on: string | null;
-  /** 分批的：现在看的是第几批 */
+  /** 哪天；没定交期的是空的 */
+  on: string | null;
+  amount: string;
+}
+/** 还没出的货，分批的一批一条 */
+export interface PlannedGoods extends PlannedRow {
   batch: number | null;
-  batch_count: number;
-  steps: Record<WorkbenchStepKey, WorkbenchStep>;
+  quantity: number;
+}
+/** 还没付的钱，照付款方式算出哪天该付 */
+export interface PlannedBill extends PlannedRow {
+  deposit: boolean;
 }
 
 export interface BizWorkbench {
   as_of: string;
   /** 看得到哪些订单 */
   scope: 'ALL' | 'TEAM' | 'OWN';
-  active: { count: number; amount: string };
-  /** 没办完的订单，交期近的在前 */
-  orders: WorkbenchOrder[];
+  /** 业务员看不到供应商是哪家 */
+  sees_supplier: boolean;
+  /** 下一个正月初一 */
+  new_year: string | null;
+  /** 进行中的有几张 */
+  active: number;
+  goods: PlannedGoods[];
+  bills: PlannedBill[];
+  /** unrecorded：旧合同里没登记过付款的有几张 */
+  money: Record<'payable' | 'paid' | 'in_flight' | 'owing', string> & { unrecorded: number };
+  /** 每一步卡着几张 */
+  waiting: Record<WorkbenchStepKey, number>;
   payments: Record<'pending' | 'approved', { count: number; amount: string }>;
   refunds: { count: number; amount: string };
+  people: { id: string; name: string; orders: number; quantity: number; amount: string }[];
   months: { month: string; amount: string }[];
-  suppliers: { supplier: string; name: string; amount: string; orders: number }[];
 }
 
 export type SampleRefund = '' | 'WAITING' | 'REFUNDED' | 'OFFSET' | 'NOT_NEEDED';

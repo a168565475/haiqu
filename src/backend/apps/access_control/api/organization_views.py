@@ -24,6 +24,7 @@ class DepartmentCreateSerializer(StrictSerializer):
 
 class DepartmentUpdateSerializer(StrictSerializer):
     unit_name = serializers.CharField(max_length=200, required=False)
+    parent_id = serializers.UUIDField(required=False)
     sort_order = serializers.IntegerField(min_value=0, max_value=2147483647, required=False)
     status = serializers.ChoiceField(choices=["ACTIVE", "INACTIVE"], required=False)
 

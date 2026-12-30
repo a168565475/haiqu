@@ -59,6 +59,16 @@ def create_department(request, data):
     return unit
 
 
+def _check_parent(unit, parent_id):
+    if unit.unit_code == "HAIQU":
+        raise Conflict("海趣是最上级组织，不能放到别的部门下面。")
+    parent = lock_departments([parent_id])[0]
+    while parent:
+        if parent.pk == unit.pk:
+            raise ValidationError({"parent_id": "不能放到自己或自己的下级部门里。"})
+        parent = parent.parent
+
+
 @transaction.atomic
 def update_department(request, pk, data):
     require_organization_manager(request)
@@ -70,6 +80,8 @@ def update_department(request, pk, data):
     if data.get("status") == "INACTIVE":
         if unit.unit_code == "HAIQU" or unit.children.exists() or unit.roles.exists() or unit.employee_assignments.filter(live_or_future()).exists():
             raise Conflict("部门仍有下级、角色或有效/未来员工归属，不能停用；海趣根组织也不能停用。")
+    if "parent_id" in data and data["parent_id"] != unit.parent_id:
+        _check_parent(unit, data["parent_id"])
     before = snapshot(unit)
     for key, value in data.items():
         setattr(unit, key, value)

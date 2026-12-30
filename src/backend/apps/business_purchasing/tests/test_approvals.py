@@ -360,7 +360,7 @@ class ApprovalTests(MoneyCase):
     def test_people_are_read_from_dingtalk_and_matched_by_name(self):
         self.save(secret=SECRET)
         staff = [self.person(name).employee for name in ("业务甲139", "同名人", "钉钉没有")]
-        with patch.object(approvals, "business_staff", return_value=[(person, True, False) for person in staff]):
+        with patch.object(approvals, "business_staff", return_value=[(person, {"salesperson"}) for person in staff]):
             read = self.post(self.manager, "approval-people/read/")
         self.assertEqual(read.status_code, 200, read.data)
         self.assertEqual([(row["name"], row["mobile"], row["found"]) for row in read.data["data"]["people"]], [("业务甲139", "", True)])

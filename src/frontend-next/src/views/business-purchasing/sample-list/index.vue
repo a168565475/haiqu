@@ -48,8 +48,8 @@ const refundTone: Record<SampleRefund, StatusTone> = {
   OFFSET: 'done',
   NOT_NEEDED: 'neutral'
 };
-const sales = computed(() => options.value?.employees.filter(row => row.is_sales) ?? []);
-const middle = computed(() => options.value?.employees.filter(row => row.is_middle) ?? []);
+const sales = computed(() => options.value?.employees.filter(row => row.jobs.includes('salesperson')) ?? []);
+const purchasers = computed(() => options.value?.employees.filter(row => row.jobs.includes('purchaser')) ?? []);
 
 const exporting = ref(false);
 async function download() {
@@ -91,8 +91,20 @@ onMounted(async () => {
     </template>
     <template #filters>
       <ListFilters label="样品单查询" @search="list.search" @reset="list.reset">
-        <ListSearch v-model="draft.q" label="搜索样品单" placeholder="编号、供应商、样品" @search="list.search" />
-        <ElSelect v-model="draft.supplier" clearable filterable aria-label="供应商" placeholder="供应商：全部">
+        <ListSearch
+          v-model="draft.q"
+          label="搜索样品单"
+          :placeholder="options?.sees_supplier ? '编号、供应商、样品' : '编号、样品'"
+          @search="list.search"
+        />
+        <ElSelect
+          v-if="options?.sees_supplier"
+          v-model="draft.supplier"
+          clearable
+          filterable
+          aria-label="供应商"
+          placeholder="供应商：全部"
+        >
           <ElOption
             v-for="row in options?.suppliers"
             :key="row.id"
@@ -101,7 +113,7 @@ onMounted(async () => {
           />
         </ElSelect>
         <ElSelect v-model="draft.purchaser" clearable filterable aria-label="采购" placeholder="采购：全部">
-          <ElOption v-for="row in middle" :key="row.id" :label="row.name" :value="row.id" />
+          <ElOption v-for="row in purchasers" :key="row.id" :label="row.name" :value="row.id" />
         </ElSelect>
         <ElSelect v-model="draft.salesperson" clearable filterable aria-label="业务" placeholder="业务：全部">
           <ElOption v-for="row in sales" :key="row.id" :label="row.name" :value="row.id" />
@@ -140,7 +152,13 @@ onMounted(async () => {
           <ElButton class="px-0!" link type="primary" @click="dialog?.open(row.id)">{{ row.sample_no }}</ElButton>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="供应商" prop="supplier_name" min-width="110" show-overflow-tooltip />
+      <ElTableColumn
+        v-if="options?.sees_supplier"
+        label="供应商"
+        prop="supplier_name"
+        min-width="110"
+        show-overflow-tooltip
+      />
       <ElTableColumn label="采购" prop="purchaser" width="90" show-overflow-tooltip />
       <ElTableColumn label="业务" prop="salesperson" width="90" show-overflow-tooltip />
       <ElTableColumn label="样品名称" prop="name" min-width="140" show-overflow-tooltip />

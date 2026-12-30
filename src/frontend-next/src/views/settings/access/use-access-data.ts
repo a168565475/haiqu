@@ -8,6 +8,7 @@ import type {
   ScopeOptions
 } from '@/types/access';
 import { useAuthStore } from '@/stores/auth';
+import { departmentTree } from '@/components/access/department-tree';
 
 /** 权限页共用的资料和当前账号能做的事 */
 export function useAccessData() {
@@ -35,8 +36,11 @@ export function useAccessData() {
   const stale = ref(false);
 
   const catalogByCode = computed(() => Object.fromEntries(catalog.value.map(entry => [entry.code, entry])));
-  const departmentList = computed(() => departments.value.filter(item => item.unit_code !== 'HAIQU'));
-  const activeDepartments = computed(() => departments.value.filter(item => item.status === 'ACTIVE'));
+  const departmentList = computed(() => departmentTree(departments.value));
+  const activeDepartments = computed(() => {
+    const company = departments.value.filter(item => item.unit_code === 'HAIQU');
+    return [...company, ...departmentList.value].filter(item => item.status === 'ACTIVE');
+  });
   const activeEmployees = computed(() => employees.value.filter(employee => employee.status === 'ACTIVE'));
   const businessEmployees = computed(() => {
     const business = activeDepartments.value.find(item => item.unit_code === 'DEPT_BUSINESS');

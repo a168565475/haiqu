@@ -109,6 +109,18 @@ class OrganizationApiTests(APITestCase):
         self.unit.refresh_from_db()
         self.assertEqual(self.unit.unit_name, "第一次")
 
+    def test_department_moves_under_another_but_never_into_itself(self):
+        parent = OrganizationUnit.objects.create(unit_code="ORG_PARENT", unit_name="上级部门", parent=self.root)
+        self.assertEqual(self.patch_unit({"parent_id": str(parent.pk)}).status_code, 200)
+        self.unit.refresh_from_db()
+        self.assertEqual(self.unit.parent, parent)
+        self.assertEqual(AuditLog.objects.filter(action="DEPARTMENT_UPDATE").latest("occurred_at").after_data["parent_id"], str(parent.pk))
+        for target, into in ((parent, self.unit), (parent, parent)):
+            response = self.client.patch(ROOT + f"departments/{target.pk}/", {"parent_id": str(into.pk)}, format="json", HTTP_IF_MATCH=etag_for_instance(target))
+            self.assertEqual(response.status_code, 400)
+        response = self.client.patch(ROOT + f"departments/{self.root.pk}/", {"parent_id": str(parent.pk)}, format="json", HTTP_IF_MATCH=etag_for_instance(self.root))
+        self.assertEqual(response.status_code, 409)
+
     def test_role_classification_preserves_grants_members_and_legacy_permissions(self):
         permission = Permission.objects.get(content_type__app_label="sales_orders", codename="view_salesorder")
         self.role.auth_group.permissions.add(permission)

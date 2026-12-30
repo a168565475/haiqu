@@ -28,7 +28,7 @@ from apps.attendance.models import (
     PayrollItem,
 )
 from apps.attendance.source import BEIJING
-from apps.attendance.workbench_selectors import build_matrix
+from apps.attendance.workbench_selectors import build_matrix, directory_nodes
 from apps.attendance.workbench_services import (
     build_nightly_report_text,
     export_matrix_xlsx,
@@ -554,6 +554,11 @@ class AttendanceWorkbenchTests(TestCase):
             )
         unbound = AttendancePerson.objects.create(corp_id=self.config.corp_id, user_id="unbound")
         AttendanceMember.objects.create(run=self.run, person=unbound, user_id=unbound.user_id, name="未绑定员工")
+        # 挂在生产部下面的部门：算生产部的人，不算“未分配车间”
+        clerk = {"department_ids": [str(group.pk)], "workshop_name": ""}
+        units = {str(unit.pk): {"id": str(unit.pk), "unit_code": unit.unit_code, "parent_id": str(unit.parent_id)} for unit in (production, group)}
+        self.assertEqual(directory_nodes(clerk, units), {str(group.pk), str(production.pk)})
+        self.assertIn("workshop:", directory_nodes({**clerk, "department_ids": [str(production.pk)]}, units))
 
         params = {"factory_only": False, "include_empty": True}
         path = "/api/v1/attendance/matrix/"

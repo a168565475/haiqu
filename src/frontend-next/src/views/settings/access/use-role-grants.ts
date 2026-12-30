@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { accessMenuOptions, groupAccessCatalog, permissionMenu } from '@/utils/accessMenuGroups';
+import { withDescendants } from '@/components/access/department-tree';
 import type { CatalogEntry, Grant } from '@/types/access';
 import { copyGrants, defaultScope, normalizeGrants, selectionState } from './access-text';
 import type { AccessData } from './use-access-data';
@@ -8,7 +9,7 @@ import type { AccessText } from './use-access-text';
 
 /** 部门 → 角色 → 权限表。勾选只改草稿，确认保存时才提交 */
 export function useRoleGrants(data: AccessData, text: AccessText) {
-  const { roles, catalog, canManageAccess, loading, saving, stale } = data;
+  const { roles, catalog, departmentList, canManageAccess, loading, saving, stale } = data;
   const departmentId = ref('all');
   const roleId = ref('');
   const grants = ref<Grant[]>([]);
@@ -23,10 +24,12 @@ export function useRoleGrants(data: AccessData, text: AccessText) {
   const dirty = computed(
     () => Boolean(role.value) && normalizeGrants(grants.value) !== normalizeGrants(role.value?.grants ?? [])
   );
+  /** 点上级部门，下级部门的角色也列出来 */
+  const chosenDepartments = computed(() => withDescendants(departmentList.value, departmentId.value));
   const visibleRoles = computed(() =>
     roles.value.filter(item => {
       const inDepartment =
-        departmentId.value === 'all' || (item.department_id || 'unclassified') === departmentId.value;
+        departmentId.value === 'all' || chosenDepartments.value.has(item.department_id || 'unclassified');
       return inDepartment && item.display_name.includes(roleFilter.value);
     })
   );

@@ -1,4 +1,4 @@
-import type { OrderDetail } from '@/types/businessPurchasing';
+import type { OrderDetail, Payment } from '@/types/businessPurchasing';
 
 export type StepKey = 'made' | 'supplier' | 'contract' | 'signed' | 'review';
 export interface Step {
@@ -36,7 +36,7 @@ export function flowSteps(order: OrderDetail): Step[] {
     {
       key: 'supplier',
       label: '供应商',
-      done: Boolean(order.supplier),
+      done: order.steps.supplier.state === 'done',
       who: '',
       on: null,
       waiting: buyer ? `等${buyer}选` : '还没定采购是谁'
@@ -74,3 +74,12 @@ export function flowSteps(order: OrderDetail): Step[] {
   };
   return steps.map(({ done, ...step }, index) => ({ ...step, state: stateOf(done, index) }));
 }
+
+export const isLive = (payment: Payment) => !['REJECTED', 'WITHDRAWN'].includes(payment.status);
+export const canApply = (order: OrderDetail) =>
+  order.allowed_actions.includes('apply') && Number(order.money.available) > 0;
+/** 定金只申请一次 */
+export const canApplyDeposit = (order: OrderDetail) =>
+  canApply(order) &&
+  Number(order.deposit_amount) > 0 &&
+  !order.payments.some(row => row.kind === 'DEPOSIT' && isLive(row));

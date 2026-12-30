@@ -1,0 +1,32 @@
+// 弹窗里的明细账，线和单据一样
+.ledger {
+  width: 100%;
+  border: 1px solid var(--erp-color-border-strong);
+  border-collapse: collapse;
+  background: var(--erp-color-surface);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 22px;
+
+  th,
+  td {
+    padding: 7px 10px;
+    border: 1px solid var(--erp-color-border-strong);
+    text-align: left;
+  }
+
+  th {
+    color: var(--erp-color-text-secondary);
+    font-weight: 400;
+    white-space: nowrap;
+  }
+
+  .is-number {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .is-dropped td {
+    color: var(--erp-color-text-muted);
+  }
+}

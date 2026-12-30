@@ -24,7 +24,7 @@ const visible = computed(() => (expanded.value ? props.orders : props.orders.sli
   <section class="board-column" :class="`column-${kind}`" :aria-label="columnLabels[kind]">
     <header>
       <h2>{{ columnLabels[kind] }}</h2>
-      <b>{{ formatQuantity(orders.length) }} 张</b>
+      <b>共 {{ formatQuantity(orders.length) }} 单</b>
     </header>
     <div v-if="orders.length" class="column-cards">
       <OrderCard
@@ -45,11 +45,11 @@ const visible = computed(() => (expanded.value ? props.orders : props.orders.sli
       :aria-expanded="expanded"
       @click="expanded = !expanded"
     >
-      {{ expanded ? '收起' : `还有 ${formatQuantity(orders.length - limit)} 张` }}
+      {{ expanded ? '收起' : `还有 ${formatQuantity(orders.length - limit)} 单` }}
     </button>
     <template v-if="later?.length">
       <button type="button" class="column-later" :aria-expanded="showLater" @click="showLater = !showLater">
-        {{ showLater ? '收起' : '' }}以后要出 {{ formatQuantity(later.length) }} 张
+        {{ showLater ? '收起' : '' }}以后要出，共 {{ formatQuantity(later.length) }} 单
       </button>
       <div v-if="showLater" class="column-cards later-cards">
         <OrderCard
@@ -76,6 +76,7 @@ const visible = computed(() => (expanded.value ? props.orders : props.orders.sli
     align-items: baseline;
     justify-content: space-between;
     padding: 2px 4px 12px;
+    white-space: nowrap;
 
     h2 {
       font-size: 17px;

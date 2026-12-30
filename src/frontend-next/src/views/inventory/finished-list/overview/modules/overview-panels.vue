@@ -4,6 +4,7 @@ import { formatQuantity } from '@/utils/format';
 import type { FinishedGoodsOverview } from '@/types/finishedOverview';
 import { boardDay, stockBands, summarizeZones } from '../board';
 import MonthlyChart from './monthly-chart.vue';
+import PieceCount from './piece-count.vue';
 
 const props = defineProps<{ data: FinishedGoodsOverview; leftoverCount: number }>();
 const emit = defineEmits<{ openOld: []; openOutbound: [id: string] }>();
@@ -22,7 +23,7 @@ function shortName(products: string) {
     <section class="board-panel" aria-label="库存">
       <header>
         <h2>库存</h2>
-        <b>{{ formatQuantity(data.stock.total) }}</b>
+        <PieceCount class="stock-total" prefix="共" :value="data.stock.total" />
       </header>
       <div class="stock-bands" aria-hidden="true">
         <i v-for="band in bands" :key="band.label" :style="{ flexGrow: band.quantity }"></i>
@@ -33,29 +34,29 @@ function shortName(products: string) {
             <i aria-hidden="true"></i>
             {{ band.label }}
           </dt>
-          <dd>{{ formatQuantity(band.quantity) }}</dd>
+          <dd><PieceCount :value="band.quantity" /></dd>
         </div>
       </dl>
       <div class="stock-floors">
         <div v-for="floor in floors" :key="floor.zone">
           <span>{{ floor.zone }}</span>
-          <b>{{ formatQuantity(floor.quantity) }}</b>
+          <PieceCount :value="floor.quantity" />
         </div>
       </div>
 
       <header class="panel-subheading">
         <h3>放得最久最多的</h3>
         <button type="button" class="old-entry" aria-haspopup="dialog" @click="emit('openOld')">
-          做完没出的旧单 {{ formatQuantity(leftoverCount) }} 张
+          做完没出的旧单，共 {{ formatQuantity(leftoverCount) }} 单
         </button>
       </header>
       <div v-for="row in data.old_stock.slice(0, 6)" :key="row.key" class="panel-row">
         <span class="panel-product" :title="[row.products, row.number].filter(Boolean).join(' ')">
-          {{ shortName(row.products) || row.number }}
-          <span v-if="row.products">{{ row.number }}</span>
+          <span v-if="row.products" class="panel-name">{{ shortName(row.products) }}</span>
+          <span :class="{ 'panel-order': row.products }">{{ row.number }}</span>
         </span>
-        <b>{{ formatQuantity(row.quantity) }}</b>
-        <span class="panel-when">{{ row.days }} 天</span>
+        <PieceCount class="panel-number" :value="row.quantity" />
+        <span class="panel-when">放了 {{ row.days }} 天</span>
       </div>
       <p v-if="!data.old_stock.length">没有</p>
     </section>
@@ -65,15 +66,15 @@ function shortName(products: string) {
       <dl class="shipped-totals">
         <div>
           <dt>今天</dt>
-          <dd>{{ formatQuantity(shipped.today) }}</dd>
+          <dd><PieceCount :value="shipped.today" /></dd>
         </div>
         <div>
           <dt>这周</dt>
-          <dd>{{ formatQuantity(shipped.week) }}</dd>
+          <dd><PieceCount :value="shipped.week" /></dd>
         </div>
         <div>
           <dt>这个月</dt>
-          <dd>{{ formatQuantity(shipped.month) }}</dd>
+          <dd><PieceCount :value="shipped.month" /></dd>
         </div>
       </dl>
       <MonthlyChart :months="shipped.months" :current-month="data.as_of.slice(0, 7)" />
@@ -87,11 +88,11 @@ function shortName(products: string) {
         @click="emit('openOutbound', row.id)"
       >
         <span class="panel-product">
-          {{ row.products || row.order || row.number }}
-          <span v-if="row.products">{{ row.order || row.number }}</span>
+          <span v-if="row.products" class="panel-name">{{ row.products }}</span>
+          <span :class="{ 'panel-order': row.products }">{{ row.order || row.number }}</span>
         </span>
-        <b>{{ formatQuantity(row.quantity) }}</b>
-        <span class="panel-when">{{ boardDay(row.date, data.as_of) }}</span>
+        <PieceCount class="panel-number" :value="row.quantity" />
+        <span class="panel-when">{{ boardDay(row.date, data.as_of, '出的') }}</span>
       </button>
       <p v-if="!shipped.recent.length">没有</p>
     </section>
@@ -146,7 +147,7 @@ function shortName(products: string) {
   }
 
   dd,
-  header b {
+  .stock-total {
     font-size: 22px;
     font-weight: 700;
     letter-spacing: -0.01em;
@@ -221,7 +222,6 @@ function shortName(products: string) {
   div {
     display: flex;
     flex: 1 1 130px;
-    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
     column-gap: 6px;
@@ -229,10 +229,29 @@ function shortName(products: string) {
     border-radius: 9px;
     background: var(--erp-color-info-soft);
     color: var(--erp-color-info);
+    white-space: nowrap;
   }
 
-  b {
+  .piece-count {
     font-size: 20px;
+    font-weight: 700;
+  }
+}
+
+@container (width < 590px) {
+  .stock-floors:has(> :nth-child(3)) {
+    gap: 6px;
+
+    div {
+      flex-basis: auto;
+      column-gap: 4px;
+      padding-inline: 6px;
+      font-size: 12px;
+    }
+
+    .piece-count {
+      font-size: clamp(14px, 3.4cqi, 20px);
+    }
   }
 }
 
@@ -251,7 +270,7 @@ function shortName(products: string) {
 
 .panel-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 76px 66px;
+  grid-template-columns: minmax(0, 1fr) 88px 90px;
   align-items: baseline;
   gap: 12px;
   padding: 9px 0;
@@ -260,15 +279,15 @@ function shortName(products: string) {
     border-top: 1px solid var(--erp-color-border);
   }
 
-  b {
+  .panel-number {
     text-align: right;
+    font-weight: 700;
     letter-spacing: -0.01em;
   }
 }
 
 button.panel-row {
   width: 100%;
-  grid-template-columns: minmax(0, 1fr) 76px 76px;
   text-align: left;
 
   &:hover {
@@ -277,17 +296,27 @@ button.panel-row {
 }
 
 .panel-product {
-  overflow: hidden;
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 4px;
   font-weight: 600;
+}
+
+.panel-name {
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.panel-product span,
+.panel-order,
 .panel-when {
+  flex: none;
   color: var(--erp-color-text-muted);
   font-size: 13px;
   font-weight: 400;
+  white-space: nowrap;
 }
 
 .panel-when {
@@ -305,9 +334,12 @@ button.panel-row {
     gap: 8px;
   }
 
+  .board-panel dd {
+    font-size: min(18px, 5cqi);
+  }
+
   .panel-row,
   button.panel-row {
-    grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 6px;
   }
 }

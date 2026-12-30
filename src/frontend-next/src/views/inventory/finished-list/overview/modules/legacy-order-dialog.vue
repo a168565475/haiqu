@@ -121,7 +121,7 @@ defineExpose({ open });
             class="w-full!"
             type="date"
             value-format="YYYY-MM-DD"
-            placeholder="未定日期"
+            placeholder="没定出货日"
             clearable
             :disabled="loading || saving || conflict"
           />
@@ -133,7 +133,11 @@ defineExpose({ open });
             placeholder="不知道可留空"
             clearable
             :disabled="loading || saving || conflict"
-          />
+          >
+            <template #suffix>
+              <small v-if="form.order_quantity" class="legacy-unit">件</small>
+            </template>
+          </ElInput>
         </ElFormItem>
         <ElFormItem>
           <ElCheckbox v-model="form.closed" :disabled="loading || saving || conflict">不再出了</ElCheckbox>
@@ -148,3 +152,11 @@ defineExpose({ open });
     </template>
   </AppWindowDialog>
 </template>
+
+<style scoped>
+.legacy-unit {
+  width: 1em;
+  color: var(--erp-color-text-secondary);
+  font-size: 12px;
+}
+</style>

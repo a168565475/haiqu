@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { formatQuantity } from '@/utils/format';
 import type { FinishedOverviewStock } from '@/types/finishedOverview';
+import { columnLabels } from '../board';
 import type { OrderGroups } from '../board';
 
 const props = defineProps<{ groups: OrderGroups; stock: FinishedOverviewStock }>();
@@ -11,9 +12,21 @@ const tiles = computed(() => {
   const { old, total } = props.stock;
   const share = total ? Math.round((old / total) * 100) : 0;
   return [
-    { label: '现在能出', quantity: ready.reduce((sum, row) => sum + row.ready, 0), hint: `${ready.length} 张` },
-    { label: '这周没货', quantity: week.reduce((sum, row) => sum + row.need, 0), hint: `${week.length} 张` },
-    { label: '过期没货', quantity: late.reduce((sum, row) => sum + row.need, 0), hint: `${late.length} 张` },
+    {
+      label: columnLabels.ready,
+      quantity: ready.reduce((sum, row) => sum + row.ready, 0),
+      hint: `共 ${formatQuantity(ready.length)} 单`
+    },
+    {
+      label: columnLabels.week,
+      quantity: week.reduce((sum, row) => sum + row.need, 0),
+      hint: `共 ${formatQuantity(week.length)} 单`
+    },
+    {
+      label: columnLabels.late,
+      quantity: late.reduce((sum, row) => sum + row.need, 0),
+      hint: `共 ${formatQuantity(late.length)} 单`
+    },
     { label: '放了 3 个月以上', quantity: old, hint: `占库存 ${share}%` }
   ];
 });
@@ -24,8 +37,11 @@ const tiles = computed(() => {
     <div v-for="tile in tiles" :key="tile.label" class="summary-tile">
       <span class="summary-label">{{ tile.label }}</span>
       <div class="summary-value">
-        <b>{{ formatQuantity(tile.quantity) }}</b>
-        <span>{{ tile.hint }}</span>
+        <div class="summary-quantity">
+          <b>{{ formatQuantity(tile.quantity) }}</b>
+          <span>件</span>
+        </div>
+        <span class="summary-hint">{{ tile.hint }}</span>
       </div>
     </div>
   </section>
@@ -72,21 +88,35 @@ const tiles = computed(() => {
 
 .summary-value {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  justify-content: space-between;
   column-gap: 6px;
   margin-top: 10px;
+  white-space: nowrap;
+}
+
+.summary-quantity {
+  container-type: inline-size;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 4px;
 
   b {
-    font-size: 30px;
-    line-height: 1.2;
+    /* 给“件”和间距留出 18px，剩余宽度容纳七位数和两个千分位逗号。 */
+    font-size: min(30px, calc((100cqi - 18px) / 4.8));
+    line-height: 36px;
     letter-spacing: -0.01em;
   }
 
   span {
-    color: var(--erp-color-text-muted);
+    flex: 0 0 1em;
+    color: var(--erp-color-text-secondary);
   }
+}
+
+.summary-hint {
+  color: var(--erp-color-text-muted);
 }
 
 @container (width < 1000px) {

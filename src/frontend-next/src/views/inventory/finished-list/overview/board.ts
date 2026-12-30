@@ -5,7 +5,7 @@ import type {
   FinishedOverviewZoneStock
 } from '@/types/finishedOverview';
 
-export const columnLabels = { ready: '能出', week: '这周没货', late: '过期没货' };
+export const columnLabels = { ready: '现在能出', week: '这周要出，没货', late: '过期了，没货' };
 export type BoardColumn = keyof typeof columnLabels;
 
 function byShipDate(a: FinishedOverviewOrder, b: FinishedOverviewOrder) {
@@ -42,10 +42,10 @@ export function groupOrders(orders: FinishedOverviewOrder[]) {
 
 export type OrderGroups = ReturnType<typeof groupOrders>;
 
-export function boardDay(day: string | null, today: string) {
-  if (!day) return '没定日期';
-  if (day === today) return '今天';
-  return `${Number(day.slice(5, 7))}月${Number(day.slice(8))}日`;
+export function boardDay(day: string | null, today: string, action: '要出' | '该出' | '出的') {
+  if (!day) return '没定出货日';
+  const label = day === today ? '今天' : `${Number(day.slice(5, 7))}月${Number(day.slice(8))}日`;
+  return `${label}${action}`;
 }
 
 export function formatPlaceLocation(place: FinishedOverviewOrderPlace) {

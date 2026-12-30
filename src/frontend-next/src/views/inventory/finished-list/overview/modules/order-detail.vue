@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { formatQuantity } from '@/utils/format';
 import type { FinishedOverviewOrder } from '@/types/finishedOverview';
 import { formatPlaceLocation } from '../board';
+import PieceCount from './piece-count.vue';
 
 defineProps<{ order: FinishedOverviewOrder; canEditLegacy: boolean }>();
 const emit = defineEmits<{ editLegacy: [order: FinishedOverviewOrder] }>();
@@ -12,25 +12,25 @@ const emit = defineEmits<{ editLegacy: [order: FinishedOverviewOrder] }>();
     <h2>{{ order.products || order.number }}</h2>
     <div class="detail-identity">
       <span v-if="order.products">{{ order.number }}</span>
-      <span>出货日 {{ order.ship_date || '没定日期' }}</span>
+      <span>{{ order.ship_date ? `出货日 ${order.ship_date}` : '没定出货日' }}</span>
       <button v-if="order.legacy_id && canEditLegacy" type="button" @click="emit('editLegacy', order)">改日期</button>
     </div>
     <dl class="detail-totals">
       <div>
         <dt>订了</dt>
-        <dd>{{ formatQuantity(order.ordered) }}</dd>
+        <dd><PieceCount :value="order.ordered" /></dd>
       </div>
       <div>
         <dt>已出</dt>
-        <dd>{{ formatQuantity(order.shipped) }}</dd>
+        <dd><PieceCount :value="order.shipped" /></dd>
       </div>
       <div>
         <dt>在库</dt>
-        <dd>{{ formatQuantity(order.stock) }}</dd>
+        <dd><PieceCount :value="order.stock" /></dd>
       </div>
       <div>
         <dt>还差</dt>
-        <dd>{{ formatQuantity(order.short) }}</dd>
+        <dd><PieceCount :value="order.short" /></dd>
       </div>
     </dl>
 
@@ -46,7 +46,7 @@ const emit = defineEmits<{ editLegacy: [order: FinishedOverviewOrder] }>();
         <tr v-for="(place, index) in order.places" :key="index">
           <td>{{ formatPlaceLocation(place) }}</td>
           <td>{{ place.color || '—' }}</td>
-          <td>{{ formatQuantity(place.quantity) }}</td>
+          <td><PieceCount :value="place.quantity" /></td>
         </tr>
       </tbody>
     </table>
@@ -96,7 +96,7 @@ const emit = defineEmits<{ editLegacy: [order: FinishedOverviewOrder] }>();
 
 .detail-totals {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(106px, 1fr));
   gap: 8px;
   margin: 12px 0 16px;
 
@@ -124,13 +124,12 @@ td {
   text-align: left;
 
   &:last-child {
-    width: 24%;
+    width: max(24%, 104px);
     text-align: right;
   }
 }
 
 th {
-  width: 38%;
   background: var(--erp-color-subtle);
   color: var(--erp-color-text-secondary);
   font-size: 12px;

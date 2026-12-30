@@ -80,7 +80,7 @@ describe('概况分组', () => {
     const view = mount(OrderCard, {
       props: { order: { ...task, places, stock: 685 }, today: sample.as_of, canOutbound: true }
     });
-    expect(view.get('.card-amount').text()).toContain('还差 200');
+    expect(view.get('.card-caption').text().replace(/\s/g, '')).toContain('还差200件');
     expect(view.get('.card-amount b').text()).toBe('600');
     expect(view.text()).not.toContain('TEST-B3');
     expect(view.text()).not.toContain('试验红');
@@ -88,9 +88,11 @@ describe('概况分组', () => {
   });
 
   it('日期使用接口当天，跨年和无日期分别显示', () => {
-    expect(boardDay(sample.as_of, sample.as_of)).toBe('今天');
-    expect(boardDay('2038-01-02', sample.as_of)).toBe('1月2日');
-    expect(boardDay(null, sample.as_of)).toBe('没定日期');
+    expect(boardDay(sample.as_of, sample.as_of, '要出')).toBe('今天要出');
+    expect(boardDay('2038-01-02', sample.as_of, '要出')).toBe('1月2日要出');
+    expect(boardDay('2037-12-20', sample.as_of, '该出')).toBe('12月20日该出');
+    expect(boardDay(sample.as_of, sample.as_of, '出的')).toBe('今天出的');
+    expect(boardDay(null, sample.as_of, '要出')).toBe('没定出货日');
   });
 
   it('出库优先使用全部旧货批次，混有任务库存时用任务，无参数则不出库', () => {
@@ -122,13 +124,13 @@ describe('三栏看板', () => {
     });
     expect(view.findAll('.order-card')).toHaveLength(limit);
     const toggle = view.get('.column-more');
-    expect(toggle.text()).toBe('还有 2 张');
+    expect(toggle.text()).toBe('还有 2 单');
     await toggle.trigger('click');
     expect(toggle.attributes('aria-expanded')).toBe('true');
     expect(view.findAll('.order-card')).toHaveLength(orders.length);
     if (kind === 'week') {
       const later = view.get('.column-later');
-      expect(later.text()).toBe('以后要出 1 张');
+      expect(later.text()).toBe('以后要出，共 1 单');
       await later.trigger('click');
       expect(view.get('.later-cards').text()).toContain(future.number);
       expect(view.findAll('.order-card')).toHaveLength(orders.length + 1);
@@ -147,7 +149,8 @@ describe('三栏看板', () => {
     expect(view.get('.card-name').text()).toBe(row.number);
     expect(view.text().split(row.number)).toHaveLength(2);
     expect(view.get('.card-amount b').text()).toBe('530,000');
-    expect(view.text()).toContain('今天');
+    expect(view.get('.card-amount').text().replace(/\s/g, '')).toBe('缺530,000件');
+    expect(view.text()).toContain('今天要出');
     expect(view.find('.card-outbound').exists()).toBe(false);
     expect(view.get('button').attributes('type')).toBe('button');
     await view.get('.card-name').trigger('click');
@@ -163,16 +166,21 @@ describe('库存和已出库', () => {
     data.old_stock[0].products = '测试品甲、测试品乙';
     expect(stockBands(data.stock).map(band => band.quantity)).toEqual([1800, 2200, 1000]);
     const view = mount(OverviewPanels, { props: { data, leftoverCount: 7 } });
-    expect(view.findAll('.stock-legend dd').map(cell => cell.text())).toEqual(['1,800', '2,200', '1,000']);
-    expect(view.get('.stock-floors').text().replace(/\s/g, '')).toBe('四楼2,000一楼3,000');
+    expect(view.get('.stock-total').text().replace(/\s/g, '')).toBe('共5,000件');
+    expect(view.findAll('.stock-legend dd').map(cell => cell.text())).toEqual(['1,800件', '2,200件', '1,000件']);
+    expect(view.get('.stock-floors').text().replace(/\s/g, '')).toBe('四楼2,000件一楼3,000件');
     const stock = view.get('[aria-label="库存"]');
     expect(stock.findAll('.panel-row')).toHaveLength(6);
     expect(stock.get('.panel-product').text()).toContain('测试品甲 等');
-    expect(stock.get('.old-entry').text()).toContain('做完没出的旧单 7 张');
+    expect(stock.get('.panel-number').text()).toBe('300件');
+    expect(stock.get('.panel-when').text()).toBe('放了 400 天');
+    expect(stock.get('.old-entry').text()).toContain('做完没出的旧单，共 7 单');
     await stock.get('button').trigger('click');
     expect(view.emitted('openOld')).toHaveLength(1);
     const shipped = view.get('[aria-label="已出库"]');
-    expect(shipped.get('dl').text().replace(/\s/g, '')).toBe('今天100这周700这个月3,000');
+    expect(shipped.get('dl').text().replace(/\s/g, '')).toBe('今天100件这周700件这个月3,000件');
+    expect(shipped.get('.panel-number').text()).toBe('96件');
+    expect(shipped.get('.panel-when').text()).toBe('12月29日出的');
     expect(shipped.findAll('button.panel-row')).toHaveLength(6);
     await shipped.findAll('button.panel-row')[5].trigger('click');
     expect(view.emitted('openOutbound')).toEqual([['out-5']]);

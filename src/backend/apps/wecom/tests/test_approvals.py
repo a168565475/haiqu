@@ -12,6 +12,7 @@ from apps.access_control.catalog import catalog
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
 from apps.audit.models import AuditLog
 from apps.wecom.approval_client import ELSEWHERE, form_blocks, money_text, process
+from apps.wecom.approval_pdf import DETAIL_URL, _qr
 from apps.wecom.approval_services import opened
 from apps.wecom.client import WeComError
 from apps.wecom.models import WeComApproval, WeComBinding, WeComConfig, WeComDepartmentMapping, WeComDirectorySnapshot
@@ -98,6 +99,10 @@ class ApprovalFormTests(SimpleTestCase):
     def test_bank_account_left_empty_is_not_an_error(self):
         empty, odd = form_blocks([field("BankAccount", "收款账户", tips=[]), field("BankAccount", "收款账户", bank_account="?")])
         self.assertEqual((empty["kind"], empty["text"], odd["text"]), ("field", "", ELSEWHERE))
+
+    def test_qr_code_opens_this_slip(self):
+        code, = _qr("202612010001").contents
+        self.assertEqual(code.value, DETAIL_URL + "202612010001")
 
     def test_one_unreadable_field_does_not_lose_the_slip(self):
         blocks = form_blocks([field("Attendance", "时长", attendance={}), {"control": "Date", "title": named("日期"), "value": {"date": 3}},

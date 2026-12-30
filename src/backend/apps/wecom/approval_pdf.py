@@ -3,6 +3,8 @@ from html import escape
 from io import BytesIO
 from pathlib import Path
 
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -23,6 +25,9 @@ CENTER = ParagraphStyle("ApprovalCenter", parent=TEXT, alignment=TA_CENTER)
 RIGHT = ParagraphStyle("ApprovalRight", parent=TEXT, alignment=TA_RIGHT)
 TITLE = ParagraphStyle("ApprovalTitle", parent=CENTER, fontName="ApprovalTitle", fontSize=12, leading=18)
 WIDTH = 172 * mm
+QR_SIZE = 19 * mm
+# 企业微信自己打的码还带一串 sp_id，接口不给；只带审批编号，手机企业微信也能扫开（用户 2026-12-30 试过）
+DETAIL_URL = "https://app.work.weixin.qq.com/wework_admin/shenpi_mobile_detail?sp_no="
 LABEL = 118 / 652
 HALVES = (LABEL, 207 / 652, LABEL, 209 / 652)
 LINE = colors.Color(.4, .4, .4)
@@ -175,6 +180,23 @@ def _plain(rows, widths):
     return table
 
 
+def _qr(number):
+    code = QrCodeWidget(DETAIL_URL + number, barWidth=QR_SIZE, barHeight=QR_SIZE, barBorder=0, barLevel="M")
+    drawing = Drawing(QR_SIZE, QR_SIZE)
+    drawing.add(code)
+    return drawing
+
+
+def _foot(number, printed_by, printed_at):
+    printed = f"打印日期：{moment(printed_at.timestamp()):%Y/%m/%d %H:%M}\n打印人：{printed_by}"
+    table = LongTable([[_qr(number), _cell("使用手机企业微信\n扫一扫"), _cell(printed)]],
+                      colWidths=[QR_SIZE + 2 * mm, WIDTH - QR_SIZE - 50 * mm, 48 * mm])
+    table.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                               ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                               ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    return table
+
+
 def _slip(slip, printed_by, printed_at):
     basics = [[_cell("申请人", CENTER), _cell(slip["name"]), _cell("申请人部门", CENTER), _cell(slip["department"])],
               [_cell("提交时间", CENTER), _cell(f"{moment(slip['submitted_at']):%Y/%m/%d %H:%M}"),
@@ -183,7 +205,7 @@ def _slip(slip, printed_by, printed_at):
         SlipStart(slip["number"]), _cell(slip["type"], TITLE), Spacer(1, 4 * mm),
         _plain([[_cell(COMPANY), _cell(f"审批编号：{slip['number']}", RIGHT)]], (.5, .5)),
         _grid(basics, HALVES), _gap(), _heading("申请内容"), *_form(slip["blocks"]), *_process(slip), Spacer(1, 2 * mm),
-        _plain([[_cell(f"打印日期：{moment(printed_at.timestamp()):%Y/%m/%d %H:%M}　打印人：{printed_by}", RIGHT)]], (1,)),
+        _foot(slip["number"], printed_by, printed_at),
     ]
 
 

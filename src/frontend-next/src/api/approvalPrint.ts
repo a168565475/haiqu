@@ -1,24 +1,16 @@
-import type { ApprovalPage, ApprovalSlip } from '@/types/approvalPrint';
+import type { ApprovalSlip } from '@/types/approvalPrint';
 import { apiClient } from './request';
 
 const root = '/api/v1/wecom/approvals/';
 
-/** 读完这段日期的所有页。一页里可能全是请假之类，不能按空页判断读完 */
-export async function fetchApprovals(start: string, end: string, signal: AbortSignal): Promise<ApprovalSlip[]> {
-  const slips = new Map<string, ApprovalSlip>();
-  let cursor = '';
-  do {
-    // 下一页的位置要等上一页返回
-    // eslint-disable-next-line no-await-in-loop
-    const { data: page } = await apiClient.get<ApprovalPage>(root, {
-      params: { start, end, cursor },
-      signal,
-      timeout: 90000
-    });
-    page.data.forEach(row => slips.set(row.id, row));
-    cursor = page.next_cursor;
-  } while (cursor);
-  return [...slips.values()].sort((a, b) => b.submitted_at - a.submitted_at);
+/** ERP 里存着的，不向企业微信读取 */
+export async function fetchSavedApprovals(start: string, end: string, signal: AbortSignal): Promise<ApprovalSlip[]> {
+  return (await apiClient.get<{ data: ApprovalSlip[] }>(root, { params: { start, end }, signal })).data.data;
+}
+
+/** 从企业微信补上新的、更新还没批完的，返回这段日期的全部。头一次要读的多，等得久一点 */
+export async function syncApprovals(start: string, end: string, signal: AbortSignal): Promise<ApprovalSlip[]> {
+  return (await apiClient.post<{ data: ApprovalSlip[] }>(root, { start, end }, { signal, timeout: 120000 })).data.data;
 }
 
 export async function printApprovals(numbers: string[]): Promise<Blob> {

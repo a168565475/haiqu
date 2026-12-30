@@ -14,15 +14,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.api.permissions import HasActiveEmployee
-from .approval_services import approval_page, print_approvals, require_approval_access
+from .approval_services import print_approvals, require_approval_access, saved_approvals, sync
 from .client import WeComError
+from .credentials import CredentialError
 from .directory_serializers import StrictSerializer
 from .middleware import WeComExceptionReporterFilter
 from .selectors import get_config
 
 MAX_DAYS = 31
 MAX_PRINT = 100
-ERRORS = {400: OpenApiResponse(description="日期、游标或单号无效"),
+ERRORS = {400: OpenApiResponse(description="日期或单号无效"),
           403: OpenApiResponse(description="未登录或没有打印审批单的权限"),
           502: OpenApiResponse(description="企业微信拒绝、不可用或审批数据不完整"),
           503: OpenApiResponse(description="企业微信应用尚未启用或配置不完整")}
@@ -31,7 +32,6 @@ ERRORS = {400: OpenApiResponse(description="日期、游标或单号无效"),
 class ApprovalQuery(StrictSerializer):
     start = serializers.DateField()
     end = serializers.DateField()
-    cursor = serializers.CharField(max_length=512, required=False, allow_blank=True, default="")
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -58,6 +58,8 @@ class ApprovalRow(serializers.Serializer):
     reason = serializers.CharField(allow_blank=True)
     amount = serializers.DecimalField(max_digits=20, decimal_places=2, allow_null=True)
     submitted_at = serializers.IntegerField()
+    status = serializers.CharField(help_text="审批状态：审批中、已通过、已驳回等")
+    printable = serializers.BooleanField(help_text="已通过的才能打印")
     passed_at = serializers.IntegerField(allow_null=True)
     printed_at = serializers.DateTimeField(allow_null=True)
     printed_by = serializers.CharField(allow_blank=True)
@@ -65,7 +67,6 @@ class ApprovalRow(serializers.Serializer):
 
 class ApprovalPage(serializers.Serializer):
     data = ApprovalRow(many=True)
-    next_cursor = serializers.CharField(allow_blank=True, help_text="空表示读完了")
 
 
 class ApprovalUnavailable(APIException):
@@ -89,28 +90,37 @@ class ApprovalEndpoint(APIView):
         require_approval_access(request)
         values = input_type(data=data)
         values.is_valid(raise_exception=True)
-        config = get_config()
-        if not config.enabled or not config.secret_ciphertext:
-            raise ApprovalUnavailable()
-        return config, values.validated_data
+        return get_config(), values.validated_data
 
     def handle_exception(self, exc):
-        if isinstance(exc, WeComError):
+        if isinstance(exc, (WeComError, CredentialError)):
             exc = ApprovalReadFailure(exc.message)
         return super().handle_exception(exc)
 
 
 class ApprovalView(ApprovalEndpoint):
+    @staticmethod
+    def rows(config, params):
+        return Response(ApprovalPage({"data": saved_approvals(config, **params)}).data)
+
     @extend_schema(parameters=[ApprovalQuery], responses={200: ApprovalPage, **ERRORS},
-                   description="按提交日期列出已通过的报销、付款审批。一页可能一张都没有，next_cursor 为空才算读完。")
+                   description="ERP 里存着的报销、付款审批，按提交日期查，不向企业微信读取。")
     def get(self, request):
-        config, params = self.parameters(request, ApprovalQuery, request.query_params)
-        return Response(ApprovalPage(approval_page(config, **params)).data)
+        return self.rows(*self.parameters(request, ApprovalQuery, request.query_params))
+
+    @extend_schema(request=ApprovalQuery, responses={200: ApprovalPage, **ERRORS},
+                   description="从企业微信补上没读过的、更新还没批完的，存下来后返回这段日期的全部。")
+    def post(self, request):
+        config, params = self.parameters(request, ApprovalQuery, request.data)
+        if not config.enabled or not config.secret_ciphertext:
+            raise ApprovalUnavailable()
+        sync(config, **params)
+        return self.rows(config, params)
 
 
 class ApprovalPrintView(ApprovalEndpoint):
     @extend_schema(request=ApprovalPrintInput, responses={(200, "application/pdf"): OpenApiTypes.BINARY, **ERRORS},
-                   description="重新读取这些审批单，合成一个 PDF，并记下谁打印了哪几张。")
+                   description="把存着的这些审批单合成一个 PDF，并记下谁打印了哪几张。")
     def post(self, request):
         config, params = self.parameters(request, ApprovalPrintInput, request.data)
         content = print_approvals(request, config, params["numbers"])

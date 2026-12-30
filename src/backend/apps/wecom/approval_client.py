@@ -1,4 +1,4 @@
-"""读取企业微信审批单，只读，原始响应不写库。
+"""读取企业微信审批单，只读。存下来的事在 approval_services.py。
 
 https://developer.work.weixin.qq.com/document/path/91816
 https://developer.work.weixin.qq.com/document/path/91983
@@ -12,7 +12,8 @@ from django.views.decorators.debug import sensitive_variables
 from .client import WeComClient, WeComError, _check_result, _valid_text
 from .journal_client import SHANGHAI, field_value, journal_text, label
 
-PASSED = 2
+PROCESSING, PASSED, REVOKED, PAID = 1, 2, 6, 10
+SLIP_STATUSES = {PROCESSING: "审批中", PASSED: "已通过", 3: "已驳回", 4: "已撤销", REVOKED: "通过后撤销", 7: "已删除", PAID: "已支付"}
 PAGE_SIZE = 100
 TYPES = ("报销", "付款")
 ELSEWHERE = "请在企业微信中查看此项"
@@ -185,32 +186,39 @@ class ApprovalClient(WeComClient):
         return result
 
     @sensitive_variables()
-    def numbers(self, start, end, cursor):
-        """这段时间提交、已通过的审批单号。只有单号，不分类型。"""
+    def numbers(self, start, end, cursor, status=None):
+        """这段时间提交的审批单号，可以只要某个状态的。只有单号，不分类型。"""
+        filters = {"filters": [{"key": "sp_status", "value": str(status)}]} if status else {}
         page = self.read("getapprovalinfo", {
-            "starttime": str(start), "endtime": str(end), "new_cursor": cursor, "size": PAGE_SIZE,
-            "filters": [{"key": "sp_status", "value": str(PASSED)}],
-        })
+            "starttime": str(start), "endtime": str(end), "new_cursor": cursor, "size": PAGE_SIZE, **filters})
         found, following = page.get("sp_no_list") or [], page.get("new_next_cursor") or ""
         if (not isinstance(found, list) or len(found) > PAGE_SIZE or not all(_valid_text(row, 64) for row in found)
                 or not isinstance(following, str) or (following and following == cursor)):
             raise invalid_source()
         return list(dict.fromkeys(found)), following
 
+    def every_number(self, start, end, status=None):
+        found, cursor = {}, ""
+        while True:
+            page, cursor = self.numbers(start, end, cursor, status)
+            found.update(dict.fromkeys(page))
+            if not cursor:
+                return list(found)
+
     @sensitive_variables()
     def detail(self, number):
-        """不是报销、付款的返回 None，内容不往外传。"""
+        """不是报销、付款的只返回单号，内容不往外传。"""
         info = self.read("getapprovaldetail", {"sp_no": number}).get("info")
         if (not isinstance(info, dict) or str(info.get("sp_no")) != number or not isinstance(info.get("sp_name"), str)
                 or type(info.get("sp_status")) is not int):
             raise invalid_source()
         if info["sp_name"].strip() not in TYPES:
-            return None
+            return {"number": number, "type": ""}
         try:
             applicant = info.get("applyer") or (info.get("batch_applyer") or [{}])[0]
             steps, copied = process(info)
             return {
-                "number": number, "type": info["sp_name"].strip(), "passed": info["sp_status"] == PASSED,
+                "number": number, "type": info["sp_name"].strip(), "status": info["sp_status"],
                 "submitted_at": int(info["apply_time"]), "user_id": applicant.get("userid") or "",
                 "department_id": int(applicant.get("partyid") or 0),
                 "blocks": form_blocks((info.get("apply_data") or {}).get("contents")),

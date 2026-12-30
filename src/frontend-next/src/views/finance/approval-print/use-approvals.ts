@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import type { Ref } from 'vue';
-import { fetchApprovals, printApprovals } from '@/api/approvalPrint';
+import { fetchSavedApprovals, printApprovals, syncApprovals } from '@/api/approvalPrint';
 import { apiErrorMessage, downloadErrorMessage } from '@/utils/api-error';
 import { printPdf } from '@/utils/print-pdf';
 import { useAuthStore } from '@/stores/auth';
@@ -14,17 +14,20 @@ const DAY = 86400000;
 const daysAgo = (days: number) => shanghaiDate(new Date(Date.now() - days * DAY));
 const recent = (): [string, string] => [daysAgo(6), daysAgo(0)];
 
-/** 一段日期里已通过的报销、付款：读一次，筛选在页面上做；打印时后端会重新读 */
+/** 一段日期里的报销、付款：先显示 ERP 存着的，再向企业微信补新的；筛选在页面上做 */
 export function useApprovals(canPrint: Ref<boolean>) {
   const auth = useAuthStore();
   const dates = ref<[string, string]>(recent());
   const type = ref('');
+  const status = ref('');
   const printed = ref('');
   const keyword = ref('');
   const slips = shallowRef<ApprovalSlip[]>([]);
   const selected = shallowRef<ApprovalSlip[]>([]);
   const loading = ref(false);
+  const syncing = ref(false);
   const error = ref('');
+  const syncError = ref('');
   const printing = ref(false);
   const printError = ref('');
   let request: AbortController | undefined;
@@ -34,36 +37,56 @@ export function useApprovals(canPrint: Ref<boolean>) {
     return slips.value.filter(
       row =>
         (!type.value || row.type === type.value) &&
-        (!printed.value || Boolean(row.printed_at) === (printed.value === 'yes')) &&
+        (!status.value || row.status === status.value) &&
+        (!printed.value || (row.printable && Boolean(row.printed_at) === (printed.value === 'yes'))) &&
         (!text || [row.id, row.applicant, row.reason].some(value => value.toLowerCase().includes(text)))
     );
   });
-  const filtered = computed(() => Boolean(type.value || printed.value || keyword.value.trim()));
+  const filtered = computed(() => Boolean(type.value || status.value || printed.value || keyword.value.trim()));
+
+  /** 没有变化就不换，免得把刚勾的清掉 */
+  function show(found: ApprovalSlip[]) {
+    if (JSON.stringify(found) !== JSON.stringify(slips.value)) slips.value = found;
+  }
 
   async function load() {
     request?.abort();
     slips.value = [];
     selected.value = [];
+    error.value = '';
+    syncError.value = '';
     printError.value = '';
+    loading.value = false;
+    syncing.value = false;
     if (!canPrint.value) return;
     const current = new AbortController();
     request = current;
+    const { signal } = current;
     loading.value = true;
-    error.value = '';
     try {
-      const found = await fetchApprovals(...dates.value, current.signal);
-      if (!current.signal.aborted) slips.value = found;
+      const saved = await fetchSavedApprovals(...dates.value, signal);
+      if (signal.aborted) return;
+      show(saved);
+      loading.value = !saved.length;
+      syncing.value = true;
+      const latest = await syncApprovals(...dates.value, signal);
+      if (!signal.aborted) show(latest);
     } catch (cause) {
-      if (!current.signal.aborted) {
-        error.value = apiErrorMessage(cause, { fallback: '暂时读不到企业微信的审批单，请稍后重试。' });
-      }
+      if (signal.aborted) return;
+      const message = apiErrorMessage(cause, { fallback: '暂时读不到企业微信的审批单，请稍后重试。' });
+      if (slips.value.length) syncError.value = `没有更新成，显示的是上次存下来的。${message}`;
+      else error.value = message;
     } finally {
-      if (!current.signal.aborted) loading.value = false;
+      if (!signal.aborted) {
+        loading.value = false;
+        syncing.value = false;
+      }
     }
   }
 
   function clearFilters() {
     type.value = '';
+    status.value = '';
     printed.value = '';
     keyword.value = '';
   }
@@ -97,12 +120,15 @@ export function useApprovals(canPrint: Ref<boolean>) {
   return {
     dates,
     type,
+    status,
     printed,
     keyword,
     rows,
     selected,
     loading,
+    syncing,
     error,
+    syncError,
     printing,
     printError,
     filtered,

@@ -2,11 +2,13 @@
 import { computed, ref } from 'vue';
 import { Printer } from '@element-plus/icons-vue';
 import { formatDateTime } from '@/utils/format';
+import type { ApprovalSlip } from '@/types/approvalPrint';
 import ListFilters from '@/components/list/list-filters.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListSearch from '@/components/list/list-search.vue';
 import ListTable from '@/components/list/list-table.vue';
 import StatusTag from '@/components/list/status-tag.vue';
+import type { StatusTone } from '@/components/list/status-tone';
 import { useAuthStore } from '@/stores/auth';
 import { shanghaiDate } from '@/views/attendance/attendancePresentation';
 import ListNotice from '../shared/list-notice.vue';
@@ -20,12 +22,15 @@ const canPrint = computed(
 const {
   dates,
   type,
+  status,
   printed,
   keyword,
   rows,
   selected,
   loading,
+  syncing,
   error,
+  syncError,
   printing,
   printError,
   filtered,
@@ -46,6 +51,17 @@ function unavailable(day: Date) {
 function onPick([from, to]: [Date, Date | null]) {
   picked.value = to ? undefined : from;
 }
+
+const statuses: Record<string, StatusTone> = {
+  审批中: 'waiting',
+  已通过: 'done',
+  已支付: 'done',
+  已驳回: 'danger',
+  已撤销: 'neutral',
+  通过后撤销: 'danger',
+  已删除: 'neutral'
+};
+const canChoose = (row: ApprovalSlip) => row.printable;
 
 const time = (seconds: number | null) => (seconds ? formatDateTime(new Date(seconds * 1000).toISOString()) : '—');
 const money = (amount: string | null) =>
@@ -77,6 +93,10 @@ const money = (amount: string | null) =>
           <ElOption value="报销" label="报销" />
           <ElOption value="付款" label="付款" />
         </ElSelect>
+        <ElSelect v-model="status" aria-label="审批状态" :empty-values="[null, undefined]">
+          <ElOption value="" label="全部审批状态" />
+          <ElOption v-for="(_, name) in statuses" :key="name" :value="name" :label="name" />
+        </ElSelect>
         <ElSelect v-model="printed" aria-label="打印情况" :empty-values="[null, undefined]">
           <ElOption value="" label="全部打印情况" />
           <ElOption value="no" label="未打印" />
@@ -86,6 +106,7 @@ const money = (amount: string | null) =>
       </ListFilters>
     </template>
     <template #actions>
+      <span v-if="syncing && !loading" class="self-center text-secondary" role="status">正在更新…</span>
       <ElButton
         type="primary"
         :icon="Printer"
@@ -97,7 +118,10 @@ const money = (amount: string | null) =>
         打印（{{ selected.length }}）
       </ElButton>
     </template>
-    <template #notice><ListNotice :message="printError" retry-text="重新打印" @retry="print" /></template>
+    <template #notice>
+      <ListNotice :message="syncError" retry-text="重新更新" @retry="load" />
+      <ListNotice :message="printError" retry-text="重新打印" @retry="print" />
+    </template>
 
     <ListTable
       whole
@@ -108,11 +132,11 @@ const money = (amount: string | null) =>
       :loading="loading"
       :error="error"
       error-title="审批单读取失败"
-      aria-label="已通过的审批单"
+      aria-label="报销和付款审批单"
       @retry="load"
       @selection-change="selected = $event"
     >
-      <ElTableColumn type="selection" width="48" align="center" fixed="left" />
+      <ElTableColumn type="selection" width="48" align="center" fixed="left" :selectable="canChoose" />
       <ElTableColumn prop="id" label="审批编号" width="136" />
       <ElTableColumn prop="type" label="类型" width="72" />
       <ElTableColumn prop="applicant" label="申请人" width="96" show-overflow-tooltip />
@@ -123,6 +147,11 @@ const money = (amount: string | null) =>
       <ElTableColumn label="金额" width="120" align="right">
         <template #default="{ row }">{{ money(row.amount) }}</template>
       </ElTableColumn>
+      <ElTableColumn label="审批状态" width="104">
+        <template #default="{ row }">
+          <StatusTag :tone="statuses[row.status] ?? 'neutral'" :label="row.status" />
+        </template>
+      </ElTableColumn>
       <ElTableColumn label="提交时间" width="144">
         <template #default="{ row }">{{ time(row.submitted_at) }}</template>
       </ElTableColumn>
@@ -131,7 +160,9 @@ const money = (amount: string | null) =>
       </ElTableColumn>
       <ElTableColumn label="打印情况" width="96">
         <template #default="{ row }">
+          <template v-if="!row.printable">—</template>
           <StatusTag
+            v-else
             :tone="row.printed_at ? 'done' : 'neutral'"
             :label="row.printed_at ? '已打印' : '未打印'"
             :title="row.printed_at ? `${row.printed_by} ${formatDateTime(row.printed_at)}` : undefined"
@@ -139,7 +170,7 @@ const money = (amount: string | null) =>
         </template>
       </ElTableColumn>
       <template #empty>
-        <strong class="text-ink font-600">{{ filtered ? '没有匹配的审批单' : '这几天没有已通过的报销或付款' }}</strong>
+        <strong class="text-ink font-600">{{ filtered ? '没有匹配的审批单' : '这几天没有报销或付款' }}</strong>
         <ElButton v-if="filtered" @click="clearFilters">清除筛选</ElButton>
       </template>
     </ListTable>

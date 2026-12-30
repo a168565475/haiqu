@@ -66,6 +66,23 @@ class WeComJournalDay(TimeStampedModel):
         ]
 
 
+class WeComApproval(TimeStampedModel):
+    """读过的审批单，免得每次都向企业微信重取。报销、付款以外的只记单号，不存内容。"""
+
+    corp_id = models.CharField(max_length=100)
+    number = models.CharField(max_length=64)
+    type = models.CharField(max_length=20, blank=True)
+    status = models.PositiveSmallIntegerField(null=True)
+    submitted_at = models.DateTimeField(null=True)
+    content_ciphertext = models.TextField(blank=True)  # 里面有银行卡号，加密存
+
+    class Meta:
+        db_table = "wecom_approval"
+        default_permissions = ()
+        constraints = [models.UniqueConstraint(fields=("corp_id", "number"), name="wecom_approval_number_unique")]
+        indexes = [models.Index(fields=("corp_id", "submitted_at"), name="wecom_approval_submitted_idx")]
+
+
 class WeComBinding(TimeStampedModel):
     corp_id = models.CharField(max_length=100)
     user_id = models.CharField(max_length=64)

@@ -12,7 +12,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Flowable, LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
-from .approval_client import attachment_text, moment
+from .approval_client import SLIP_STATUSES, attachment_text, moment
 
 COMPANY = "浙江嗨趣休闲用品"
 FONT_DIR = Path(__file__).resolve().parent.parent / "procurement" / "fonts"
@@ -149,7 +149,7 @@ def _process(slip):
     widths = (LABEL, 207 / 652, 327 / 652)
     columns = _grid([[_cell(text, CENTER) for text in ("审批节点", "处理人", "操作记录")]], widths)
     columns.keepWithNext = True
-    story = [_heading("审批流程-已通过"), columns]
+    story = [_heading(f"审批流程-{SLIP_STATUSES[slip['status']]}"), columns]
     for step in slip["steps"]:
         head = "\n".join(part for part in (step["kind"], step["status"]) if part)
         rows = [[_cell(head if not index else "", CENTER), _cell(row["name"], CENTER), _cell(_operation(row), CENTER)]
@@ -178,7 +178,7 @@ def _plain(rows, widths):
 def _slip(slip, printed_by, printed_at):
     basics = [[_cell("申请人", CENTER), _cell(slip["name"]), _cell("申请人部门", CENTER), _cell(slip["department"])],
               [_cell("提交时间", CENTER), _cell(f"{moment(slip['submitted_at']):%Y/%m/%d %H:%M}"),
-               _cell("当前审批状态", CENTER), _cell("已通过")]]
+               _cell("当前审批状态", CENTER), _cell(SLIP_STATUSES[slip["status"]])]]
     return [
         SlipStart(slip["number"]), _cell(slip["type"], TITLE), Spacer(1, 4 * mm),
         _plain([[_cell(COMPANY), _cell(f"审批编号：{slip['number']}", RIGHT)]], (.5, .5)),

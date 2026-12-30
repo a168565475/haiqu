@@ -30,6 +30,8 @@ const slip = (id: string, more: Partial<ApprovalSlip> = {}): ApprovalSlip => ({
   reason: '购买材料',
   amount: '1659.00',
   submitted_at: 1797004800 + Number(id),
+  status: '已通过',
+  printable: true,
   passed_at: 1797008400,
   printed_at: null,
   printed_by: '',
@@ -39,6 +41,20 @@ const failure = (status: number, data: unknown) =>
   new AxiosError('失败', undefined, undefined, undefined, { status, data } as AxiosResponse);
 
 let wrapper: VueWrapper;
+let stored: ApprovalSlip[];
+let latest: ApprovalSlip[];
+let sync: () => Promise<ApprovalSlip[]>;
+let printing: () => Promise<Blob>;
+const prints = () =>
+  vi
+    .mocked(apiClient.post)
+    .mock.calls.filter(([url]) => url.endsWith('print/'))
+    .map(call => call[1]);
+const syncs = () =>
+  vi
+    .mocked(apiClient.post)
+    .mock.calls.filter(([url]) => !url.endsWith('print/'))
+    .map(call => call[1]);
 const table = () => wrapper.findComponent(ElTable as Component);
 const shown = () => (table().props() as { data: ApprovalSlip[] }).data.map(row => row.id);
 async function choose(...ids: string[]) {
@@ -62,53 +78,82 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-30T04:00:00Z'), toFake: ['Date'] });
   access.permission = 'wecom.print_approval';
   vi.mocked(printPdf).mockReset();
-  vi.mocked(apiClient.post).mockReset();
+  latest = [
+    slip('3', { type: '付款', applicant: '测试乙', amount: null }),
+    slip('2', { printed_at: '2026-12-29T02:00:00Z', printed_by: '测试丙' }),
+    slip('1')
+  ];
+  stored = latest;
+  printing = async () => new Blob(['%PDF']);
   vi.mocked(apiClient.get)
     .mockReset()
-    .mockImplementation(async (_, options) =>
-      (options!.params as { cursor: string }).cursor
-        ? { data: { data: [slip('3', { type: '付款', applicant: '测试乙', amount: null })], next_cursor: '' } }
-        : {
-            data: {
-              data: [slip('1'), slip('2', { printed_at: '2026-12-29T02:00:00Z', printed_by: '测试丙' })],
-              next_cursor: 'n'
-            }
-          }
-    );
+    .mockImplementation(async () => ({ data: { data: stored } }));
+  vi.mocked(apiClient.post)
+    .mockReset()
+    .mockImplementation(async url => ({ data: url.endsWith('print/') ? await printing() : { data: await sync() } }));
+  sync = async () => latest;
 });
 afterEach(() => {
   wrapper.unmount();
   vi.useRealTimers();
 });
 
-it('打开就读最近七天的全部页，筛选默认都不勾', async () => {
+it('先显示存着的，再补上新的，筛选默认都不勾', async () => {
+  stored = latest.slice(1);
+  let finish = () => {};
+  sync = () =>
+    new Promise(resolve => {
+      finish = () => resolve(latest);
+    });
   await open();
-  expect(vi.mocked(apiClient.get).mock.calls.map(([, options]) => options!.params)).toEqual([
-    { start: '2026-12-24', end: '2026-12-30', cursor: '' },
-    { start: '2026-12-24', end: '2026-12-30', cursor: 'n' }
-  ]);
+  expect(vi.mocked(apiClient.get).mock.calls[0][1]!.params).toEqual({ start: '2026-12-24', end: '2026-12-30' });
+  expect(syncs()).toEqual([{ start: '2026-12-24', end: '2026-12-30' }]);
+  expect(shown()).toEqual(['2', '1']);
+  expect(wrapper.text()).toContain('正在更新…');
+  finish();
+  await flushPromises();
   expect(shown()).toEqual(['3', '2', '1']);
+  expect(wrapper.text()).not.toContain('正在更新…');
   expect(wrapper.text()).toContain('1,659.00');
-  expect(wrapper.text()).toContain('共 3 条');
   expect(button(wrapper, '打印（0）').attributes('disabled')).toBeDefined();
+});
+
+it('更新时没有变化，刚勾的不会掉', async () => {
+  let finish = () => {};
+  sync = () =>
+    new Promise(resolve => {
+      finish = () => resolve(latest.map(row => ({ ...row })));
+    });
+  await open();
+  await choose('1');
+  finish();
+  await flushPromises();
+  expect(button(wrapper, '打印（1）').attributes('disabled')).toBeUndefined();
+});
+
+it('看得到审批状态，没通过的勾不了，也能按状态筛', async () => {
+  latest = [slip('2', { status: '审批中', printable: false, passed_at: null }), slip('1')];
+  stored = latest;
+  await open();
+  expect(wrapper.text()).toContain('审批中');
+  const boxes = wrapper.findAll('.el-table__body input[type="checkbox"]');
+  expect(boxes.map(box => box.attributes('disabled') !== undefined)).toEqual([true, false]);
+  wrapper.findAllComponents(ElSelect as Component)[1].vm.$emit('update:modelValue', '审批中');
+  await flushPromises();
+  expect(shown()).toEqual(['2']);
 });
 
 it('按表格的顺序打印勾选的，打完标成已打印', async () => {
   await open();
-  vi.mocked(apiClient.post).mockResolvedValue({ data: new Blob(['%PDF']) });
   await choose('1', '3');
   await click(wrapper, '打印（2）');
-  expect(vi.mocked(apiClient.post).mock.calls[0].slice(0, 2)).toEqual([
-    '/api/v1/wecom/approvals/print/',
-    { numbers: ['3', '1'] }
-  ]);
+  expect(prints()).toEqual([{ numbers: ['3', '1'] }]);
   expect(printPdf).toHaveBeenCalledOnce();
   expect(wrapper.text()).not.toContain('未打印');
 });
 
 it('换了筛选要重新勾，不会把看不见的打出来', async () => {
   await open();
-  vi.mocked(apiClient.post).mockResolvedValue({ data: new Blob(['%PDF']) });
   await choose('1', '3');
   wrapper.findAllComponents(ElSelect as Component)[0].vm.$emit('update:modelValue', '付款');
   await flushPromises();
@@ -116,12 +161,12 @@ it('换了筛选要重新勾，不会把看不见的打出来', async () => {
   expect(button(wrapper, '打印（0）').attributes('disabled')).toBeDefined();
   await choose('3');
   await click(wrapper, '打印（1）');
-  expect(vi.mocked(apiClient.post).mock.calls[0][1]).toEqual({ numbers: ['3'] });
+  expect(prints()).toEqual([{ numbers: ['3'] }]);
 });
 
 it('能只看未打印的，筛不到时可以清除', async () => {
   await open();
-  wrapper.findAllComponents(ElSelect as Component)[1].vm.$emit('update:modelValue', 'no');
+  wrapper.findAllComponents(ElSelect as Component)[2].vm.$emit('update:modelValue', 'no');
   await flushPromises();
   expect(shown()).toEqual(['3', '1']);
   await wrapper.find('input[placeholder="审批编号、申请人、事由"]').setValue('没有这个人');
@@ -135,9 +180,9 @@ it('打印失败时说清是哪张，不标已打印', async () => {
   const reason = '审批单 1 不是已通过的报销或付款，请重新查询后再选。';
   const body = JSON.stringify({ error: { message: reason } });
   // jsdom 的 Blob 没有 text()，浏览器都有，这里补上
-  vi.mocked(apiClient.post).mockRejectedValue(
-    failure(400, Object.assign(new Blob([body]), { text: async () => body }))
-  );
+  printing = async () => {
+    throw failure(400, Object.assign(new Blob([body]), { text: async () => body }));
+  };
   await choose('1');
   await click(wrapper, '打印（1）');
   expect(wrapper.text()).toContain(reason);
@@ -145,17 +190,31 @@ it('打印失败时说清是哪张，不标已打印', async () => {
   expect(wrapper.text()).toContain('未打印');
 });
 
-it('企业微信读不到时说明原因，可以重试；换日期会重新读', async () => {
-  vi.mocked(apiClient.get).mockRejectedValueOnce(
-    failure(502, { error: { message: '请管理员检查可调用接口的应用。' } })
-  );
+it('企业微信读不到时，存着的照样能看能打，并说明原因', async () => {
+  sync = async () => {
+    throw failure(502, { error: { message: '请管理员检查可调用接口的应用。' } });
+  };
   await open();
-  expect(wrapper.text()).toContain('请管理员检查可调用接口的应用。');
+  expect(shown()).toHaveLength(3);
+  expect(wrapper.text()).toContain('没有更新成，显示的是上次存下来的。请管理员检查可调用接口的应用。');
+  sync = async () => latest;
+  await click(wrapper, '重新更新');
+  expect(wrapper.text()).not.toContain('没有更新成');
+});
+
+it('一张都没存又读不到时，可以重新加载；换日期会重新读', async () => {
+  stored = [];
+  sync = async () => {
+    throw failure(502, { error: { message: '请过一分钟再试。' } });
+  };
+  await open();
+  expect(wrapper.text()).toContain('请过一分钟再试。');
+  sync = async () => latest;
   await click(wrapper, '重新加载');
   expect(shown()).toHaveLength(3);
   wrapper.findComponent(ElDatePicker as Component).vm.$emit('update:modelValue', ['2026-12-01', '2026-12-05']);
   await flushPromises();
-  expect(vi.mocked(apiClient.get).mock.lastCall![1]!.params).toMatchObject({ start: '2026-12-01', end: '2026-12-05' });
+  expect(syncs().at(-1)).toEqual({ start: '2026-12-01', end: '2026-12-05' });
 });
 
 it('没有权限就不读', async () => {
@@ -164,4 +223,5 @@ it('没有权限就不读', async () => {
   expect(wrapper.text()).toContain('无权打印审批单');
   expect(findButton(wrapper, '打印（0）')).toBeUndefined();
   expect(apiClient.get).not.toHaveBeenCalled();
+  expect(apiClient.post).not.toHaveBeenCalled();
 });

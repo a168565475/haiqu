@@ -1,5 +1,7 @@
-"""审批单打印：现读现打，内容不落库；操作记录只记单号和谁打的。"""
-from datetime import datetime, time
+"""审批单打印。读过的加密存在 ERP，只向企业微信要新的和还没批完的；操作记录只记单号和谁打的。"""
+import json
+from datetime import datetime, time, timedelta
+from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
 from django.core.cache import caches
@@ -11,14 +13,20 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from apps.access_control.module_policy import has_permission
 from apps.audit.models import AuditLog
 from apps.core.audit import write_audit_log
-from .approval_client import SHANGHAI, ApprovalClient
+from .approval_client import PAID, PASSED, PROCESSING, REVOKED, SHANGHAI, SLIP_STATUSES, TYPES, ApprovalClient, moment
 from .approval_pdf import approval_pdf
 from .client import CACHE_ERRORS, WeComError
+from .credentials import CredentialError, decrypt_secret, encrypt_secret
 from .journal_selectors import member_directory
-from .models import WeComDepartmentMapping, WeComDirectorySnapshot
+from .models import WeComApproval, WeComDepartmentMapping, WeComDirectorySnapshot
 
 PERMISSION = "wecom.print_approval"
 AUDIT = {"object_type": "WECOM_APPROVAL", "action": "PRINT"}
+PRINTABLE = (PASSED, PAID)
+BATCH = 100
+# 出纳常在通过以后才补“已付”的备注，实际见过隔将近一天的
+REMARKS_WITHIN = timedelta(days=3)
+CHECK_EVERY = timedelta(hours=1)
 
 
 def require_approval_access(request):
@@ -75,44 +83,99 @@ def fill_names(client, slips):
     return slips
 
 
+def bounds(start, end):
+    return (datetime.combine(start, time.min, SHANGHAI), datetime.combine(end + timedelta(days=1), time.min, SHANGHAI))
+
+
+@sensitive_variables()
+def save(corp_id, slips):
+    WeComApproval.objects.bulk_create([WeComApproval(
+        corp_id=corp_id, number=slip["number"], type=slip["type"], status=slip.get("status"),
+        submitted_at=moment(slip["submitted_at"]) if slip["type"] else None,
+        content_ciphertext=encrypt_secret(json.dumps(slip, ensure_ascii=False, default=str)) if slip["type"] else "",
+    ) for slip in slips], update_conflicts=True, unique_fields=["corp_id", "number"],
+        update_fields=["type", "status", "submitted_at", "content_ciphertext", "updated_at"])
+
+
+@sensitive_variables()
+def opened(row):
+    """存着的内容。换过密钥、解不开的当作没存过。"""
+    try:
+        return json.loads(decrypt_secret(row.content_ciphertext))
+    except CredentialError:
+        return None
+
+
+def last_step(slip):
+    return max((row["at"] for step in slip["steps"] for row in step["people"]), default=0)
+
+
+def outdated(row, revoked):
+    """存着的这张要不要再向企业微信读一次。"""
+    if not row.type:
+        return False
+    slip = opened(row)
+    if slip is None or row.status == PROCESSING or revoked and row.status != REVOKED:
+        return True
+    return (row.updated_at < moment(last_step(slip)) + REMARKS_WITHIN
+            and timezone.now() - row.updated_at >= CHECK_EVERY)
+
+
+@sensitive_variables()
+def sync(config, start, end):
+    """补上没读过的，更新还没批完的、刚批完可能还会补备注的和通过后又撤销的；其余存着的不再读。"""
+    client = ApprovalClient(config)
+    first, last = (int(at.timestamp()) for at in bounds(start, end))
+    numbers = client.every_number(first, last - 1)
+    revoked = set(client.every_number(first, last - 1, REVOKED))
+    saved = {row.number: row for row in WeComApproval.objects.filter(corp_id=client.corp_id, number__in=numbers)}
+    wanted = [number for number in numbers
+              if number not in saved or outdated(saved[number], number in revoked)]
+    for at in range(0, len(wanted), BATCH):
+        # 读一批存一批，中途断了下次接着来
+        slips = client.details(wanted[at:at + BATCH])
+        fill_names(client, [slip for slip in slips if slip["type"]])
+        save(client.corp_id, slips)
+
+
 def summary(slip, printed):
     fields = [block for block in slip["blocks"] if block["kind"] == "field"]
     amounts = [row["amount"] for row in sorted(fields, key=lambda row: row["control"] != "Total")
                if row.get("amount") is not None]
+    done = slip["status"] in PRINTABLE
     return {
         "id": slip["number"], "type": slip["type"], "applicant": slip["name"], "department": slip["department"],
         "reason": next((row["text"] for row in fields if "事由" in row["title"]), ""),
-        "amount": amounts[0] if amounts else None, "submitted_at": slip["submitted_at"],
-        "passed_at": max((row["at"] for step in slip["steps"] for row in step["people"]), default=0) or None,
+        "amount": Decimal(amounts[0]) if amounts else None, "submitted_at": slip["submitted_at"],
+        "status": SLIP_STATUSES.get(slip["status"], "其他"), "printable": done,
+        "passed_at": last_step(slip) or None if done else None,
         "printed_at": printed.occurred_at if printed else None,
         "printed_by": printed.actor_name_snapshot if printed else "",
     }
 
 
 @sensitive_variables()
-def approval_page(config, start, end, cursor):
-    client = ApprovalClient(config)
-    first = int(datetime.combine(start, time.min, SHANGHAI).timestamp())
-    last = int(datetime.combine(end, time.min, SHANGHAI).timestamp()) + 86400 - 1
-    numbers, following = client.numbers(first, last, cursor)
-    slips = fill_names(client, [slip for slip in client.details(numbers) if slip and slip["passed"]])
-    ids = {audit_id(client.corp_id, slip["number"]): slip["number"] for slip in slips}
+def saved_approvals(config, start, end):
+    first, last = bounds(start, end)
+    rows = WeComApproval.objects.filter(corp_id=config.corp_id, type__in=TYPES, submitted_at__gte=first, submitted_at__lt=last)
+    slips = [slip for slip in map(opened, rows.order_by("-submitted_at", "-number")) if slip]
+    ids = {audit_id(config.corp_id, slip["number"]): slip["number"] for slip in slips}
     logs = AuditLog.objects.filter(**AUDIT, object_id__in=ids).order_by("occurred_at", "id")
     printed = {ids[log.object_id]: log for log in logs}
-    return {"data": [summary(slip, printed.get(slip["number"])) for slip in slips], "next_cursor": following}
+    return [summary(slip, printed.get(slip["number"])) for slip in slips]
 
 
 @sensitive_variables()
 def print_approvals(request, config, numbers):
-    client = ApprovalClient(config)
-    slips = client.details(numbers)
-    changed = [number for number, slip in zip(numbers, slips, strict=True) if not slip or not slip["passed"]]
-    if changed:
-        raise ValidationError({"numbers": f"审批单 {'、'.join(changed)} 不是已通过的报销或付款，请重新查询后再选。"})
-    fill_names(client, slips)
-    content = approval_pdf(slips, printed_by=request.employee.display_name, printed_at=timezone.now())
+    rows = WeComApproval.objects.filter(corp_id=config.corp_id, number__in=numbers, type__in=TYPES, status__in=PRINTABLE)
+    slips = {row.number: opened(row) for row in rows}
+    missing = [number for number in numbers if not slips.get(number)]
+    if missing:
+        raise ValidationError({"numbers": f"审批单 {'、'.join(missing)} 不是已通过的报销或付款，请重新查询后再选。"})
+    content = approval_pdf([slips[number] for number in numbers],
+                           printed_by=request.employee.display_name, printed_at=timezone.now())
     with transaction.atomic():
-        for slip in slips:
-            write_audit_log(**AUDIT, object_id=audit_id(client.corp_id, slip["number"]), actor_employee=request.employee,
-                            after_data={"number": slip["number"], "type": slip["type"]}, request=request)
+        for number in numbers:
+            write_audit_log(**AUDIT, object_id=audit_id(config.corp_id, number), actor_employee=request.employee,
+                            after_data={"number": number, "type": slips[number]["type"]}, request=request)
     return content

@@ -3,79 +3,71 @@ import { computed } from 'vue';
 import { formatQuantity } from '@/utils/format';
 import type { FinishedOverviewShippedMonth } from '@/types/finishedOverview';
 
-const props = defineProps<{ months: FinishedOverviewShippedMonth[] }>();
+const props = defineProps<{ months: FinishedOverviewShippedMonth[]; currentMonth: string }>();
 const peak = computed(() => Math.max(1, ...props.months.map(row => row.quantity)));
 </script>
 
 <template>
-  <figure aria-label="近十二个月每月出库数量">
-    <figcaption>近 12 个月</figcaption>
-    <ol>
-      <li v-for="row in months" :key="row.month">
-        <div class="volume">
-          <b>{{ formatQuantity(row.quantity) }}</b>
-          <i :style="{ height: `${(row.quantity / peak) * 76}px` }" aria-hidden="true"></i>
-        </div>
-        <time :datetime="row.month">{{ row.month }}</time>
-      </li>
-    </ol>
+  <figure class="shipped-chart" aria-label="近十二个月每月出库数量">
+    <div
+      v-for="row in months"
+      :key="row.month"
+      class="chart-month"
+      :title="`${row.month}&emsp;${formatQuantity(row.quantity)} 件`"
+    >
+      <i
+        :class="{ 'chart-current': row.month === currentMonth }"
+        :style="{ height: `${(row.quantity / peak) * 100}px` }"
+      ></i>
+      <time :datetime="row.month">{{ Number(row.month.slice(5)) }}月</time>
+    </div>
   </figure>
 </template>
 
 <style scoped lang="scss">
-figure {
-  margin: 16px 0 4px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--erp-color-border);
-}
-
-figcaption {
-  color: var(--erp-color-text-secondary);
-}
-
-ol {
+.shipped-chart {
   display: grid;
+  height: 128px;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  row-gap: 12px;
-  text-align: center;
+  align-items: end;
+  gap: 9px;
 }
 
-.volume {
+.chart-month {
   display: flex;
-  height: 104px;
+  height: 100%;
   flex-direction: column;
-  align-items: center;
   justify-content: flex-end;
-  gap: 4px;
-  border-bottom: 1px solid var(--erp-color-border-strong);
-
-  b {
-    font-weight: 500;
-  }
+  text-align: center;
 
   i {
-    width: min(45%, 48px);
-    border-radius: 3px 3px 0 0;
-    background: var(--erp-color-brand);
+    border-radius: 5px 5px 2px 2px;
+    background: var(--erp-color-brand-light-7);
+  }
+
+  .chart-current {
+    background: var(--erp-color-info);
+  }
+
+  time {
+    margin-top: 5px;
+    color: var(--erp-color-text-muted);
+    font-size: 12px;
+    white-space: nowrap;
   }
 }
 
-time {
-  display: block;
-  margin-top: 4px;
-  color: var(--erp-color-text-secondary);
-  font-size: 12px;
+@container (width < 440px) {
+  .shipped-chart {
+    gap: 3px;
+  }
 }
 
-@container (max-width: 820px) {
-  ol {
+@container (width < 350px) {
+  .shipped-chart {
+    height: auto;
     grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-}
-
-@container (max-width: 430px) {
-  ol {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: 128px;
   }
 }
 </style>

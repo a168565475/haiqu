@@ -73,9 +73,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const periodBtn = (label: string) => wrapper.findAll('.periods button').find(btn => btn.text().includes(label))!;
-const summary = () => wrapper.get('.summary').text().replace(/\s/g, '');
 const saveButton = () => wrapper.findAll('[role="dialog"] button').find(btn => btn.text() === '保存')!;
+const readyCards = () => wrapper.findAll('.column-ready .order-card');
+const detail = () => wrapper.get('.order-detail');
 
 describe('成品概况页', () => {
   it('加载中仍保留页签和页头操作，不把未返回的数量当作零', async () => {
@@ -84,96 +84,119 @@ describe('成品概况页', () => {
     expect(wrapper.find('[aria-busy="true"]').exists()).toBe(true);
     expect(wrapper.get('.overview-header button').text()).toBe('成品入库');
     expect(wrapper.get('.overview-header nav').text()).toBe('库存汇总');
-    expect(wrapper.find('.summary').exists()).toBe(false);
+    expect(wrapper.find('.board-summary').exists()).toBe(false);
   });
 
-  it('默认这周，五段数量和截止日常显，切换后汇总、明细和空态同步变化', async () => {
+  it('汇总和分栏来自同一批订单，能出不包含做完没出的旧单，也不包含只在库的多余数量', async () => {
+    const data = sampleOverview();
+    const [legacy, task, full, future] = data.orders;
+    data.orders = [
+      { ...task, stock: 700, extra: 100 },
+      full,
+      future,
+      { ...legacy, leftover: true, need: legacy.ready, short: 0 },
+      { ...future, period: 'week', key: 'T9201', number: 'T9201', need: 350 },
+      { ...future, period: 'late', key: 'T9202', number: 'T9202', need: 270 }
+    ];
+    api.overview.mockResolvedValue(data);
     await render();
-    expect(summary()).toContain('这周要出1,300件货够了1张还差货1张在库能出1,100还差200');
-    expect(summary()).toContain('在库5,000件3,200件放了90天以上');
-    expect(wrapper.findAll('.periods button')).toHaveLength(5);
-    expect(periodBtn('过了日期').text().replace(/\s/g, '')).toContain('过了日期1张还差货1张');
-    expect(periodBtn('这周').attributes('aria-pressed')).toBe('true');
-    expect(periodBtn('这周').text()).toContain('到 1/3');
-    expect(periodBtn('下周').text()).toContain('到 1/10');
-    expect(wrapper.findAll('.order-row')).toHaveLength(2);
-
-    await periodBtn('过了日期').trigger('click');
-    expect(periodBtn('过了日期').attributes('aria-pressed')).toBe('true');
-    expect(summary()).toContain('在库能出500还差400');
-    expect(wrapper.findAll('.order-row')).toHaveLength(1);
-    expect(wrapper.get('.order-row').text()).toContain('T8999');
-    expect(periodBtn('这周').text().replace(/\s/g, '')).toContain('1,300件能出1,100差200');
-
-    await periodBtn('下周').trigger('click');
-    expect(wrapper.findAll('.order-row')).toHaveLength(0);
-    expect(wrapper.text()).toContain('这段时间没有要出的货');
-  });
-
-  it('点单号展开楼层、库位、品名、颜色、数量和备注，换时段后收起', async () => {
-    await render();
-    const [first, second] = wrapper.findAll('button.order-row');
-    expect(first.findAll('.floor').map(floor => floor.text().replace(/\s/g, ''))).toEqual([
-      '一楼400TEST-A2',
-      '四楼200'
+    expect(wrapper.findAll('.summary-tile').map(tile => tile.text().replace(/\s/g, ''))).toEqual([
+      '现在能出1,1002张',
+      '这周没货3501张',
+      '过期没货2701张',
+      '放了3个月以上3,200占库存64%'
     ]);
-    expect(wrapper.find('.detail-row').exists()).toBe(false);
-    await first.trigger('click');
-    expect(first.attributes('aria-expanded')).toBe('true');
-    const cells = wrapper.findAll('.detail-row td').map(cell => cell.text());
-    expect(cells).toEqual(['一楼 TEST-A2', '测试款乙', '试验蓝', '400', '四楼', '测试款乙', '试验灰', '200']);
-    expect(wrapper.text()).not.toContain('未分库位');
-    await second.trigger('click');
-    expect(wrapper.text()).toContain('先发这一批');
-    await periodBtn('没定日期').trigger('click');
-    await periodBtn('这周').trigger('click');
-    expect(wrapper.find('.detail-row').exists()).toBe(false);
+    expect(readyCards()).toHaveLength(2);
+    expect(wrapper.get('.column-week .card-name').text()).toBe(future.products);
+    expect(wrapper.get('.column-late .card-amount b').text()).toBe('270');
+    expect(wrapper.text()).not.toContain(legacy.number);
+    expect(wrapper.get('.old-entry').text()).toBe('做完没出的旧单 1 张');
+    await wrapper.get('.old-entry').trigger('click');
+    expect(wrapper.get('[role="dialog"] .card-identity').text()).toContain(legacy.number);
+    await wrapper.get('[role="dialog"] .card-detail').trigger('click');
+    expect(detail().text()).toContain(legacy.number);
+    expect(detail().text()).toContain('改日期');
   });
 
-  it('权限隐藏：无出库/改日期/出库记录权限时隐藏对应按钮和整块区域', async () => {
+  it('先品名后单号，卡片只显示楼层合计，点击楼层打开库位、颜色和数量明细', async () => {
+    await render();
+    const [first, second, late] = readyCards();
+    expect(first.get('.card-name').text()).toBe('测试款乙');
+    expect(first.get('.card-identity').text()).toContain('HTT9001');
+    expect(first.findAll('.card-floor').map(floor => floor.text().replace(/\s/g, ''))).toEqual(['四楼200', '一楼400']);
+    expect(first.text()).toContain('还差 200');
+    expect(second.text()).toContain('全部能出');
+    expect(late.get('.card-overdue').text()).toBe('12月20日');
+    expect(wrapper.text()).not.toContain('先发这一批');
+    expect(wrapper.text()).not.toContain('TEST-A2');
+    expect(wrapper.text()).not.toContain('订了');
+    expect(first.get('button.card-detail').attributes('aria-haspopup')).toBe('dialog');
+    await first.get('.card-floor').trigger('click');
+    expect(wrapper.get('[role="dialog"]').text()).toContain('订单明细');
+    expect(detail().text()).toContain('出货日 2037-12-31');
+    expect(detail().get('dl').text().replace(/\s/g, '')).toBe('订了1,000已出200在库600还差200');
+    expect(
+      detail()
+        .findAll('td')
+        .map(cell => cell.text())
+    ).toEqual(['一楼 TEST-A2', '试验蓝', '400', '四楼', '试验灰', '200']);
+    expect(detail().text()).not.toContain('未分库位');
+    expect(detail().text()).not.toContain('改日期');
+  });
+
+  it('空栏保留，以后要出在本栏打开，没货仍能看备注和改日期', async () => {
+    const data = sampleOverview();
+    const future = data.orders[3];
+    data.orders = [{ ...future, products: '', task_id: null, legacy_id: 'legacy-5', note: '测试备注' }];
+    api.overview.mockResolvedValue(data);
+    await render();
+    expect(wrapper.findAll('.column-empty')).toHaveLength(3);
+    expect(wrapper.find('.order-card').exists()).toBe(false);
+    await wrapper.get('.column-week .column-later').trigger('click');
+    expect(wrapper.get('.column-week .order-card').text()).toContain(future.number);
+    expect(wrapper.find('.card-outbound').exists()).toBe(false);
+    await wrapper.get('.card-detail').trigger('click');
+    expect(detail().get('h2').text()).toBe(future.number);
+    expect(detail().text()).toContain('当前没有在库批次');
+    expect(detail().text()).toContain('测试备注');
+    expect(detail().text()).toContain('改日期');
+  });
+
+  it('没有权限时隐藏出库和改日期，shipped 为空时下面只剩库存', async () => {
     auth.hasPermission.mockReturnValue(false);
     api.overview.mockResolvedValue(sampleOverview({ shipped: null }));
     await render();
-
-    expect(wrapper.text()).not.toContain('改日期');
-    expect(wrapper.findAll('.ops button')).toHaveLength(0);
-    expect(wrapper.find('section[aria-label="已出库"]').exists()).toBe(false);
-
-    // 有出库权限但库存为 0 的单不显示出库按钮
-    wrapper.unmount();
-    auth.hasPermission.mockImplementation((code: string) => code === 'inventory.add_finishedgoodsoutbound');
-    api.overview.mockResolvedValue(sampleOverview());
-    await render();
-    expect(wrapper.text()).not.toContain('改日期');
-    expect(wrapper.findAll('.outbound')).toHaveLength(2);
-    await periodBtn('以后').trigger('click');
-    expect(wrapper.findAll('.ops button')).toHaveLength(0);
+    expect(wrapper.find('.card-outbound').exists()).toBe(false);
+    expect(wrapper.find('[aria-label="已出库"]').exists()).toBe(false);
+    expect(wrapper.findAll('.board-panel')).toHaveLength(1);
+    expect(wrapper.get('.board-panel').attributes('aria-label')).toBe('库存');
+    await readyCards()[1].get('.card-detail').trigger('click');
+    expect(detail().text()).toContain('先发这一批');
+    expect(detail().text()).not.toContain('改日期');
   });
 
-  it('点出库按任务单和旧单分别带参数跳转，点最近出库跳出库单详情', async () => {
+  it('出库按钮不打开明细，分别带任务单或全部批次跳转，最近出库进入对应出库单', async () => {
     await render();
-    const rows = wrapper.findAll('.plan .item');
-    await rows[0].get('.outbound').trigger('click');
+    const rows = readyCards();
+    await rows[0].get('.card-outbound').trigger('click');
     expect(router.push).toHaveBeenCalledWith({
       name: 'finished-goods-outbound-new',
       query: { production_task_id: 'task-1' }
     });
-
-    await rows[1].get('.outbound').trigger('click');
+    await rows[2].get('.card-outbound').trigger('click');
     expect(router.push).toHaveBeenCalledWith({
       name: 'finished-goods-outbound-new',
-      query: { receipt_ids: 'rec-9' }
+      query: { receipt_ids: 'rec-1,rec-2' }
     });
-
-    expect(wrapper.find('.detail-row').exists()).toBe(false);
-    await wrapper.get('section[aria-label="已出库"] button.recent').trigger('click');
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    await wrapper.get('[aria-label="已出库"] button.panel-row').trigger('click');
     expect(router.push).toHaveBeenCalledWith({
       name: 'finished-goods-outbound-detail',
       params: { outboundId: 'out-0' }
     });
   });
 
-  it('改日期：读取旧单带 ETag 保存并刷新；412 冲突提示重新打开', async () => {
+  it('旧单从明细改日期，带 ETag 保存后刷新，412 冲突禁止继续提交', async () => {
     const data = {
       id: 'legacy-2',
       order_number: 'T9002',
@@ -186,65 +209,123 @@ describe('成品概况页', () => {
     api.patchLegacy.mockResolvedValue({ data: { ...data, order_quantity: 600, closed: true }, etag: '"v2"' });
     await render();
 
-    // 第一行是任务单，没有改日期；第二行是旧单，有改日期
-    const rows = wrapper.findAll('.plan .item');
-    expect(rows[0]!.text()).not.toContain('改日期');
-    expect(rows[1]!.get('.ops button:last-child').text()).toBe('改日期');
-    await rows[1]!.get('.ops button:last-child').trigger('click');
-    await flushPromises();
+    async function edit() {
+      await readyCards()[1].get('.card-detail').trigger('click');
+      await detail().get('button').trigger('click');
+      await flushPromises();
+    }
 
+    await edit();
     expect(api.getLegacy).toHaveBeenCalledWith('legacy-2');
-    const dialog = wrapper.get('[role="dialog"]');
-    await dialog.get('input[inputmode="numeric"]').setValue('600');
-    await dialog.get('input[type="checkbox"]').setValue(true);
+    await wrapper.get('input[inputmode="numeric"]').setValue('600');
+    await wrapper.get('input[type="checkbox"]').setValue(true);
     await saveButton().trigger('click');
     await flushPromises();
-
     expect(api.patchLegacy).toHaveBeenCalledWith(
       'legacy-2',
       { ship_date: '2038-01-02', order_quantity: 600, closed: true },
       '"v1"'
     );
     expect(api.overview).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
 
-    // 412 并发冲突
     const conflict = new AxiosError('precondition failed');
     conflict.response = { status: 412, data: {} } as never;
     api.patchLegacy.mockRejectedValueOnce(conflict);
-    await rows[1]!.get('.ops button:last-child').trigger('click');
-    await flushPromises();
-    const reopened = wrapper.get('[role="dialog"]');
+    await edit();
     await saveButton().trigger('click');
     await flushPromises();
-    expect(reopened.text()).toContain('已被别人修改');
+    expect(wrapper.text()).toContain('已被别人修改');
     expect(saveButton().attributes('disabled')).toBeDefined();
   });
 
-  it('接口失败支持重试，完全无库存有空态', async () => {
-    api.overview.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce(sampleOverview());
+  it('接口失败支持重试，无库存、无订单显示空栏和零占比', async () => {
+    const empty = sampleOverview({
+      stock: { total: 0, orders: 0, old: 0, extra: 0, unknown: 0, ages: [], places: [] },
+      orders: [],
+      old_stock: [],
+      shipped: null
+    });
+    api.overview.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce(empty);
     await render();
     expect(wrapper.text()).toContain('成品概况加载失败');
     await wrapper.get('[role="alert"] button').trigger('click');
     await flushPromises();
 
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-    expect(wrapper.findAll('.order-row')).toHaveLength(2);
+    expect(wrapper.findAll('.board-column h2').map(node => node.text())).toEqual(['能出', '这周没货', '过期没货']);
+    expect(wrapper.findAll('.column-empty').map(node => node.text())).toEqual(['没有', '没有', '没有']);
+    expect(wrapper.get('.board-summary').text()).toContain('占库存 0%');
+    expect(wrapper.text()).not.toContain('NaN');
+    expect(wrapper.find('.column-more').exists()).toBe(false);
+    await wrapper.get('.old-entry').trigger('click');
+    expect(wrapper.find('.old-closed').exists()).toBe(false);
+  });
+});
 
-    wrapper.unmount();
-    api.overview.mockResolvedValue(
-      sampleOverview({
-        stock: { total: 0, orders: 0, old: 0, extra: 0, unknown: 0, ages: [], places: [] },
-        periods: [
-          { key: 'late', orders: 0, need: 0, ready: 0, short: 0 },
-          { key: 'week', orders: 0, need: 0, ready: 0, short: 0 }
-        ],
-        orders: [],
-        old_stock: []
-      })
-    );
+describe('不再出的旧单', () => {
+  const closed = {
+    legacy_id: 'legacy-1',
+    key: 'T8999',
+    number: 'T8999',
+    products: '测试旧款甲',
+    ship_date: '2037-12-20',
+    ordered: 1000,
+    shipped: 100,
+    stock: 500
+  };
+
+  beforeEach(() => {
+    const data = sampleOverview({ closed_orders: [closed], shipped: null });
+    data.orders = data.orders.filter(row => row.key !== closed.key);
+    api.overview.mockResolvedValue(data);
+  });
+
+  it('能出库但不能改旧单时，弹窗不显示不再出的单', async () => {
+    auth.hasPermission.mockImplementation((code: string) => code === 'inventory.add_finishedgoodsoutbound');
     await render();
-    expect(wrapper.get('.summary').text()).toContain('这周没有要出的货');
-    expect(wrapper.get('.summary').text()).toContain('现在没有在库成品');
-    expect(wrapper.text()).toContain('没有放了 90 天以上的库存');
+    expect(wrapper.find('.card-outbound').exists()).toBe(true);
+    await wrapper.get('.old-entry').trigger('click');
+    expect(wrapper.find('.old-closed').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain(closed.number);
+  });
+
+  it('做完没出的旧单为零也能找到不再出的单，改日期弹窗可恢复这张单', async () => {
+    const data = {
+      id: closed.legacy_id,
+      order_number: closed.number,
+      order_quantity: closed.ordered,
+      ship_date: closed.ship_date,
+      closed: true,
+      note: ''
+    };
+    api.getLegacy.mockResolvedValue({ data, etag: '"v1"' });
+    api.patchLegacy.mockResolvedValue({ data: { ...data, closed: false }, etag: '"v2"' });
+    await render();
+    expect(wrapper.find('.old-closed').exists()).toBe(false);
+    expect(wrapper.get('.old-entry').text()).toContain('0 张');
+    await wrapper.get('.old-entry').trigger('click');
+    const toggle = wrapper.get('.old-closed summary');
+    expect(toggle.text()).toBe('不再出的 1 张');
+    await toggle.trigger('click');
+    const row = wrapper.get('.old-closed-row');
+    expect(row.text().replace(/\s/g, '')).toBe('测试旧款甲T8999订了1,000已出100在库500改日期');
+    await row.get('button').trigger('click');
+    await flushPromises();
+    expect(api.getLegacy).toHaveBeenCalledWith(closed.legacy_id);
+    const checkbox = wrapper.get('input[type="checkbox"]');
+    expect(checkbox.element).toHaveProperty('checked', true);
+    await checkbox.setValue(false);
+    api.overview.mockResolvedValue(sampleOverview({ shipped: null }));
+    await saveButton().trigger('click');
+    await flushPromises();
+    expect(api.patchLegacy).toHaveBeenCalledWith(
+      closed.legacy_id,
+      { ship_date: closed.ship_date, order_quantity: closed.ordered, closed: false },
+      '"v1"'
+    );
+    expect(api.overview).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('.old-closed').exists()).toBe(false);
+    expect(wrapper.get('.column-ready').text()).toContain(closed.number);
   });
 });

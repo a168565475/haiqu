@@ -6,7 +6,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from ..finished_history import (
-    NO_ORDER, Routing, _match_batches, _route_rows, allocate, calculate_ledger, match_product, order_key,
+    MATERIAL, NO_ORDER, PLAN, Routing, _match_batches, _route_rows, allocate, calculate_ledger, match_product, order_key,
     read_options, summary,
 )
 
@@ -86,6 +86,30 @@ class FinishedCalculationTests(TestCase):
         self.assertEqual({o: v.quantity for o, v in ledger.orders.items()}, {"T9001": 14, "T90": 3, "T9003": None})
         self.assertEqual(ledger.orders["T9001"].notes, ["张三"])
         self.assertIsNone(ledger.orders["T90"].ship_date)
+
+    def test_names_use_first_valid_plan_then_material_independently_of_quantity(self):
+        ledger = calculate_ledger(
+            [(2, board()), (3, board("T9003")), (4, board("T9004"))],
+            [(4, [None, "HTT9001", " （ 测试甲（加厚） ） ", 3]), (5, [None, "T9001", "后来的品名", 1]),
+             (6, [None, "T9002", "#REF!", 5]), (7, [None, "T9005", "（甲）（乙）", 2])],
+            [(3, ["T9001", "测试乙", 3]), (4, ["HTT9002", " ( 测试丙 ) ", 8]),
+             (5, ["T9003", "（测试丁)", 6]), (6, ["T9003", "测试戊", 2]),
+             (7, ["T9004", "#N/A", 1]), (8, ["T9006", "不在成品或计划表", 1])],
+        )
+        self.assertEqual({k: (v.product_name, v.quantity) for k, v in ledger.orders.items()}, {
+            "T9001": ("测试甲（加厚）", 4), "T9002": ("测试丙", 5), "T9003": ("测试丁", 8),
+            "T9004": ("", 1), "T9005": ("（甲）（乙）", 2),
+        })
+        self.assertEqual(ledger.orders["T9001"].name_source, {"sheet": PLAN, "row": 4})
+        self.assertEqual(ledger.orders["T9002"].name_source, {"sheet": MATERIAL, "row": 4})
+
+    def test_bad_names_do_not_hide_the_first_usable_value(self):
+        for name in [None, "  ", "（）", "#N/A", " #REF! ", "#NAME?", "#DIV/0!", "#VALUE!", "=DISPIMG(1)"]:
+            with self.subTest(name=name):
+                ledger = calculate_ledger([(2, board())], [(4, [None, "T9001", name]), (5, [None, "T9001", "#试样"])])
+                self.assertEqual(ledger.orders["T9001"].product_name, "#试样")
+        with self.assertRaisesRegex(ValueError, "第 4 行"):
+            calculate_ledger([(2, board())], [(4, [None, "T9001", "品" * 201])])
 
     def test_produced_reads_dates_and_completion_text_only(self):
         done = [45000, 45000.0, "45001", date(2025, 6, 1), "2025/6/1/甲线", "2025/6/2乙线",

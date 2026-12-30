@@ -3,7 +3,7 @@ import json
 from django.core.management.base import BaseCommand, CommandError
 from rest_framework.exceptions import APIException
 
-from apps.inventory.finished_history import fill_produced, process_ledger, read_finished_ledger, read_options
+from apps.inventory.finished_history import fill_names, fill_produced, process_ledger, read_finished_ledger, read_options
 from apps.organizations.models import Employee
 
 
@@ -13,6 +13,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("workbook")
         parser.add_argument("--fill-produced", action="store_true", help="只核对或补填原表已导旧单的已做完标记")
+        parser.add_argument("--fill-names", action="store_true", help="只核对或补填原表已导旧单的空白品名")
         parser.add_argument("--report")
         parser.add_argument("--colors", help="按单号指定原表颜色到任务款颜色的 JSON 对照文件")
         parser.add_argument("--as-history", help="明确按旧货导入的在办单号，多个用英文逗号分隔")
@@ -22,15 +23,18 @@ class Command(BaseCommand):
         parser.add_argument("--audit-employee-code")
 
     def handle(self, *args, **options):
-        if options["fill_produced"] and any(options[name] is not None for name in (
+        if options["fill_produced"] and options["fill_names"]:
+            raise CommandError("--fill-names 不能与 --fill-produced 混用。")
+        fill = options["fill_produced"] or options["fill_names"]
+        if fill and any(options[name] is not None for name in (
             "report", "colors", "as_history", "expected_colors_sha256",
         )):
-            raise CommandError("--fill-produced 不能与核对清单、颜色对照或按旧货导参数混用。")
+            raise CommandError("补填参数不能与核对清单、颜色对照或按旧货导参数混用。")
         try:
             choices = read_options(options["colors"], options["as_history"])
             ledger = read_finished_ledger(options["workbook"])
             actor = None
-            if options["fill_produced"] and options["expected_sha256"] not in (None, ledger.sha256):
+            if fill and options["expected_sha256"] not in (None, ledger.sha256):
                 raise CommandError("补填原表与提供的 SHA-256 不符。")
             if options["apply"]:
                 if options["report"]:
@@ -43,7 +47,9 @@ class Command(BaseCommand):
                     employee_code=options["audit_employee_code"], status="ACTIVE", archived_at__isnull=True,
                     user__is_active=True, user__is_superuser=True,
                 )
-            if options["fill_produced"]:
+            if options["fill_names"]:
+                result = fill_names(ledger, audit_actor=actor)
+            elif options["fill_produced"]:
                 result = fill_produced(ledger, audit_actor=actor)
             else:
                 result = process_ledger(ledger, audit_actor=actor, report=options["report"], options=choices)

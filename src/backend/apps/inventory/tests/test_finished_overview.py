@@ -163,12 +163,62 @@ class FinishedOverviewTests(ScopedActorMixin, APITestCase):
         data = self.read()
         rows = {row['key']: row for row in data['orders']}
         self.assertEqual(set(rows), {'T9501', 'T9503'})
+        self.assertIs(rows['T9501']['leftover'], True)
+        self.assertIs(rows['T9503']['leftover'], False)
         self.assertNotIn('produced', rows['T9501'])
         fields = ('need', 'ready', 'short', 'extra')
         self.assertEqual([rows['T9501'][k] for k in fields], [6, 6, 0, 0])
         self.assertEqual([rows['T9503'][k] for k in fields], [26, 6, 20, 0])
         self.assertEqual(data['periods'][0], dict(key='late', orders=2, need=32, ready=12, short=20))
         self.assertNotIn('T9502', [row['key'] for row in data['shipped']['partial']])
+
+    def test_only_produced_late_or_undated_legacy_orders_are_leftovers(self):
+        for index, offset in enumerate([None, -1, 0, 5, 20]):
+            number = f'T960{index}'
+            LegacyFinishedOrder.objects.create(order_number=number, order_quantity=10, produced=True,
+                                               ship_date=TODAY + timedelta(days=offset) if offset is not None else None)
+            self.receipt(number, 3)
+        LegacyFinishedOrder.objects.create(order_number='T9605', order_quantity=10)
+        LegacyFinishedOrder.objects.create(order_number='T9606', order_quantity=8, produced=True)
+        task = self.task('HTT9606')
+        task.order_date = task.delivery_date = TODAY - timedelta(days=1)
+        task.save(update_fields=['order_date', 'delivery_date'])
+        self.receipt(task.task_number, 3, line=task.products.get())
+        rows = self.read()['orders']
+        self.assertEqual({row['key']: (row['period'], row['leftover']) for row in rows}, {
+            'T9600': ('undated', True), 'T9601': ('late', True), 'T9602': ('week', False),
+            'T9603': ('next_week', False), 'T9604': ('later', False), 'T9605': ('undated', False),
+            'T9606': ('late', False),
+        })
+
+    def test_product_names_cleaned_and_filled_without_extra_queries(self):
+        for index, name in enumerate(['备用甲', '备用乙', '备用丙', '备用丁', '']):
+            LegacyFinishedOrder.objects.create(order_number=f'T980{index}', product_name=name, order_quantity=20,
+                                               closed=index == 2)
+
+        def named_receipt(number, name):
+            receipt = self.receipt(number, 5, days=100)
+            receipt.product_name_snapshot = name
+            receipt.save(update_fields=['product_name_snapshot'])
+            return receipt
+
+        outbound = self.ship(named_receipt('T9800', '没写品名'), 1)
+        self.ship(named_receipt('T9800', '见原表图片'), 1, outbound=outbound)
+        self.ship(named_receipt('T9801', '测试乙、没写品名、见原表图片'), 1, outbound=outbound)
+        named_receipt('T9802', '见原表图片')
+        named_receipt('T9804', '没写品名')
+        request = SimpleNamespace(user=self.user, employee=self.employee)
+        access_for(request)
+        with patch('apps.inventory.finished_overview.localdate', return_value=TODAY), self.assertNumQueries(5):
+            data = finished_overview(request)
+        self.assertEqual({row['key']: row['products'] for row in data['orders']},
+                         {'T9800': '备用甲', 'T9801': '测试乙', 'T9803': '备用丁', 'T9804': ''})
+        self.assertEqual({row['key']: row['products'] for row in data['old_stock']},
+                         {'T9800': '备用甲', 'T9801': '测试乙', 'T9802': '备用丙', 'T9804': ''})
+        self.assertEqual(data['closed_orders'][0]['products'], '备用丙')
+        self.assertEqual({row['key']: row['products'] for row in data['shipped']['partial']},
+                         {'T9800': '备用甲', 'T9801': '测试乙'})
+        self.assertCountEqual(data['shipped']['recent'][0]['products'].split('、'), ['备用甲', '测试乙'])
 
     def test_produced_legacy_extra_unknown_closed_and_task_priority(self):
         legacy = LegacyFinishedOrder.objects.create(order_number='T9501', order_quantity=8, produced=True)

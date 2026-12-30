@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { useElementSize } from '@vueuse/core';
 import { useAuthStore } from '@/stores/auth';
+import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import PageState from '@/components/page/page-state.vue';
-import type { FinishedOverviewOrder, FinishedPeriodKey } from '@/types/finishedOverview';
-import ClosedOrders from './modules/closed-orders.vue';
+import type { FinishedOverviewOrder } from '@/types/finishedOverview';
+import { columnLabels } from './board';
 import DispatchSummary from './modules/dispatch-summary.vue';
 import LegacyOrderDialog from './modules/legacy-order-dialog.vue';
-import OrderTable from './modules/order-table.vue';
-import PeriodStrip from './modules/period-strip.vue';
-import ShippedSection from './modules/shipped-section.vue';
-import StockSection from './modules/stock-section.vue';
+import OldOrdersDialog from './modules/old-orders-dialog.vue';
+import OrderColumn from './modules/order-column.vue';
+import OrderDetail from './modules/order-detail.vue';
+import OverviewPanels from './modules/overview-panels.vue';
 import { overviewOutboundQuery, useFinishedOverview } from './use-finished-overview';
 
 defineSlots<{ actions?: () => unknown; tabs?: () => unknown }>();
@@ -19,6 +19,8 @@ defineSlots<{ actions?: () => unknown; tabs?: () => unknown }>();
 const router = useRouter();
 const auth = useAuthStore();
 const legacyDialog = ref<InstanceType<typeof LegacyOrderDialog>>();
+const showOldOrders = ref(false);
+const selectedKey = ref<string | null>(null);
 
 const canOutbound = computed(
   () => auth.user?.is_superuser === true || auth.hasPermission('inventory.add_finishedgoodsoutbound')
@@ -27,24 +29,28 @@ const canEditLegacy = computed(
   () => auth.user?.is_superuser === true || auth.hasPermission('inventory.confirm_finishedgoodsreceipt')
 );
 
-const { data, error, retry, refresh, selectedPeriod, periods, currentPeriod, periodOrders } = useFinishedOverview();
-const scroller = ref<HTMLElement>();
-const rail = ref<HTMLElement>();
-const { height: railHeight } = useElementSize(rail);
+const { data, error, retry, refresh, groups } = useFinishedOverview();
+const selected = computed(() => data.value?.orders.find(order => order.key === selectedKey.value));
 
-function choosePeriod(period: FinishedPeriodKey) {
-  selectedPeriod.value = period;
-  if (scroller.value) scroller.value.scrollTop = 0;
+function openDetail(order: FinishedOverviewOrder) {
+  selectedKey.value = order.key;
 }
 
 function openOutbound(order: FinishedOverviewOrder) {
-  if (!canOutbound.value || order.stock <= 0) return;
+  if (!canOutbound.value || order.ready <= 0 || order.stock <= 0) return;
   const query = overviewOutboundQuery(order);
-  if (query) router.push({ name: 'finished-goods-outbound-new', query });
+  if (!query) return;
+  showOldOrders.value = false;
+  router.push({ name: 'finished-goods-outbound-new', query });
 }
 
 function openOutboundDetail(outboundId: string) {
   router.push({ name: 'finished-goods-outbound-detail', params: { outboundId } });
+}
+
+function onLegacySaved() {
+  selectedKey.value = null;
+  refresh();
 }
 
 defineExpose({ refresh });
@@ -62,42 +68,59 @@ defineExpose({ refresh });
 
     <div class="min-h-0 flex-1">
       <PageState :loading="!data && !error" :error="error" error-title="成品概况加载失败" @retry="retry">
-        <div
-          v-if="data"
-          ref="scroller"
-          class="overview-scroll h-full overflow-auto"
-          :style="{ '--period-height': `${railHeight}px` }"
-        >
-          <DispatchSummary v-if="currentPeriod" :period="currentPeriod" :stock="data.stock" />
-          <div ref="rail" class="period-rail">
-            <PeriodStrip :model-value="selectedPeriod" :periods="periods" @update:model-value="choosePeriod" />
-          </div>
-          <section class="plan" aria-label="按日期看要出的单">
-            <OrderTable
-              :key="selectedPeriod"
-              :period="selectedPeriod"
+        <div v-if="data" class="overview-scroll">
+          <DispatchSummary :groups="groups" :stock="data.stock" />
+          <div class="board-columns">
+            <OrderColumn
+              v-for="(label, kind) in columnLabels"
+              :key="label"
+              :kind="kind"
+              :orders="groups[kind]"
+              :later="kind === 'week' ? groups.later : undefined"
               :today="data.as_of"
-              :orders="periodOrders"
               :can-outbound="canOutbound"
-              :can-edit-legacy="canEditLegacy"
+              @detail="openDetail"
               @outbound="openOutbound"
+            />
+          </div>
+
+          <OverviewPanels
+            :data="data"
+            :leftover-count="groups.leftover.length"
+            @open-old="showOldOrders = true"
+            @open-outbound="openOutboundDetail"
+          />
+
+          <OldOrdersDialog
+            v-model="showOldOrders"
+            :orders="groups.leftover"
+            :closed-orders="canEditLegacy ? data.closed_orders : []"
+            :today="data.as_of"
+            :can-outbound="canOutbound"
+            @detail="openDetail"
+            @outbound="openOutbound"
+            @edit-legacy="legacyDialog?.open($event)"
+          />
+          <AppWindowDialog
+            :model-value="Boolean(selected)"
+            title="订单明细"
+            :width="620"
+            :min-width="260"
+            destroy-on-close
+            @update:model-value="selectedKey = null"
+          >
+            <OrderDetail
+              v-if="selected"
+              :order="selected"
+              :can-edit-legacy="canEditLegacy"
               @edit-legacy="legacyDialog?.open($event)"
             />
-            <ClosedOrders
-              v-if="canEditLegacy && data.closed_orders?.length"
-              :orders="data.closed_orders"
-              @edit-legacy="legacyDialog?.open($event)"
-            />
-          </section>
-
-          <StockSection :stock="data.stock" :old-stock="data.old_stock" />
-
-          <ShippedSection v-if="data.shipped" :shipped="data.shipped" @open-outbound="openOutboundDetail" />
+          </AppWindowDialog>
         </div>
       </PageState>
     </div>
 
-    <LegacyOrderDialog ref="legacyDialog" @saved="refresh" />
+    <LegacyOrderDialog ref="legacyDialog" @saved="onLegacySaved" />
   </section>
 </template>
 
@@ -114,30 +137,39 @@ defineExpose({ refresh });
 }
 
 .overview-scroll {
-  --gutter: clamp(16px, 1.6cqi, 28px);
-
   container-type: inline-size;
+  height: 100%;
+  overflow-y: auto;
+  padding-bottom: 16px;
   scroll-padding-block: 8px;
+  color: var(--erp-color-text-primary);
+  font-size: 14px;
+  line-height: 1.45;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-@container (min-width: 801px) {
-  .period-rail {
-    position: sticky;
-    top: 0;
-    z-index: 3;
+.board-columns {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
+  align-items: start;
+  margin-bottom: 16px;
+}
+
+@container (width < 1000px) {
+  .board-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .overview-scroll :deep(button) {
-    scroll-margin-top: calc(var(--period-height) + 36px);
+  .board-columns > :first-child {
+    grid-column: 1 / -1;
   }
 }
 
-.plan {
-  margin-bottom: 14px;
-  border: 1px solid var(--erp-color-border);
-  border-top: 0;
-  border-radius: 0 0 var(--erp-radius-surface) var(--erp-radius-surface);
-  background: var(--erp-color-surface);
+@container (width < 680px) {
+  .board-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

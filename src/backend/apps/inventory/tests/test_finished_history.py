@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase
@@ -14,7 +15,7 @@ from rest_framework.test import APITestCase
 from apps.audit.models import AuditLog
 from apps.wecom.models import NotificationEvent
 
-from ..finished_history import AUDIT_TYPE, calculate_ledger, process_ledger, read_options
+from ..finished_history import AUDIT_TYPE, MATERIAL, PLAN, calculate_ledger, process_ledger, read_options
 from ..models import (FinishedGoodsOutbound, FinishedGoodsOutboundLine, FinishedGoodsReceipt,
                       LegacyFinishedOrder, WarehouseLocation, WarehouseZone)
 from ..selectors import finished_goods_stock, finished_goods_outbounds, finished_task_stock_page
@@ -168,12 +169,84 @@ class FinishedHistoryTests(AssemblyFixture, APITestCase):
         self.assertEqual(preview["在办单"], {})
         self.assertEqual(preview["旧单资料"], 1)
 
-    def fill_command(self, ledger, *args):
+    def fill_command(self, ledger, *args, flag="--fill-produced"):
         output = StringIO()
         with patch("apps.inventory.management.commands.import_finished_ledger.read_finished_ledger",
                    return_value=ledger):
-            call_command("import_finished_ledger", "ledger.xlsx", "--fill-produced", *args, stdout=output)
+            call_command("import_finished_ledger", "ledger.xlsx", flag, *args, stdout=output)
         return json.loads(output.getvalue())
+
+    def test_fill_names_checks_import_and_only_fills_empty_legacy_names_once(self):
+        ledger = calculate_ledger(
+            [(2, board("T9001")), (3, board("T9101")), (4, board("T9102")), (5, board("T9103"))],
+            [(4, [None, "T9001", "任务款", 10]), (5, [None, "T9101", "（测试甲）", 5]),
+             (6, [None, "T9104", "测试乙", 10])],
+            [(3, ["T9102", "测试丙", 3])], sha256="b" * 64,
+        )
+
+        def run(*args):
+            return self.fill_command(ledger, *args, flag="--fill-names")
+
+        with self.assertRaisesRegex(CommandError, "审计"):
+            run()
+        process_ledger(ledger, audit_actor=self.employee)
+        rows = LegacyFinishedOrder.objects
+        self.assertEqual(dict(rows.values_list("order_number", "product_name")),
+                         {"T9101": "测试甲", "T9102": "测试丙", "T9103": "", "T9104": "测试乙"})
+        rows.update(product_name="", note="保留备注", closed=True)
+        rows.filter(order_number="T9101").update(product_name="人工确认")
+        rows.create(order_number="T9001")  # 导入审计指向任务，当时没有导入这条旧单。
+        fields = ("pk", "order_quantity", "produced", "ship_date", "closed", "note", "updated_at")
+        before = list(rows.order_by("pk").values_list(*fields))
+        logs = AuditLog.objects.filter(object_type="LEGACY_FINISHED_ORDER", action="FILL_NAMES")
+        for flag in ("--colors", "--as-history", "--expected-colors-sha256", "--report"):
+            with self.subTest(flag=flag), self.assertRaisesRegex(CommandError, "不能与"):
+                run(flag, "unused")
+        with self.assertRaisesRegex(CommandError, "不能与"):
+            run("--fill-produced")
+        with self.assertRaisesRegex(CommandError, "SHA-256"):
+            run("--expected-sha256", "wrong")
+        with self.assertRaisesRegex(CommandError, "审计员工"):
+            run("--apply", "--expected-sha256", ledger.sha256)
+        preview = run()
+        self.assertEqual([preview[k] for k in ("mode", "旧单资料", "原表有品名", "原表无品名", "需变更", "已更新")],
+                         ["dry-run", 4, 3, 1, 2, 0])
+        self.assertEqual(rows.filter(product_name="").count(), 4)
+        self.assertFalse(logs.exists())
+        args = ["--apply", "--audit-employee-code", self.employee.employee_code, "--expected-sha256"]
+        with self.assertRaisesRegex(CommandError, "SHA-256"):
+            run(*args, "wrong")
+        with patch.object(ledger, "sha256", "c" * 64), self.assertRaisesRegex(CommandError, "指纹"):
+            run(*args, ledger.sha256)
+        with patch("apps.core.audit.write_audit_log", side_effect=RuntimeError("审计失败")):
+            with self.assertRaisesRegex(RuntimeError, "审计失败"):
+                run(*args, ledger.sha256)
+        self.assertEqual(rows.filter(product_name="").count(), 4)
+        self.assertEqual(run(*args, ledger.sha256)["已更新"], 2)
+        self.assertEqual(run(*args, ledger.sha256)["已更新"], 0)
+        self.assertEqual(list(rows.order_by("pk").values_list(*fields)), before)
+        self.assertEqual(dict(rows.values_list("order_number", "product_name")), {
+            "T9001": "", "T9101": "人工确认", "T9102": "测试丙", "T9103": "", "T9104": "测试乙",
+        })
+        self.assertEqual(logs.count(), 2)
+        for number, name, sheet, n in [("T9102", "测试丙", MATERIAL, 3), ("T9104", "测试乙", PLAN, 6)]:
+            log = logs.get(object_id=rows.get(order_number=number).pk)
+            self.assertEqual(log.actor_employee_id, self.employee.pk)
+            self.assertEqual(log.before_data, {"product_name": ""})
+            self.assertEqual(log.after_data, {"order_number": number, "product_name": name, "sha256": ledger.sha256,
+                                              "name_source": {"sheet": sheet, "row": n}})
+
+    def test_fill_names_before_migration_previews_but_refuses_to_write(self):
+        ledger = calculate_ledger([(2, board("T9101"))], [(4, [None, "T9101", "测试甲", 10])], sha256="b" * 64)
+        process_ledger(ledger, audit_actor=self.employee)
+        with patch.object(connection.introspection, "get_table_description", return_value=[SimpleNamespace(name="produced")]):
+            preview = self.fill_command(ledger, flag="--fill-names")
+            self.assertFalse(preview["已迁移0052"])
+            self.assertEqual((preview["需变更"], preview["已更新"]), (1, 0))
+            with self.assertRaisesRegex(CommandError, "0052"):
+                self.fill_command(ledger, "--apply", "--expected-sha256", ledger.sha256,
+                                  "--audit-employee-code", self.employee.employee_code, flag="--fill-names")
+        self.assertFalse(AuditLog.objects.filter(action="FILL_NAMES").exists())
 
     def test_fill_produced_preview_only_updates_imported_flags_and_is_idempotent(self):
         ledger = calculate_ledger(

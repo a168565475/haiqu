@@ -35,6 +35,15 @@ def _key(number):
     return number.strip().upper().removeprefix('HT').strip()
 
 
+def _product_names(products, fallback):
+    for source in (products, (fallback,)):
+        parts = (part.strip() for name in source if name for part in name.split('、'))
+        names = dict.fromkeys(part for part in parts if part and part not in ('没写品名', '见原表图片'))
+        if names:
+            return names
+    return {}
+
+
 def _active_tasks():
     return ProductionTask.objects.filter(archived_at__isnull=True).exclude(status=ProductionTaskStatus.CANCELLED)
 
@@ -65,6 +74,7 @@ class _Order:
     closed: bool = False
     produced: bool = False
     note: str = ''
+    legacy_name: str = ''
     products: dict = field(default_factory=dict)
     lines: dict = field(default_factory=dict)
     stock: Counter = field(default_factory=Counter)
@@ -134,10 +144,11 @@ def _orders(request, unrestricted):
             order.products[name] = None
     if unrestricted:
         for row in LegacyFinishedOrder.objects.all():
-            orders.setdefault(_key(row.order_number), _Order(
+            order = orders.setdefault(_key(row.order_number), _Order(
                 row.order_number, legacy_id=str(row.pk), ship_date=row.ship_date,
                 ordered=row.order_quantity, closed=row.closed, produced=row.produced, note=row.note,
             ))
+            order.legacy_name = row.product_name
     return orders
 
 
@@ -191,7 +202,7 @@ def _shipments(request, orders, today, monday, unrestricted):
         for pk, number, day, by in visible.order_by('-outbound_at', '-pk').values_list(
             'pk', 'outbound_number', 'shipment_date', 'responsible_name_snapshot',
         ):
-            headers[pk] = dict(id=str(pk), number=number, date=day, by=by, quantity=0, order={}, products={})
+            headers[pk] = dict(id=str(pk), number=number, date=day, by=by, quantity=0, order={})
 
     lines = FinishedGoodsOutboundLine.objects.filter(receipt_id__in=receipts.values('pk')).exclude(
         receipt__source_type='SAMPLE_INVENTORY').order_by().values_list(
@@ -205,8 +216,7 @@ def _shipments(request, orders, today, monday, unrestricted):
         if pk in headers:
             header = headers[pk]
             header['quantity'] += qty
-            header['order'][number] = None
-            header['products'][name] = None
+            header['order'].setdefault(number, {})[name] = None
             visible_totals[_key(number)] += qty
     if not allowed:
         return None, visible_totals
@@ -229,7 +239,11 @@ def _shipments(request, orders, today, monday, unrestricted):
             if month in months:
                 months[month] += qty
         if len(recent) < 20:
-            recent.append({**item, 'order': '、'.join(item['order']), 'products': '、'.join(item['products'])})
+            # 一张出库单可能含多张订单，各自只用本次出库的品名，缺失时再查已加载的旧单资料。
+            products = {}
+            for number, names in item['order'].items():
+                products.update(_product_names(names, orders[_key(number)].legacy_name))
+            recent.append({**item, 'order': '、'.join(item['order']), 'products': '、'.join(products)})
     return dict(today=daily, week=weekly, month=months[today.isoformat()[:7]],
                 months=[dict(month=m, quantity=months[m]) for m in reversed(months)],
                 recent=recent, partial=[]), visible_totals
@@ -249,7 +263,8 @@ def finished_overview(request):
     pending, closed_orders, old = [], [], []
     for key, order in orders.items():
         amounts = order.quantities()
-        identity = dict(key=key, number=order.number, products='、'.join(filter(None, order.products)))
+        identity = dict(key=key, number=order.number,
+                        products='、'.join(_product_names(order.products, order.legacy_name)))
         if amounts['stock']:
             stock['orders'] += 1
             stock['extra'] += amounts['extra'] or 0
@@ -275,7 +290,8 @@ def finished_overview(request):
             periods[period][field_name] += amounts[field_name]
         places = [dict(zone=z, location=loc, product=name, color=color, quantity=qty)
                   for (z, loc, name, color), qty in order.places.most_common()]
-        pending.append(dict(**identity, **amounts, period=period, ship_date=order.ship_date, places=places,
+        leftover = bool(order.legacy_id and order.produced and period in ('late', 'undated'))
+        pending.append(dict(**identity, **amounts, period=period, leftover=leftover, ship_date=order.ship_date, places=places,
                             task_id=order.task_id, legacy_id=order.legacy_id, receipt_ids=order.receipt_ids, note=order.note))
     pending.sort(key=lambda row: (row['ship_date'] or date.max, row['number']))
     closed_orders.sort(key=lambda row: row['number'])

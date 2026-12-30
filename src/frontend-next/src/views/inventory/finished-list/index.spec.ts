@@ -116,6 +116,7 @@ beforeEach(() => {
     stock: { total: 0, orders: 0, old: 0, extra: 0, unknown: 0, ages: [], places: [] },
     periods: [],
     orders: [],
+    closed_orders: [],
     old_stock: [],
     shipped: null
   });

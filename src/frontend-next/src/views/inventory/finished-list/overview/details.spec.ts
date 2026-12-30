@@ -1,180 +1,196 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import type { FinishedOverviewOrder, FinishedPeriodKey } from '@/types/finishedOverview';
-import OrderTable from './modules/order-table.vue';
-import PeriodStrip from './modules/period-strip.vue';
-import ShippedSection from './modules/shipped-section.vue';
-import StockSection from './modules/stock-section.vue';
+import { boardDay, groupOrders, stockBands, summarizeZones } from './board';
+import type { BoardColumn } from './board';
+import OrderCard from './modules/order-card.vue';
+import OrderColumn from './modules/order-column.vue';
+import OverviewPanels from './modules/overview-panels.vue';
 import { sampleOverview } from './overview-fixture';
-import { buildPeriodTiles, dispatchGroups, overviewOutboundQuery } from './use-finished-overview';
+import { overviewOutboundQuery } from './use-finished-overview';
 
-function dispatch(period: FinishedPeriodKey, orders: FinishedOverviewOrder[]) {
-  return mount(OrderTable, {
-    props: { period, today: sampleOverview().as_of, orders, canOutbound: true, canEditLegacy: true }
-  });
+const sample = sampleOverview();
+const [legacy, task, full, future] = sample.orders;
+
+function order(
+  key: string,
+  period: FinishedPeriodKey,
+  need: number,
+  date: string | null,
+  ready = 0
+): FinishedOverviewOrder {
+  return {
+    ...future,
+    key,
+    number: key,
+    period,
+    need,
+    ordered: need,
+    ready,
+    stock: ready,
+    short: need - ready,
+    ship_date: date
+  };
 }
 
-describe('按单找货', () => {
-  it('方向键在五个时段间循环移动焦点，激活后才切换', async () => {
-    const view = mount(PeriodStrip, {
-      props: { periods: buildPeriodTiles(sampleOverview()), modelValue: 'week' },
-      attachTo: document.body
-    });
-    try {
-      const buttons = view.findAll('button');
-      buttons[0].element.focus();
-      await buttons[0].trigger('keydown', { key: 'ArrowLeft' });
-      expect(document.activeElement).toBe(buttons[4].element);
-      expect(view.emitted('update:modelValue')).toBeUndefined();
-      await buttons[4].trigger('click');
-      expect(view.emitted('update:modelValue')).toEqual([['undated']]);
-    } finally {
-      view.unmount();
-    }
-  });
-
-  it('同日只显示一次日期，按还要出合计，保留跨年日期、缺品名和零库存', async () => {
-    const { as_of: today, orders } = sampleOverview();
-    const first = { ...orders[1], ship_date: today };
-    const second = { ...orders[3], ship_date: today, period: 'week' as const, products: '', note: '单独确认' };
-    const view = dispatch('week', [first, second, orders[2]]);
-    const dates = view.findAll('.date');
-    expect(dates).toHaveLength(2);
-    expect(dates[0].text().replace(/\s/g, '')).toContain('今天12/302张1,200件');
-    expect(dates[1].get('time').attributes('datetime')).toBe('2038-01-02');
-    expect(dates[1].text()).toContain('2038 年');
-    const row = view.findAll('.item')[1];
-    expect(row.get('.name').text()).toContain('—');
-    expect(row.get('.places.is-empty').text()).toBe('—');
-    expect(row.get('.shortage').text()).toContain('400');
-    expect(row.find('.outbound').exists()).toBe(false);
-    await row.get('button.order-row').trigger('click');
-    expect(row.get('.detail-row').text()).toContain('当前没有在库批次');
-    expect(row.get('.detail-row').text()).toContain('单独确认');
-    view.unmount();
-  });
-
-  it('同层多色、相同库位只计一个位置，实际在库不能抵掉别的颜色还差的数', async () => {
-    const row = sampleOverview().orders[1];
-    const places = [
-      ...row.places,
-      { ...row.places[0], color: '试验红', quantity: 300 },
-      { ...row.places[0], location: 'TEST-B3', quantity: 70 }
+describe('概况分组', () => {
+  it('每张只落一处，按各栏规则排列，不改变接口的顺序和数量', () => {
+    const rows = [
+      order('T9101', 'late', 500, '2037-12-01', 500),
+      order('T9102', 'later', 80, '2038-02-08', 20),
+      order('T9103', 'week', 70, '2037-12-31', 50),
+      order('T9104', 'late', 900, '2037-12-10', 600),
+      order('T9105', 'week', 200, '2038-01-02'),
+      order('T9106', 'week', 100, '2037-12-30'),
+      order('T9107', 'week', 150, '2037-12-30'),
+      order('T9108', 'late', 200, '2037-11-20'),
+      order('T9109', 'late', 300, '2037-11-30'),
+      order('T9110', 'undated', 900, null),
+      order('T9111', 'later', 60, '2038-01-20'),
+      order('T9112', 'next_week', 30, '2038-01-04'),
+      { ...legacy, key: 'T9113', leftover: true },
+      { ...legacy, key: 'T9114', leftover: true, ready: 600, period: 'undated' as const, ship_date: null }
     ];
-    const view = dispatch('week', [{ ...row, stock: 970, extra: 370, places }]);
-    const line = view.get('.order-row');
-    expect(line.find('.places.is-empty').exists()).toBe(false);
-    expect(line.get('.history').text().replace(/\s/g, '')).toBe('订了1,000已出200能出600');
-    expect(line.findAll('.amount').map(item => item.text().replace(/\s/g, ''))).toEqual([
-      '还要出800',
-      '在库970',
-      '还差200'
+    const before = structuredClone(rows);
+    const groups = groupOrders(rows);
+    const keys = Object.values(groups)
+      .flat()
+      .map(row => row.key);
+    expect(keys.sort()).toEqual(rows.map(row => row.key).sort());
+    expect(new Set(keys).size).toBe(rows.length);
+    expect(groups.ready.map(row => row.key)).toEqual(['T9103', 'T9102', 'T9104', 'T9101']);
+    expect(groups.week.map(row => row.key)).toEqual(['T9107', 'T9106', 'T9105']);
+    expect(groups.late.map(row => row.key)).toEqual(['T9109', 'T9108']);
+    expect(groups.later.map(row => row.key)).toEqual(['T9112', 'T9111', 'T9110']);
+    expect(groups.leftover.map(row => row.key)).toEqual(['T9114', 'T9113']);
+    expect(rows).toEqual(before);
+  });
+
+  it('楼层先四楼、一楼，其他照实保留，同一层不同库位颜色相加', () => {
+    const places = [
+      ...task.places,
+      { ...task.places[0], zone: '楼层待查', quantity: 15 },
+      { ...task.places[0], color: '试验红', location: 'TEST-B3', quantity: 70 }
+    ];
+    expect(summarizeZones(places)).toEqual([
+      { zone: '四楼', quantity: 200 },
+      { zone: '一楼', quantity: 470 },
+      { zone: '楼层待查', quantity: 15 }
     ]);
-    const floors = line.findAll('.floor');
-    expect(floors[0].text().replace(/\s/g, '')).toBe('一楼7702个库位');
-    expect(floors[1].text().replace(/\s/g, '')).toBe('四楼200');
-    await line.trigger('click');
-    expect(view.findAll('tbody tr')).toHaveLength(4);
-    expect(view.get('tbody').text()).toContain('TEST-B3');
-    expect(view.get('tbody').text()).toContain('试验红');
-    await line.trigger('click');
-    expect(line.attributes('aria-expanded')).toBe('false');
+    const view = mount(OrderCard, {
+      props: { order: { ...task, places, stock: 685 }, today: sample.as_of, canOutbound: true }
+    });
+    expect(view.get('.card-amount').text()).toContain('还差 200');
+    expect(view.get('.card-amount b').text()).toBe('600');
+    expect(view.text()).not.toContain('TEST-B3');
+    expect(view.text()).not.toContain('试验红');
     view.unmount();
   });
 
-  it('过了日期、没定日期的都分清货够与还差，单号不重不漏，不从订单数重算缺口', () => {
-    const data = sampleOverview();
-    const late = data.orders[0];
-    const ready = { ...late, key: 'T9100', number: 'T9100', need: 500, ready: 500, short: 0 };
-    data.orders.push(ready);
-    data.periods[0] = { key: 'late', orders: 2, need: 1400, ready: 1000, short: 400 };
-    expect(buildPeriodTiles(data)[0]).toMatchObject({ orders: 2, shortOrders: 1, short: 400 });
-    const view = dispatch('late', [ready, late]);
-    const groups = view.findAll('.order-group');
-    expect(groups).toHaveLength(2);
-    expect(groups[0].get('h3').text()).toContain('还差货');
-    expect(groups[0].get('.name').text()).toContain(late.number);
-    expect(groups[1].get('h3').text()).toContain('货够了');
-    expect(groups[1].get('.name').text()).toContain(ready.number);
-    expect(groups[1].find('.shortage').exists()).toBe(false);
-    expect(view.findAll('.order-row')).toHaveLength(2);
-    const undated = [ready, late].map(row => ({ ...row, period: 'undated' as const, ship_date: null }));
-    expect(dispatchGroups('undated', undated).map(group => group.count)).toEqual([1, 1]);
-    view.unmount();
+  it('日期使用接口当天，跨年和无日期分别显示', () => {
+    expect(boardDay(sample.as_of, sample.as_of)).toBe('今天');
+    expect(boardDay('2038-01-02', sample.as_of)).toBe('1月2日');
+    expect(boardDay(null, sample.as_of)).toBe('没定日期');
   });
 
-  it('任务单全是旧货时只带入库批次，混有挂任务款的库存时只带任务单号', () => {
-    const task = sampleOverview().orders[1];
-    const oldOnly = { ...task, receipt_ids: ['old-a', 'old-b'] };
-    const mixed = { ...task, receipt_ids: [] };
-    expect(overviewOutboundQuery(oldOnly)).toEqual({ receipt_ids: 'old-a,old-b' });
-    expect(overviewOutboundQuery(mixed)).toEqual({ production_task_id: 'task-1' });
-  });
-
-  it('保留大单完整千分位数字，旧单带齐所有批次，没批次也没任务单就不能出库', () => {
-    const [legacy] = sampleOverview().orders;
+  it('出库优先使用全部旧货批次，混有任务库存时用任务，无参数则不出库', () => {
+    expect(overviewOutboundQuery({ ...task, receipt_ids: ['old-a', 'old-b'] })).toEqual({ receipt_ids: 'old-a,old-b' });
+    expect(overviewOutboundQuery(task)).toEqual({ production_task_id: 'task-1' });
     expect(overviewOutboundQuery(legacy)).toEqual({ receipt_ids: 'rec-1,rec-2' });
-    const row = {
-      ...legacy,
-      products: '测试长品名'.repeat(4),
-      ordered: 530100,
-      need: 530000,
-      short: 529500,
-      receipt_ids: []
-    };
-    const view = dispatch('late', [row]);
-    expect(view.get('.name').text()).toContain(row.products);
-    expect(view.get('.history').text()).toContain('530,100');
-    expect(view.get('.shortage').text()).toContain('529,500');
-    expect(view.find('.outbound').exists()).toBe(false);
-    expect(view.get('.ops').text()).toBe('改日期');
+    expect(overviewOutboundQuery({ ...legacy, receipt_ids: [] })).toBeNull();
+    const view = mount(OrderCard, {
+      props: { order: { ...legacy, receipt_ids: [] }, today: sample.as_of, canOutbound: true }
+    });
+    expect(view.find('.card-outbound').exists()).toBe(false);
     view.unmount();
   });
 });
 
-describe('库存和出库', () => {
-  it('按在库总量显示 90 天占比，五档、各楼层和长品名均可读，四种原因和全部单可展开', async () => {
-    const { stock, old_stock: oldStock } = sampleOverview();
-    oldStock[0].products = '测试品甲、测试品乙、'.repeat(8);
-    oldStock[3].reason = 'closed';
-    const view = mount(StockSection, { props: { stock, oldStock } });
-    expect(view.get('.older').text()).toContain('64%');
-    expect(view.get('.older').text()).toContain('3,200 件');
-    expect(view.findAll('dd').map(cell => cell.text())).toEqual(['1,000', '800', '700', '1,500', '1,000']);
-    expect(view.get('.zones').text().replace(/\s/g, '')).toBe('一楼3,000四楼2,000');
-    const old = view.get('section[aria-label="压得最多的"]');
-    expect(old.findAll('li')).toHaveLength(10);
-    expect(old.text()).toContain(oldStock[0].products);
-    expect(old.text()).toContain('订单出够了');
-    expect(old.text()).toContain('不知道订单数');
-    expect(old.text()).toContain('订单还要');
-    expect(old.findAll('li')[3].text()).toContain('不再出了');
-    await old.get('header button').trigger('click');
-    expect(old.findAll('li')).toHaveLength(12);
-    await old.get('header button').trigger('click');
-    expect(old.findAll('li')).toHaveLength(10);
+describe('三栏看板', () => {
+  it.each([
+    ['ready', 5],
+    ['week', 8],
+    ['late', 8]
+  ] as const)('%s 原地展开和收起，后续订单在这周栏单独展开', async (kind: BoardColumn, limit: number) => {
+    const orders = Array.from({ length: limit + 2 }, (_, index) => ({
+      ...(kind === 'ready' ? full : future),
+      period: kind === 'late' ? ('late' as const) : ('week' as const),
+      key: `T92${index}`
+    }));
+    const view = mount(OrderColumn, {
+      props: { kind, orders, later: kind === 'week' ? [future] : undefined, today: sample.as_of, canOutbound: true }
+    });
+    expect(view.findAll('.order-card')).toHaveLength(limit);
+    const toggle = view.get('.column-more');
+    expect(toggle.text()).toBe('还有 2 张');
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    expect(view.findAll('.order-card')).toHaveLength(orders.length);
+    if (kind === 'week') {
+      const later = view.get('.column-later');
+      expect(later.text()).toBe('以后要出 1 张');
+      await later.trigger('click');
+      expect(view.get('.later-cards').text()).toContain(future.number);
+      expect(view.findAll('.order-card')).toHaveLength(orders.length + 1);
+      await later.trigger('click');
+      expect(view.find('.later-cards').exists()).toBe(false);
+    }
+    await toggle.trigger('click');
+    expect(view.findAll('.order-card')).toHaveLength(limit);
+    expect(toggle.attributes('aria-expanded')).toBe('false');
     view.unmount();
   });
 
-  it('月图显示零值及月份，部分出库和最近出库独立展开，末项能打开出库单', async () => {
-    const shipped = sampleOverview().shipped!;
-    const view = mount(ShippedSection, { props: { shipped } });
-    expect(view.get('header').text().replace(/\s/g, '')).toBe('已出库今天100这周700这个月3,000');
-    const months = view.findAll('figure li');
+  it('没货显示完整需求和日期，没有品名只显示一次单号', async () => {
+    const row = { ...future, products: '', need: 530000, ship_date: sample.as_of };
+    const view = mount(OrderCard, { props: { order: row, today: sample.as_of, canOutbound: true } });
+    expect(view.get('.card-name').text()).toBe(row.number);
+    expect(view.text().split(row.number)).toHaveLength(2);
+    expect(view.get('.card-amount b').text()).toBe('530,000');
+    expect(view.text()).toContain('今天');
+    expect(view.find('.card-outbound').exists()).toBe(false);
+    expect(view.get('button').attributes('type')).toBe('button');
+    await view.get('.card-name').trigger('click');
+    expect(view.emitted('detail')).toEqual([[row]]);
+    view.unmount();
+  });
+});
+
+describe('库存和已出库', () => {
+  it('按档位键归并三段，楼层排序，库存和最近出库各六行，旧单入口和出库单均可打开', async () => {
+    const data = sampleOverview();
+    data.stock.ages.reverse();
+    data.old_stock[0].products = '测试品甲、测试品乙';
+    expect(stockBands(data.stock).map(band => band.quantity)).toEqual([1800, 2200, 1000]);
+    const view = mount(OverviewPanels, { props: { data, leftoverCount: 7 } });
+    expect(view.findAll('.stock-legend dd').map(cell => cell.text())).toEqual(['1,800', '2,200', '1,000']);
+    expect(view.get('.stock-floors').text().replace(/\s/g, '')).toBe('四楼2,000一楼3,000');
+    const stock = view.get('[aria-label="库存"]');
+    expect(stock.findAll('.panel-row')).toHaveLength(6);
+    expect(stock.get('.panel-product').text()).toContain('测试品甲 等');
+    expect(stock.get('.old-entry').text()).toContain('做完没出的旧单 7 张');
+    await stock.get('button').trigger('click');
+    expect(view.emitted('openOld')).toHaveLength(1);
+    const shipped = view.get('[aria-label="已出库"]');
+    expect(shipped.get('dl').text().replace(/\s/g, '')).toBe('今天100这周700这个月3,000');
+    expect(shipped.findAll('button.panel-row')).toHaveLength(6);
+    await shipped.findAll('button.panel-row')[5].trigger('click');
+    expect(view.emitted('openOutbound')).toEqual([['out-5']]);
+    view.unmount();
+  });
+
+  it('跨年仍按实际月份，按峰值定柱高，本月加深，零出库月份也能查数', () => {
+    const data = sampleOverview({ as_of: '2038-01-04' });
+    data.shipped!.months.shift();
+    data.shipped!.months.push({ month: '2038-01', quantity: 0 });
+    const view = mount(OverviewPanels, { props: { data, leftoverCount: 0 } });
+    const months = view.findAll('.chart-month');
     expect(months).toHaveLength(12);
-    expect(months[0].get('b').text()).toBe('0');
-    expect(months[11].get('time').text()).toBe('2037-12');
-    expect(months[11].get('b').text()).toBe('3,000');
-    const partial = view.get('[aria-label="出了一部分的"]');
-    const recent = view.get('[aria-label="最近出库"]');
-    expect(partial.findAll('li')).toHaveLength(10);
-    await partial.get('header button').trigger('click');
-    expect(partial.findAll('li')).toHaveLength(11);
-    expect(recent.findAll('li')).toHaveLength(10);
-    await recent.get('header button').trigger('click');
-    expect(recent.findAll('li')).toHaveLength(12);
-    await recent.get('li:last-child button').trigger('click');
-    expect(view.emitted('openOutbound')).toEqual([['out-11']]);
+    expect(months[10].get('i').attributes('style')).toContain('height: 100px');
+    expect(months[10].attributes('title')).toContain('3,000 件');
+    expect(months[11].get('time').text()).toBe('1月');
+    expect(months[11].get('i').classes()).toContain('chart-current');
+    expect(months[11].attributes('title')).toContain('0 件');
     view.unmount();
   });
 });

@@ -43,6 +43,7 @@ export interface FinishedOverviewOrder {
   key: string;
   number: string;
   period: FinishedPeriodKey;
+  leftover: boolean;
   ship_date: string | null;
   products: string;
   ordered: number | null;

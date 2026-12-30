@@ -147,6 +147,8 @@ class Receipt:
 class Legacy:
     quantity: int | None = None
     ship_date: date | None = None
+    product_name: str = ""
+    name_source: dict = field(default_factory=dict)
     # 不在计划表里的旧单按已做完处理。在表内则必须每一行都已完成。
     produced: bool = True
     notes: list = field(default_factory=list)
@@ -178,6 +180,30 @@ class Ledger:
     unit_notes: list = field(default_factory=list)
 
 
+def _read_name(info, value, sheet, row):
+    if info.product_name:
+        return
+    name = _text(value)
+    # 只剥去包住整个品名的括号，保留款式、规格里的括号。
+    while name.startswith(("(", "（")) and name.endswith((")", "）")):
+        depth = 0
+        for char in name[:-1]:
+            depth += (char in "(（") - (char in ")）")
+            if depth == 0:
+                break
+        if depth != 1:
+            break
+        name = name[1:-1].strip()
+    if not name or name in {"#N/A", "#REF!", "#NAME?", "#VALUE!", "#DIV/0!", "#NUM!", "#NULL!", "#SPILL!", "#CALC!"}:
+        return
+    if "DISPIMG(" in name.upper() or name in {"没写品名", "见原表图片"}:
+        return
+    if len(name) > 200:
+        raise ValueError(f"{sheet}第 {row} 行品名超过 200 字。")
+    info.product_name = name
+    info.name_source = {"sheet": sheet, "row": row}
+
+
 def _read_orders(ledger, plans, materials):
     for n, row in plans:
         r = row + [None] * 15
@@ -185,6 +211,7 @@ def _read_orders(ledger, plans, materials):
         if not order or order == "0":
             continue
         info = ledger.orders.setdefault(order, Legacy())
+        _read_name(info, r[2], PLAN, n)
         day = _date(r[11])
         if day and info.ship_date and day != info.ship_date:
             raise ValueError(f"计划表第 {n} 行与同单其他行预出货日期冲突。")
@@ -199,7 +226,10 @@ def _read_orders(ledger, plans, materials):
     for n, row in materials:
         r = row + [None] * 3
         info = ledger.orders.get(order_key(r[0]))
-        if info is None or info.plan_rows:
+        if info is None:
+            continue
+        _read_name(info, r[1], MATERIAL, n)
+        if info.plan_rows:
             continue
         info.material_rows.append(n)
         if _integer(r[2]) is not None:
@@ -278,8 +308,8 @@ def read_finished_ledger(path):
             fields.update({i: "发货日期", i+1: "发货数量", i+2: "发货人"})
         return calculate_ledger(
             _rows(book, STOCK, 1, fields),
-            _rows(book, PLAN, 3, {1: "订单号", 3: "数量", 11: "预出货日期", 13: "备注", 14: "实际完成日期"}),
-            _rows(book, MATERIAL, 2, {0: "单号", 2: "数量"}),
+            _rows(book, PLAN, 3, {1: "订单号", 2: "名称", 3: "数量", 11: "预出货日期", 13: "备注", 14: "实际完成日期"}),
+            _rows(book, MATERIAL, 2, {0: "单号", 1: "名称", 2: "数量"}),
             sha256=hashlib.sha256(data).hexdigest(),
         )
 
@@ -735,7 +765,7 @@ def _write_legacy_and_audit(ledger, routing, receipt_rows, outbound_numbers, act
     from apps.core.audit import write_audit_log
     from .models import LegacyFinishedOrder
 
-    legacy = {order: LegacyFinishedOrder(order_number=order, order_quantity=info.quantity,
+    legacy = {order: LegacyFinishedOrder(order_number=order, product_name=info.product_name, order_quantity=info.quantity,
                                        ship_date=info.ship_date, produced=info.produced, note="；".join(info.notes))
               for order, info in ledger.orders.items() if order not in routing.active}
     LegacyFinishedOrder.objects.bulk_create(list(legacy.values()), batch_size=500)
@@ -746,6 +776,8 @@ def _write_legacy_and_audit(ledger, routing, receipt_rows, outbound_numbers, act
             action="IMPORT_HISTORY", actor_employee=actor, after_data={
                 "sha256": ledger.sha256, "order_number": order, "rows": ledger.source_rows.get(order, []),
                 "produced": info.produced if order in legacy else None,
+                "product_name": info.product_name if order in legacy else None,
+                "name_source": info.name_source if order in legacy else None,
                 "colors_sha256": routing.options.colors_sha256, "colors": routing.options.colors.get(order, {}),
                 "as_history": history,
                 "history_task_number": routing.active[order][0].task_number if history else "",
@@ -768,12 +800,23 @@ def _lock_import(actor):
 
 
 def fill_produced(ledger, *, audit_actor=None):
+    return _fill_legacy(ledger, "produced", audit_actor)
+
+
+def fill_names(ledger, *, audit_actor=None):
+    return _fill_legacy(ledger, "product_name", audit_actor)
+
+
+def _fill_legacy(ledger, field_name, audit_actor):
     """只补本次原表导入的旧单。按当时的审计对象认单，不按今天的任务状态重新分配。"""
     from django.db import connection, transaction
     from apps.audit.models import AuditLog
     from apps.core.audit import write_audit_log
     from .models import LegacyFinishedOrder
 
+    names = field_name == "product_name"
+    migration, label, action = (("0052", "品名", "FILL_NAMES") if names
+                                else ("0051", "已做完", "FILL_PRODUCED"))
     with transaction.atomic():
         if audit_actor:
             _lock_import(audit_actor)
@@ -783,43 +826,48 @@ def fill_produced(ledger, *, audit_actor=None):
         if (not original or len(original) != len(ledger.orders)
                 or {number for _, number, _ in original} != ledger.orders.keys()
                 or any(sha != ledger.sha256 for _, _, sha in original)):
-            raise ValueError("成品导入审计缺失、不完整或原表指纹不符，不能补填已做完。")
+            raise ValueError(f"成品导入审计缺失、不完整或原表指纹不符，不能补填{label}。")
         ids = {number: pk for pk, number, _ in original}
-        # 0051 之前也能预检，新增列的数据库默认值是 False。
+        # 迁移前也能预检。只读取本次需要且已存在的列。
         with connection.cursor() as cursor:
             fields = connection.introspection.get_table_description(cursor, LegacyFinishedOrder._meta.db_table)
-        migrated = any(column.name == "produced" for column in fields)
+        migrated = any(column.name == field_name for column in fields)
         if audit_actor and not migrated:
-            raise ValueError("请先完成 inventory.0051 迁移，再补填已做完。")
+            raise ValueError(f"请先完成 inventory.{migration} 迁移，再补填{label}。")
         rows = LegacyFinishedOrder.objects.filter(pk__in=ids.values()).order_by("pk")
-        if not migrated:
-            rows = rows.defer("produced")
+        rows = rows.only("order_number", field_name) if migrated else rows.only("order_number")
         if audit_actor:
             rows = rows.select_for_update()
         changes = []
-        total = produced = 0
+        total = available = 0
         for row in rows:
             if ids.get(row.order_number) != row.pk:
                 raise ValueError(f"旧单 {row.order_number} 与导入审计的单号不一致。")
             info = ledger.orders[row.order_number]
             total += 1
-            produced += info.produced
-            before = row.produced if migrated else False
-            if before != info.produced:
-                row.produced = info.produced
-                changes.append((row, before))
+            value = getattr(info, field_name)
+            available += bool(value)
+            before = getattr(row, field_name) if migrated else ("" if names else False)
+            if value == before or (names and before):
+                continue
+            setattr(row, field_name, value)
+            changes.append((row, before))
         if audit_actor and changes:
-            LegacyFinishedOrder.objects.bulk_update([row for row, _ in changes], ["produced"], batch_size=500)
+            LegacyFinishedOrder.objects.bulk_update([row for row, _ in changes], [field_name], batch_size=500)
             for row, before in changes:
+                info = ledger.orders[row.order_number]
+                source = {"name_source": info.name_source} if names else {"plan_rows": info.plan_rows}
                 write_audit_log(
-                    object_type="LEGACY_FINISHED_ORDER", object_id=row.pk, action="FILL_PRODUCED",
-                    actor_employee=audit_actor, before_data={"produced": before},
-                    after_data={"produced": row.produced, "sha256": ledger.sha256, "order_number": row.order_number,
-                                "plan_rows": ledger.orders[row.order_number].plan_rows},
+                    object_type="LEGACY_FINISHED_ORDER", object_id=row.pk, action=action,
+                    actor_employee=audit_actor, before_data={field_name: before},
+                    after_data={field_name: getattr(row, field_name), "sha256": ledger.sha256,
+                                "order_number": row.order_number, **source},
                 )
+    counts = ({"原表有品名": available, "原表无品名": total - available} if names
+              else {"已做完旧单": available, "未做完旧单": total - available})
     return {
-        "mode": "apply" if audit_actor else "dry-run", "source_sha256": ledger.sha256, "已迁移0051": migrated,
-        "旧单资料": total, "已做完旧单": produced, "未做完旧单": total - produced,
+        "mode": "apply" if audit_actor else "dry-run", "source_sha256": ledger.sha256, f"已迁移{migration}": migrated,
+        "旧单资料": total, **counts,
         "需变更": len(changes), "已更新": len(changes) if audit_actor else 0,
     }
 

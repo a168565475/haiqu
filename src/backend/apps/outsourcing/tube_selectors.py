@@ -1,13 +1,14 @@
 """D2来源和保存结果；只使用外发操作本身的数据权限。"""
 import re
+from collections import defaultdict
 from types import SimpleNamespace
 
 from django.conf import settings
-from django.db.models import Exists, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Subquery
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 
 from apps.access_control.resource_scopes import filter_crafts, require_craft
 from apps.access_control.module_operations import CUT_PIECE_PRINTING, DISPATCH_CUT_PIECES, PICKUP_PRINTED_PIECES
@@ -134,21 +135,56 @@ def source_product(request, schedule_product_id, permission=VIEW_PERMISSION, *, 
     require_source_product(request, permission, source_kind, product)
     active_count = ProductionScheduleProduct.objects.filter(product_line_id=product.product_line_id,
         removed_at__isnull=True, schedule__record_status='ACTIVE').count()
-    if active_count != 1:
-        raise ValidationError({'schedule_product_id': '同一产品存在多个有效排产，请先整理为唯一有效计划。'})
-    if product.schedule.production_task.status not in {'READY', 'IN_PRODUCTION'}:
-        raise ValidationError({'schedule_product_id': '当前生产任务状态不能新建外发单。'})
+    _require_open_schedule(product, active_count)
     links_query = product.crafts.filter(removed_at__isnull=True, craft_type_snapshot='EXTERNAL',
         craft__in=powder_crafts(request, permission, category=category))
     if category == 'cutting' and not craft_id:
         raise ValidationError({'craft_id': '裁片外发请选择刺绣、丝印、裁剪或车缝工艺。'})
     if craft_id:
         links_query = links_query.filter(craft_id=craft_id)
-    links = list(links_query.select_related('craft'))
+    return product, _only_craft(request, permission, list(links_query.select_related('craft')))
+
+
+def _require_open_schedule(product, active_count):
+    if active_count != 1:
+        raise ValidationError({'schedule_product_id': '同一产品存在多个有效排产，请先整理为唯一有效计划。'})
+    if product.schedule.production_task.status not in {'READY', 'IN_PRODUCTION'}:
+        raise ValidationError({'schedule_product_id': '当前生产任务状态不能新建外发单。'})
+
+
+def _only_craft(request, permission, links):
     if len(links) != 1:
         raise ValidationError({'schedule_product_id': '未找到所选有效外发工艺，请先完善计划。'})
     require_craft(request, permission, links[0].craft_id)
-    return product, links[0].craft
+    return links[0].craft
+
+
+def source_products(request, schedule_product_ids, permission, *, source_kind, craft_id):
+    """一次查几款，口径同 source_product：{排产产品编号: (产品, 工艺)}，办不了的那一款是它的错误。查几次不随款数变。"""
+    from .source_access import require_source, require_source_product
+    require_source(request, permission, source_kind)
+    category = source_category(source_kind)
+    products = {product.pk: product for product in
+                visible_products(request, permission, category=category).filter(pk__in=schedule_product_ids)}
+    active = dict(ProductionScheduleProduct.objects.filter(removed_at__isnull=True, schedule__record_status='ACTIVE',
+        product_line_id__in=[product.product_line_id for product in products.values()]
+    ).order_by().values_list('product_line_id').annotate(Count('pk')))
+    links = defaultdict(list)
+    for link in ProductionScheduleProductCraft.objects.filter(schedule_product_id__in=products, removed_at__isnull=True, craft_id=craft_id,
+            craft_type_snapshot='EXTERNAL', craft__in=powder_crafts(request, permission, category=category)).select_related('craft'):
+        links[link.schedule_product_id].append(link)
+    result = {}
+    for pk in schedule_product_ids:
+        try:
+            product = products.get(pk)
+            if product is None:
+                raise NotFound('排产已变更，请在电脑上核对。')
+            require_source_product(request, permission, source_kind, product)
+            _require_open_schedule(product, active[product.product_line_id])
+            result[pk] = product, _only_craft(request, permission, links[pk])
+        except APIException as error:
+            result[pk] = error
+    return result
 
 
 def source_zone(source_kind, zone_id):

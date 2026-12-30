@@ -22,9 +22,11 @@ from .tube_selectors import DISPATCH_PERMISSION, saved_orders_for_permission
 from .tube_services import _json
 
 
-def planned_print_lines(product_line_id):
+def planned_print_lines(product_line_ids):
+    """有效丝印总单里的裁片。给一个任务单行，或者几个。"""
+    ids = product_line_ids if isinstance(product_line_ids, list) else [product_line_ids]
     return TubeOutsourcingLine.objects.filter(
-        order__is_plan=True, order__product_line_id=product_line_id, order__source_snapshot__screen_print_pieces=True,
+        order__is_plan=True, order__product_line_id__in=ids, order__source_snapshot__screen_print_pieces=True,
     ).exclude(order__status='CANCELLED')
 
 

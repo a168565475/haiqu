@@ -21,7 +21,8 @@ from ..tube_selectors import (powder_stock_fields, CANCEL_PERMISSION, CREATE_PER
     source_product, source_zone, tube_options, tube_order_queryset, visible_products)
 from ..tube_services import create_tube_order
 from ..tube_action_services import confirm_tube_action
-from ..field_dispatch import dispatch_permission
+from ..field_dispatch import dispatch_permission, held_permission
+from ..field_selectors import cut_dispatch_targets, receipt_targets, sewing_order
 from ..plan_selectors import plan_receipt_preview
 from ..tube_kinds import CUTTING_SOURCES, source_category, output_unit
 from ..warehouse_access import warehouse_read_permission, warehouse_stage, warehouse_tube_orders
@@ -30,6 +31,10 @@ from .tube_serializers import (SewingGroupWriteSerializer, TubeCancelWriteSerial
     TubeOrderWriteSerializer, TubeSourceQuerySerializer, TubeReceiptWriteSerializer, TubeReceiptPreviewResponseSerializer)
 from .tube_serializers import TubePlanDispatchSerializer, TubePlanRecordCorrectionSerializer, TubePlanQuantityWriteSerializer
 from .sewing_group_fulfillment import GroupDispatchSerializer, GroupReceiptSerializer, GroupCorrectionSerializer
+
+
+ONLY_PARAMETER = OpenApiParameter('only', bool, location=OpenApiParameter.QUERY, default=False,
+    description='多颜色合单只要这一色；不传是整单各色。')
 
 
 class TubeActionPermission(BasePermission):
@@ -58,6 +63,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
                              'cancel': CANCEL_PERMISSION, 'action_by_request': VIEW_PERMISSION,
                              'receipt_preview': (VIEW_PERMISSION, RETURN_PERMISSION),
                              'plan_dispatch': (DISPATCH_PERMISSION, PICKUP_PERMISSION, CUT_DISPATCH_PERMISSION), 'plan_receipt': RETURN_PERMISSION,
+                             'cut_dispatch_targets': (DISPATCH_PERMISSION, CUT_DISPATCH_PERMISSION), 'receipt_targets': RETURN_PERMISSION,
                              'sewing_group_materials': DISPATCH_PERMISSION,
                              'plan_quantity': 'outsourcing.change_outsourcingorder',
                              'plan_record_correction': (DISPATCH_PERMISSION, RETURN_PERMISSION),
@@ -344,6 +350,25 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         response = Response({'data': data})
         response['ETag'] = data['etag']
         return response
+
+    def _field_order(self, request, pk, permission):
+        order = sewing_order(serializers.UUIDField().run_validation(pk), request, permission)
+        return order, serializers.BooleanField().run_validation(request.query_params.get('only', False))
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT, parameters=[ONLY_PARAMETER])
+    @action(detail=True, methods=['get'], url_path='cut-dispatch-targets')
+    def cut_dispatch_targets(self, request, pk=None):
+        """登记裁床发料前看的：每个颜色每种裁片应发、已发、现在最多能发多少。"""
+        permission = held_permission(request, CUT_DISPATCH_PERMISSION)
+        order, only = self._field_order(request, pk, permission)
+        return Response({'data': cut_dispatch_targets(order, request, permission, only=only)})
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT, parameters=[ONLY_PARAMETER])
+    @action(detail=True, methods=['get'], url_path='receipt-targets')
+    def receipt_targets(self, request, pk=None):
+        """登记回货前看的：每个颜色每个部位还差多少，能入哪些仓、默认哪个。"""
+        order, only = self._field_order(request, pk, RETURN_PERMISSION)
+        return Response({'data': receipt_targets(order, request, only=only)})
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=['get'], url_path='sewing-group-materials')

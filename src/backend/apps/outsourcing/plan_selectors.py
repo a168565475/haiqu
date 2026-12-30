@@ -338,12 +338,17 @@ def require_receipt_read_access(request, order):
     raise PermissionDenied('当前账号没有查看该委外总单回货信息的工艺权限。')
 
 
+def receipt_zones():
+    """回货能入的库区，按仓排在一起。"""
+    return list(WarehouseZone.objects.filter(status='ACTIVE', warehouse__status='ACTIVE',
+        warehouse__warehouse_type='SEMI_FINISHED').select_related('warehouse').order_by('warehouse_id', 'zone_name', 'pk'))
+
+
 def plan_receipt_preview(order, request):
     from .tube_selectors import saved_order_data
     require_receipt_read_access(request, order)
     data = saved_order_data(order, request=request, include_metal_basis=False)
-    zones = list(WarehouseZone.objects.filter(status='ACTIVE', warehouse__status='ACTIVE',
-        warehouse__warehouse_type='SEMI_FINISHED').select_related('warehouse').order_by('warehouse_id', 'zone_name', 'pk'))
+    zones = receipt_zones()
     warehouses = {str(zone.warehouse_id): {'id': str(zone.warehouse_id), 'name': zone.warehouse.warehouse_name} for zone in zones}
     can_receive = data['permissions']['can_receive'] and bool(data['lines'])
     return {'order': data, 'etag': etag_for_instance(order), 'can_receive': can_receive,

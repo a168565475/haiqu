@@ -1,14 +1,15 @@
 """部位总单与裁片投入；实物数量保持各自单位，不推算齐套产量。"""
+from collections import defaultdict
 from decimal import Decimal
 from copy import deepcopy
 
-from django.db.models import Sum
+from django.db.models import Prefetch, Sum
 from rest_framework.exceptions import ValidationError
 
 from apps.boms.models import Bom, BomLine
 from apps.boms.component_parts import required_component_quantity
 from apps.boms.component_sources import component_source_materials
-from apps.inventory.part_flow_quantities import first_output_available
+from apps.inventory.part_flow_quantities import first_output_available, first_outputs
 from apps.inventory.part_flow_receipts import component_stock_craft
 from apps.inventory.public_stock_identity import build_semi_finished_identity
 from apps.material_issues.models import MaterialIssue, MaterialIssueLine
@@ -88,8 +89,77 @@ def add_sewing_print_sources(plan, context, request, allowed_kinds):
                     row['processor_source'] = sources[row['component_identity']]
 
 
+class PartReads:
+    """算一款的部位、裁片来源要读的几样东西，用到哪样读哪样。"""
+
+    def bom(self, product_line_id):
+        return Bom.objects.filter(product_line_id=product_line_id, archived_at__isnull=True).order_by('-version_number', '-pk').first()
+
+    def parents(self, bom):
+        return list(BomLine.objects.filter(section__bom=bom, component_kind='SEWN_PART')
+            .select_related('section__bom', 'fabric_source_line__section').prefetch_related('cut_pieces__fabric_source_line__section'))
+
+    def unit(self, name):
+        return ProductionUnit.objects.get(unit_name=name, status='ACTIVE', archived_at__isnull=True)
+
+    def stock_craft(self, stage):
+        return component_stock_craft(stage)
+
+    def printed(self, product_line_id):
+        from .printed_pieces import printed_pieces_for_sewing
+        return printed_pieces_for_sewing(product_line_id)
+
+    def first_output(self, product_line_id, line, order_quantity):
+        return first_output_available(product_line_id, line, order_quantity)
+
+
+class CutPieceReads(PartReads):
+    """几款车缝一起看裁床能直接发多少：先一次读好，查几次不随款数、裁片数变；怎么算还是 part_source_context 那一份。"""
+
+    def __init__(self, product_line_ids):
+        from .printed_pieces import planned_print_lines
+        ids = list(product_line_ids)
+        self._boms = {bom.product_line_id: bom for bom in Bom.objects.filter(product_line_id__in=ids, archived_at__isnull=True)
+                      .order_by('product_line_id', '-version_number', '-pk').distinct('product_line_id')}
+        self._parents = defaultdict(list)
+        pieces = BomLine.objects.select_related('section', 'fabric_source_line__section')
+        for line in (BomLine.objects.filter(section__bom__in=self._boms.values(), component_kind='SEWN_PART')
+                     .select_related('section__bom', 'fabric_source_line__section').prefetch_related(Prefetch('cut_pieces', queryset=pieces))):
+            self._parents[line.section.bom_id].append(line)
+        self._units = {unit.unit_name: unit for unit in ProductionUnit.objects.filter(status='ACTIVE', archived_at__isnull=True)}
+        self._crafts = {}
+        self._printed = defaultdict(dict)
+        for product_line_id, key, snapshot in planned_print_lines(ids).values_list('order__product_line_id', 'component_identity', 'snapshot'):
+            # 要丝印的不从裁床直接发，这里只认出是哪几种，印好了多少不查
+            self._printed[product_line_id][str(key)] = (snapshot['public_output_identity'], 0)
+        self._first_output = first_outputs(ids, 'CUT_PIECE')
+
+    def bom(self, product_line_id):
+        return self._boms.get(product_line_id)
+
+    def parents(self, bom):
+        return self._parents[bom.pk]
+
+    def unit(self, name):
+        if name not in self._units:
+            raise ProductionUnit.DoesNotExist
+        return self._units[name]
+
+    def stock_craft(self, stage):
+        if stage not in self._crafts:
+            self._crafts[stage] = component_stock_craft(stage)
+        return self._crafts[stage]
+
+    def printed(self, product_line_id):
+        return self._printed[product_line_id]
+
+    def first_output(self, product_line_id, line, order_quantity):
+        return self._first_output(product_line_id, line, order_quantity)
+
+
 def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=False, request=None,
-                        permission=DISPATCH_PERMISSION):
+                        permission=DISPATCH_PERMISSION, reads=None):
+    reads = reads or PartReads()
     sewing = craft.outsourcing_code == 'SEWING'
     if craft.outsourcing_code == 'SCREEN_PRINTING' and source_kind in {'CUTTING', 'PUBLIC_PIECE'}:
         from .printed_pieces import screen_print_context
@@ -101,12 +171,11 @@ def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
             not sewing and (craft.outsourcing_code not in {'SCREEN_PRINTING', 'EMBROIDERY'}
                            or source_kind not in {'SEWING', 'PUBLIC_PART'})):
         raise ValidationError({'source_kind': '车缝请选择裁片来源；丝印、刺绣请选择车缝部位来源。'})
-    bom = Bom.objects.filter(product_line_id=schedule_product.product_line_id, archived_at__isnull=True).order_by('-version_number', '-pk').first()
+    bom = reads.bom(schedule_product.product_line_id)
     blockers = []
     if not bom or bom.status != 'VERIFIED' or bom.order_quantity != schedule_product.product_line.quantity:
         blockers.append('请先确认与当前订单数量一致的最新 BOM。')
-    parents = list(BomLine.objects.filter(section__bom=bom, component_kind='SEWN_PART')
-        .select_related('section__bom', 'fabric_source_line__section').prefetch_related('cut_pieces__fabric_source_line__section')) if bom else []
+    parents = reads.parents(bom) if bom else []
     rows, inputs = [], []
     for parent in parents:
         row = {'component_identity': str(parent.component_identity), 'bom_line_id': str(parent.pk),
@@ -120,7 +189,7 @@ def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
         rows.append(row)
         try:
             row['component_source_materials'] = component_source_materials(parent)
-            unit = ProductionUnit.objects.get(unit_name=parent.unit, status='ACTIVE', archived_at__isnull=True)
+            unit = reads.unit(parent.unit)
             output = build_semi_finished_identity(bom_line=parent, completed_craft=craft, unit=unit)
             row['snapshot'] = {'public_output_identity': output, 'part_flow': True, 'unit': parent.unit,
                 'component_material_selection_snapshot': row['component_material_selection_snapshot'],
@@ -128,9 +197,9 @@ def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
                 'component_kind': 'SEWN_PART', 'pieces': []}
             if sewing:
                 for piece in parent.cut_pieces.all():
-                    piece_unit = ProductionUnit.objects.get(unit_name=piece.unit, status='ACTIVE', archived_at__isnull=True)
+                    piece_unit = reads.unit(piece.unit)
                     identity = build_semi_finished_identity(bom_line=piece,
-                        completed_craft=component_stock_craft('CUTTING'), unit=piece_unit)
+                        completed_craft=reads.stock_craft('CUTTING'), unit=piece_unit)
                     frozen = {'component_identity': str(piece.component_identity), 'bom_line_id': str(piece.pk),
                         'parent_component_identity': str(parent.component_identity), 'parent_name': parent.part_name,
                         'part_name': piece.part_name, 'specification': sewing_specification(piece.specification), 'unit': piece.unit,
@@ -142,15 +211,15 @@ def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
                         'max_quantity': '0', 'stock_quantity': None, 'blockers': [], '_line': piece})
             else:
                 row['input_identity'] = build_semi_finished_identity(bom_line=parent,
-                    completed_craft=component_stock_craft('SEWING'), unit=unit)
+                    completed_craft=reads.stock_craft('SEWING'), unit=unit)
             row['max_quantity'] = row['order_required']
         except (ValidationError, ProductionUnit.DoesNotExist) as error:
             row['blockers'].append(str(getattr(error, 'detail', error)))
         if for_plan and sewing and not row['blockers']:
             row['fabric_plan_part_key'] = fabric_plan_part_key(parent)
     candidates = inputs if sewing else rows
-    from .printed_pieces import printed_pieces_for_sewing, processor_sources
-    printed = printed_pieces_for_sewing(schedule_product.product_line_id) if sewing and not for_plan else {}
+    from .printed_pieces import processor_sources
+    printed = reads.printed(schedule_product.product_line_id) if sewing and not for_plan else {}
     at_processor = processor_sources(schedule_product.product_line_id, request, permission) if source_kind == 'PROCESSOR' else {}
     by_id = {str(row.pk): row for row in parents}
     stock_rows = []
@@ -171,7 +240,7 @@ def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
         if source_kind == 'PROCESSOR':
             continue
         if source_kind in {'CUTTING', 'SEWING'}:
-            row['max_quantity'] = str(first_output_available(schedule_product.product_line_id, line, bom.order_quantity))
+            row['max_quantity'] = str(reads.first_output(schedule_product.product_line_id, line, bom.order_quantity))
         elif row['input_identity']:
             stock_rows.append(row)
     for row, by_zone in _part_stock_by_zone(schedule_product.product_line, stock_rows):
@@ -192,7 +261,14 @@ def part_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
 
 
 def input_dispatched(plan):
+    return inputs_dispatched([plan.pk])[plan.pk]
+
+
+def inputs_dispatched(plan_ids):
+    """{总单: {裁片: 已发}}。"""
     from .models import TubeOutsourcingInput
-    return {str(row['component_identity']): row['total'] for row in TubeOutsourcingInput.objects.filter(
-        order__plan=plan, order__status__in=['PROCESSING', 'COMPLETED'])
-        .values('component_identity').annotate(total=Sum('quantity'))}
+    result = defaultdict(dict)
+    for row in TubeOutsourcingInput.objects.filter(order__plan__in=plan_ids, order__status__in=['PROCESSING', 'COMPLETED']).values(
+            'order__plan_id', 'component_identity').annotate(total=Sum('quantity')):
+        result[row['order__plan_id']][str(row['component_identity'])] = row['total']
+    return result

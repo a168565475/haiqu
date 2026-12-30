@@ -25,6 +25,8 @@ class NotificationCardCatalogTests(SimpleTestCase):
         self.assertEqual(set(MULTILINE_DEFAULT_BODIES), set(EVENTS))
         for event in all_events():
             with self.subTest(event=event["event_code"]):
+                if event["event_code"] == "MATERIAL_RECEIPT_RECORDED":  # 换成写任务单、材料、供应商，另有测试
+                    continue
                 previous = set(VARIABLE.findall(event["legacy_default_body"]))
                 current = set(VARIABLE.findall(event["default_body"]))
                 self.assertEqual(current, previous)
@@ -48,7 +50,7 @@ class NotificationCardCatalogTests(SimpleTestCase):
                     label, separator, value = row.partition("：")
                     self.assertEqual(separator, "：")
                     self.assertTrue(label)
-                    self.assertLessEqual(len(label), 5)
+                    self.assertLessEqual(len(label), 6)
                     self.assertTrue(value)
                     self.assertLessEqual(len(value), 30)
 

@@ -41,7 +41,8 @@ class NotificationTimeDisplayTests(SimpleTestCase):
 
     def test_legacy_delivery_matching_can_still_use_raw_values(self):
         definition = get_event("MATERIAL_RECEIPT_RECORDED")
-        context = {"document_no": "DH-1", "operator": "操作人", "occurred_at": "2026-11-02T00:50:49.571017+00:00"}
+        context = {"document_no": "DH-1", "operator": "操作人", "occurred_at": "2026-11-02T00:50:49.571017+00:00",
+                   "task_number": "SC-1", "material_summary": "管材", "supplier_name": "供应商"}
         legacy = render_notification_template(definition["legacy_default_body"], context, format_times=False)
         self.assertEqual(_render(definition["legacy_default_body"], definition["allowed_variables"], context, format_times=False), legacy)
         self.assertIn("2026-11-02 08:50:49", _render(definition["default_body"], definition["allowed_variables"], context))
@@ -62,7 +63,8 @@ class NotificationTimeDisplayTests(SimpleTestCase):
 
     def test_saved_custom_body_or_missing_context_stays_unchanged(self):
         definition = get_event("MATERIAL_RECEIPT_RECORDED")
-        context = {"document_no": "DH-1", "operator": "操作人", "occurred_at": "2026-11-02T00:50:49Z"}
+        context = {"document_no": "DH-1", "operator": "操作人", "occurred_at": "2026-11-02T00:50:49Z",
+                   "task_number": "SC-1", "material_summary": "管材", "supplier_name": "供应商"}
         body = render_notification_template(definition["default_body"], context, format_times=False)
         for text, values in ((body + "\n自定义说明", context), ("备注：" + context["occurred_at"], context), (body, {}), (body, None)):
             with self.subTest(text=text, context=values):

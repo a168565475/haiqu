@@ -1,7 +1,7 @@
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .notification_catalog import VARIABLE
+from .notification_catalog import SUPERSEDED_DEFAULT_BODIES, VARIABLE
 
 
 TIME_VARIABLES = {"occurred_at", "confirmed_at"}
@@ -31,7 +31,8 @@ def saved_notification_body(body, definition, context):
     if not isinstance(context, dict):
         return body
     # 历史记录没有保存原模板；只识别完整默认正文，不猜改自定义内容。
-    for template in (definition["default_body"], definition["legacy_default_body"]):
+    for template in (definition["default_body"], definition["legacy_default_body"],
+                     *SUPERSEDED_DEFAULT_BODIES.get(definition["event_code"], ())):
         names = VARIABLE.findall(template)
         if any(name not in context or context[name] is None for name in names):
             continue

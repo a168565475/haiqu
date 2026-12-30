@@ -69,6 +69,9 @@ VARIABLE_DEFINITIONS = {
     "reason_summary": ("原因摘要", "示例原因"),
     "source_kind": ("来源类型编码", "METAL"),
     "source_name": ("来源类型名称", "金工车间"),
+    "task_number": ("生产任务单号", "示例任务单号"),
+    "material_summary": ("材料", "管材类：扶手管、靠背管"),
+    "supplier_name": ("供应商", "示例供应商"),
 }
 
 
@@ -82,7 +85,7 @@ MULTILINE_DEFAULT_BODIES = {
     "PRODUCTION_TASK_BOMS_CONFIRMED": "任务单号：{{document_no}}\n产品项数：{{product_count}}\n操作人：{{operator}}\n完成时间：{{occurred_at}}\n确认范围：产品明细最新BOM已全部确认",
     "PACKAGING_BOMS_CONFIRMED": "任务单号：{{document_no}}\n操作人：{{operator}}\n完成时间：{{occurred_at}}\n待办：请按该任务的 BOM 办理包材采购",
     "SUPPLIER_PURCHASE_SHEET_PUBLISHED": "采购表号：{{document_no}}\n发布状态：已发布",
-    "MATERIAL_RECEIPT_RECORDED": "到货单号：{{document_no}}\n登记人：{{operator}}\n登记时间：{{occurred_at}}\n检验状态：等待检验",
+    "MATERIAL_RECEIPT_RECORDED": "生产任务单号：{{task_number}}\n材料：{{material_summary}}\n供应商：{{supplier_name}}\n登记人：{{operator}}\n登记时间：{{occurred_at}}\n检验状态：等待检验",
     "MATERIAL_INSPECTION_CONFIRMED": "采购单号：{{purchase_order_no}}\n到货单号：{{document_no}}\n检验结果：{{status}}",
     "PURCHASE_ORDER_COMPLETED": "采购单号：{{document_no}}\n完结人：{{operator}}\n完结时间：{{occurred_at}}",
     "PRODUCTION_PLAN_CREATED": "计划单号：{{document_no}}\n创建人：{{operator}}\n创建时间：{{occurred_at}}",
@@ -111,6 +114,12 @@ MULTILINE_DEFAULT_BODIES = {
     "SAMPLE_PRODUCTION_READY": "申请单号：{{document_no}}\n确认人：{{operator}}\n确认时间：{{occurred_at}}\n用料结论：无需用料\n后续操作：请按本岗位权限维护参数或报工",
     "SAMPLE_COMPLETED": "申请单号：{{document_no}}\n完成时间：{{occurred_at}}\n完成内容：参数和两工序生产\n入库操作：请仓管按剩余可入库数量办理样品入库\n知悉岗位：厂长",
     "SAMPLE_INVENTORY_RECEIVED": "入库单号：{{document_no}}\n登记人：{{operator}}\n登记时间：{{occurred_at}}",
+}
+
+
+# 换下来的默认正文：规则里存着它、一个字没改过的，照新的默认发；人自己写的不动。
+SUPERSEDED_DEFAULT_BODIES = {
+    "MATERIAL_RECEIPT_RECORDED": ("到货单号：{{document_no}}\n登记人：{{operator}}\n登记时间：{{occurred_at}}\n检验状态：等待检验",),
 }
 
 
@@ -181,8 +190,8 @@ EVENTS = {
     "MATERIAL_RECEIPT_RECORDED": _event(
         "MATERIAL_RECEIPT_RECORDED", "到货登记", "到货单 {{document_no}} 已由 {{operator}} 于 {{occurred_at}} 登记，等待检验。",
         ["QUALITY"], ["ROLE_MEMBERS"], "inventory.view_materialinbound", "material-inbound-detail",
-        variables=("document_no", "operator", "occurred_at", "status", "object_version"),
-    ),
+        variables=("document_no", "task_number", "material_summary", "supplier_name", "operator", "occurred_at", "status", "object_version"),
+    ) | {"required_variables": ["operator", "occurred_at"]},  # 写任务单号还是到货单号都行
     "MATERIAL_INSPECTION_CONFIRMED": _event(
         "MATERIAL_INSPECTION_CONFIRMED", "检验结果确认", "采购单 {{purchase_order_no}} 的到货单 {{document_no}} 检验结果：{{status}}。",
         ["WAREHOUSE_KEEPER", "PURCHASING"], ["ROLE_MEMBERS"], "inventory.view_materialinbound", "material-inbound-detail",
@@ -369,7 +378,8 @@ def get_event(event_code):
 def current_body_template(event_code, body):
     """仅转换完全匹配的旧默认正文，保留所有人工定制内容。"""
     event = get_event(event_code)
-    return event["default_body"] if body == event["legacy_default_body"] else body
+    replaced = (event["legacy_default_body"], *SUPERSEDED_DEFAULT_BODIES.get(event_code, ()))
+    return event["default_body"] if body in replaced else body
 
 
 def all_events():

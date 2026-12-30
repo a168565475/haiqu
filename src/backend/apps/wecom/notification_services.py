@@ -18,7 +18,7 @@ from apps.core.audit import write_audit_log
 from apps.core.auth import active_employee_for
 from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
 from .client import WeComClient, WeComError, WeComSendUncertain
-from . import outreach_notifications as replies
+from . import outreach_notifications as replies, receipt_notifications as receipts
 from .message_serializers import validate_plain_text
 from .models import NotificationDelivery, NotificationEvent, NotificationRecipient, NotificationRule, WeComBinding, WeComConfig
 from .notification_access import EVENT_OBJECT_PERMISSIONS, UNAVAILABLE_EVENT_OBJECTS, event_object_accessible, plan_workshop_ids
@@ -67,10 +67,17 @@ def _render(text, allowed, context, *, format_times=True):
 def _render_event(event, title, body, context):
     allowed = event["allowed_variables"]
     body = current_body_template(event["event_code"], body)
-    if event["event_code"] == replies.EVENT_CODE:
-        title = replies.without_missing_ai_fields(title, context)
-        body = replies.without_missing_ai_fields(body, context)
+    title, body = _without_missing(event, title, context), _without_missing(event, body, context)
     return _render(title, allowed, context), _render(body, allowed, context)
+
+
+def _without_missing(event, text, context):
+    """有的事实不一定有：回信的意向、到货的任务单，缺了就不写那一行。"""
+    if event["event_code"] == replies.EVENT_CODE:
+        return replies.without_missing_ai_fields(text, context)
+    if event["event_code"] == receipts.EVENT_CODE:
+        return receipts.without_missing_facts(text, context)
+    return text
 
 
 def _validate_rule(event, data):
@@ -502,7 +509,8 @@ def process_delivery(delivery, *, allow_uncertain=False, allow_failed=False, def
                               for name in VARIABLE.findall(definition["legacy_default_body"])):
             legacy = _render(definition["legacy_default_body"], definition["allowed_variables"], event.context, format_times=False)
             if body == legacy:
-                body = _render(definition["default_body"], definition["allowed_variables"], event.context)
+                body = _render(_without_missing(definition, definition["default_body"], event.context),
+                               definition["allowed_variables"], event.context)
         result = WeComClient(config).send_text_notice(binding.user_id, title=event.rendered_title,
             body=body, url=_card_url(config, event, recipient), preview=False)
         status, error_code, msgid = "ACCEPTED", "", result["msgid"]

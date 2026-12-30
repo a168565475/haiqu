@@ -925,12 +925,13 @@ def create_material_inbound(*, inbound_date, remark, items, actor_employee, requ
     )
     if not sample_direct:
         from apps.wecom.notification_services import register_business_event
+        from apps.wecom.receipt_notifications import receipt_facts
         register_business_event(
             event_code="MATERIAL_RECEIPT_RECORDED", idempotency_key=f"MATERIAL_RECEIPT_RECORDED:{inbound.pk}:1",
             actor_employee=actor_employee,
             object_type="inventory.MaterialInbound", object_id=inbound.pk, object_version=1,
             context={"document_no": inbound.inbound_number, "operator": actor_employee.display_name,
-                     "occurred_at": inbound.created_at.isoformat(), "status": inbound.get_status_display()},
+                     "occurred_at": inbound.created_at.isoformat(), "status": inbound.get_status_display(), **receipt_facts(created)},
         )
     return inbound
 

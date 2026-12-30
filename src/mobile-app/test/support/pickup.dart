@@ -83,6 +83,7 @@ extension PickupTester on WidgetTester {
     PendingRecord? pending,
     Object? pendingResult,
     bool sessionKnown = true,
+    void Function(FakeAdapter server)? setUp,
   }) async {
     final server = signedInServer()
       ..on(printing, dataReply(printingDetail()))
@@ -92,6 +93,7 @@ extension PickupTester on WidgetTester {
             ? targetsReply(reply, today: today)
             : reply,
       );
+    setUp?.call(server);
     if (pendingResult != null) {
       server.on(pickupResult('r-1'), pendingResult);
     }

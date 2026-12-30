@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../support/app.dart';
 import '../../support/fake_adapter.dart';
+import '../../support/field.dart';
 import '../../support/open_page.dart';
 import '../../support/outsourcing.dart';
 import '../../support/pickup.dart';
@@ -68,6 +69,42 @@ void main() {
     await tester.tap(find.text('完成'));
     await tester.settle();
     expect(find.text('丝印单'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('登记发料, 登记回货 of several colours, the question and the done '
+      'page', (tester) async {
+    final server = await tester.openMerged();
+    smallPhone(tester);
+    await tester.settle();
+    expect(tester.takeException(), isNull);
+
+    server.on(
+      cutTargetsOf('s-1'),
+      cutTargetsReply(
+        factories: ['台州市路桥区永兴丝网印刷加工厂（二车间）', '顺发车缝'],
+        colors: {'卡其': drawnPieces, '墨绿': drawnPieces},
+      ),
+    );
+    await tester.pressButton('发料');
+    expect(tester.takeException(), isNull);
+    await tester.goBack();
+
+    server
+      ..on(
+        receiptTargetsOf('s-1'),
+        receiptTargetsReply(colors: drawnColorParts),
+      )
+      ..on(receiptOf('s-1'), dataReply({}));
+    await tester.pressButton('回货');
+    await tester.fillAt({0: 9999999, 1: 9, 2: 999, 3: 999});
+    expect(tester.takeException(), isNull);
+    await tester.submit();
+    expect(tester.dialog.title, '比还差的多');
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('照这个登记'));
+    await tester.settle();
+    expect(find.text('已登记'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

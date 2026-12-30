@@ -16,7 +16,7 @@ from apps.inventory.public_stock_cutover import stock_write_transaction
 from .material_flow import lock_request
 from .models import TubeOutsourcingOrder, TubePlanReceipt, TubePlanRecordCorrection
 from .plan_models import SewingGroupRecord
-from .plan_services import _dispatch_plan_batch, receive_locked_plan
+from .plan_services import VOIDED_REQUEST_MESSAGE, _dispatch_plan_batch, receive_locked_plan
 from .plan_correction_services import CorrectionRequestConflict, correct_locked_plan_record
 from .services import _json_hash
 from .sewing_group_materials import group_factories, group_material_options, issue_shared_materials, void_shared_materials
@@ -99,6 +99,8 @@ def group_fulfillment(*, order_id, data, request, kind, permission=None):
     if existing:
         if existing.request_payload_hash != digest:
             raise CorrectionRequestConflict('该提交编号已用于另一笔收发。')
+        if kind == 'DISPATCH' and existing.voided_at:
+            raise Conflict(VOIDED_REQUEST_MESSAGE)
         return host, False
     require_matching_etag(request, host)
     products = data['products']

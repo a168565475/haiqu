@@ -85,6 +85,43 @@ class PickupFlowTests(PickupFixture, APITestCase):
         self.assertEqual(self.post(body).status_code, 409)
         self.assertEqual(self.registered(), [5])
 
+    def void(self, plan, record_id):
+        """仓库在电脑上把这一笔作废。"""
+        self.client.force_authenticate(self.user)
+        etag = self.client.get(f"{BASE}{plan['id']}/").data['data']['etag']
+        response = self.client.post(f"{BASE}{plan['id']}/plan-record-correction/", {
+            'client_request_id': str(uuid.uuid4()), 'record_kind': 'DISPATCH', 'record_id': str(record_id), 'operation': 'DELETE'},
+            format='json', HTTP_IF_MATCH=etag)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.client.force_authenticate(self.scope_user)
+
+    def refused_as_voided(self, response):
+        self.assertEqual((response.status_code, response.data['error']['message']), (409, '这一笔已被作废，请重新登记。'))
+
+    def test_a_voided_pickup_is_not_said_to_be_registered_again(self):
+        """作废以后拿原编号再来：不能回 200 让人以为记上了；换个编号照样能登记。"""
+        body = self.body(5)
+        self.assertEqual(self.post(body).status_code, 200)
+        self.void(self.sewing, TubeOutsourcingOrder.objects.get(plan_id=self.sewing['id']).pk)
+        self.refused_as_voided(self.post(body))
+        etag = self.client.get(f"{BASE}{self.sewing['id']}/").data['data']['etag']
+        self.assertEqual(self.post(self.body(5), plan={**self.sewing, 'etag': etag}).status_code, 200)
+
+    def test_a_request_with_one_batch_left_still_counts_as_registered(self):
+        """一次分两批登记、只作废了一批：剩下那批还在，叫人重登会登重。"""
+        other = str(self.parts[1].component_identity)
+        head = {'client_request_id': str(uuid.uuid4()), 'actual_dispatch_date': str(timezone.localdate())}
+        body = {**head, 'batches': [self.picked(3), {'source_kind': 'CUTTING', 'inputs': [{'component_identity': other, 'quantity': 1}]}]}
+        self.client.force_authenticate(self.user)
+        self.assertEqual(self.post(body).status_code, 200)
+        first = TubeOutsourcingOrder.objects.get(client_request_id=head['client_request_id'])
+        self.void(self.sewing, first.pk)
+        self.client.force_authenticate(self.user)
+        self.assertEqual(self.post(body).status_code, 200)
+        self.void(self.sewing, TubeOutsourcingOrder.objects.get(plan_id=self.sewing['id'], status='PROCESSING').pk)
+        self.client.force_authenticate(self.user)
+        self.refused_as_voided(self.post(body))
+
     def test_one_more_than_is_there_is_refused_and_nothing_is_written(self):
         self.assertEqual(self.post(self.body(13)).status_code, 409)
         self.assertEqual(self.registered(), [])
@@ -175,6 +212,16 @@ class MergedPickupTests(PickupFixture, SewingGroupFixture, APITestCase):
         self.assertEqual(self.registered(), [5])
         self.assertEqual(SewingGroupRecord.objects.get().actor_employee, self.scope_employee)
         self.assertEqual(len(responses[0].data['data']['sewing_products']), 2)
+
+    def test_a_voided_merged_pickup_is_not_said_to_be_registered_again(self):
+        body = self.merged(5)
+        self.assertEqual(self.post(body).status_code, 200)
+        PickupFlowTests.void(self, self.sewing, SewingGroupRecord.objects.get().pk)
+        PickupFlowTests.refused_as_voided(self, self.post(body))
+        changed = self.merged(6)
+        changed['client_request_id'] = body['client_request_id']
+        response = self.post(changed)  # 同一编号、不同内容：还是原来那句
+        self.assertEqual((response.status_code, response.data['error']['message']), (409, '该提交编号已用于另一笔收发。'))
 
     def test_a_merged_pickup_cannot_bring_stock_along(self):
         moves = PublicStockMovement.objects.count()

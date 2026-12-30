@@ -35,6 +35,7 @@ from .tube_prices import parse_unit_area
 
 
 RECEIPT_MOVEMENT_SOURCE = 'TUBE_OUTSOURCING_RETURN'
+VOIDED_REQUEST_MESSAGE = '这一笔已被作废，请重新登记。'
 
 
 def _lock_receipt_stock(positive):
@@ -425,6 +426,10 @@ def dispatch_plan(*, order_id, data, request, preview=False, permission=DISPATCH
         if existing.plan_id != order_id or existing.source_snapshot.get('plan_dispatch_payload_hash') != payload_hash:
             raise Conflict('相同提交标识已用于不同的委外发货。')
         require_saved_order_access(request, existing.plan, permission)
+        # 这一次登记的各批都作废了：不能回成功，让人以为又记上了。
+        if not TubeOutsourcingOrder.objects.filter(plan_id=order_id, source_snapshot__plan_dispatch_payload_hash=payload_hash
+                                                   ).exclude(status='CANCELLED').exists():
+            raise Conflict(VOIDED_REQUEST_MESSAGE)
         return existing.plan, False
     order = _lock_plan(order_id, request, permission)
     for index, batch in enumerate(data.get('batches', [data])):

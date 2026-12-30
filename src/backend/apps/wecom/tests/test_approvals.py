@@ -1,0 +1,226 @@
+"""审批单批量打印：只读报销、付款，不存内容，记下谁打了哪几张。人名、卡号都是编的。"""
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.test import SimpleTestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient, APITestCase
+
+from apps.access_control.catalog import catalog
+from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
+from apps.audit.models import AuditLog
+from apps.wecom.approval_client import ELSEWHERE, form_blocks, money_text, process
+from apps.wecom.client import WeComError
+from apps.wecom.models import WeComBinding, WeComConfig, WeComDepartmentMapping
+
+ROOT = "/api/v1/wecom/approvals/"
+PRINT = ROOT + "print/"
+CODE = "wecom.print_approval"
+SUBMITTED = 1797004800
+
+
+def named(text):
+    return [{"text": text, "lang": "zh_CN"}]
+
+
+def field(control, title, **value):
+    return {"control": control, "id": f"{control}-{title}", "title": named(title), "value": value}
+
+
+def choice(title, text):
+    return field("Selector", title, selector={"type": "single", "options": [{"key": "a", "value": named(text)}]})
+
+
+def expense_line(amount, note, files=2):
+    return {"list": [field("Date", "发生时间", date={"type": "day", "s_timestamp": str(SUBMITTED)}),
+                     field("Money", "费用金额", new_money=amount), field("Textarea", "费用说明", text=note),
+                     field("File", "附件", files=[{"file_id": f"f{n}"} for n in range(files)])]}
+
+
+EXPENSE = [choice("报销类型", "其他"), field("Textarea", "报销事由", text="购买材料"),
+           field("Table", "报销明细", children=[expense_line("659.00", "快递 109元 / 胶带 433元")])]
+PAYMENT = [
+    field("Textarea", "付款事由", text="临时工工资"), field("Money", "付款金额", new_money="5600"),
+    choice("付款方式", "转账"), field("Date", "付款日期", date={"type": "day", "s_timestamp": str(SUBMITTED)}),
+    field("BankAccount", "收款账户", bank_account={
+        "account_type": 2, "account_name": "测试员工", "account_number": "6200000000000000", "remark": "代付",
+        "bank": {"bank_alias": "测试银行", "province": "浙江省", "city": "金华市", "bank_branch_name": ""}}),
+    field("Textarea", "备注说明", text=""), field("File", "附件", files=[{"file_id": "one"}]),
+]
+
+
+def step(user, status, at, kind=1, speech=""):
+    return {"node_type": kind, "sp_status": status, "apv_rel": 2, "sub_node_list": [
+        {"userid": user, "sp_yj": status, "sptime": at, "speech": speech, "media_ids": []},
+        {"userid": "bystander", "sp_yj": 1, "sptime": 0, "speech": "", "media_ids": []}]}
+
+
+def slip(number="202612010001", name="报销", contents=EXPENSE, **values):
+    return {"errcode": 0, "info": {
+        "sp_no": number, "sp_name": name, "sp_status": 2, "template_id": "t", "apply_time": SUBMITTED,
+        "applyer": {"userid": "Worker.A", "partyid": "7"}, "apply_data": {"contents": contents},
+        "process_list": {"node_list": [
+            step("lead", 2, SUBMITTED + 60), step("cashier", 14, SUBMITTED + 3600, kind=3),
+            {"node_type": 2, "sp_status": 2, "sub_node_list": [{"userid": "boss", "sptime": SUBMITTED + 3600}]}]},
+        "comments": [{"commentUserInfo": {"userid": "cashier"}, "commenttime": SUBMITTED + 3600,
+                      "commentcontent": "已付", "media_id": ["m"]}],
+        **values}}
+
+
+def pages(content):
+    return content.count(b"/Type /Page\n") or content.count(b"/Type /Page ")
+
+
+class ApprovalFormTests(SimpleTestCase):
+    def test_amounts_read_like_the_wecom_print(self):
+        from decimal import Decimal
+        self.assertEqual(money_text(Decimal("659")), "659.00元（陆佰伍拾玖圆）")
+        self.assertEqual(money_text(Decimal("5600")), "5600.00元（伍仟陆佰圆）")
+        self.assertEqual(money_text(Decimal("100.05")), "100.05元（壹佰圆零伍分）")
+        self.assertEqual(money_text(Decimal("0")), "0.00元")
+
+    def test_detail_table_adds_every_line_into_the_total(self):
+        blocks = form_blocks([field("Table", "报销明细", children=[
+            expense_line("10.10", "一"), expense_line("", "没填金额", files=0), expense_line("20.20", "三")])])
+        table, total = blocks
+        self.assertEqual(table["heads"], ["发生时间", "费用金额", "费用说明", "附件"])
+        self.assertEqual(table["rows"][0], ["2026/12/12", "10.10元（壹拾圆壹角）", "一", "2个附件"])
+        self.assertEqual(table["rows"][1][1:], ["", "没填金额", ""])
+        self.assertEqual((total["title"], total["text"]), ("总费用金额", "30.30元（叁拾圆叁角）"))
+
+    def test_bank_account_keeps_the_whole_number(self):
+        table = form_blocks(PAYMENT)[4]
+        self.assertEqual(table["rows"], [["个人账户", "测试员工", "6200 0000 0000 0000", "测试银行", "浙江省/金华市", "", "代付"]])
+
+    def test_one_unreadable_field_does_not_lose_the_slip(self):
+        blocks = form_blocks([field("Attendance", "时长", attendance={}), {"control": "Date", "title": named("日期"), "value": {"date": 3}},
+                              field("Text", "藏起来的", text="x") | {"hidden": 1}, field("Tips", "说明"), field("Text", "事由", text="好")])
+        self.assertEqual([row["text"] for row in blocks], [ELSEWHERE, ELSEWHERE, "好"])
+
+    def test_steps_show_who_acted_and_old_slips_still_have_steps(self):
+        steps, copied = process(slip()["info"])
+        self.assertEqual([(row["kind"], row["status"], [p["user_id"] for p in row["people"]]) for row in steps],
+                         [("审批", "已同意", ["lead"]), ("办理", "已办理", ["cashier"])])
+        self.assertEqual(copied, [{"user_id": "boss", "at": SUBMITTED + 3600}])
+        old = {"sp_record": [{"sp_status": 2, "details": [
+            {"approver": {"userid": "lead"}, "sp_status": 2, "sptime": SUBMITTED, "speech": "行", "media_id": []}]}],
+            "notifyer": [{"userid": "boss"}]}
+        steps, copied = process(old)
+        self.assertEqual((steps[0]["people"][0]["speech"], copied[0]["user_id"]), ("行", "boss"))
+
+
+@override_settings(MODULE_ACCESS_ENABLED=True, ACCESS_MANAGEMENT_ENABLED=True)
+class ApprovalApiTests(ScopedActorMixin, APITestCase):
+    def setUp(self):
+        self.scoped_actor()
+        self.config = WeComConfig.objects.create(enabled=True, corp_id="test-corp", secret_ciphertext="test-encrypted")
+        self.enterContext(patch("apps.wecom.client.WeComClient._access_token", return_value="test-token"))
+        self.member = self.enterContext(patch("apps.wecom.client.WeComClient.get_member",
+                                              side_effect=WeComError("MEMBER_REJECTED", "查不到")))
+        self.post = self.enterContext(patch("apps.wecom.client.WeComClient._post_json", side_effect=self.answer))
+        self.slips, self.pages, self.sent = {}, {"": ([], "")}, []
+        WeComBinding.objects.create(corp_id="test-corp", user_id="worker.a", employee=self.scope_employee,
+                                    member_name="旧称", source="MANUAL")
+        WeComDepartmentMapping.objects.create(corp_id="test-corp", wecom_department_id=7, wecom_department_name="品质部")
+        today = timezone.localdate()
+        self.query = {"start": (today - timedelta(days=6)).isoformat(), "end": today.isoformat()}
+
+    def answer(self, endpoint, _token, payload):
+        self.sent.append((endpoint, payload))
+        if endpoint == "oa/getapprovalinfo":
+            numbers, following = self.pages[payload["new_cursor"]]
+            return {"errcode": 0, "sp_no_list": numbers, "new_next_cursor": following}
+        return self.slips[payload["sp_no"]]
+
+    def put(self, *slips, cursor="", following=""):
+        numbers = [row["info"]["sp_no"] for row in slips]
+        self.slips.update(zip(numbers, slips, strict=True))
+        self.pages[cursor] = (numbers, following)
+
+    def test_needs_its_own_permission(self):
+        self.grant("finance.view_supplierpayment")
+        self.assertEqual(self.client.get(ROOT, self.query).status_code, 403)
+        self.assertEqual(self.client.post(PRINT, {"numbers": ["1"]}, format="json").status_code, 403)
+        self.assertEqual(self.sent, [])
+        entry = next(row for row in catalog() if row["code"] == CODE)
+        self.assertEqual((entry["available"], entry["module"], entry["scopes"]), (True, "finance", ("MODULE",)))
+        self.grant(CODE)
+        self.assertEqual(self.client.get(ROOT, self.query).status_code, 200)
+
+    def test_bad_dates_and_numbers_never_reach_wecom(self):
+        self.grant(CODE)
+        today = timezone.localdate()
+        for change in ({"start": ""}, {"end": (today + timedelta(days=1)).isoformat()}, {"start": "2026-02-30"},
+                       {"start": (today - timedelta(days=31)).isoformat()}, {"user": "x"}):
+            self.assertEqual(self.client.get(ROOT, {**self.query, **change}).status_code, 400, change)
+        for numbers in ([], ["a b"], [str(n) for n in range(101)]):
+            self.assertEqual(self.client.post(PRINT, {"numbers": numbers}, format="json").status_code, 400)
+        self.assertEqual(self.sent, [])
+        longest = {**self.query, "start": (today - timedelta(days=30)).isoformat()}
+        self.assertEqual(self.client.get(ROOT, longest).status_code, 200)
+        sent = self.sent[0][1]
+        self.assertEqual(int(sent["endtime"]) - int(sent["starttime"]), 31 * 86400 - 1)
+        self.assertEqual(sent["filters"], [{"key": "sp_status", "value": "2"}])
+
+    def test_list_shows_only_expense_and_payment(self):
+        self.grant(CODE)
+        self.put(slip(), slip("202612010002", "请假", [field("Textarea", "请假事由", text="private-sick-leave")]), following="next")
+        self.put(slip("202612010003", "付款", PAYMENT), slip("202612010004", sp_status=6), cursor="next")
+        first = self.client.get(ROOT, self.query)
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertNotIn("private-sick-leave", first.content.decode())
+        self.assertIn("no-store", first["Cache-Control"])
+        row, = first.json()["data"]
+        self.assertEqual(row, {
+            "id": "202612010001", "type": "报销", "applicant": self.scope_employee.display_name, "department": "品质部",
+            "reason": "购买材料", "amount": "659.00", "submitted_at": SUBMITTED, "passed_at": SUBMITTED + 3600,
+            "printed_at": None, "printed_by": ""})
+        second = self.client.get(ROOT, {**self.query, "cursor": first.json()["next_cursor"]}).json()
+        self.assertEqual([(item["id"], item["amount"]) for item in second["data"]], [("202612010003", "5600.00")])
+        self.assertEqual(second["next_cursor"], "")
+        self.assertNotIn("6200", str(second))
+
+    def test_print_reads_again_and_remembers_who_printed(self):
+        self.grant(CODE)
+        self.put(slip(), slip("202612010003", "付款", PAYMENT))
+        response = self.client.post(PRINT, {"numbers": ["202612010003", "202612010001", "202612010003"]}, format="json")
+        self.assertEqual((response.status_code, response["Content-Type"]), (200, "application/pdf"))
+        self.assertTrue(response.content.startswith(b"%PDF"))
+        self.assertEqual(pages(response.content), 2)
+        logs = AuditLog.objects.filter(object_type="WECOM_APPROVAL")
+        self.assertEqual({log.after_data["number"] for log in logs}, {"202612010001", "202612010003"})
+        self.assertNotIn("6200", str([log.after_data for log in logs]))
+        rows = self.client.get(ROOT, self.query).json()["data"]
+        self.assertTrue(all(row["printed_at"] and row["printed_by"] == self.scope_employee.display_name for row in rows))
+
+    def test_withdrawn_or_other_slips_are_not_printed(self):
+        self.grant(CODE)
+        self.put(slip(), slip("202612010002", "请假"), slip("202612010004", sp_status=6))
+        for number in ("202612010002", "202612010004"):
+            response = self.client.post(PRINT, {"numbers": ["202612010001", number]}, format="json")
+            self.assertEqual(response.status_code, 400)
+            self.assertIn(number, response.content.decode())
+        self.assertFalse(AuditLog.objects.filter(object_type="WECOM_APPROVAL").exists())
+
+    def test_wecom_refusal_is_explained(self):
+        self.grant(CODE)
+        for code, words in ((301055, "可调用接口的应用"), (45009, "过一分钟"), (50001, "")):
+            self.post.side_effect = None
+            self.post.return_value = {"errcode": code}
+            response = self.client.get(ROOT, self.query)
+            self.assertEqual(response.status_code, 502)
+            self.assertIn(words, response.json()["error"]["message"])
+
+    def test_print_needs_csrf(self):
+        self.grant(CODE)
+        session = APIClient(enforce_csrf_checks=True)
+        session.force_login(self.scope_user)
+        self.assertEqual(session.post(PRINT, {"numbers": ["1"]}, format="json").status_code, 403)
+
+    def test_long_slip_runs_onto_more_pages(self):
+        self.grant(CODE)
+        lines = [expense_line("1.00", "说明很长" * 40) for _ in range(40)]
+        self.put(slip(contents=[field("Table", "报销明细", children=lines), field("Textarea", "备注", text="很长\n" * 200)]))
+        response = self.client.post(PRINT, {"numbers": ["202612010001"]}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertGreater(pages(response.content), 3)

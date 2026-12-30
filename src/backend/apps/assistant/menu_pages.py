@@ -169,6 +169,8 @@ LIST_PAGES = {
         about="跟每家材料商、加工厂每月的往来账：应付、实付、欠票、余额；登记收票、抵账"),
     "供应商付款": _list("finance-supplier-payments", "/finance/supplier-payments", "finance.view_supplierpayment",
         about="付给供应商的钱：申请付款、登记付款，看哪些货款到期了"),
+    "审批单打印": _list("finance-approval-print", "/finance/approval-print", "wecom.print_approval",
+        about="企业微信里已通过的报销、付款审批单：勾选后一次打印一批。只管打印，不在这里审批"),
     # 行政
     "员工管理": _list("employee-list", "/employees", *DIRECTORY,
         about="员工的 ERP 账号：从企业微信读取员工，开账号、重置密码、分配角色、调整部门、停用。车间名单在生产配置"),

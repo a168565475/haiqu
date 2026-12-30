@@ -46,6 +46,7 @@ PERMISSION_CODES = (
     "attendance.view_payroll",
     "attendance.manage_payroll",
     "wecom.view_workjournal",
+    "wecom.print_approval",
     "product_catalog.add_productcatalog",
     "product_catalog.change_productcatalog",
     "product_catalog.view_productcatalog",

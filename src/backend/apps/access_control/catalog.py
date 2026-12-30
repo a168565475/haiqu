@@ -49,6 +49,7 @@ MODULE_NAMES = {
 EXTRA_MODULES = {f"access_control.{code}": module for code, _label, module in EXTRA_OPERATIONS}
 EXTRA_MODULES.update(dict.fromkeys(OUTREACH_PERMISSIONS, 'outreach'))
 EXTRA_MODULES['production_task_imports.import_production_task'] = 'production_tasks'
+EXTRA_MODULES['wecom.print_approval'] = 'finance'
 # Existing import/export implementations use dedicated codes. Their grants follow
 # create/view respectively; overwrites still need change + object scope at use sites.
 IMPLIED = {

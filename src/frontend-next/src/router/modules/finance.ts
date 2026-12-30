@@ -104,5 +104,17 @@ export const financeRoutes: RouteRecordRaw[] = [
       breadcrumbs: [{ label: '财务管理' }, { label: '供应商付款' }],
       queryState: true
     }
+  },
+  {
+    path: '/finance/approval-print',
+    name: 'finance-approval-print',
+    component: () => import('@/views/finance/approval-print/index.vue'),
+    meta: {
+      requiresAuth: true,
+      layout: 'erp',
+      activeMenu: 'finance-approval-print',
+      headerTitle: '财务管理',
+      breadcrumbs: [{ label: '财务管理' }, { label: '审批单打印' }]
+    }
   }
 ];

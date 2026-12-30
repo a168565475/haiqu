@@ -195,6 +195,7 @@ export const sidebarMenuItems: MenuItem[] = [
         { key: 'finance-outsource-payables', label: '外发应付', to: { name: 'finance-outsource-payables' }, permission: 'finance.view_outsourcepayable' },
         { key: 'finance-supplier-ledger', label: '供应商往来明细', to: { name: 'finance-supplier-ledger', query: { view: 'monthly' } }, permission: 'finance.view_supplierledger' },
         { key: 'finance-supplier-payments', label: '供应商付款', to: { name: 'finance-supplier-payments' }, permission: 'finance.view_supplierpayment' },
+        { key: 'finance-approval-print', label: '审批单打印', to: { name: 'finance-approval-print' }, permission: 'wecom.print_approval' },
       ]),
     ],
   },

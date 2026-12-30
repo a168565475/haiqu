@@ -22,7 +22,8 @@ class WeComConfig(TimeStampedModel):
 
     class Meta:
         db_table = "wecom_config"
-        permissions = [("view_workjournal", "查看工作日志（企微应用可见的全部汇报）")]
+        permissions = [("view_workjournal", "查看工作日志（企微应用可见的全部汇报）"),
+                       ("print_approval", "打印企业微信审批单")]
         constraints = [
             models.CheckConstraint(condition=Q(singleton=1), name="wecom_config_singleton"),
             models.CheckConstraint(condition=Q(last_check_status__in=["NOT_CHECKED", "SUCCESS", "FAILED"]), name="wecom_check_status_valid"),

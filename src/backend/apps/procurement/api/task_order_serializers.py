@@ -36,13 +36,23 @@ class TaskOrderPlaceSerializer(TaskOrderSaveSerializer):
     publish = serializers.BooleanField(default=True)
 
 
-class TaskOrderSkipSerializer(serializers.Serializer):
-    line_id = serializers.UUIDField()
+class TaskOrderMarkSerializer(serializers.Serializer):
+    # 一样一样标的只给 line_id，整类一起标的给 line_ids。
+    line_id = serializers.UUIDField(required=False)
+    line_ids = serializers.ListField(child=serializers.UUIDField(), required=False, allow_empty=False, max_length=500)
+
+    def validate(self, attrs):
+        ids = [*attrs.pop("line_ids", []), *filter(None, [attrs.pop("line_id", None)])]
+        if not ids:
+            raise serializers.ValidationError({"line_ids": "请选择物料。"})
+        return {**attrs, "line_ids": list(dict.fromkeys(ids))}
+
+
+class TaskOrderSkipSerializer(TaskOrderMarkSerializer):
     reason = serializers.ChoiceField(choices=PurchaseSkipReason.choices, allow_blank=True)
 
 
-class TaskOrderFlagSerializer(serializers.Serializer):
-    line_id = serializers.UUIDField()
+class TaskOrderFlagSerializer(TaskOrderMarkSerializer):
     reason = serializers.ChoiceField(choices=PurchaseProblemReason.choices, allow_blank=True)
     note = serializers.CharField(required=False, allow_blank=True, max_length=200, default="")
 

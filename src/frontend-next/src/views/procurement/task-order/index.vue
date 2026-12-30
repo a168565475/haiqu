@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { formatDate } from '@/utils/format';
 import DraftNotice from '@/components/assistant/draft-notice.vue';
@@ -19,7 +19,7 @@ import PlaceDialog from './modules/place-dialog.vue';
 import SkipDialog from './modules/skip-dialog.vue';
 import SupplierTable from './modules/supplier-table.vue';
 import { categoryOf, demandText, skipReasons } from './task-lines';
-import type { TaskLineDraft } from './task-lines';
+import type { MarkTarget } from './task-lines';
 import { provideTaskOrder } from './task-order-context';
 import { useDraftFill } from './use-draft-fill';
 import { usePlaceOrder } from './use-place-order';
@@ -73,8 +73,8 @@ const stopWaiting = watch(page, value => {
   fillDraft();
 });
 
-const skipping = ref<TaskLineDraft | null>(null);
-const flagging = ref<TaskLineDraft | null>(null);
+const skipping = shallowRef<MarkTarget | null>(null);
+const flagging = shallowRef<MarkTarget | null>(null);
 const buyingMore = ref(false);
 const supplierCreateVisible = ref(false);
 const bomChangesOpen = ref(false);
@@ -129,13 +129,11 @@ async function hideBomChanges() {
 }
 
 async function confirmSkip(reason: PurchaseSkipReason) {
-  const line = skipping.value;
-  if (line && (await order.skip(line.task_line, reason))) skipping.value = null;
+  if (skipping.value && (await order.skip(skipping.value.lines, reason))) skipping.value = null;
 }
 
 async function confirmFlag(reason: PurchaseProblemReason, note: string) {
-  const line = flagging.value;
-  if (line && (await order.flag(line.task_line, reason, note))) flagging.value = null;
+  if (flagging.value && (await order.flag(flagging.value.lines, reason, note))) flagging.value = null;
 }
 
 function confirmBuyMore(ids: string[]) {
@@ -278,7 +276,7 @@ function confirmBuyMore(ids: string[]) {
                 link
                 type="primary"
                 :disabled="busy"
-                @click="order.flag(row.flagged, '')"
+                @click="order.flag([row.flagged], '')"
               >
                 撤销
               </ElButton>
@@ -322,7 +320,9 @@ function confirmBuyMore(ids: string[]) {
           </ElTableColumn>
           <ElTableColumn width="100" align="right">
             <template #default="{ row }">
-              <ElButton v-if="canEdit" link type="primary" :disabled="busy" @click="order.skip(row, '')">撤销</ElButton>
+              <ElButton v-if="canEdit" link type="primary" :disabled="busy" @click="order.skip([row], '')">
+                撤销
+              </ElButton>
             </template>
           </ElTableColumn>
         </ElTable>
@@ -350,13 +350,7 @@ function confirmBuyMore(ids: string[]) {
     </template>
 
     <PlaceDialog v-if="review" :review="review" :saving="busy" @close="closeReview" @place="place" />
-    <SkipDialog
-      v-if="skipping"
-      :name="purchaseMaterialName(skipping)"
-      :saving="busy"
-      @close="skipping = null"
-      @confirm="confirmSkip"
-    />
+    <SkipDialog v-if="skipping" :target="skipping" :saving="busy" @close="skipping = null" @confirm="confirmSkip" />
     <BomChangesDialog
       v-if="bomChangesOpen"
       :records="bomChanges"
@@ -365,13 +359,7 @@ function confirmBuyMore(ids: string[]) {
       @close="bomChangesOpen = false"
       @hide="hideBomChanges"
     />
-    <FlagDialog
-      v-if="flagging"
-      :name="purchaseMaterialName(flagging)"
-      :saving="busy"
-      @close="flagging = null"
-      @confirm="confirmFlag"
-    />
+    <FlagDialog v-if="flagging" :target="flagging" :saving="busy" @close="flagging = null" @confirm="confirmFlag" />
     <BuyMoreDialog v-if="buyingMore" :lines="orderedLines" @close="buyingMore = false" @confirm="confirmBuyMore" />
     <SupplierCreateDrawer
       v-if="supplierCreateVisible"

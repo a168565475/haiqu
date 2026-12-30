@@ -4,6 +4,7 @@ import { mergeRows, needsBrace } from '@/utils/mergedCells';
 import type { CellSizes } from '@/utils/mergedCells';
 import RightBrace from '@/components/common/RightBrace.vue';
 import PurchaseQuantitySources from '../../PurchaseQuantitySources.vue';
+import { purchaseMaterialName } from '../../purchaseMaterialDisplay';
 import MaterialTooltip from '../../modules/material-tooltip.vue';
 import AmountCell from '../../order-form/modules/cells/amount-cell.vue';
 import PriceCell from '../../order-form/modules/cells/price-cell.vue';
@@ -11,8 +12,16 @@ import QuantityCell from '../../order-form/modules/cells/quantity-cell.vue';
 import SpecificationCell from '../../order-form/modules/cells/specification-cell.vue';
 import { fansOut, materialText, sharesText } from '../line-order';
 import type { MaterialField } from '../line-order';
-import { isSectionRow, lastPurchaseFields, orderedNote, remainingText, sectionRows } from '../task-lines';
-import type { MaterialRow, PendingRow, SectionRow, TaskLineDraft } from '../task-lines';
+import {
+  categoryLines,
+  categoryName,
+  isSectionRow,
+  lastPurchaseFields,
+  orderedNote,
+  remainingText,
+  sectionRows
+} from '../task-lines';
+import type { MarkTarget, MaterialRow, PendingRow, SectionRow, TaskLineDraft } from '../task-lines';
 import { useTaskOrderContext } from '../task-order-context';
 import MergedText from './merged-text.vue';
 import SectionFill from './section-fill.vue';
@@ -23,7 +32,7 @@ import SharedTerm from './shared-term.vue';
 const props = defineProps<{
   cellClass: (scope: { row: TaskLineDraft; column: { label?: string } }) => string;
 }>();
-const emit = defineEmits<{ skip: [line: TaskLineDraft]; flag: [line: TaskLineDraft] }>();
+const emit = defineEmits<{ skip: [mark: MarkTarget]; flag: [mark: MarkTarget] }>();
 const { taskLines, canEdit, busy, loading, purchasePriceUnit, removeExtra, termSizes, setSizes } =
   useTaskOrderContext();
 
@@ -33,6 +42,17 @@ const isSection = (row: unknown) => isSectionRow(row as PendingRow);
 const asSection = (row: unknown) => row as SectionRow;
 const asMaterial = (row: unknown) => row as MaterialRow;
 const lineOf = (row: unknown) => asMaterial(row).line;
+
+const oneLine = (row: unknown): MarkTarget => ({
+  name: purchaseMaterialName(lineOf(row)),
+  lines: [lineOf(row).task_line]
+});
+/** 整个分类一起标 */
+const wholeSection = (row: unknown): MarkTarget => ({
+  name: categoryName(asSection(row).title),
+  whole: true,
+  lines: categoryLines(taskLines.value, asSection(row).title).map(line => line.task_line)
+});
 
 const rowClassName = ({ row }: { row: unknown }) => (isSection(row) ? 'is-section' : '');
 const cellClassName = ({ row, column }: { row: unknown; column: { label?: string } }) =>
@@ -150,7 +170,17 @@ function leaveLast(event: Event) {
       <ElTableColumn label="材质" min-width="84">
         <template #default="{ row }">
           <MergedText v-if="!isSection(row)" v-bind="textCell(row, 'material')" />
-          <div v-else-if="canEdit" class="text-right text-secondary">统一设置{{ asSection(row).title }}供应商</div>
+          <div v-else-if="canEdit" class="flex-y-center gap-10px whitespace-nowrap">
+            <template v-if="wholeSection(row).lines.length">
+              <ElButton link type="primary" :disabled="busy" @click="emit('skip', wholeSection(row))">
+                {{ categoryName(asSection(row).title) }}都不买
+              </ElButton>
+              <ElButton class="ml-0!" link type="primary" :disabled="busy" @click="emit('flag', wholeSection(row))">
+                {{ categoryName(asSection(row).title) }}都有问题
+              </ElButton>
+            </template>
+            <span class="ml-auto text-secondary">统一设置{{ asSection(row).title }}供应商</span>
+          </div>
         </template>
       </ElTableColumn>
       <ElTableColumn label="规格" min-width="90">
@@ -223,8 +253,8 @@ function leaveLast(event: Event) {
               取消
             </ElButton>
             <div v-else class="flex justify-center gap-6px whitespace-nowrap">
-              <ElButton link type="primary" :disabled="busy" @click="emit('skip', lineOf(row))">不买</ElButton>
-              <ElButton class="ml-0!" link type="primary" :disabled="busy" @click="emit('flag', lineOf(row))">
+              <ElButton link type="primary" :disabled="busy" @click="emit('skip', oneLine(row))">不买</ElButton>
+              <ElButton class="ml-0!" link type="primary" :disabled="busy" @click="emit('flag', oneLine(row))">
                 有问题
               </ElButton>
             </div>

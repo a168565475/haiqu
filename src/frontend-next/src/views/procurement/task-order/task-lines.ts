@@ -12,6 +12,13 @@ export interface TaskLineDraft extends PurchaseLineDraft {
   extra: boolean;
 }
 
+/** 要标不买或有问题的：一样料，或者一个分类里的全部 */
+export interface MarkTarget {
+  name: string;
+  whole?: boolean;
+  lines: TaskOrderLine[];
+}
+
 export const skipReasons: Record<PurchaseSkipReason, string> = {
   IN_STOCK: '有库存',
   SUPPLIED: '客供或外供',
@@ -128,6 +135,12 @@ export function lastPurchaseFields(line: TaskLineDraft, priceUnit: string) {
 
 /** 物料在 BOM 里的分类：管材类、五金件、塑料件类…… */
 export const categoryOf = (line: TaskLineDraft) => line.section_title.trim() || '其他';
+
+/** 整个分类一起标时的叫法：“管材类”说成“管材” */
+export const categoryName = (title: string) => title.replace(/类$/, '');
+/** 能整类标不买、有问题的料；已经买够、另外再买一些的不算 */
+export const categoryLines = (lines: TaskLineDraft[], title: string) =>
+  lines.filter(line => !line.extra && categoryOf(line) === title);
 
 export const setOf = (line?: TaskLineDraft) => line?.set_pricing?.anchor_id ?? '';
 export const isSameSet = (a: TaskLineDraft, b: TaskLineDraft) => Boolean(setOf(a)) && setOf(a) === setOf(b);

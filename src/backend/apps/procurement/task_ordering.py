@@ -659,30 +659,41 @@ def problem_text(line):
     return "。".join(filter(None, (line.get_problem_reason_display() if line.problem_reason else "", line.problem_note)))
 
 
+def _lines_to_mark(group, line_ids):
+    lines = list(group.lines.select_for_update(of=("self",)).filter(pk__in=line_ids).order_by("pk"))
+    if len(lines) != len(line_ids):
+        raise NotFound(f"{'有的行' if len(line_ids) > 1 else '这一行'}已经不在采购单里，请刷新后再试。")
+    return lines
+
+
+def _which(line, lines):
+    """整类一起标时要说清楚是哪一样。"""
+    return f"「{line.source_snapshot.get('part_name_snapshot') or '未命名物料'}」" if len(lines) > 1 else "这一行"
+
+
 @transaction.atomic
-def flag_task_order_line(*, task_id, line_id, reason, note, allowed_task_ids, actor_employee, request):
-    """采购说这行有问题，先不下单；reason 为空就是撤销。已填的供应商、单价留着，撤销后接着用。"""
+def flag_task_order_lines(*, task_id, line_ids, reason, note, allowed_task_ids, actor_employee, request):
+    """采购说这些行有问题，先不下单；reason 为空就是撤销。已填的供应商、单价留着，撤销后接着用。"""
     _, group = _open_for_change(task_id, allowed_task_ids, request)
-    line = group.lines.select_for_update(of=("self",)).filter(pk=line_id).first()
-    if line is None:
-        raise NotFound("这一行已经不在采购单里，请刷新后再试。")
-    if reason and line.skip_reason:
-        raise Conflict("这一行标了不买，请先撤销。")
-    if reason and fully_ordered(line.required_quantity, _suggested_bars(line.source_snapshot), *ordered_quantities(line)):
-        raise Conflict("这一行已经下完单了，请刷新后再看。")
-    before = problem_text(line)
-    _clear_problem(line)
-    if reason:
-        line.problem_reason, line.problem_note = reason, note.strip()
-        line.problem_by_employee, line.problem_at = actor_employee, timezone.now()
-        line.order_terms = {key: value for key, value in line.order_terms.items() if key != "set_pricing"}
-    line.save(update_fields=["order_terms", *PROBLEM_FIELDS, "updated_at"])
+    lines = _lines_to_mark(group, line_ids)
+    for line in lines:
+        if reason and line.skip_reason:
+            raise Conflict(f"{_which(line, lines)}标了不买，请先撤销。")
+        if reason and fully_ordered(line.required_quantity, _suggested_bars(line.source_snapshot), *ordered_quantities(line)):
+            raise Conflict(f"{_which(line, lines)}已经下完单了，请刷新后再看。")
+        before = problem_text(line)
+        _clear_problem(line)
+        if reason:
+            line.problem_reason, line.problem_note = reason, note.strip()
+            line.problem_by_employee, line.problem_at = actor_employee, timezone.now()
+            line.order_terms = {key: value for key, value in line.order_terms.items() if key != "set_pricing"}
+        line.save(update_fields=["order_terms", *PROBLEM_FIELDS, "updated_at"])
+        write_audit_log(
+            object_type="PURCHASE_GROUP", object_id=group.pk, action="LINE_FLAGGED" if reason else "LINE_FLAG_CANCELLED",
+            context_type="PRODUCTION_TASK", context_id=task_id, actor_employee=actor_employee, request=request,
+            before_data={"line_id": str(line.pk), "problem": before}, after_data={"line_id": str(line.pk), "problem": problem_text(line)})
     _drop_broken_sets(group.lines.all())
     group.save(update_fields=["updated_at"])
-    write_audit_log(
-        object_type="PURCHASE_GROUP", object_id=group.pk, action="LINE_FLAGGED" if reason else "LINE_FLAG_CANCELLED",
-        context_type="PRODUCTION_TASK", context_id=task_id, actor_employee=actor_employee, request=request,
-        before_data={"line_id": str(line.pk), "problem": before}, after_data={"line_id": str(line.pk), "problem": problem_text(line)})
     return group.pk
 
 
@@ -705,24 +716,22 @@ def _clear_answered_problems(group, flagged, changed, *, actor_employee, request
 
 
 @transaction.atomic
-def skip_task_order_line(*, task_id, line_id, reason, allowed_task_ids, actor_employee, request):
-    """这行不买；reason 为空就是撤销。"""
+def skip_task_order_lines(*, task_id, line_ids, reason, allowed_task_ids, actor_employee, request):
+    """这些行不买；reason 为空就是撤销。"""
     _, group = _open_for_change(task_id, allowed_task_ids, request)
-    line = group.lines.select_for_update().filter(pk=line_id).first()
-    if line is None:
-        raise NotFound("这一行已经不在采购单里，请刷新后再试。")
-    before = line.skip_reason
-    line.skip_reason = reason
-    if reason:
-        line.order_terms = {}
-        _clear_problem(line)
-    line.save(update_fields=["skip_reason", "order_terms", *PROBLEM_FIELDS, "updated_at"])
+    for line in _lines_to_mark(group, line_ids):
+        before = line.skip_reason
+        line.skip_reason = reason
+        if reason:
+            line.order_terms = {}
+            _clear_problem(line)
+        line.save(update_fields=["skip_reason", "order_terms", *PROBLEM_FIELDS, "updated_at"])
+        write_audit_log(
+            object_type="PURCHASE_GROUP", object_id=group.pk, action="LINE_SKIPPED" if reason else "LINE_SKIP_CANCELLED",
+            context_type="PRODUCTION_TASK", context_id=task_id, actor_employee=actor_employee, request=request,
+            before_data={"line_id": str(line.pk), "skip_reason": before}, after_data={"line_id": str(line.pk), "skip_reason": reason})
     _drop_broken_sets(group.lines.all())
     group.save(update_fields=["updated_at"])
-    write_audit_log(
-        object_type="PURCHASE_GROUP", object_id=group.pk, action="LINE_SKIPPED" if reason else "LINE_SKIP_CANCELLED",
-        context_type="PRODUCTION_TASK", context_id=task_id, actor_employee=actor_employee, request=request,
-        before_data={"line_id": str(line.pk), "skip_reason": before}, after_data={"line_id": str(line.pk), "skip_reason": reason})
     return group.pk
 
 

@@ -598,6 +598,29 @@ class TaskOrderingTests(MultiProductPurchaseFixture, APITestCase):
         self.ok(self.post("skip", {"line_id": line["id"], "reason": ""}))
         self.assertEqual(self.row()["status"], "PENDING")
 
+    def test_whole_category_is_marked_at_once_or_not_at_all(self):
+        self.add_hardware("蝶形螺母", self.red_bom)
+        lines = self.open()["lines"]
+        ids = [line["id"] for line in lines]
+        self.assertEqual(len(ids), 2)
+        page = self.ok(self.post("flag", {"line_ids": ids, "reason": "SPECIFICATION", "note": "没有这个长度"}))
+        self.assertEqual({line["problem_text"] for line in page["lines"]}, {"规格没法下单。没有这个长度"})
+        self.assertEqual(AuditLog.objects.filter(action="LINE_FLAGGED").count(), 2)
+        page = self.ok(self.post("skip", {"line_ids": ids, "reason": "SUPPLIED"}))
+        self.assertEqual({(line["skip_reason"], line["problem_text"]) for line in page["lines"]}, {("SUPPLIED", "")})
+        self.ok(self.post("skip", {"line_ids": ids, "reason": ""}))
+
+        # 有一样标不了，整次都不生效，并说清楚是哪一样。
+        self.ok(self.place([self.terms(lines[1], actual_purchase_quantity=lines[1]["required_quantity"])]))
+        done = lines[1]["source_snapshot"]["part_name_snapshot"]
+        refused = self.post("flag", {"line_ids": ids, "reason": "QUANTITY"})
+        self.assertEqual(refused.status_code, 409)
+        self.assertIn(f"「{done}」已经下完单了", str(refused.data))
+        self.assertFalse(PurchaseGroupLine.objects.exclude(problem_reason="").exists())
+        self.assertEqual(self.post("skip", {"line_ids": [ids[0], str(uuid4())], "reason": "OTHER"}).status_code, 404)
+        self.assertFalse(PurchaseGroupLine.objects.exclude(skip_reason="").exists())
+        self.assertEqual(self.post("skip", {"reason": "OTHER"}).status_code, 400)
+
     def test_whole_task_offline_and_undo(self):
         self.ok(self.client.post(f"{self.url}offline/", {"offline": True}, format="json"))
         row = self.row()

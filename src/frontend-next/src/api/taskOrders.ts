@@ -50,17 +50,17 @@ export const saveTaskOrder = (taskId: string, lines: TaskOrderLineInput[], etag:
 export const placeTaskOrder = (taskId: string, input: TaskOrderPlaceInput, etag: string) =>
   post(`${taskId}/place`, input, etag);
 
-/** reason 为空就是撤销“这行不买” */
-export const skipTaskOrderLine = (
+/** 标“不买”，可以一次标几行；reason 为空就是撤销 */
+export const skipTaskOrderLines = (
   taskId: string,
-  data: { line_id: string; reason: PurchaseSkipReason | '' },
+  data: { line_ids: string[]; reason: PurchaseSkipReason | '' },
   etag: string
 ) => post(`${taskId}/skip`, data, etag);
 
-/** 标“有问题”，等 BOM 改好；reason 为空就是撤销 */
-export const flagTaskOrderLine = (
+/** 标“有问题”，等 BOM 改好，可以一次标几行；reason 为空就是撤销 */
+export const flagTaskOrderLines = (
   taskId: string,
-  data: { line_id: string; reason: PurchaseProblemReason | ''; note?: string },
+  data: { line_ids: string[]; reason: PurchaseProblemReason | ''; note?: string },
   etag: string
 ) => post(`${taskId}/flag`, data, etag);
 

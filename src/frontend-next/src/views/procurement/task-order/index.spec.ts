@@ -378,20 +378,65 @@ describe('填写和保存', () => {
   it('这行不买要选原因，可以撤销', async () => {
     await open();
     const skipped = pageFixture({ lines: [lineFixture(1, { skip_reason: 'BOUGHT_OFFLINE' }), lineFixture(2)] });
-    vi.mocked(api.skipTaskOrderLine).mockResolvedValue(respond(skipped, 'v2'));
+    vi.mocked(api.skipTaskOrderLines).mockResolvedValue(respond(skipped, 'v2'));
     await rowButton(0, '不买').trigger('click');
     [...document.querySelectorAll<HTMLElement>('.el-radio')]
       .find(item => item.textContent?.includes('线下已买'))!
       .click();
     await click('确定不买');
-    expect(api.skipTaskOrderLine).toHaveBeenLastCalledWith(
+    expect(api.skipTaskOrderLines).toHaveBeenLastCalledWith(
       'task-1',
-      { line_id: 'line-1', reason: 'BOUGHT_OFFLINE' },
+      { line_ids: ['line-1'], reason: 'BOUGHT_OFFLINE' },
       'v1'
     );
     expect(rows()).toHaveLength(1);
     await click('撤销');
-    expect(api.skipTaskOrderLine).toHaveBeenLastCalledWith('task-1', { line_id: 'line-1', reason: '' }, 'v2');
+    expect(api.skipTaskOrderLines).toHaveBeenLastCalledWith('task-1', { line_ids: ['line-1'], reason: '' }, 'v2');
+  });
+});
+
+describe('整个分类一起标', () => {
+  const pipe = (number: number, changes = {}) => {
+    const line = lineFixture(number, changes);
+    line.source_snapshot.section_title_snapshot = '管材类';
+    return line;
+  };
+
+  it('只标这个分类的，再买一些的那样不算；标完移走，别的分类不动', async () => {
+    const extra = pipe(3, { is_ordered: true, terms: { extra: true } });
+    await open(pageFixture({ lines: [pipe(1), pipe(2), extra, lineFixture(4)] }));
+    const left = [pipe(1, { skip_reason: 'SUPPLIED' }), pipe(2, { skip_reason: 'SUPPLIED' }), extra, lineFixture(4)];
+    vi.mocked(api.skipTaskOrderLines).mockResolvedValue(respond(pageFixture({ lines: left }), 'v2'));
+    await click('管材都不买');
+    expect(dialog()).toContain('管材都不买');
+    expect(dialog()).toContain('管材这 2 样就不用再下单');
+    [...document.querySelectorAll<HTMLElement>('.el-radio')]
+      .find(item => item.textContent?.includes('客供或外供'))!
+      .click();
+    await click('确定不买');
+    expect(api.skipTaskOrderLines).toHaveBeenCalledExactlyOnceWith(
+      'task-1',
+      { line_ids: ['line-1', 'line-2'], reason: 'SUPPLIED' },
+      'v1'
+    );
+    expect(wrapper.text()).not.toContain('管材都不买');
+  });
+
+  it('整类都有问题：选一次原因，全部移到先不能下单', async () => {
+    await open(pageFixture({ lines: [pipe(1), pipe(2), lineFixture(4)] }));
+    const marked = { problem_reason: 'QUANTITY', problem_text: '用量不对' };
+    vi.mocked(api.flagTaskOrderLines).mockResolvedValue(
+      respond(pageFixture({ lines: [pipe(1, marked), pipe(2, marked), lineFixture(4)] }), 'v2')
+    );
+    await click('管材都有问题');
+    expect(dialog()).toContain('管材这 2 样先不下单');
+    await click('确定');
+    expect(api.flagTaskOrderLines).toHaveBeenCalledExactlyOnceWith(
+      'task-1',
+      { line_ids: ['line-1', 'line-2'], reason: 'QUANTITY', note: '' },
+      'v1'
+    );
+    expect(rows()).toHaveLength(1);
   });
 });
 
@@ -399,7 +444,7 @@ describe('标有问题', () => {
   it('选原因、可以补一句，标完移到先不能下单的物料，其他照常；撤销后回来', async () => {
     await open();
     const line = lineFixture(1, { problem_reason: 'SPECIFICATION', problem_text: '规格没法下单。没有这个长度' });
-    vi.mocked(api.flagTaskOrderLine).mockResolvedValue(respond(pageFixture({ lines: [line, lineFixture(2)] }), 'v2'));
+    vi.mocked(api.flagTaskOrderLines).mockResolvedValue(respond(pageFixture({ lines: [line, lineFixture(2)] }), 'v2'));
     await rowButton(0, '有问题').trigger('click');
     await flushPromises();
     expect(dialog()).toContain('有问题：螺丝1');
@@ -411,18 +456,22 @@ describe('标有问题', () => {
     note.dispatchEvent(new Event('input'));
     await flushPromises();
     await click('确定');
-    expect(api.flagTaskOrderLine).toHaveBeenLastCalledWith(
+    expect(api.flagTaskOrderLines).toHaveBeenLastCalledWith(
       'task-1',
-      { line_id: 'line-1', reason: 'SPECIFICATION', note: '没有这个长度' },
+      { line_ids: ['line-1'], reason: 'SPECIFICATION', note: '没有这个长度' },
       'v1'
     );
     expect(rows()).toHaveLength(1);
     const problems = wrapper.get('[data-testid="problem-lines"]').text();
     expect(problems).toContain('采购标记：规格没法下单。没有这个长度');
 
-    vi.mocked(api.flagTaskOrderLine).mockResolvedValue(respond(pageFixture(), 'v3'));
+    vi.mocked(api.flagTaskOrderLines).mockResolvedValue(respond(pageFixture(), 'v3'));
     await click('撤销');
-    expect(api.flagTaskOrderLine).toHaveBeenLastCalledWith('task-1', { line_id: 'line-1', reason: '', note: '' }, 'v2');
+    expect(api.flagTaskOrderLines).toHaveBeenLastCalledWith(
+      'task-1',
+      { line_ids: ['line-1'], reason: '', note: '' },
+      'v2'
+    );
     expect(rows()).toHaveLength(2);
   });
 });
@@ -688,7 +737,7 @@ describe('按套计价', () => {
     await open(withSet());
     const flagged = lineFixture(2, { problem_reason: 'QUANTITY', problem_text: '用量不对' });
     const left = [lineFixture(1), flagged, lineFixture(3), plastic(4), plastic(5)];
-    vi.mocked(api.flagTaskOrderLine).mockResolvedValue(respond(pageFixture({ lines: left }), 'v2'));
+    vi.mocked(api.flagTaskOrderLines).mockResolvedValue(respond(pageFixture({ lines: left }), 'v2'));
     await rowButton(1, '有问题').trigger('click');
     await flushPromises();
     await click('确定');
@@ -699,7 +748,7 @@ describe('按套计价', () => {
   it('一套里只剩一样要买时，退回自己的单价', async () => {
     await open(withSet());
     const left = [lineFixture(1), lineFixture(2, { skip_reason: 'IN_STOCK' }), lineFixture(3), plastic(4), plastic(5)];
-    vi.mocked(api.skipTaskOrderLine).mockResolvedValue(respond(pageFixture({ lines: left }), 'v2'));
+    vi.mocked(api.skipTaskOrderLines).mockResolvedValue(respond(pageFixture({ lines: left }), 'v2'));
     await rowButton(1, '不买').trigger('click');
     await flushPromises();
     [...document.querySelectorAll<HTMLElement>('.el-radio')]

@@ -5,12 +5,12 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { fetchPurchaseOrderOptions } from '@/api/purchaseOrders';
 import {
   fetchTaskOrder,
-  flagTaskOrderLine,
+  flagTaskOrderLines,
   markBomChangesSeen,
   openTaskOrder,
   saveTaskOrder,
   setTaskOffline,
-  skipTaskOrderLine
+  skipTaskOrderLines
 } from '@/api/taskOrders';
 import { onPageReturn } from '@/composables/usePageActive';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
@@ -218,8 +218,8 @@ export function useTaskOrder(taskId: string) {
     if (saved) ElMessage.success('已保存，没填完的下次打开还在。');
   }
 
-  /** 拿走一行（不买、有问题）或放回来：一套里只剩一样时退回自己的单价，再重新排 */
-  async function moveLine(request: () => Promise<VersionedTaskOrder>) {
+  /** 拿走几行（不买、有问题）或放回来：一套里只剩一样时退回自己的单价，再重新排 */
+  async function moveLines(request: () => Promise<VersionedTaskOrder>) {
     const done = await run(request, '操作失败，请重试。', true);
     if (done) {
       dropBrokenSets(lines.value);
@@ -228,11 +228,12 @@ export function useTaskOrder(taskId: string) {
     return done;
   }
 
-  const skip = (line: TaskOrderLine, reason: PurchaseSkipReason | '') =>
-    moveLine(() => skipTaskOrderLine(taskId, { line_id: line.id, reason }, etag.value));
+  const idsOf = (marked: TaskOrderLine[]) => marked.map(line => line.id);
+  const skip = (marked: TaskOrderLine[], reason: PurchaseSkipReason | '') =>
+    moveLines(() => skipTaskOrderLines(taskId, { line_ids: idsOf(marked), reason }, etag.value));
 
-  const flag = (line: TaskOrderLine, reason: PurchaseProblemReason | '', note = '') =>
-    moveLine(() => flagTaskOrderLine(taskId, { line_id: line.id, reason, note }, etag.value));
+  const flag = (marked: TaskOrderLine[], reason: PurchaseProblemReason | '', note = '') =>
+    moveLines(() => flagTaskOrderLines(taskId, { line_ids: idsOf(marked), reason, note }, etag.value));
 
   async function setOffline(offline: boolean) {
     if (offline) {

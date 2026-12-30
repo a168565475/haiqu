@@ -19,6 +19,7 @@ ROLES = ("OUTSOURCING",)
 
 class Command(BaseCommand):
     help = "给外协岗位加上“裁片丝印 · 登记拉货”，范围是整个模块；默认只看不改。"
+    permission = PICKUP_PRINTED_PIECES
 
     def add_arguments(self, parser):
         parser.add_argument("--database-name", required=True, help="连的库叫什么，对不上就不做")
@@ -32,7 +33,7 @@ class Command(BaseCommand):
         roles = list(RoleProfile.objects.filter(role_code__in=ROLES, archived_at=None).order_by("role_code"))
         if len(roles) != len(ROLES):
             raise CommandError("没有找到外协这个岗位。")
-        app, codename = PICKUP_PRINTED_PIECES.split(".")
+        app, codename = self.permission.split(".")
         has = set(RoleActionGrant.objects.filter(role__in=roles, permission__content_type__app_label=app, permission__codename=codename).values_list("role_id", flat=True))
         for role in roles:
             self.stdout.write(f"{role.display_name}：{'已经有了' if role.pk in has else '要加，范围是整个模块'}")
@@ -47,7 +48,7 @@ class Command(BaseCommand):
             require_manager(request)
             for role in roles:
                 request.headers = {"If-Match": etag_for_instance(role)}
-                add_module_grant(request, role.pk, PICKUP_PRINTED_PIECES)
+                add_module_grant(request, role.pk, self.permission)
         except APIException as exc:
             raise CommandError(str(exc)) from exc
         self.stdout.write("已加上")

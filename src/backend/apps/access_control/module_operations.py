@@ -3,6 +3,7 @@
 PACKAGING_PURCHASE = "procurement.manage_packagingpurchase"
 CUT_PIECE_PRINTING = "outsourcing.manage_cutpieceprinting"
 PICKUP_PRINTED_PIECES = "outsourcing.pickup_printed_pieces"
+DISPATCH_CUT_PIECES = "outsourcing.dispatch_cut_pieces"
 
 MODULE_OPERATIONS = (
     ('complete_purchaseorder', '完成采购订单', 'procurement', 'procurement.submit_purchaseorder'),

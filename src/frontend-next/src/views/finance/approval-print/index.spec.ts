@@ -231,6 +231,25 @@ it('一张都没存又读不到时，可以重新加载；换日期会重新读'
   expect(syncs().at(-1)).toEqual({ start: '2026-12-01', end: '2026-12-05' });
 });
 
+it('导出页面上筛出来的，不管勾没勾', async () => {
+  const saved: string[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function save(this: HTMLAnchorElement) {
+    saved.push(this.download);
+  });
+  URL.createObjectURL = () => 'blob:test';
+  URL.revokeObjectURL = () => {};
+  await open();
+  wrapper.findAllComponents(ElSelect as Component)[0].vm.$emit('update:modelValue', '报销');
+  await flushPromises();
+  await click(wrapper, '导出 Excel');
+  expect(vi.mocked(apiClient.post).mock.lastCall!.slice(0, 2)).toEqual([
+    '/api/v1/wecom/approvals/export/',
+    { start: '2026-12-24', end: '2026-12-30', numbers: ['2', '1'] }
+  ]);
+  expect(saved).toEqual(['审批单_2026-12-24_2026-12-30.xlsx']);
+  vi.restoreAllMocks();
+});
+
 it('没有权限就不读', async () => {
   access.permission = 'finance.view_supplierpayment';
   await open();

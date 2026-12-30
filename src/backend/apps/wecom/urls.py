@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .approval_views import ApprovalPrintView, ApprovalView
+from .approval_views import ApprovalExportView, ApprovalPrintView, ApprovalView
 from .attendance_location import AttendanceLocationSignatureView
 from .journal_views import JournalDayView, JournalStatisticsView, JournalView
 from .views import AuditsView, BindingsView, ConfigCheckView, ConfigView, EmployeesView
@@ -12,6 +12,7 @@ from .department_mapping_views import DepartmentMappingDetailView, DepartmentMap
 urlpatterns = [
     path("approvals/", ApprovalView.as_view(), name="wecom-approvals"),
     path("approvals/print/", ApprovalPrintView.as_view(), name="wecom-approvals-print"),
+    path("approvals/export/", ApprovalExportView.as_view(), name="wecom-approvals-export"),
     path("journals/", JournalView.as_view(), name="wecom-journals"),
     path("journals/day/", JournalDayView.as_view(), name="wecom-journal-day"),
     path("journals/statistics/", JournalStatisticsView.as_view(), name="wecom-journal-statistics"),

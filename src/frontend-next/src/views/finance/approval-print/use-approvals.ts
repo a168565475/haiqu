@@ -1,11 +1,12 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import type { Ref } from 'vue';
-import { fetchSavedApprovals, printApprovals, syncApprovals } from '@/api/approvalPrint';
+import { exportApprovals, fetchSavedApprovals, printApprovals, syncApprovals } from '@/api/approvalPrint';
 import { apiErrorMessage, downloadErrorMessage } from '@/utils/api-error';
 import { printPdf } from '@/utils/print-pdf';
 import { useAuthStore } from '@/stores/auth';
 import type { ApprovalSlip } from '@/types/approvalPrint';
 import { shanghaiDate } from '@/views/attendance/attendancePresentation';
+import { useExcelExport } from '../excelExport';
 
 export const MAX_DAYS = 31;
 export const MAX_PRINT = 100;
@@ -32,6 +33,7 @@ export function useApprovals(canPrint: Ref<boolean>) {
   const withFiles = ref(false);
   const printing = ref(false);
   const printError = ref('');
+  const { exporting, exportExcel } = useExcelExport();
   let request: AbortController | undefined;
 
   const rows = computed(() => {
@@ -117,6 +119,13 @@ export function useApprovals(canPrint: Ref<boolean>) {
     }
   }
 
+  /** 导出的就是页面上筛出来的这些，不管勾没勾 */
+  function exportRows() {
+    const [start, end] = dates.value;
+    const numbers = rows.value.map(row => row.id);
+    if (numbers.length) exportExcel(() => exportApprovals(start, end, numbers), `审批单_${start}_${end}.xlsx`);
+  }
+
   watch([dates, canPrint], load, { immediate: true });
   onBeforeUnmount(() => request?.abort());
 
@@ -140,6 +149,8 @@ export function useApprovals(canPrint: Ref<boolean>) {
     load,
     clearFilters,
     reset,
-    print
+    print,
+    exporting,
+    exportRows
   };
 }

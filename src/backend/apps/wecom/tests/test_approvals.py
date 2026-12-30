@@ -10,6 +10,7 @@ from unittest.mock import patch
 from cryptography.fernet import Fernet
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
+from openpyxl import load_workbook
 from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 from rest_framework.test import APIClient, APITestCase
@@ -27,6 +28,7 @@ from apps.wecom.models import WeComApproval, WeComBinding, WeComConfig, WeComDep
 
 ROOT = "/api/v1/wecom/approvals/"
 PRINT = ROOT + "print/"
+EXPORT = ROOT + "export/"
 CODE = "wecom.print_approval"
 SUBMITTED = 1797004800
 
@@ -205,6 +207,7 @@ class ApprovalApiTests(ScopedActorMixin, APITestCase):
         self.assertEqual(self.client.get(ROOT, self.query).status_code, 403)
         self.assertEqual(self.client.post(ROOT, self.query, format="json").status_code, 403)
         self.assertEqual(self.client.post(PRINT, {"numbers": ["1"]}, format="json").status_code, 403)
+        self.assertEqual(self.client.post(EXPORT, {**self.query, "numbers": ["1"]}, format="json").status_code, 403)
         self.assertEqual(self.sent, [])
         entry = next(row for row in catalog() if row["code"] == CODE)
         self.assertEqual((entry["available"], entry["module"], entry["scopes"]), (True, "finance", ("MODULE",)))
@@ -428,6 +431,48 @@ class ApprovalApiTests(ScopedActorMixin, APITestCase):
         saved.save()
         self.assertEqual(self.sync()[1], ["202612010001"])
         self.assertEqual(self.sync()[1], [])
+
+    def test_export_lists_every_row_and_adds_each_type_apart(self):
+        self.grant(CODE)
+        goods = [{"list": [field("Text", "物品名称", text="=1+1"), field("Number", "数量", new_number="2"),
+                           field("Money", "金额", new_money="36")]}]
+        self.put(slip(), slip("202612010003", "付款", PAYMENT), slip("202612010004", sp_status=3),
+                 slip("202612010011", "采购", [field("Text", "采购", text="工具"), field("Table", "采购明细", children=goods)]))
+        rows, _ = self.sync()
+        self.client.post(PRINT, {"numbers": ["202612010001"]}, format="json")
+        self.sent.clear()
+        response = self.client.post(EXPORT, {**self.query, "numbers": [row["id"] for row in rows]}, format="json")
+        self.assertEqual((response.status_code, self.sent), (200, []))
+        book = load_workbook(BytesIO(response.content))
+        self.assertEqual(book.sheetnames, ["明细", "按部门", "按人"])
+        heads, *lines = book["明细"].iter_rows(values_only=True)
+        found = {line[0]: dict(zip(heads, line, strict=True)) for line in lines}
+        self.assertEqual(list(found), [row["id"] for row in rows])
+        expense, payment, goods_row = (found[f"2026120100{n}"] for n in ("01", "03", "11"))
+        self.assertEqual((expense["金额"], expense["明细"], expense["打印人"]),
+                         (659, "快递 109元 / 胶带 433元", self.scope_employee.display_name))
+        self.assertEqual(expense["提交时间"], datetime(2026, 12, 12))
+        self.assertEqual((payment["收款人"], payment["金额"], payment["打印时间"]), ("测试员工", 5600, None))
+        self.assertEqual(goods_row["明细"], "=1+1 数量2")
+        self.assertEqual(book["明细"].cell(list(found).index("202612010011") + 2, 6).data_type, "s")  # 不当公式算
+        self.assertNotIn("6200", str(lines))
+        # 已驳回的在明细里，不进汇总；各类型分开加
+        note, heads, *lines = book["按人"].iter_rows(values_only=True)
+        self.assertIn("只算已通过的", note[0])
+        self.assertEqual(heads, ("部门", "申请人", "报销张数", "报销金额", "付款张数", "付款金额", "采购张数", "采购金额"))
+        self.assertEqual(lines, [("品质部", self.scope_employee.display_name, 1, 659, 1, 5600, 1, 36),
+                                 ("合计", None, 1, 659, 1, 5600, 1, 36)])
+        self.assertEqual([line[0] for line in book["按部门"].iter_rows(min_row=3, values_only=True)], ["品质部", "合计"])
+        self.assertEqual(AuditLog.objects.get(action="EXPORT").after_data["count"], 4)
+        self.assertEqual(self.client.post(EXPORT, {**self.query, "numbers": ["9"]}, format="json").status_code, 400)
+
+    def test_export_with_nothing_passed_still_opens(self):
+        self.grant(CODE)
+        self.put(slip(sp_status=1))
+        self.sync()
+        response = self.client.post(EXPORT, {**self.query, "numbers": ["202612010001"]}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(load_workbook(BytesIO(response.content))["按部门"]["A3"].value, "合计")
 
     def test_withdrawn_or_other_slips_are_not_printed(self):
         self.grant(CODE)

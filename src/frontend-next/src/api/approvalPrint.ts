@@ -18,3 +18,8 @@ export async function printApprovals(numbers: string[], attachments: boolean): P
   const options = { responseType: 'blob', timeout: 120000 } as const;
   return (await apiClient.post<Blob>(`${root}print/`, { numbers, attachments }, options)).data;
 }
+
+export async function exportApprovals(start: string, end: string, numbers: string[]): Promise<Blob> {
+  const options = { responseType: 'blob', timeout: 60000 } as const;
+  return (await apiClient.post<Blob>(`${root}export/`, { start, end, numbers }, options)).data;
+}

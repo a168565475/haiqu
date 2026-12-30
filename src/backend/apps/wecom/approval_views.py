@@ -14,7 +14,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.api.permissions import HasActiveEmployee
-from .approval_services import print_approvals, require_approval_access, saved_approvals, sync
+from .approval_services import export_approvals, print_approvals, require_approval_access, saved_approvals, sync
 from .client import WeComError
 from .credentials import CredentialError
 from .directory_serializers import StrictSerializer
@@ -24,6 +24,8 @@ from .selectors import get_config
 MAX_DAYS = 31
 MAX_PRINT = 100
 MAX_PRINT_WITH_FILES = 30
+NUMBER = r"\A[0-9A-Za-z_-]{1,64}\Z"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 ERRORS = {400: OpenApiResponse(description="日期或单号无效"),
           403: OpenApiResponse(description="未登录或没有打印审批单的权限"),
           502: OpenApiResponse(description="企业微信拒绝、不可用或审批数据不完整"),
@@ -44,7 +46,7 @@ class ApprovalQuery(StrictSerializer):
 
 
 class ApprovalPrintInput(StrictSerializer):
-    numbers = serializers.ListField(child=serializers.RegexField(r"\A[0-9A-Za-z_-]{1,64}\Z"),
+    numbers = serializers.ListField(child=serializers.RegexField(NUMBER),
                                     min_length=1, max_length=MAX_PRINT)
 
     attachments = serializers.BooleanField(default=False, help_text="附件跟在每张单后面一起打")
@@ -57,6 +59,13 @@ class ApprovalPrintInput(StrictSerializer):
         if attrs["attachments"] and len(attrs["numbers"]) > MAX_PRINT_WITH_FILES:
             raise serializers.ValidationError({"numbers": f"带附件时一次最多打 {MAX_PRINT_WITH_FILES} 张。"})
         return attrs
+
+
+class ApprovalExportInput(ApprovalQuery):
+    numbers = serializers.ListField(child=serializers.RegexField(NUMBER), min_length=1, max_length=2000)
+
+    def validate_numbers(self, value):
+        return list(dict.fromkeys(value))
 
 
 class ApprovalRow(serializers.Serializer):
@@ -136,3 +145,12 @@ class ApprovalPrintView(ApprovalEndpoint):
         content = print_approvals(request, config, **params)
         return HttpResponse(content, content_type="application/pdf",
                             headers={"Content-Disposition": 'inline; filename="approvals.pdf"'})
+
+
+class ApprovalExportView(ApprovalEndpoint):
+    @extend_schema(request=ApprovalExportInput, responses={(200, XLSX): OpenApiTypes.BINARY, **ERRORS},
+                   description="把列表里的这些审批单导出成 Excel：明细、按部门、按人。")
+    def post(self, request):
+        config, params = self.parameters(request, ApprovalExportInput, request.data)
+        return HttpResponse(export_approvals(request, config, **params), content_type=XLSX,
+                            headers={"Content-Disposition": 'attachment; filename="approvals.xlsx"'})

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Printer } from '@element-plus/icons-vue';
+import { Download, Printer } from '@element-plus/icons-vue';
 import { formatDateTime } from '@/utils/format';
 import type { ApprovalSlip } from '@/types/approvalPrint';
 import ListFilters from '@/components/list/list-filters.vue';
@@ -39,7 +39,9 @@ const {
   load,
   clearFilters,
   reset,
-  print
+  print,
+  exporting,
+  exportRows
 } = useApprovals(canPrint);
 
 const ready = computed(() => !loading.value && selected.value.length > 0 && selected.value.length <= limit.value);
@@ -66,6 +68,15 @@ const statuses: Record<string, StatusTone> = {
 };
 const canChoose = (row: ApprovalSlip) => row.printable;
 
+const monthStart = (offset: number) => {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth() + offset, 1);
+};
+const shortcuts = [
+  { text: '本月', value: () => [monthStart(0), new Date()] },
+  { text: '上月', value: () => [monthStart(-1), new Date(monthStart(0).getTime() - 86400000)] }
+];
+
 const time = (seconds: number | null) => (seconds ? formatDateTime(new Date(seconds * 1000).toISOString()) : '—');
 const money = (amount: string | null) =>
   amount === null ? '—' : Number(amount).toLocaleString('zh-CN', { minimumFractionDigits: 2 });
@@ -88,6 +99,7 @@ const money = (amount: string | null) =>
           :clearable="false"
           :editable="false"
           :disabled-date="unavailable"
+          :shortcuts="shortcuts"
           @calendar-change="onPick"
           @visible-change="picked = undefined"
         />
@@ -109,6 +121,9 @@ const money = (amount: string | null) =>
     </template>
     <template #actions>
       <span v-if="syncing && !loading" class="self-center text-secondary" role="status">正在更新…</span>
+      <ElButton :icon="Download" :loading="exporting" :disabled="syncing || !rows.length" @click="exportRows">
+        导出 Excel
+      </ElButton>
       <ElCheckbox v-model="withFiles" class="!mr-0">附件一起打</ElCheckbox>
       <ElButton
         type="primary"

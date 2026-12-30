@@ -15,6 +15,7 @@ from apps.access_control.module_policy import has_permission
 from apps.audit.models import AuditLog
 from apps.core.audit import write_audit_log
 from .approval_client import PAID, PASSED, PROCESSING, REVOKED, SHANGHAI, SLIP_STATUSES, TYPES, ApprovalClient, moment
+from .approval_export import approval_workbook
 from .approval_files import fetch
 from .approval_pdf import approval_pdf, approval_pdf_with_files
 from .client import CACHE_ERRORS, WeComError
@@ -164,10 +165,28 @@ def saved_approvals(config, start, end):
     first, last = bounds(start, end)
     rows = WeComApproval.objects.filter(corp_id=config.corp_id, type__in=TYPES, submitted_at__gte=first, submitted_at__lt=last)
     slips = [slip for slip in map(opened, rows.order_by("-submitted_at", "-number")) if slip]
+    return [row for _, row in with_marks(config, slips)]
+
+
+def with_marks(config, slips):
+    """（存着的内容，列表里的一行），行里带上谁什么时候打印过。"""
     ids = {audit_id(config.corp_id, slip["number"]): slip["number"] for slip in slips}
     logs = AuditLog.objects.filter(**AUDIT, object_id__in=ids).order_by("occurred_at", "id")
     printed = {ids[log.object_id]: log for log in logs}
-    return [summary(slip, printed.get(slip["number"])) for slip in slips]
+    return [(slip, summary(slip, printed.get(slip["number"]))) for slip in slips]
+
+
+@sensitive_variables()
+def export_approvals(request, config, start, end, numbers):
+    rows = WeComApproval.objects.filter(corp_id=config.corp_id, number__in=numbers, type__in=TYPES)
+    slips = {row.number: opened(row) for row in rows}
+    if not all(slips.get(number) for number in numbers):
+        raise ValidationError({"numbers": "有的审批单已经变了，请重新查询后再导出。"})
+    content = approval_workbook(with_marks(config, [slips[number] for number in numbers]), start, end)
+    write_audit_log(object_type="WECOM_APPROVAL", action="EXPORT", object_id=audit_id(config.corp_id, "export"),
+                    actor_employee=request.employee, request=request,
+                    after_data={"start": start, "end": end, "count": len(numbers)})
+    return content
 
 
 @sensitive_variables()

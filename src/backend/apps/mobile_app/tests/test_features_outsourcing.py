@@ -34,7 +34,8 @@ class OutsourcingFeatureTests(SewingGroupFixture, APITestCase):
         self.addCleanup(caches["mobile_app"].clear)
         for craft, name in ((self.print_craft, "丝印"), (self.external_sewing, "车缝")):
             type(craft).objects.filter(pk=craft.pk).update(name=name)
-        self.schedule_product.product_snapshot = {"product_name": "月亮椅", "color_name": "墨绿"}
+        # 排产存的是改名以前的；手机上按任务单行现在的名字显示
+        self.schedule_product.product_snapshot = {"product_name": "改名前的椅", "color_name": ""}
         self.schedule_product.save(update_fields=["product_snapshot"])
         self.task.__class__.objects.filter(pk=self.task.pk).update(task_number="SC-2612-0158")
         type(self.factory).objects.filter(pk=self.factory.pk).update(name="永兴丝印")
@@ -46,7 +47,8 @@ class OutsourcingFeatureTests(SewingGroupFixture, APITestCase):
         """照样子再开一张：换一款产品，交期、状态照给的。due 是天数（今天起）或日期。"""
         due = due if isinstance(due, date) else self.today + timedelta(days=due)
         source, number = TubeOutsourcingOrder.objects.get(pk=self.templates[code]), TubeOutsourcingOrder.objects.count()
-        line = self.duplicate(self.product_line, line_number=10 + number, product_name_snapshot=name)
+        line = self.duplicate(self.product_line, line_number=10 + number, product_name_snapshot=name,
+                              color_name_snapshot="墨绿")
         order = self.duplicate(source, product_line=line, order_number=f"WF-2612-{number:04}", client_request_id=uuid4(),
                                planned_dispatch_date=due, expected_return_date=due, status=status, **changes)
         for row in source.lines.all():
@@ -139,8 +141,8 @@ class OutsourcingFeatureTests(SewingGroupFixture, APITestCase):
         self.assertEqual(self.section("outsourcing.overdue")["rows"][0]["tail"], "丝印还没发")
 
     def test_a_printing_order_with_everything_back_says_so(self):
-        row = {"product": {"product_name": "月亮椅", "color_name": "墨绿"}, "production_task_number": "SC-2612-0158",
-               "factory_names": ["永兴丝印", "顺发车缝"], "id": "1", "detail_access": "CUT_PIECE_PRINTING", "overdue_days": 0, "product_count": 1,
+        row = {"current_product": {"product_name": "月亮椅", "color_name": "墨绿"}, "production_task_number": "SC-2612-0158",
+               "line_factory_names": ["永兴丝印", "顺发车缝"], "id": "1", "detail_access": "CUT_PIECE_PRINTING", "overdue_days": 0, "product_count": 1,
                "delivery_date": date(2026, 12, 30), "craft": {"name": "丝印"},
                "plan_summary": {"quantity_totals": [{"unit": "片", "dispatched_quantity": "1200", "receivable_quantity": "0"}]}}
         shown = outsourcing.order_row(row)
@@ -156,7 +158,7 @@ class OutsourcingFeatureTests(SewingGroupFixture, APITestCase):
 
     def test_a_sewing_order_fully_returned_says_so(self):
         """多回的不算欠：还差不会是负数。"""
-        row = {"product": {}, "production_task_number": "", "factory_names": [], "id": "1", "detail_access": "TUBE",
+        row = {"current_product": {"product_name": "", "color_name": ""}, "production_task_number": "", "line_factory_names": [], "id": "1", "detail_access": "TUBE",
                "overdue_days": 0, "product_count": 1, "delivery_date": date(2027, 1, 2), "craft": {"name": "车缝"},
                "plan_summary": {"quantity_totals": [{"unit": "件", "bom_quantity": "600", "received_quantity": "610"}]}}
         shown = outsourcing.order_row(row)

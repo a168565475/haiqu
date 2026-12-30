@@ -216,6 +216,8 @@ def _base_row(order, record_type, source_kind, detail_access):
         "status_display": TUBE_STATUS_LABELS.get(order.status, order.status),
         "product": {}, "product_count": 0, "processing_count": 0, "returned_processing_count": None,
         "factory_names": [], "factory_count": 0, "planned_amount": None,
+        # 手机用的，和详情同一个来源：任务单行现在的名字和颜色（product 是排产时存的那份）、明细行上的加工厂（不含本厂、只收辅料的）
+        "current_product": {}, "line_factory_names": [],
         "factory_allocated_quantity": None, "factory_allocated_unit": None, "factory_allocation_count": None,
         "factory_returned_quantity": None, "factory_remaining_quantity": None,
         "dispatched_quantities": [], "returned_quantities": [], "updated_at": order.updated_at,
@@ -277,6 +279,8 @@ def _tube_rows(candidates, filters):
             production_task_number=order.product_line.production_task.task_number,
             product={**{field: product.get(field, "") for field in ("product_name", "product_number", "item_number", "color_name")},
                      "material": product.get("material", order.product_line.material_snapshot)},
+            current_product={"product_name": order.product_line.product_name_snapshot, "color_name": order.product_line.color_name_snapshot},
+            line_factory_names=list(dict.fromkeys(line.snapshot.get("factory_name", "") for line in lines)),
             product_count=1, craft={"id": str(order.craft_id), "name": order.craft.name, "outsourcing_code": order.craft.outsourcing_code},
             delivery_date=order.expected_return_date,
             overdue_days=overdue_days(order.expected_return_date, still_open([order])), processing_count=len(lines),
@@ -350,7 +354,8 @@ def _grouped_tube_rows(request, candidates, filters):
             product_summaries.append(summary)
         representative.update(sewing_group_id=str(root_id), sewing_products=product_summaries,
             product_count=len(products), processing_count=sum(row['processing_count'] for row in items),
-            factory_names=sorted({name for row in items for name in row['factory_names']}))
+            factory_names=sorted({name for row in items for name in row['factory_names']}),
+            line_factory_names=list(dict.fromkeys(name for row in items for name in row['line_factory_names'])))
         representative['factory_count'] = len(representative['factory_names'])
         amounts = [row['planned_amount'] for row in items]
         representative['planned_amount'] = str(sum(Decimal(amount) for amount in amounts)) if all(

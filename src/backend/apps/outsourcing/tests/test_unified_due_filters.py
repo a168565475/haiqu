@@ -101,6 +101,50 @@ class UnifiedDueFilterTests(SewingGroupFixture, APITestCase):
         self.assertEqual(self.rows()[self.template['id']]['craft'], {
             'id': str(self.external_sewing.pk), 'name': self.external_sewing.name, 'outsourcing_code': 'SEWING'})
 
+    sewing_assignment = part_flow.PartFlowPlanApiTests.sewing_assignment
+
+    def heading(self, pk):
+        """手机上单子那一页的头：产品名、颜色、各行的加工厂。"""
+        data = self.client.get(f'{BASE}{pk}/').data['data']
+        return data['product_name'], data['color'], list(dict.fromkeys(line['factory_name'] for line in data['lines']))
+
+    def shown(self, pk):
+        row = self.rows()[pk]
+        return row['current_product']['product_name'], row['current_product']['color_name'], row['line_factory_names']
+
+    def test_rows_carry_the_names_the_detail_shows(self):
+        """排产以后产品改了名、补了色名：行上另带一份现在的，和点进去看到的一样；电脑端用的那份不动。"""
+        self.schedule_product.product_snapshot = {'product_name': '旧名椅', 'color_name': ''}
+        self.schedule_product.save(update_fields=['product_snapshot'])
+        type(self.product_line).objects.filter(pk=self.product_line.pk).update(product_name_snapshot='露营椅', color_name_snapshot='墨绿')
+        self.product_line.refresh_from_db()
+        created = self.sewing_assignment(external=True)  # 一个部位外发，一个本厂做
+        self.assertEqual(created.status_code, 201, created.data)
+        order = TubeOutsourcingOrder.objects.get(pk=created.data['data']['id'])
+        order.source_snapshot['planned_materials'] = [{'factory_id': str(uuid4()), 'factory_name': '只收辅料的厂'}]
+        order.save(update_fields=['source_snapshot'])
+        pk = str(order.pk)
+        self.assertEqual(self.shown(pk), ('露营椅', '墨绿', [self.factory.name]))
+        self.assertEqual(self.shown(pk), self.heading(pk))
+        row = self.rows()[pk]
+        self.assertEqual((row['product']['product_name'], row['product']['color_name']), ('旧名椅', ''))
+        self.assertEqual(row['factory_names'], sorted(['本厂', '只收辅料的厂', self.factory.name]))
+
+    def test_a_merged_row_carries_every_colour_and_factory(self):
+        root = self.order(1)
+        member = self.order(1, sewing_group_id=root)
+        for pk, color, factory in ((root, '墨绿', '顺发车缝'), (member, '卡其', '永兴车缝')):
+            order = TubeOutsourcingOrder.objects.get(pk=pk)
+            type(self.product_line).objects.filter(pk=order.product_line_id).update(product_name_snapshot='露营椅', color_name_snapshot=color)
+            for line in order.lines.all():
+                line.snapshot['factory_name'] = factory
+                line.save(update_fields=['snapshot'])
+        row = self.rows()[root]
+        self.assertEqual(row['line_factory_names'], ['顺发车缝', '永兴车缝'])
+        self.assertEqual([(item['product_name'], item['color_name']) for item in row['sewing_products']], [('露营椅', '墨绿'), ('露营椅', '卡其')])
+        for item in row['sewing_products']:
+            self.assertEqual((item['product_name'], item['color_name']), self.heading(item['id'])[:2])
+
     def test_a_merged_order_goes_by_the_row_shown_and_is_open_while_any_colour_is(self):
         late = self.order(-2, 'COMPLETED')
         self.order(4, sewing_group_id=late)

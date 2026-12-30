@@ -34,7 +34,7 @@ def sewing_product_summary(order):
     line = order.product_line
     return {'id': str(order.pk), 'order_number': order.public_order_number, 'status': order.status,
         'product_line_id': str(line.pk), 'schedule_product_id': str(order.schedule_product_id) if order.schedule_product_id else None,
-        'line_number': line.line_number, 'product_name': line.product_name_snapshot,
+        'line_number': line.line_number, 'product_name': line.product_name_snapshot, 'color_name': line.color_name_snapshot,
         'product_color_display': product_color_display(line, order.bom), 'etag': etag_for_instance(order)}
 
 

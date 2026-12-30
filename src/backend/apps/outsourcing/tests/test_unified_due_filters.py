@@ -114,6 +114,31 @@ class UnifiedDueFilterTests(SewingGroupFixture, APITestCase):
                          {late: (str(self.today - timedelta(days=2)), 2)})
         self.assertEqual([self.rows()[pk]['overdue_days'] for pk in (later, done)], [0, 0])
 
+    def in_house(self, *ids):
+        """这几张改成全部在本厂做。"""
+        for order in TubeOutsourcingOrder.objects.filter(pk__in=ids):
+            order.source_snapshot['sewing_part_assignments'] = {'internal': [], 'has_external': False, 'internal_factory_id': None}
+            order.save(update_fields=['source_snapshot'])
+
+    def test_a_sewing_order_done_in_house_is_not_waited_for(self):
+        """全在本厂做的车缝单没有货要回，状态却一直是“待外发”：不算没结束，也不算超期。"""
+        inside, outside = self.order(-3, 'PENDING_DISPATCH'), self.order(-3, 'PENDING_DISPATCH')
+        self.in_house(inside)
+        self.assertEqual(set(self.rows(open_only='true')), {outside})
+        self.assertEqual(set(self.rows(overdue='true')), {outside})
+        self.assertEqual([self.rows()[pk]['overdue_days'] for pk in (inside, outside)], [0, 3])  # 不筛的时候还列着
+        self.assertEqual(self.client.get(f'{BASE}{inside}/').data['data']['overdue_days'], 0)
+
+    def test_a_merged_order_leaves_only_when_every_colour_is_done_in_house(self):
+        both = self.order(-2, 'PENDING_DISPATCH')
+        self.in_house(both, self.order(-2, 'PENDING_DISPATCH', sewing_group_id=both))
+        one = self.order(-2, 'PENDING_DISPATCH')
+        self.order(-2, 'PENDING_DISPATCH', sewing_group_id=one)
+        self.in_house(one)
+        self.assertEqual(set(self.rows(open_only='true')), {one})
+        rows = self.rows()
+        self.assertEqual([rows[pk]['overdue_days'] for pk in (both, one)], [0, 2])
+
     def test_internal_keys_narrow_by_date_and_craft(self):
         early, middle, late = self.order(-1), self.order(0), self.order(5)
         TubeOutsourcingOrder.objects.filter(pk=early).update(craft=self.print_craft)

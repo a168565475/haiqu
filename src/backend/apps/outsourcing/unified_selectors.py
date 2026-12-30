@@ -38,6 +38,7 @@ SOURCE_GROUP_KINDS = {"RAW": ("RAW_PIPE",), "TUBE_PUBLIC": ("PUBLIC_SEMI",),
                       "TUBE_METAL": ("TUBE_METAL",)}
 TUBE_STATUS_LABELS = {"PENDING_DISPATCH": "待外发", "PROCESSING": "加工中", "COMPLETED": "已结束", "CANCELLED": "已取消"}
 OPEN_STATUSES = ('PENDING_DISPATCH', 'PROCESSING')  # 没结束的：待外发、加工中
+IN_HOUSE = {'sewing_part_assignments': {'has_external': False}}  # 车缝全在本厂做：没有货要回，状态却一直是待外发
 
 
 class UnifiedOrderFilters(serializers.Serializer):
@@ -61,6 +62,12 @@ class UnifiedOrderFilters(serializers.Serializer):
         if attrs['overdue']:
             attrs.update(open_only=True, due_to=timezone.localdate() - timedelta(days=1))
         return attrs
+
+
+def still_open(orders):
+    """没结束：一张单，或者一张合单的几款。全在本厂做的不算。"""
+    return (any(order.status in OPEN_STATUSES for order in orders)
+            and any(order.source_snapshot.get('sewing_part_assignments', {}).get('has_external', True) for order in orders))
 
 
 def overdue_days(due, is_open):
@@ -173,9 +180,11 @@ def _tube_candidates(request, filters, *, queryset, detail_access=None):
     representative = visible.filter(group_key=OuterRef('group_key')).order_by(
         F('sewing_group_id').asc(nulls_first=True), 'product_line__line_number', 'pk')
     result = visible.filter(group_key__in=matched_keys, pk=Subquery(representative.values('pk')[:1]))
-    # 交期按列表行上显示的那张算；合单只要组里还有一款没结束就算没结束。
+    # 交期按列表行上显示的那张算；没结束和 still_open 同一条规矩，合单看整组。
     if filters.get('open_only'):
-        result = result.filter(Exists(visible.filter(group_key=OuterRef('group_key'), status__in=OPEN_STATUSES)))
+        members = visible.filter(group_key=OuterRef('group_key'))
+        result = result.filter(Exists(members.filter(status__in=OPEN_STATUSES)),
+                               Exists(members.exclude(source_snapshot__contains=IN_HOUSE)))
     if filters.get('due_from'):
         result = result.filter(expected_return_date__gte=filters['due_from'])
     if filters.get('due_to'):
@@ -271,7 +280,7 @@ def _tube_rows(candidates, filters):
                      "material": product.get("material", order.product_line.material_snapshot)},
             product_count=1, craft={"id": str(order.craft_id), "name": order.craft.name, "outsourcing_code": order.craft.outsourcing_code},
             delivery_date=order.expected_return_date,
-            overdue_days=overdue_days(order.expected_return_date, order.status in OPEN_STATUSES), processing_count=len(lines),
+            overdue_days=overdue_days(order.expected_return_date, still_open([order])), processing_count=len(lines),
             factory_names=sorted(factories.values()), factory_count=len(factories),
             planned_amount=planned_amount(lines),
             receipt_state="NOT_RECEIVED", shortage_quantities=[],
@@ -363,7 +372,7 @@ def _grouped_tube_rows(request, candidates, filters):
         states = {product.status for product in products}
         if len(states) > 1:
             representative.update(status='PROCESSING', status_display='加工中')
-        representative['overdue_days'] = overdue_days(representative['delivery_date'], bool(states & set(OPEN_STATUSES)))
+        representative['overdue_days'] = overdue_days(representative['delivery_date'], still_open(products))
         if any(row['receipt_state'] == 'RECORDED' for row in items):
             representative['receipt_state'] = 'RECORDED'
         summaries = [row['plan_summary'] for row in items]

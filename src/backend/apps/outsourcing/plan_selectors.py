@@ -20,7 +20,7 @@ from .fabric_plan_groups import legacy_fabric_part_keys, saved_fabric_plan_key, 
 from .component_source_snapshots import frozen_component_source_materials
 from .tube_selectors import (CANCEL_PERMISSION, DISPATCH_PERMISSION, RETURN_PERMISSION, VIEW_PERMISSION,
                             require_saved_order_access, source_factory_options)
-from .unified_selectors import OPEN_STATUSES, overdue_days
+from .unified_selectors import overdue_days, still_open
 from .warehouse_access import warehouse_stage
 
 
@@ -191,7 +191,7 @@ def plan_detail_data(order, data, request):
         sewing_inputs=bool(order.source_snapshot.get('sewing_inputs')),
         fees_deferred=bool(order.source_snapshot.get('fees_deferred')),
         billing_basis=order.source_snapshot.get('billing_basis'),
-        overdue_days=overdue_days(order.expected_return_date, order.status in OPEN_STATUSES))
+        overdue_days=overdue_days(order.expected_return_date, still_open([order])))
     data['inputs'] = []
     fabric_plan = data['sewing_inputs'] or data['screen_print_pieces']
     legacy_keys = legacy_fabric_part_keys(order) if fabric_plan else {}

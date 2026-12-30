@@ -75,7 +75,7 @@ class RecordDonePage extends ConsumerWidget {
                   for (final line in summary.lines)
                     TableLine(
                       line.name,
-                      sub: line.color,
+                      sub: line.sub,
                       values: [line.quantity],
                     ),
                 ],

@@ -62,8 +62,8 @@ PendingRecord pendingPickup({String person = '7', String requestId = 'r-1'}) =>
         date: DateTime(2026, 12, 29),
         total: 1000,
         lines: const [
-          (name: '坐布', color: '', quantity: 800),
-          (name: '扶手套', color: '', quantity: 200),
+          (name: '坐布', sub: '', quantity: 800),
+          (name: '扶手套', sub: '', quantity: 200),
         ],
       ),
     );

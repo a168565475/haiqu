@@ -34,18 +34,6 @@ class PrintingOrderPage extends ConsumerWidget {
             shown: printingOrderProvider(id),
           );
 
-    Future<void> pickUp() async {
-      await context.openPage(PickupPage(printingOrderId: id));
-      if (!context.mounted) return;
-      // 没等到结果就返回的，在这里告诉他登记上没有。
-      await resolvePending(
-        context,
-        ref,
-        show: (page) => context.openPage(page).ignore(),
-      );
-      if (context.mounted) await reload();
-    }
-
     return OrderDetail(
       title: OutsourcingStrings.printingOrder,
       order: _whole
@@ -58,7 +46,12 @@ class PrintingOrderPage extends ConsumerWidget {
           ? BottomBar(
               child: PrimaryButton(
                 label: OutsourcingStrings.pickup,
-                onPressed: pickUp,
+                onPressed: () => openRecordForm(
+                  context,
+                  ref,
+                  PickupPage(printingOrderId: id),
+                  reload,
+                ),
               ),
             )
           : null,

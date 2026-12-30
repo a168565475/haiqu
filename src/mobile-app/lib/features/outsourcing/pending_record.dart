@@ -286,6 +286,24 @@ Future<PendingOutcome> _resolve(
   return PendingOutcome.registered;
 }
 
+/// 从单子页打开一张登记表，回来以后重取那张单。
+Future<void> openRecordForm(
+  BuildContext context,
+  WidgetRef ref,
+  Widget page,
+  Future<void> Function() reload,
+) async {
+  await context.openPage(page);
+  if (!context.mounted) return;
+  // 没等到结果就返回的，在这里告诉他登记上没有。
+  await resolvePending(
+    context,
+    ref,
+    show: (page) => context.openPage(page).ignore(),
+  );
+  if (context.mounted) await reload();
+}
+
 Future<void> _showRegistered(BuildContext context, RecordSummary summary) =>
     _showLast(
       context,

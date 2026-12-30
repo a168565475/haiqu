@@ -1,8 +1,8 @@
 import 'outsourcing_api.dart';
 import 'strings.dart';
 
-/// 登记的一行。[color] 是合单里的哪个颜色，不是合单的是空的。
-typedef SummaryLine = ({String name, String color, int quantity});
+/// 登记的一行。[sub] 是名字下面的小字：合单里的哪个颜色、裁片属于哪个部位。
+typedef SummaryLine = ({String name, String sub, int quantity});
 
 /// 登记了什么：成功页和“上次那一笔”都照它显示，能存成 JSON。
 class RecordSummary {
@@ -36,7 +36,7 @@ class RecordSummary {
       for (final line in (json['lines'] as List).cast<Json>())
         (
           name: line['name'] as String,
-          color: line['color'] as String? ?? '',
+          sub: line['sub'] as String? ?? '',
           quantity: line['quantity'] as int,
         ),
     ],
@@ -93,7 +93,7 @@ class RecordSummary {
     'total': total,
     'lines': [
       for (final line in lines)
-        {'name': line.name, 'color': line.color, 'quantity': line.quantity},
+        {'name': line.name, 'sub': line.sub, 'quantity': line.quantity},
     ],
   };
 }

@@ -123,15 +123,27 @@ class ColorTickets<T extends OrderDetails> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final heads = [for (final part in order.parts) part.head];
+    // 每个颜色都一样的，头上写过了，不再写。
+    bool differ(String Function(OrderRow head) read) =>
+        heads.map(read).toSet().length > 1;
+    final factories = differ((head) => head.factories);
+    final side = differ((head) => head.side);
     return Column(
       children: [
         hero,
-        TicketList(
+        const SectionBlock(
           title: OutsourcingStrings.colors,
+          gutter: true,
+          children: [],
+        ),
+        TicketList(
           children: [
             for (final part in order.parts)
               part.head.colorTicket(
                 order.nameOf(part),
+                factories: factories,
+                side: side,
                 onTap: () => onOpen(part.head.id),
               ),
           ],

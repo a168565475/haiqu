@@ -4,36 +4,54 @@ import 'package:material_ui/material_ui.dart';
 import '../theme.dart';
 import 'field.dart';
 import 'label.dart';
+import 'section.dart';
 
 /// 最多填 7 位，再多框里放不下，也不会有这么大的数。
 const _maxDigits = 7;
 
 /// `.qrow` `.qin`：一行一个数量框，只收数字。
 ///
-/// 填的比 [limit] 大就变红；[limit] 是 0 就是灰的、不能填。
+/// 填的比 [limit] 大就变红；[limit] 是 0 就是灰的、不能填。[capped] 是 false 时
+/// [limit] 只是写着看的，填多少都行。
 class QtyRow extends StatefulWidget {
   const QtyRow({
     super.key,
     required this.label,
     required this.note,
     required this.limit,
+    this.capped = true,
     required this.unit,
     required this.value,
     required this.onChanged,
     this.locked = false,
-  });
+  }) : _underHead = false;
+
+  /// [QtyGroups] 的小标题下面第一行，离得近一点。
+  QtyRow._underHead(QtyRow row)
+    : label = row.label,
+      note = row.note,
+      limit = row.limit,
+      capped = row.capped,
+      unit = row.unit,
+      value = row.value,
+      onChanged = row.onChanged,
+      locked = row.locked,
+      _underHead = true,
+      super(key: row.key);
 
   final String label;
 
   /// 名字下面、[limit] 前面的字，如“可拉”。
   final String note;
   final int limit;
+  final bool capped;
   final String unit;
   final int value;
   final ValueChanged<int> onChanged;
 
   /// 样子不变，只是不能改。
   final bool locked;
+  final bool _underHead;
 
   @override
   State<QtyRow> createState() => _QtyRowState();
@@ -74,12 +92,16 @@ class _QtyRowState extends State<QtyRow> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     // 已经填了数、后来拉光了的不能关上，得让人改。
-    final closed = widget.limit == 0 && widget.value == 0;
-    final bad = widget.value > widget.limit;
+    final closed = widget.capped && widget.limit == 0 && widget.value == 0;
+    final bad = widget.capped && widget.value > widget.limit;
     return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: tokens.space.page,
-        vertical: tokens.space.quantity,
+      padding: EdgeInsets.fromLTRB(
+        tokens.space.page,
+        widget._underHead
+            ? tokens.space.quantityUnderHead
+            : tokens.space.quantity,
+        tokens.space.page,
+        tokens.space.quantity,
       ),
       child: Row(
         spacing: tokens.space.quantityGap,
@@ -178,6 +200,47 @@ class _QtyRowState extends State<QtyRow> {
           onChanged: (text) => widget.onChanged(int.tryParse(text) ?? 0),
         ),
       ),
+    );
+  }
+}
+
+/// `.qhead`：数量框分成几组，一组上面一行小标题，线只画在组里面。
+/// 小标题是空的就不写。
+class QtyGroups extends StatelessWidget {
+  const QtyGroups(this.groups, {super.key});
+
+  final List<(String head, List<QtyRow> rows)> groups;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (head, rows) in groups) ...[
+          if (head.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                tokens.space.page,
+                tokens.space.quantityHeadTop,
+                tokens.space.page,
+                tokens.space.quantityHeadBottom,
+              ),
+              child: Label(
+                head,
+                maxLines: 1,
+                style: tokens.text.quantityHead.copyWith(color: tokens.t2),
+              ),
+            ),
+          LinedRows(
+            indent: tokens.space.page,
+            children: [
+              for (final (index, row) in rows.indexed)
+                index == 0 && head.isNotEmpty ? QtyRow._underHead(row) : row,
+            ],
+          ),
+        ],
+      ],
     );
   }
 }

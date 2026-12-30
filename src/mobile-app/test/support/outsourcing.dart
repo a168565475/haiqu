@@ -478,15 +478,19 @@ Map<String, Object?> shadeDetail(
   List<Shade> shades, {
   bool printing = false,
   bool canPickup = false,
+  bool doable = false,
+  String task = 'SC-2612-0158',
 }) {
-  final base = printing ? printingDetail(canPickup: canPickup) : sewingDetail();
+  final base = printing
+      ? printingDetail(canPickup: canPickup)
+      : sewingDetail(canDispatchCut: doable, canReceive: doable);
   final count = shade.factories.length;
   return {
     ...base,
     'id': shade.id,
     'product_name': shade.product,
     'color': shade.color,
-    'task_number': 'SC-2612-0158',
+    'task_number': task,
     'expected_return_date': shade.due,
     'overdue_days': shade.overdue,
     'status': shade.status,
@@ -513,11 +517,14 @@ String printingOf(String id) => 'GET /api/v1/cut-piece-printing-orders/$id/';
 String sewingOf(String id) => 'GET /api/v1/tube-outsourcing-orders/$id/';
 
 extension MergedServer on FakeAdapter {
-  /// 合单里每一款的详情都能取到。[pickable] 是能登记拉货的那几款。
+  /// 合单里每一款的详情都能取到。[pickable] 是能登记拉货的那几款，[doable] 是能
+  /// 发料、回货的那几款。
   void onShades(
     List<Shade> shades, {
     bool printing = false,
     Set<String> pickable = const {},
+    Set<String> doable = const {},
+    String task = 'SC-2612-0158',
   }) {
     for (final shade in shades) {
       on(
@@ -528,6 +535,8 @@ extension MergedServer on FakeAdapter {
             shades,
             printing: printing,
             canPickup: pickable.contains(shade.id),
+            doable: doable.contains(shade.id),
+            task: task,
           ),
         ),
       );

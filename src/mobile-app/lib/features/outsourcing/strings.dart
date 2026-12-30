@@ -32,22 +32,38 @@ abstract final class OutsourcingStrings {
   static const receipts = '回货记录';
   static const dispatches = '发料记录';
   static const pickup = '登记拉货';
+  static const dispatch = '发料';
+  static const receipt = '回货';
+  static const registerDispatch = '登记发料';
+  static const registerReceipt = '登记回货';
 
   static const from = '从';
   static const to = '送到';
   static const thisTime = '本次拉走';
+  static const sentThisTime = '本次发出';
+  static const receivedThisTime = '本次回货';
   static const fillAll = '全部填上';
   static const pickable = '可拉';
+  static const sendable = '可发';
+  static const cuttingRoom = '裁床';
   static const pickupDate = '拉货日期';
   static const dispatchDate = '发料日期';
   static const receiptDate = '回货日期';
   static const into = '入库';
+  static const zone = '库区';
   static const today = '今天';
   static const remark = '备注';
   static const remarkHint = '可以不填';
   static const total = '合计';
   static const registered = '已登记';
   static const finish = '完成';
+
+  static const moreThanMissing = '比还差的多';
+  static const goBackAndEdit = '回去改';
+  static const registerAnyway = '照这个登记';
+  static String extra(String part, int quantity, String unit) =>
+      '$part　多 $quantity $unit';
+  static String partCount(int count) => '等 $count 个部位';
 
   static const noAnswer = '没收到结果，再按一次不会登记重复';
   static const notRegistered = '没登记上';

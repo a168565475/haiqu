@@ -160,7 +160,7 @@ class PickupForm extends RecordForm {
       total: total,
       lines: [
         for (final line in _filled)
-          (name: target.nameOf(line), color: '', quantity: quantityOf(line)),
+          (name: target.nameOf(line), sub: '', quantity: quantityOf(line)),
       ],
     );
   }

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:erp/design/components/components.dart';
 import 'package:erp/features/outsourcing/list_page.dart';
+import 'package:erp/features/outsourcing/order_detail.dart';
 import 'package:erp/features/outsourcing/outsourcing_api.dart';
 import 'package:erp/features/outsourcing/pickup_page.dart';
 import 'package:erp/features/outsourcing/printing_order_page.dart';
@@ -89,7 +90,7 @@ void main() {
       expect((head.done, head.outOf, head.missing), (2400, 4400, 2000));
       expect((head.factories, head.side), ('顺发车缝、陈师傅', '超 1 天'));
 
-      expect(tester.widget<TicketList>(find.byType(TicketList)).title, '颜色');
+      expect(find.text('颜色'), findsOneWidget);
       expect(
         [
           for (final ticket in tickets(tester))
@@ -104,8 +105,23 @@ void main() {
         ],
       );
       // 部位表和记录在每个颜色自己的页里。
-      expect(find.byType(SectionBlock), findsNothing);
+      expect(find.byType(RecordSection), findsNothing);
       expect(find.byType(DetailTable), findsNothing);
+    });
+
+    testWidgets('what every colour shares is only in the head', (tester) async {
+      await open(
+        tester,
+        shades: [
+          shade('s-1', '卡其', 10, 10, factories: ['顺发车缝']),
+          shade('s-2', '墨绿', 5, 10, factories: ['顺发车缝']),
+        ],
+      );
+      expect((hero(tester).factories, hero(tester).side), ('顺发车缝', '01-02 交'));
+      expect(
+        [for (final one in tickets(tester)) (one.factories, one.side)],
+        [('', ''), ('', '')],
+      );
     });
 
     testWidgets('different products are named on every ticket', (tester) async {

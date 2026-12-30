@@ -193,6 +193,7 @@ class AppSpace {
   double get kv => 13;
   double get kvGo => 2;
   double get action => 10;
+  double get actionGap => 12;
   double get field => 16;
   double get fieldGap => 12;
   double get fieldErrorGap => 10;
@@ -239,6 +240,9 @@ class AppSpace {
   double get quantityNote => 1;
   double get quantityNoteNumber => 3;
   double get quantityX => 12;
+  double get quantityHeadTop => 13;
+  double get quantityHeadBottom => 1;
+  double get quantityUnderHead => 6;
   double get sum => 16;
   double get note => 8;
   double get searchLeft => 12;
@@ -361,6 +365,7 @@ class AppText {
   TextStyle get link => const TextStyle(fontSize: 15, height: 21 / 15, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
   TextStyle get limitNumber => const TextStyle(fontSize: 14.5, height: 19 / 14.5, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
   TextStyle get quantity => const TextStyle(fontSize: 27, height: 32 / 27, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
+  TextStyle get quantityHead => const TextStyle(fontSize: 14, height: 20 / 14, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
   TextStyle get sum => const TextStyle(fontSize: 13, height: 16 / 13, fontWeight: FontWeight.w400, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);
   TextStyle get sumNumber => const TextStyle(fontSize: 32, height: 30 / 32, fontWeight: FontWeight.w600, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0, fontFamily: 'BarlowSC', fontFeatures: [FontFeature.tabularFigures()]);
   TextStyle get note => const TextStyle(fontSize: 14, height: 20 / 14, fontWeight: FontWeight.w500, leadingDistribution: TextLeadingDistribution.even, letterSpacing: 0);

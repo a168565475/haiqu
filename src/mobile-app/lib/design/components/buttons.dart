@@ -5,21 +5,29 @@ import 'label.dart';
 import 'tap.dart';
 
 /// `.btn`：主按钮，占满一行。[onPressed] 是空的就按不动（`.off`）。
+/// [light] 是两个并排时左边那个浅的（`.alt`）。
 class PrimaryButton extends StatelessWidget {
   const PrimaryButton({
     super.key,
     required this.label,
     this.onPressed,
     this.height,
+    this.light = false,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final double? height;
+  final bool light;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final (fill, ink) = switch ((onPressed, light)) {
+      (null, _) => (tokens.accentOff, tokens.paper),
+      (_, true) => (tokens.tint, tokens.accent),
+      _ => (tokens.accent, tokens.paper),
+    };
     return Tap(
       onTap: onPressed,
       child: SizedBox(
@@ -27,17 +35,29 @@ class PrimaryButton extends StatelessWidget {
         height: height ?? tokens.size.button,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: onPressed == null ? tokens.accentOff : tokens.accent,
+            color: fill,
             borderRadius: BorderRadius.circular(tokens.radius.key),
           ),
           child: Center(
-            child: Label(
-              label,
-              style: tokens.text.button.copyWith(color: tokens.paper),
-            ),
+            child: Label(label, style: tokens.text.button.copyWith(color: ink)),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 底部并排的几个按钮，一样宽。只有一个就占满。
+class ButtonRow extends StatelessWidget {
+  const ButtonRow({super.key, required this.children});
+
+  final List<PrimaryButton> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      spacing: context.tokens.space.actionGap,
+      children: [for (final child in children) Expanded(child: child)],
     );
   }
 }

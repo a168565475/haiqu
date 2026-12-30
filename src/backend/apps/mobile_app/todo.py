@@ -103,5 +103,14 @@ def _todo(request) -> dict:
     }
 
 
+def _key(user_id) -> str:
+    return f"todo:{user_id}"
+
+
 def todo_for(request) -> dict:
-    return caches[CACHE].get_or_set(f"todo:{request.user.pk}", lambda: _todo(request), CACHE_SECONDS)
+    return caches[CACHE].get_or_set(_key(request.user.pk), lambda: _todo(request), CACHE_SECONDS)
+
+
+def forget(user_id) -> None:
+    """他刚办完一件，下次取重新数，不等缓存过期。"""
+    caches[CACHE].delete(_key(user_id))

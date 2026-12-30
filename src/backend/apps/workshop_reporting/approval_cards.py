@@ -9,11 +9,12 @@ from django.db.models import OuterRef, Subquery
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
+from apps.access_control.module_policy import has_permission
 from apps.core.api.concurrency import etag_for_instance
 from apps.workshop_config.models import PlanCategory
 
 from .api.serializers import wage_scheme_data
-from .approval import APPROVE, waiting_for
+from .approval import APPROVE, deciding_statuses, waiting_for
 from .models import WageScheme, WageSchemeAction, WageSchemeEvent, WageSchemeStatus
 from .selectors import accessible_wage_schemes, allowed_workshop_ids, wage_schemes_with_context
 from .task_wages import one_per_order, task_wage_data
@@ -55,6 +56,14 @@ def _submission(scheme) -> dict:
     return {"submitted_by": who.display_name, "submitted_on": _day(when)}
 
 
+def takes_turns(request) -> bool:
+    """有没有哪一级轮得到他批：厂长、指定的终审人、超级管理员。现在有没有等着的另说。"""
+    if not has_permission(request, VIEW) or not deciding_statuses(request):
+        return False
+    workshops = allowed_workshop_ids(request, permission=APPROVE)
+    return workshops is None or workshops.exists()
+
+
 def waiting_schemes(request):
     """等这个人批的，几款一起定价的算一份。批准那一步不让他办的不算。"""
     schemes = one_per_order(accessible_wage_schemes(request, permission=VIEW).filter(waiting_for(request)))
@@ -82,12 +91,12 @@ def _per_piece_total(versions) -> Decimal:
     return sum((line.declared_price for line in jobs.values() if line.status == "ACTIVE"), Decimal(0))
 
 
-def approval_inbox(request) -> dict:
+def approval_inbox(request, limit: int = INBOX_ROWS) -> dict:
     """等这个人批的，交得早的在上面。"""
     waiting = waiting_schemes(request)
     submitted = WageSchemeEvent.objects.filter(scheme_id=OuterRef("pk"), action=WageSchemeAction.SUBMITTED).order_by("-created_at")
     schemes = list(wage_schemes_with_context(waiting).annotate(submitted_at=Subquery(submitted.values("created_at")[:1]))
-                   .order_by("submitted_at", "pk")[:INBOX_ROWS])
+                   .order_by("submitted_at", "pk")[:limit])
     together = _whole_orders(schemes)
     rows = []
     for scheme in schemes:
@@ -96,7 +105,7 @@ def approval_inbox(request) -> dict:
             "id": str(scheme.pk), "product_name": "、".join(dict.fromkeys(version.product_name_snapshot for version in versions)),
             "workshop_name": scheme.workshop.name, "task_number": scheme.product_line.production_task.task_number,
             **_submission(scheme), "per_piece_total": _price(_per_piece_total(versions)), "is_change": bool(scheme.parent_scheme_id)})
-    return {"count": waiting.count() if len(rows) == INBOX_ROWS else len(rows), "rows": rows}
+    return {"count": waiting.count() if len(rows) == limit else len(rows), "rows": rows}
 
 
 def _line(row, by_part: bool) -> dict:

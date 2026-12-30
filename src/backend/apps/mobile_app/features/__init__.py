@@ -3,14 +3,16 @@ from functools import partial
 
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
 from apps.outsourcing.tube_selectors import RETURN_PERMISSION, VIEW_PERMISSION
+from apps.workshop_reporting.approval_cards import VIEW as VIEW_WAGES, takes_turns
 
 from .. import todo, workbench
-from . import outsourcing, work
+from . import outsourcing, wages, work
 
 
 PRINTING, SEWING = outsourcing.CODES
 
 for source in (
+    todo.TodoSource("wages", "工价待批", "", wages.waiting_count, rows=wages.waiting_rows, target={"kind": "wage_approvals"}, board_rank=0),
     todo.TodoSource(
         "outsourcing.overdue", "超期没回", VIEW_PERMISSION, outsourcing.overdue_count, roles=outsourcing.ROLES,
         rows=outsourcing.overdue_rows, target={"kind": "outsourcing_list", "overdue": True}, board_rank=1),
@@ -27,6 +29,8 @@ for source in (
 ):
     todo.register(source)
 
+workbench.register(workbench.Entry(
+    "workshop.wages", "workshop", "工价审批", VIEW_WAGES, ("wages",), visible=takes_turns))
 workbench.register(workbench.Entry(
     "outsourcing.printing", "outsourcing", "丝印", CUT_PIECE_PRINTING, ("outsourcing.overdue.printing",)))
 # 仓管收车缝的货，但没有查看外发单的权限：也给他入口，走仓库那条路

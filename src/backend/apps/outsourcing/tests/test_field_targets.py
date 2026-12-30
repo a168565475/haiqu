@@ -14,6 +14,8 @@ from .test_cut_dispatch_flow import RETURN, CutDispatchFixture
 from .test_part_flow_plan_api import BASE
 from .test_pickup_flow import DISPATCH, SETTINGS, VIEW
 from .test_sewing_group import SewingGroupFixture
+from .test_sewing_part_owner import PartOwnerFixture
+from .test_sewing_part_owner import PartOwnerFixture
 
 IN_HOUSE = {'sewing_part_assignments': {'internal': [], 'has_external': False, 'internal_factory_id': None}}
 
@@ -315,3 +317,70 @@ class MergedReceiptTargetsTests(MergedFixture, ReceiptFixture, APITestCase):
 
     def test_more_colours_do_not_mean_more_queries(self):
         self.assertEqual(self.queries(self.receipt_targets), self.queries(lambda: self.receipt_targets(only=1)))
+
+
+@override_settings(**SETTINGS)
+class SeveralSewingOrdersTests(PartOwnerFixture, FieldTargetsFixture, APITestCase):
+    """同一款的部位分两张车缝单外发：每张只列自己的，各发各的、各收各的。"""
+
+    codes = (VIEW, DISPATCH, RETURN)
+
+    def create_sewing(self):
+        self.add_parts()
+        self.bag_order = self.outsource(self.bag).data['data']
+        return self.outsource(self.part).data['data']
+
+    def numbers(self, plan):
+        product, = self.get('cut-dispatch-targets', plan=plan)['products']
+        return product, {row['component_identity']: row['max_quantity'] for row in product['inputs']}
+
+    def test_each_order_offers_only_its_own_pieces(self):
+        seat, bag = ({str(self.parts[0].component_identity): 200, str(self.cotton.component_identity): 100},
+                     {str(self.parts[1].component_identity): 200})
+        for plan, pieces, refused in ((self.sewing, seat, 201), (self.bag_order, bag, 201)):
+            product, offered = self.numbers(plan)
+            self.assertEqual((product['plan_id'], offered), (plan['id'], pieces))
+            key = next(iter(pieces))
+            self.assertEqual(self.send(product, {key: refused}).status_code, 400)
+        product, offered = self.numbers(self.sewing)
+        self.assertEqual(self.send(product, offered).status_code, 200)
+        self.assertEqual(set(self.numbers(self.sewing)[1].values()), {0})
+        product, offered = self.numbers(self.bag_order)  # 另一张不受影响
+        self.assertEqual(offered, bag)
+        self.assertEqual(self.send(product, offered).status_code, 200)
+
+    def test_each_order_receives_only_its_own_parts(self):
+        for plan, name in ((self.sewing, '床面'), (self.bag_order, '外袋')):
+            product, = self.get('receipt-targets', plan=plan)['products']
+            self.assertEqual([(line['name'], line['remaining_quantity']) for line in product['lines']], [(name, 100)])
+
+
+@override_settings(**SETTINGS)
+class SeveralSewingOrdersTests(PartOwnerFixture, FieldTargetsFixture, APITestCase):
+    """同一款的部位分两张车缝单外发：各看各的裁片，发一张不影响另一张。"""
+
+    def create_sewing(self):
+        self.add_parts()
+        first, second = self.outsource(self.part), self.outsource(self.bag)
+        self.assertEqual((first.status_code, second.status_code), (201, 201))
+        self.other = second.data['data']
+        return first.data['data']
+
+    def offered(self, plan):
+        product, = self.get('cut-dispatch-targets', plan=plan)['products']
+        return product, {row['component_identity']: row['max_quantity'] for row in product['inputs']}
+
+    def test_each_order_offers_its_own_pieces_and_they_are_accepted(self):
+        first, cotton = str(self.parts[0].component_identity), str(self.cotton.component_identity)
+        bag = str(self.parts[1].component_identity)
+        product, pieces = self.offered(self.sewing)
+        self.assertEqual(pieces, {first: 200, cotton: 100})
+        self.assertEqual(self.send(product, {bag: 1}).status_code, 400)  # 别的单的裁片
+        self.assertEqual(self.send(product, pieces).status_code, 200)
+        self.assertEqual(self.offered(self.sewing)[1], {first: 0, cotton: 0})
+
+        product, pieces = self.offered(self.other)
+        self.assertEqual(pieces, {bag: 200})
+        self.assertEqual(self.send(product, {bag: 201}).status_code, 400)
+        self.assertEqual(self.send(product, pieces).status_code, 200)
+        self.assertEqual(self.offered(self.other)[1], {bag: 0})

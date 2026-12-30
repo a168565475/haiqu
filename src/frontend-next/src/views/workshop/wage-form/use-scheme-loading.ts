@@ -8,7 +8,7 @@ import { wageActionError } from '../wage-list/scheme-display';
 import type { OperationPicker } from './use-operation-picker';
 import type { SchemeLines } from './use-scheme-lines';
 import type { SchemeScope } from './use-scheme-scope';
-import { savedLine } from './wage-line';
+import { byPart, savedLine } from './wage-line';
 
 interface LoadingTargets {
   lines: SchemeLines;
@@ -48,6 +48,7 @@ export function useSchemeLoading(scope: SchemeScope, { lines, picker, source, et
       }
       form.workshopId = '';
       form.craftIds = [];
+      form.partIds = [];
       form.operationProductName = '';
       form.lines = [];
       const current = nextRequest();
@@ -85,6 +86,7 @@ export function useSchemeLoading(scope: SchemeScope, { lines, picker, source, et
   );
 
   watch(selectedCraftId, async (craft, previous) => {
+    form.partIds = [];
     picker.metalOperationPickerVisible.value = false;
     picker.operationManagerVisible.value = false;
     if (!craft || craft === previous || !form.scheduleProductId || isChange.value || hydrating.value) return;
@@ -124,8 +126,14 @@ export function useSchemeLoading(scope: SchemeScope, { lines, picker, source, et
       if (previous && form.lines.some(lines.lineStarted)) {
         ElMessage.warning('工价方案已更换，请重新填写本方案的明细。');
       }
-      const operations = value ? scope.operationOptions(selectedCraftId.value) : [];
-      form.lines = operations.map(lines.emptyLine);
+      form.lines = value ? lines.schemeLines() : [];
+    }
+  );
+
+  watch(
+    () => [...form.partIds],
+    () => {
+      if (scope.picksParts.value && form.operationProductName) lines.reseed();
     }
   );
 
@@ -148,15 +156,10 @@ export function useSchemeLoading(scope: SchemeScope, { lines, picker, source, et
 
   /** 方案里存的是部件编号，换成当前 BOM 的行；找不到的保留编号，由用户重新选 */
   function linkBomLines(scheme: WageScheme) {
+    if (scope.isCuttingCraft.value) form.lines = form.lines.map(byPart);
     form.lines.forEach((line, index) => {
-      if (line.savedCuttingComponents?.length) {
-        line.bom_line_ids = line.savedCuttingComponents.map(
-          item => lines.bomLineId(item.component_identity) || item.component_identity
-        );
-        return;
-      }
       line.bom_line_id = lines.bomLineId(scheme.lines[index]?.bom_component_identity);
-      if (scope.isSewingCraft.value && line.bom_line_id) lines.bomChanged(line);
+      if (scope.usesParts.value && line.bom_line_id) lines.bomChanged(line);
     });
   }
 

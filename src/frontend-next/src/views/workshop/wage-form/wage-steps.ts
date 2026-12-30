@@ -1,7 +1,7 @@
 import type { GuideStep } from '@/hooks/use-step-guide';
 import { isUnitPrice } from '@/utils/wage-total';
 import { fromRow, tableRows } from '@/components/guide/table-rows';
-import { linesProblem, scopeProblem } from './submit-check';
+import { linesProblem, partsProblem, scopeProblem } from './submit-check';
 import { suggestScheme } from './suggest-scheme';
 import type { WageForm } from './use-wage-form';
 import type { FormLine } from './wage-line';
@@ -154,6 +154,28 @@ const schemeCard = (name: string) => () =>
     card => card.dataset.scheme === name
   );
 
+/** 车缝、裁剪先说清楚这次做哪几个部位 */
+function partsStep(wage: WageForm, release: () => void): GuideStep[] {
+  const { picksParts, isSewingCraft, form, operationManagerVisible } = wage;
+  if (!picksParts.value) return [];
+  const count = form.partIds.length;
+  return [
+    {
+      key: 'parts',
+      phase: 0,
+      text: '这次做哪几个部位？做哪个就选哪个。',
+      tip: count
+        ? `可以选好几个，已选 ${count} 个。`
+        : `可以选好几个。${isSewingCraft.value ? '外发出去的不在里面。' : ''}`,
+      target: byTestId('wage-part-select'),
+      done: count > 0,
+      // 已经去选方案了，就不停在这里
+      hold: operationManagerVisible.value || form.operationProductName ? undefined : 'choosing',
+      action: count ? { label: '选好了', run: release } : undefined
+    }
+  ];
+}
+
 function pickSchemeStep({ scheduleProduct, operationProductNameOptions }: WageForm): GuideStep {
   const product = scheduleProduct.value?.product_name ?? '';
   const suggested = suggestScheme(product, operationProductNameOptions.value);
@@ -163,7 +185,7 @@ function pickSchemeStep({ scheduleProduct, operationProductNameOptions }: WageFo
       ...base,
       key: 'create-scheme',
       text: '还没有方案，点「新建方案」先建一个。',
-      tip: '建好以后回到这里，点「选用」。',
+      tip: '建好以后直接用上，工序会自动列出来。',
       target: find('.wage-operation-dialog [data-testid="scheme-new"]')
     };
   }
@@ -202,15 +224,15 @@ function schemeSteps(wage: WageForm): GuideStep[] {
     {
       key: 'open-scheme',
       phase: 1,
-      text: '点这里选工价方案。',
+      text: '点这里选工价方案，没有合适的就新建。',
       target: byTestId('choose-operation-scheme'),
       done: chosen
     }
   ];
 }
 
-const partIds = ['cutting-group-select', 'metal-bom-display-select', 'bom-display-select'];
-const units: Partial<Record<FormLine['counting_mode'], string>> = { SET: '套', GROUP: '套', PIECE: '根' };
+const partIds = ['metal-bom-display-select', 'bom-display-select'];
+const units: Partial<Record<FormLine['counting_mode'], string>> = { SET: '套', PIECE: '根' };
 const perTime = (line: FormLine) => units[line.counting_mode] ?? '件';
 const isPriced = ({ price }: FormLine) => isUnitPrice(price);
 
@@ -225,12 +247,11 @@ interface LineView {
   skip?: GuideStep['action'];
 }
 
-function partStep(wage: WageForm, view: LineView, release: () => void): GuideStep {
+function partStep(wage: WageForm, view: LineView): GuideStep {
   const { line, index, name, skipped, hint, skip } = view;
   const target = cell(index, partIds);
-  const count = wage.isCuttingCraft.value ? wage.cuttingIds(line).length : Number(Boolean(line.bom_line_id));
   const base = { key: `part:${index}`, phase: 2, target };
-  if (count && wage.requiredQuantity(line) === null) {
+  if (line.bom_line_id && wage.requiredQuantity(line) === null) {
     return {
       ...base,
       text: '这个部位的用量在 BOM 里还没配齐，换一个，或者去掉这一行。',
@@ -238,18 +259,8 @@ function partStep(wage: WageForm, view: LineView, release: () => void): GuideSte
       action: { label: '去掉这一行', run: () => wage.removeLine(index) }
     };
   }
-  const done = skipped || count > 0;
-  if (!wage.isCuttingCraft.value) {
-    return { ...base, text: `「${name}」做的是哪个部位？选一下。`, tip: hint, done, action: skip };
-  }
-  return {
-    ...base,
-    text: `「${name}」：哪几种裁片算一套，都勾上。`,
-    tip: `可以勾好几种，已勾 ${count} 种。`,
-    done,
-    hold: 'choosing',
-    action: count ? { label: '勾好了', run: release } : skip
-  };
+  const done = skipped || Boolean(line.bom_line_id);
+  return { ...base, text: `「${name}」做的是哪个部位？选一下。`, tip: hint, done, action: skip };
 }
 
 function priceStep(wage: WageForm, { line, index, name, skipped, hint, skip }: LineView): GuideStep {
@@ -284,7 +295,7 @@ function lineSteps(wage: WageForm, state: WageGuideState, actions: WageGuideActi
       skip: optional && anyPriced ? { label: '其余的不做，去提交', run: actions.skipRest } : undefined
     };
     return [
-      ...(usesBomName.value ? [partStep(wage, view, actions.release)] : []),
+      ...(usesBomName.value ? [partStep(wage, view)] : []),
       {
         key: `operation:${index}`,
         phase: 2,
@@ -305,7 +316,7 @@ function lineSteps(wage: WageForm, state: WageGuideState, actions: WageGuideActi
 function submitStep(wage: WageForm): GuideStep {
   const lines = wage.form.lines.filter(wage.lineStarted);
   const count = (line: FormLine) => (Number(line.times) > 1 ? `（${line.price} × ${line.times} 次）` : '');
-  const problem = scopeProblem(wage) || linesProblem(wage, lines);
+  const problem = scopeProblem(wage) || linesProblem(wage, lines) || partsProblem(wage.unpricedParts.value);
   const base = { key: 'submit', phase: 3, target: byTestId('submit-wage'), done: false };
   if (problem) return { ...base, text: '还差一点才能提交。', tip: problem };
   return {
@@ -352,6 +363,7 @@ export function wageSteps(wage: WageForm, state: WageGuideState, actions: WageGu
     return [{ key: 'blocked', phase: 0, text: '这张单现在定不了工价。', tip: reason, done: false, action }];
   }
   return [
+    ...partsStep(wage, actions.release),
     ...(wage.isMetalWorkshop.value ? metalSteps(wage, state, actions) : schemeSteps(wage)),
     ...lineSteps(wage, state, actions),
     submitStep(wage)

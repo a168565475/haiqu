@@ -1,6 +1,5 @@
 import { plainPrice, wageTotal } from '@/utils/wage-total';
 import type {
-  CuttingGroupComponent,
   PartVariant,
   ReportingContext,
   WageScheme,
@@ -17,9 +16,10 @@ export type FormLine = WageSchemeLineInput & {
   /** 方案带出来的单价和次数，用来看用户改过没有 */
   seededPrice?: string;
   seededTimes?: string;
-  /** 只有一个部位时自动选上的；没改过就不算用户填的 */
+  /** 自动选上的部位；没改过就不算用户填的 */
   seededBomLineId?: string;
-  savedCuttingComponents?: CuttingGroupComponent[];
+  /** 方案里的单价是整套的，几个部位分开裁时不能照搬，由用户按部位填 */
+  wholeSetPrice?: boolean;
 };
 export type PartProduct = PartVariant['products'][number];
 export type BomOption = ReportingContext['bom_items'][number];
@@ -50,31 +50,8 @@ export function linePrice(line: Pick<WageSchemeLine, 'declared_price' | 'unit_pr
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
-const missingUsage = (part: BomOption) =>
-  (part.parts_per_product ?? 0) <= 0 || (part.pieces_per_part ?? 0) <= 0 || !part.unit?.trim();
-
-/** 同一排产产品可能同时用到共用裁片和专用裁片，按套只计一次订单量 */
-function groupQuantity(ids: string[], orderQuantity: number, { context, bomItems }: QuantityScope) {
-  if (!ids.length) return null;
-  const needsTaskQuantities = Boolean(context?.task_member_ids?.length);
-  const parts = ids.map(id => bomItems.find(item => item.id === id));
-  const quantities: Record<string, number> = {};
-  const complete = parts.every(part => {
-    if (!part || missingUsage(part) || (needsTaskQuantities && !part.task_quantities)) return false;
-    Object.assign(quantities, part.task_quantities);
-    return true;
-  });
-  if (!complete) return null;
-  const orders = Object.values(quantities);
-  return orders.length ? sum(orders) : orderQuantity;
-}
-
 function partQuantity(part: BomOption, orderQuantity: number, planCategory: string) {
   if (planCategory === 'METAL') return part.pieces_per_product ? orderQuantity * part.pieces_per_product : null;
-  if (planCategory === 'CUTTING') {
-    if (!part.parts_per_product || !part.pieces_per_part) return null;
-    return orderQuantity * part.parts_per_product * part.pieces_per_part;
-  }
   return part.internal_sewing_quantity ?? (part.parts_per_product ? orderQuantity * part.parts_per_product : null);
 }
 
@@ -83,7 +60,6 @@ export function requiredQuantityOf(line: WageSchemeLineInput, scope: QuantitySco
   const orderQuantity = Number(scope.context?.task_quantity ?? scope.orderQuantity);
   if (!Number.isFinite(orderQuantity)) return null;
   if (!scope.usesBomName) return orderQuantity;
-  if (line.counting_mode === 'GROUP') return groupQuantity(line.bom_line_ids ?? [], orderQuantity, scope);
   const part = scope.bomItems.find(item => item.id === line.bom_line_id);
   if (!part) return null;
   const covered = part.task_quantities ? sum(Object.values(part.task_quantities)) : orderQuantity;
@@ -93,11 +69,10 @@ export function requiredQuantityOf(line: WageSchemeLineInput, scope: QuantitySco
 /** 这一行做的是哪些款色、各多少；还没选部位时没有 */
 export function lineProducts(line: WageSchemeLineInput, scope: QuantityScope, all: PartProduct[]): PartProduct[] {
   if (!scope.usesBomName) return all;
-  const ids = line.bom_line_ids ?? (line.bom_line_id ? [line.bom_line_id] : []);
-  const parts = scope.bomItems.filter(item => ids.includes(item.id));
-  if (!parts.length) return [];
-  if (parts.some(part => !part.variants)) return all;
-  const products = parts.flatMap(part => part.variants!.flatMap(variant => variant.products));
+  const part = scope.bomItems.find(item => item.id === line.bom_line_id);
+  if (!part) return [];
+  if (!part.variants) return all;
+  const products = part.variants.flatMap(variant => variant.products);
   return [...new Map(products.map(product => [product.id, product])).values()];
 }
 
@@ -108,8 +83,6 @@ export function orderText(products: PartProduct[]) {
   const total = sum(products.map(product => product.quantity)).toLocaleString('zh-CN');
   return units.size === 1 ? `${total} ${products[0]!.unit}`.trim() : '分款查看';
 }
-
-export const hasPart = (line: WageSchemeLineInput) => Boolean(line.bom_line_id || line.bom_line_ids?.length);
 
 export function quantityText(value: number | null) {
   return value === null ? '待完善 BOM' : value.toLocaleString('zh-CN', { maximumFractionDigits: 4 });
@@ -141,8 +114,23 @@ export function savedLine(line: WageSchemeLine, status: WageScheme['status']): F
     revised_price: approved ? null : line.revised_price,
     ...linePrice(line),
     status: line.status,
-    note: line.note,
-    savedCuttingComponents: line.cutting_components
+    note: line.note
+  };
+}
+
+/** 以前按裁片算的裁剪工价：现在按部位算，部位和单价要重新填，原来的价放在“以往工价” */
+export function byPart(line: FormLine): FormLine {
+  if (line.counting_mode === 'SET') return line;
+  const { work_item_id: _old, ...rest } = line;
+  const previous = line.previous_price ?? (line.declared_price || null);
+  return {
+    ...rest,
+    bom_line_id: null,
+    counting_mode: 'SET',
+    previous_price: previous,
+    price: '',
+    times: '1',
+    declared_price: ''
   };
 }
 

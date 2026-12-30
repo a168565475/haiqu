@@ -12,7 +12,7 @@ import { saveOperationPrices } from '@/api/operationSchemes';
 import { useAuthStore } from '@/stores/auth';
 import type { Versioned, WageScheme, WageSchemeInput, WageSchemeLineInput } from '@/types/workshopReporting';
 import { wageActionError } from '../wage-list/scheme-display';
-import { linesProblem, scopeProblem } from './submit-check';
+import { linesProblem, partsProblem, scopeProblem } from './submit-check';
 import type { SchemeLines } from './use-scheme-lines';
 import type { SchemeScope } from './use-scheme-scope';
 import type { FormLine } from './wage-line';
@@ -20,7 +20,7 @@ import type { FormLine } from './wage-line';
 /** 保存方案并提交厂长审批。保存成功但提交失败时，再次提交只更新已保存的方案，不重复创建 */
 export function useSchemeSubmit(
   scope: SchemeScope,
-  { lineStarted, priceChanges }: SchemeLines,
+  { lineStarted, priceChanges, unpricedParts }: SchemeLines,
   onSubmitted?: () => void
 ) {
   const { form, context, groupId } = scope;
@@ -47,7 +47,7 @@ export function useSchemeSubmit(
       seededPrice: _price,
       seededTimes: _times,
       seededBomLineId: _part,
-      savedCuttingComponents: _components,
+      wholeSetPrice: _whole,
       ...input
     } = line;
     return { ...input, unit_price: price.trim(), times_per_product: Number(times) };
@@ -57,7 +57,7 @@ export function useSchemeSubmit(
   function taskScope() {
     const members = context.value?.task_member_ids;
     if (!members) return {};
-    const whole = members.length > 1 || groupId.value || (scope.isSewingCraft.value && !savedSchemeId.value);
+    const whole = members.length > 1 || groupId.value || (scope.usesParts.value && !savedSchemeId.value);
     return whole ? { task_scope: true, task_member_ids: members } : {};
   }
 
@@ -151,7 +151,7 @@ export function useSchemeSubmit(
 
   function submitProblem(lines: FormLine[]) {
     if (!canSubmit.value) return '当前账号没有提交工价审批的权限。';
-    return scopeProblem(scope) || linesProblem(scope, lines);
+    return scopeProblem(scope) || linesProblem(scope, lines) || partsProblem(unpricedParts.value);
   }
 
   async function submitForApproval() {

@@ -8,12 +8,19 @@ import { useSchemeEditor } from './use-scheme-editor';
 import type { EditorTarget } from './use-scheme-editor';
 
 /** 工价方案的编辑窗口：工序、单价、次数在一张表里填，一次保存 */
-const emit = defineEmits<{ saved: [name: string]; editing: [open: boolean] }>();
+const props = defineProps<{
+  /** 这道工艺已有的方案，新建时用来看名称重不重 */
+  names?: string[];
+}>();
+const emit = defineEmits<{ saved: [name: string, created: boolean]; editing: [open: boolean] }>();
 /** 点了引导才加载 */
 const SchemeGuide = defineAsyncComponent(() => import('./scheme-guide.vue'));
 
-const editor = useSchemeEditor(name => emit('saved', name));
-const { visible, form, loading, saving, error, unreadable, priced, existing, title, total, count } = editor;
+const editor = useSchemeEditor(
+  (name, created) => emit('saved', name, created),
+  () => props.names ?? []
+);
+const { visible, form, loading, saving, error, unreadable, priced, existing, duplicated, title, total, count } = editor;
 const guiding = ref(false);
 watch(visible, shown => emit('editing', shown));
 
@@ -75,6 +82,15 @@ defineExpose({ open });
             data-testid="scheme-name"
             placeholder="比如 铁管五档椅"
           />
+          <span
+            v-if="duplicated"
+            class="flex-y-center gap-4px text-danger"
+            role="alert"
+            data-testid="scheme-duplicated"
+          >
+            已有这个方案
+            <ElButton link type="primary" @click="editor.openDuplicated">打开原来的</ElButton>
+          </span>
         </template>
         <ElButton v-if="!guiding" :icon="Guide" @click="guiding = true">教我填</ElButton>
         <ElButton class="ml-auto!" :icon="Plus" data-testid="scheme-add-row" @click="editor.addRow">加一行</ElButton>
@@ -178,7 +194,7 @@ defineExpose({ open });
           type="primary"
           data-testid="scheme-save"
           :loading="saving"
-          :disabled="loading || unreadable"
+          :disabled="loading || unreadable || duplicated"
           @click="editor.save"
         >
           保存

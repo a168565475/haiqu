@@ -582,8 +582,7 @@ class WorkshopReportingApiTests(APITestCase):
         mobile = self.client.get(root + "wage-schemes/mobile-form/", {
             "schedule_product_id": plan.pk, "craft_id": craft.pk,
         }).data["data"]
-        self.assertEqual([row["cutting_choice"] for row in mobile["bom_options"] if "cutting_choice" in row],
-                         [expected, expected])
+        self.assertEqual([row["name"] for row in mobile["bom_options"]], ["布套（藏青、深灰）"])
         payload["lines"][0]["bom_line_ids"] = expected["ids"]
         created = self.client.post(root + "wage-schemes/", payload, format="json")
         self.assertEqual(created.status_code, 201, created.data)

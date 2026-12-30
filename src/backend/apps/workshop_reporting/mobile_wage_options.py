@@ -163,11 +163,12 @@ def mobile_wage_form(request, schedule_product_id, craft_id):
     craft = link.craft
     product = link.schedule_product
     target, = mobile_wage_target_data(request, [link])
-    from .task_wages import cutting_choices, task_bom_options, task_wage_products
+    from .task_wages import task_bom_options, task_wage_products
+    kinds = {PlanCategory.CUTTING: "SEWN_PART", PlanCategory.SEWING: "SEWN_PART"}
     existing = WageScheme.objects.filter(pk=link.latest_scheme_id).first() if link.latest_scheme_id else None
     products = task_wage_products(request, product.schedule.production_task_id, craft.pk,
                                  group=existing.task_group_id if existing else None) if not existing or existing.task_group_id else []
-    grouped = len(products) > 1 or bool(products and craft.plan_category == PlanCategory.SEWING)
+    grouped = len(products) > 1 or bool(products and craft.plan_category in kinds)
     if grouped:
         if existing:
             leader = WageScheme.objects.get(pk=existing.task_group_id)
@@ -177,12 +178,12 @@ def mobile_wage_form(request, schedule_product_id, craft_id):
     order_quantity = sum(p.source_quantity_snapshot for p in products) if grouped else product.source_quantity_snapshot
     metal = craft.workshop.name == METAL_WORKSHOP_NAME
     category = PlanCategory.METAL if metal else craft.plan_category
-    kinds = {PlanCategory.CUTTING: "CUT_PIECE", PlanCategory.SEWING: "SEWN_PART"}
     options = None
     if category == PlanCategory.METAL or category in kinds:
         options = []
-        catalog = (task_bom_options(products)[0] if grouped else
-                   cutting_choices(bom_options_for_product_line(product.product_line_id, schedule_product_id=product.pk)))
+        cutting = category == PlanCategory.CUTTING
+        catalog = (task_bom_options(products, cutting=cutting)[0] if grouped else
+                   bom_options_for_product_line(product.product_line_id, schedule_product_id=None if cutting else product.pk))
         for item in catalog:
             belongs = item["source_type"] == PlanCategory.METAL if category == PlanCategory.METAL else (
                 item["source_type"] == PlanCategory.CUTTING and item["component_kind"] == kinds[category]
@@ -201,7 +202,6 @@ def mobile_wage_form(request, schedule_product_id, craft_id):
             options.append({
                 "id": item["id"], "identity": item["component_identity"], "name": item["display_label"] if grouped else item["label"],
                 **({"task_quantities": item["task_quantities"]} if grouped else {}),
-                **({"cutting_choice": item["cutting_choice"]} if "cutting_choice" in item else {}),
                 "required_quantity": quantity, "problem": problem,
             })
     operations = Operation.objects.filter(craft=craft, status=RecordStatus.ACTIVE).select_related(

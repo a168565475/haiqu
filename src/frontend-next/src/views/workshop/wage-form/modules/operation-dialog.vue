@@ -15,6 +15,7 @@ const {
   form,
   selectedCraftId,
   selectedCraft,
+  scheduleProduct,
   selectOperationScheme,
   refreshOperations
 } = injectWageForm();
@@ -33,7 +34,7 @@ watch(editRequest, () =>
   <AppWindowDialog
     v-model="operationManagerVisible"
     class="wage-operation-dialog"
-    :title="isMetalWorkshop ? '管材工序' : '选工价方案'"
+    :title="isMetalWorkshop ? '管材工序' : '选择或新建方案'"
     :width="1080"
     :height="680"
     destroy-on-close
@@ -42,6 +43,7 @@ watch(editRequest, () =>
       :craft-id="selectedCraftId"
       :selected="form.operationProductName"
       :selectable="!isChange && !isMetalWorkshop"
+      :product-name="scheduleProduct?.product_name"
       @select="selectOperationScheme"
       @changed="refreshOperations"
       @editing="editingScheme = $event"

@@ -1,8 +1,7 @@
 import { isTimes, isUnitPrice } from '@/utils/wage-total';
 import { isPlainWageMoney } from '@/utils/wageMoney';
-import type { WageSchemeLineInput } from '@/types/workshopReporting';
 import type { SchemeScope } from './use-scheme-scope';
-import type { FormLine } from './wage-line';
+import type { BomOption, FormLine } from './wage-line';
 
 /** 提交前按固定顺序检查，返回第一条问题；没有问题返回空字符串 */
 export function scopeProblem(scope: SchemeScope): string {
@@ -14,21 +13,15 @@ export function scopeProblem(scope: SchemeScope): string {
   }
   if (!form.workshopId) return '请选择车间。';
   if (!form.craftIds.length) return '至少选择一项工艺。';
+  const noPart = scope.usesBomName.value && !scope.bomItemsForCraft.value.length;
+  if (scope.picksParts.value && !noPart && !form.partIds.length) return '请先选这次做哪几个部位。';
   if (!metal && !form.operationProductName) return '请选择工价方案。';
-  if (scope.usesBomName.value && !scope.bomItemsForCraft.value.length) {
-    return metal ? '当前产品已确认 BOM 中没有可选的部件、材质和规格。' : '当前产品已确认 BOM 中没有可选的名称和规格。';
-  }
+  if (noPart) return `当前产品已确认 BOM 中没有可选的${metal ? '部件、材质和规格' : '部位'}。`;
   return '';
 }
 
 const incomplete = (line: FormLine) =>
-  !line.craft_id ||
-  !line.operation_id ||
-  (line.counting_mode !== 'GROUP' && !line.display_name.trim()) ||
-  !line.price.trim();
-
-const missingBom = (line: WageSchemeLineInput) =>
-  line.counting_mode === 'GROUP' ? !line.bom_line_ids?.length : !line.bom_line_id;
+  !line.craft_id || !line.operation_id || !line.display_name.trim() || !line.price.trim();
 
 const invalidMoney = (line: FormLine) =>
   !isUnitPrice(line.price) ||
@@ -38,16 +31,21 @@ export function linesProblem(scope: SchemeScope, lines: FormLine[]): string {
   const usesBomName = scope.usesBomName.value;
   if (!lines.length) return '至少填写一条工价明细。';
   if (lines.some(incomplete)) return '请补齐工价明细。';
-  if (usesBomName && lines.some(missingBom)) return '裁片或部位必须从当前产品 BOM 中选择。';
-  if (scope.isSewingCraft.value && lines.some(line => line.counting_mode !== 'SET')) return '车缝工价必须按套计数。';
+  if (usesBomName && lines.some(line => !line.bom_line_id)) return '部位必须从当前产品 BOM 中选择。';
   if (lines.some(line => scope.requiredQuantity(line) === null)) {
-    return '请选择当前 BOM 中资料齐全的裁片或部位。';
+    return '请选择当前 BOM 中资料齐全的部位。';
   }
   if (lines.some(invalidMoney)) return '工价金额只能填数字，最多四位小数，例如 0.05。';
   if (lines.some(line => !isTimes(line.times))) return '次数要填 1 或更大的整数。';
-  if (usesBomName && !scope.isCuttingCraft.value) {
+  if (usesBomName) {
     const allowed = new Set(scope.bomItemsForCraft.value.map(item => item.label));
     if (lines.some(line => !allowed.has(line.display_name))) return '名称 / 部位必须从当前产品 BOM 中选择。';
   }
   return '';
+}
+
+/** 选了部位却没填工价的，要么填上，要么去掉 */
+export function partsProblem(parts: BomOption[]): string {
+  if (!parts.length) return '';
+  return `${parts.map(part => part.name).join('、')}还没填工价，不做就在“部位”里去掉。`;
 }

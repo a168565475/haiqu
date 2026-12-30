@@ -35,7 +35,7 @@ from ..models import (
     task_wage_columns_available, WageScheme, WageSchemeAction, WageSchemeEvent, WageSchemeLineStatus, WageSchemeStatus, WorkReport, WorkReportLine,
     WorkshopPlanExecution, WorkshopPlanStatus,
 )
-from ..task_wages import apply_wage_action, cutting_choices, one_per_order, save_task_wage, task_bom_options, task_wage_data, task_wage_products, task_report_requirements, task_report_progress
+from ..task_wages import apply_wage_action, cutting_choices, is_cutting_craft, one_per_order, save_task_wage, task_bom_options, task_wage_data, task_wage_products, task_report_requirements, task_report_progress
 from ..mobile_wage_options import mobile_wage_change_targets, mobile_wage_form, mobile_wage_target_data, mobile_wage_targets
 from ..selectors import (
     accessible_wage_schemes, accessible_work_reports, allowed_workshop_ids, search_wage_schemes, last_work_report_employees,
@@ -119,11 +119,12 @@ class ReportingContextView(generics.GenericAPIView):
                 pk=schedule_product_id, removed_at__isnull=True,
             )
         task_mode = purpose == "wage_scheme" and request.query_params.get("task_scope") == "1" and schedule_product
+        craft_id = _uuid(request.query_params.get("craft_id"), "craft_id")
+        cutting = is_cutting_craft(craft_id)
         task_products = []
         task_catalog = []
         if task_mode:
             task_id = schedule_product.schedule.production_task_id
-            craft_id = _uuid(request.query_params.get("craft_id"), "craft_id")
             group_id = _uuid(request.query_params.get("group_id"), "group_id")
             if group_id and task_wage_columns_available():
                 get_object_or_404(accessible_wage_schemes(request), pk=group_id, task_column__group_id=group_id,
@@ -131,7 +132,7 @@ class ReportingContextView(generics.GenericAPIView):
             task_products = task_wage_products(request, task_id, craft_id, group=group_id)
             if task_products:
                 schedule_product = task_products[0]
-                task_catalog, _ = task_bom_options(task_products)
+                task_catalog, _ = task_bom_options(task_products, cutting=cutting)
         schedule_products = reporting_source_products(request, required_permission).select_related(
             "schedule", "schedule__production_task", "product_line"
         ).filter(
@@ -153,7 +154,7 @@ class ReportingContextView(generics.GenericAPIView):
             workshop__in=workshops
         )).select_related("workshop")
         bom_items = (
-            bom_options_for_product_line(schedule_product.product_line_id, schedule_product_id=schedule_product.pk)
+            bom_options_for_product_line(schedule_product.product_line_id, schedule_product_id=None if cutting else schedule_product.pk)
             if schedule_product else []
         )
         return Response({"data": {

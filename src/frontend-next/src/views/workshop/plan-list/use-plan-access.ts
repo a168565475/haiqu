@@ -22,6 +22,7 @@ export function usePlanAccess() {
       'workshop_reporting.submit_wagescheme'
     ),
     canCreateWorkReport: allowed('workshop_reporting.add_workreport', 'workshop_reporting.view_workreport'),
+    canViewEmployees: allowed('workshop_config.view_workshopemployee'),
     canViewWorkReport: allowed('workshop_reporting.view_workreport')
   };
 }

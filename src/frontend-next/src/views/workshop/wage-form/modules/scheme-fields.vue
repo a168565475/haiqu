@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, useTemplateRef } from 'vue';
+import { computed, nextTick, useTemplateRef, watch } from 'vue';
 import type { SelectInstance } from 'element-plus';
-import { useGuidedFields } from '@/hooks/use-guided-start';
+import { useGuidedDialog, useGuidedFields } from '@/hooks/use-guided-start';
 import { injectWageForm } from '../use-wage-form';
 import { orderText } from '../wage-line';
+import PartVariants from './part-variants.vue';
 
 /** 任务单、车间、工艺和工价方案；选好任务单后产品资料显示在下面一行 */
 const {
@@ -15,6 +16,10 @@ const {
   craftOptions,
   selectedCraftId,
   isMetalWorkshop,
+  picksParts,
+  bomItemsForCraft,
+  partsPicked,
+  partRequest,
   operationProductNameOptions,
   openOperationManager,
   taskProducts,
@@ -25,7 +30,8 @@ const {
 const taskSelect = useTemplateRef<SelectInstance>('taskSelect');
 const workshopSelect = useTemplateRef<SelectInstance>('workshopSelect');
 const craftSelect = useTemplateRef<SelectInstance>('craftSelect');
-// 选完工艺后会接着弹出工序选择窗口
+const partSelect = useTemplateRef<SelectInstance>('partSelect');
+// 选完工艺后接着选部位，再弹出工序选择窗口
 useGuidedFields(
   [
     { select: () => taskSelect.value, filled: () => Boolean(form.scheduleProductId) },
@@ -33,6 +39,20 @@ useGuidedFields(
     { select: () => craftSelect.value, filled: () => Boolean(selectedCraftId.value) }
   ],
   () => !isChange.value && !loading.value && !loadError.value && Boolean(context.value)
+);
+
+const guided = useGuidedDialog();
+watch(
+  partRequest,
+  async count => {
+    if (!count || form.partIds.length) return;
+    await nextTick();
+    guided(() => {
+      partSelect.value?.focus();
+      if (!partSelect.value?.expanded) partSelect.value?.toggleMenu();
+    });
+  },
+  { immediate: true }
 );
 
 const facts = computed(() => {
@@ -96,6 +116,35 @@ const facts = computed(() => {
         <ElOption v-for="item in craftOptions" :key="item.id" :label="item.name" :value="item.id" />
       </ElSelect>
     </ElFormItem>
+    <ElFormItem v-if="picksParts" label="部位" required>
+      <ElSelect
+        ref="partSelect"
+        v-model="form.partIds"
+        data-testid="wage-part-select"
+        aria-label="部位"
+        multiple
+        collapse-tags
+        collapse-tags-tooltip
+        :max-collapse-tags="2"
+        placeholder="选这次做的部位"
+        no-data-text="这款没有可做的部位"
+        @visible-change="$event || partsPicked()"
+      >
+        <ElOption
+          v-for="item in bomItemsForCraft"
+          :key="item.id"
+          class="part-option"
+          :label="item.name"
+          :value="item.id"
+        >
+          <PartVariants
+            :label="item.label"
+            :variants="item.variants"
+            :all-count="bomItemsForCraft.length > 3 ? taskProducts.length : 0"
+          />
+        </ElOption>
+      </ElSelect>
+    </ElFormItem>
     <ElFormItem v-if="!isMetalWorkshop" label="工价方案" required>
       <ElSelect
         v-if="isChange"
@@ -115,7 +164,7 @@ const facts = computed(() => {
         :title="form.operationProductName"
         @click="openOperationManager"
       >
-        {{ form.operationProductName || '选择方案' }}
+        {{ form.operationProductName || '选择或新建方案' }}
       </ElButton>
     </ElFormItem>
     <ElFormItem label="备注">

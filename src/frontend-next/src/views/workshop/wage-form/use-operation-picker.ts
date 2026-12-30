@@ -13,6 +13,8 @@ export function useOperationPicker(scope: SchemeScope, lines: SchemeLines) {
   const auth = useAuthStore();
 
   const operationManagerVisible = ref(false);
+  /** 加一就展开“部位”下拉 */
+  const partRequest = ref(0);
   /** 加一就打开当前方案的编辑窗口 */
   const editRequest = ref(0);
   /** 编辑窗口开着时，新建工价的引导先停下 */
@@ -64,6 +66,10 @@ export function useOperationPicker(scope: SchemeScope, lines: SchemeLines) {
       ElMessage.warning('请先选择车间和工艺。');
       return;
     }
+    if (scope.picksParts.value && !form.partIds.length) {
+      ElMessage.warning('请先选这次做哪几个部位。');
+      return;
+    }
     operationManagerVisible.value = true;
   }
 
@@ -77,8 +83,24 @@ export function useOperationPicker(scope: SchemeScope, lines: SchemeLines) {
   /** 新建时范围一选定就直接打开选择窗口 */
   function openNewWagePicker() {
     if (isChange.value || !scope.scheduleProduct.value || !scope.selectedCraft.value) return;
-    if (isMetalWorkshop.value) openMetalOperationPicker();
-    else if (allowed('view_operation')) openOperationManager();
+    if (isMetalWorkshop.value) {
+      openMetalOperationPicker();
+      return;
+    }
+    // 部位不止一个时先选部位，选完再接着选方案
+    if (scope.picksParts.value && !form.partIds.length) {
+      if (bomItemsForCraft.value.length !== 1) {
+        partRequest.value += 1;
+        return;
+      }
+      form.partIds = [bomItemsForCraft.value[0]!.id];
+    }
+    if (allowed('view_operation')) openOperationManager();
+  }
+
+  /** 部位选完、方案还没选，接着选方案 */
+  function partsPicked() {
+    if (form.partIds.length && !form.operationProductName && allowed('view_operation')) openOperationManager();
   }
 
   function selectOperationScheme(name: string) {
@@ -91,7 +113,7 @@ export function useOperationPicker(scope: SchemeScope, lines: SchemeLines) {
     try {
       context.value = await scope.readContext(form.scheduleProductId || undefined);
       const current = !isChange.value && !isMetalWorkshop.value && name === form.operationProductName;
-      if (current) lines.syncOperations(scope.operationOptions(selectedCraftId.value));
+      if (current) lines.reseed();
     } catch (error) {
       ElMessage.error(wageActionError(error));
     }
@@ -109,6 +131,8 @@ export function useOperationPicker(scope: SchemeScope, lines: SchemeLines) {
     addMetalOperationLines,
     openOperationManager,
     openNewWagePicker,
+    partsPicked,
+    partRequest,
     selectOperationScheme,
     refreshOperations,
     editOperations,

@@ -89,6 +89,36 @@ class InternalSewingAssignmentTests(APITestCase):
         submitted = self.client.post(f"{self.api}wage-schemes/{scheme['id']}/submit/", {}, format="json", HTTP_IF_MATCH=created["ETag"])
         self.assertEqual(submitted.status_code, 200, submitted.data)
 
+    def test_cutting_is_priced_by_part_even_when_the_sewing_is_outsourced(self):
+        from apps.outsourcing.sewing_assignments import taken_sewing_parts
+        cutting = Craft.objects.create(name="裁剪", craft_type="INTERNAL", plan_category="CUTTING", workshop=self.sewing_shop)
+        ProductionScheduleProductCraft.objects.create(schedule_product=self.schedule_product, craft=cutting,
+            craft_type_snapshot="INTERNAL", craft_name_snapshot=cutting.name, plan_category="CUTTING")
+        whole = Operation.objects.create(operation_number="WGA-CUT", product_name="布套", name="整套",
+            craft=cutting, reporting_unit=self.sew.reporting_unit)
+        self.parts[0].parts_per_product = 2
+        self.parts[0].save(update_fields=["parts_per_product"])
+        self.add_external_craft()
+        self.outsource(self.parts[1])
+        for scope in ({}, {"task_scope": "1"}):
+            context = self.client.get(self.api + "context/", {
+                "schedule_product_id": self.schedule_product.pk, "craft_id": cutting.pk, **scope}).data["data"]
+            self.assertEqual({row["name"] for row in context["bom_items"] if row["component_kind"] == "SEWN_PART"}, {"坐垫", "靠背"})
+        payload = {**self.scheme_payload(), "craft_ids": [str(cutting.pk)], "task_scope": True,
+                   "task_member_ids": [str(self.schedule_product.pk)]}
+        for line in payload["lines"]:
+            line.update(craft_id=str(cutting.pk), operation_id=str(whole.pk))
+        created = self.client.post(self.api + "wage-schemes/", payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        lines = created.data["data"]["lines"]
+        self.assertEqual([(line["display_name"], line["counting_mode"], float(line["required_quantity"])) for line in lines],
+                         [("坐垫", "SET", 200.0), ("靠背", "SET", 100.0)])
+        sent = self.client.post(f"{self.api}wage-schemes/{created.data['data']['id']}/submit/", {}, format="json",
+                                HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(sent.status_code, 200, sent.data)
+        # 裁布不算车缝动手，坐垫照样可以外发
+        self.assertNotIn(str(self.parts[0].component_identity), taken_sewing_parts([self.product_line.pk])[self.product_line.pk])
+
     def test_external_only_hides_sewing_and_rejects_new_wages(self):
         self.add_external_craft()
         self.outsource(*self.parts)

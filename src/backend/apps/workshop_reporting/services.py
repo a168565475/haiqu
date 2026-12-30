@@ -404,22 +404,17 @@ def _line_counting_basis(*, craft, item, bom_options, order_quantity):
         bom_line_id = str(item.get("bom_line_id") or "")
         bom_option = bom_options.get(bom_line_id)
         expected_source = PlanCategory.METAL if plan_category == PlanCategory.METAL else PlanCategory.CUTTING
-        expected_component = {
-            PlanCategory.METAL: "METAL",
-            PlanCategory.CUTTING: "CUT_PIECE",
-            PlanCategory.SEWING: "SEWN_PART",
-        }[plan_category]
+        # 裁剪按部位算；按裁片算的是以前的工价，照旧能审批。
+        expected_components = {"SEWN_PART", "CUT_PIECE"} if plan_category == PlanCategory.CUTTING else {"SEWN_PART"}
         if (
             not bom_option
             or bom_option["source_type"] != expected_source
             or (
                 plan_category != PlanCategory.METAL
-                and bom_option.get("component_kind") != expected_component
+                and bom_option.get("component_kind") not in expected_components
             )
         ):
-            label = "管材" if plan_category == PlanCategory.METAL else (
-                "裁片" if plan_category == PlanCategory.CUTTING else "车缝部位"
-            )
+            label = {PlanCategory.METAL: "管材", PlanCategory.CUTTING: "部位", PlanCategory.SEWING: "车缝部位"}[plan_category]
             raise ValidationError({"lines": f"名称/部位必须从当前已确认 BOM 的{label}中选择。"})
         display_name = bom_option["label"]
         if plan_category == PlanCategory.METAL:
@@ -428,7 +423,7 @@ def _line_counting_basis(*, craft, item, bom_options, order_quantity):
             if factor is None or factor <= 0:
                 raise ValidationError({"lines": f"BOM“{display_name}”缺少每件支数，请先完善 BOM。"})
             required_quantity = Decimal(order_quantity) * Decimal(factor)
-        elif plan_category == PlanCategory.CUTTING:
+        elif bom_option["component_kind"] == "CUT_PIECE":
             counting_mode = WorkCountingMode.PIECE
             required_quantity = Decimal(order_quantity) * _cutting_component(bom_option)["quantity_per_group"]
         else:
@@ -436,12 +431,12 @@ def _line_counting_basis(*, craft, item, bom_options, order_quantity):
                 display_name = bom_option["name"]
             parts = bom_option["parts_per_product"]
             if parts is None or parts <= 0:
-                raise ValidationError({"lines": f"车缝部位“{display_name}”缺少每产品部位数，请先完善 BOM。"})
+                raise ValidationError({"lines": f"部位“{display_name}”缺少每产品部位数，请先完善 BOM。"})
             if not (bom_option.get("unit") or "").strip():
-                raise ValidationError({"lines": f"车缝部位“{display_name}”缺少计数单位，请先完善 BOM。"})
+                raise ValidationError({"lines": f"部位“{display_name}”缺少计数单位，请先完善 BOM。"})
             requested_mode = item.get("counting_mode")
             if requested_mode not in {None, "", WorkCountingMode.ORDER, WorkCountingMode.SET}:
-                raise ValidationError({"lines": f"车缝部位“{display_name}”只能按套计价。"})
+                raise ValidationError({"lines": f"部位“{display_name}”只能按套计价。"})
             counting_mode = WorkCountingMode.SET
             required_quantity = Decimal(order_quantity) * Decimal(parts)
             if "internal_sewing_quantity" in bom_option:

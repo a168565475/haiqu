@@ -5,12 +5,12 @@ import type { WageScheme, WageSchemeLine } from '@/types/workshopReporting';
 import { wageActionError } from '../wage-list/scheme-display';
 import type { SchemeLines } from './use-scheme-lines';
 import type { SchemeScope } from './use-scheme-scope';
-import { historyBomOption, linePrice } from './wage-line';
+import { byPart, historyBomOption, linePrice } from './wage-line';
 import type { FormLine } from './wage-line';
 
 /** 引用同车间已批准的历史工价 */
 export function useWageHistory(scope: SchemeScope, lines: SchemeLines) {
-  const { form, isMetalWorkshop, usesBomName, bomItemsForCraft } = scope;
+  const { form, isMetalWorkshop, isCuttingCraft, usesBomName, lineParts } = scope;
   const historyVisible = ref(false);
   const historyLoading = ref(false);
   const historyRows = ref<WageScheme[]>([]);
@@ -62,16 +62,9 @@ export function useWageHistory(scope: SchemeScope, lines: SchemeLines) {
 
   /** 历史的申报工价同时作为以往工价带入 */
   function historyLine(line: WageSchemeLine): FormLine {
-    const option = usesBomName.value ? historyBomOption(line, bomItemsForCraft.value) : undefined;
-    const group = line.cutting_components || [];
-    return {
-      bom_line_id: group.length ? null : option?.id || null,
-      ...(group.length
-        ? {
-            savedCuttingComponents: group,
-            bom_line_ids: group.map(item => lines.bomLineId(item.component_identity) || item.component_identity)
-          }
-        : {}),
+    const option = usesBomName.value ? historyBomOption(line, lineParts.value) : undefined;
+    const filled: FormLine = {
+      bom_line_id: option?.id || null,
       craft_id: line.craft_id,
       operation_id: line.operation_id,
       display_name: option?.label || line.display_name,
@@ -83,6 +76,7 @@ export function useWageHistory(scope: SchemeScope, lines: SchemeLines) {
       status: 'ACTIVE',
       note: line.note
     };
+    return isCuttingCraft.value ? byPart(filled) : filled;
   }
 
   async function useHistory(item: WageScheme) {
@@ -90,7 +84,7 @@ export function useWageHistory(scope: SchemeScope, lines: SchemeLines) {
       ElMessage.warning('该历史方案的车间、工艺或工价方案与当前范围不匹配，不能直接引用。');
       return;
     }
-    if (form.lines.some(lines.lineStarted) && !(await confirmReplace())) return;
+    if (form.lines.some(lines.lineTouched) && !(await confirmReplace())) return;
     form.historySourceSchemeId = item.id;
     form.lines = item.lines.filter(line => line.status === 'ACTIVE').map(historyLine);
     historyVisible.value = false;

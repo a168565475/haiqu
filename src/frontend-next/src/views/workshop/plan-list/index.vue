@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Refresh } from '@element-plus/icons-vue';
+import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
 import EmployeeAssignmentsDialog from '@/components/workshop/EmployeeAssignmentsDialog.vue';
 import ListPage from '@/components/list/list-page.vue';
 import ListTable from '@/components/list/list-table.vue';
@@ -9,6 +10,7 @@ import StatusTag from '@/components/list/status-tag.vue';
 import TitleCell from '@/components/list/title-cell.vue';
 import AssemblyFinishedReceiptDialog from '@/views/inventory/AssemblyFinishedReceiptDialog.vue';
 import WageSchemeDetailDialog from '@/views/workshop/wage-schemes/WageSchemeDetailDialog.vue';
+import EmployeeRoster from '../employee-roster/index.vue';
 import GuideEntry from '../guide/guide-entry.vue';
 import type { GuideTopic } from '../guide/guide-topics';
 import WorkshopPlanTaskActions from '../WorkshopPlanTaskActions.vue';
@@ -82,6 +84,7 @@ const guides = computed(() => {
 const AssignGuide = defineAsyncComponent(() => import('./assign-guide.vue'));
 const assignments = ref<InstanceType<typeof EmployeeAssignmentsDialog>>();
 const assignGuiding = ref(false);
+const rosterOpen = ref(false);
 const canAssign = computed(() =>
   Boolean(canViewWorkReport.value && planCategories.value?.includes(config.value.category))
 );
@@ -104,6 +107,9 @@ const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boole
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
       <GuideEntry v-if="access.canCreateWageScheme.value" :topics="['wage']" :category="config.category" />
       <GuideEntry :topics="guides" :category="config.category" :extras="extraGuides" @extra="startAssignGuide" />
+      <ElButton v-if="access.canViewEmployees.value" data-testid="manage-employees" @click="rosterOpen = true">
+        员工管理
+      </ElButton>
       <ElButton
         v-if="canViewWorkReport && planCategories?.includes(config.category)"
         type="primary"
@@ -202,6 +208,15 @@ const wageSource = computed(() => ({ statuses: wageStatuses.value, failed: Boole
       <template #empty>暂无符合条件的任务</template>
     </ListTable>
 
+    <AppWindowDialog
+      v-model="rosterOpen"
+      :title="`员工管理：${config.workshop}`"
+      :width="900"
+      :height="680"
+      destroy-on-close
+    >
+      <EmployeeRoster v-if="rosterOpen" :workshop-name="config.workshop" />
+    </AppWindowDialog>
     <EmployeeAssignmentsDialog
       v-if="assignmentsOpen && canViewWorkReport && owned.isCurrent()"
       ref="assignments"

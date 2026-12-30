@@ -9,16 +9,21 @@ import type { RosterView } from './use-employee-roster';
 
 defineOptions({ name: 'WorkshopEmployeeRoster' });
 /** 报工页里打开时只管当前车间 */
-const props = defineProps<{ lockedWorkshop?: string }>();
+const props = defineProps<{
+  lockedWorkshop?: string;
+  /** 只知道车间名称时用这个，作用一样 */
+  workshopName?: string;
+}>();
 /** 点了引导才加载 */
 const RosterGuide = defineAsyncComponent(() => import('./roster-guide.vue'));
 
-const roster = useEmployeeRoster(props.lockedWorkshop);
+const locked = Boolean(props.lockedWorkshop || props.workshopName);
+const roster = useEmployeeRoster(props.lockedWorkshop, props.workshopName);
 const { canView, canChange, canAdd, view, keyword, workshop, workshops, editableWorkshops } = roster;
 const { rows, groups, work, loading, error, busy, addForm, addNames, editForm } = roster;
 const guiding = ref(false);
 onGuideRequest(
-  () => (canAdd.value && !props.lockedWorkshop ? ['roster'] : []),
+  () => (canAdd.value && !locked ? ['roster'] : []),
   () => {
     guiding.value = true;
   }
@@ -62,7 +67,7 @@ onMounted(roster.start);
           <ElRadioButton value="REMOVED">已移除</ElRadioButton>
         </ElRadioGroup>
         <ElSelect
-          v-if="!lockedWorkshop && workshops.length > 1"
+          v-if="!locked && workshops.length > 1"
           v-model="workshop"
           class="w-144px!"
           clearable

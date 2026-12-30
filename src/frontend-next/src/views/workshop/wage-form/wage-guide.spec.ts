@@ -35,7 +35,7 @@ const workshopNames: Record<Category, string> = {
 };
 
 function part(id: string, name: string, category: Category) {
-  const kinds: Partial<Record<Category, string>> = { CUTTING: 'CUT_PIECE', SEWING: 'SEWN_PART' };
+  const kinds: Partial<Record<Category, string>> = { CUTTING: 'SEWN_PART', SEWING: 'SEWN_PART' };
   return {
     id,
     component_identity: id,
@@ -117,6 +117,12 @@ async function choose(wrapper: ReturnType<typeof mount>, testId: string, value: 
   await flushPromises();
 }
 
+const pickParts = (wrapper: ReturnType<typeof mount>, ids: string[]) => choose(wrapper, 'wage-part-select', ids);
+async function openSchemes(wrapper: ReturnType<typeof mount>) {
+  await wrapper.get('[data-testid="choose-operation-scheme"]').trigger('click');
+  await flushPromises();
+}
+
 const prices = () => page.findAll<HTMLInputElement>('[data-testid="wage-unit-price"]');
 async function typePrice(index: number, value: string) {
   prices()[index]!.element.focus();
@@ -174,6 +180,13 @@ describe('教我做工价', () => {
 
   it('车缝先推荐名字对得上的方案，选部位、填单价，其余工序可以不做', async () => {
     const wrapper = await openWithGuide(reportingContext('SEWING', ['订中皮', '包边', '车袋'], ['椅面', '外袋']));
+    expect(bubble().text()).toContain('这次做哪几个部位？');
+    page.get<HTMLInputElement>('[data-testid="wage-part-select"] input').element.focus();
+    await pickParts(wrapper, ['part-1']);
+    await pickParts(wrapper, ['part-1', 'part-2']);
+    expect(bubble().text()).toContain('已选 2 个');
+    await action('选好了')!.trigger('click');
+    await openSchemes(wrapper);
     expect(bubble().text()).toContain('看看「行军床」这个方案对不对');
     await page.get('.pick').trigger('click');
     await flushPromises();
@@ -186,12 +199,16 @@ describe('教我做工价', () => {
     expect(bubble().text()).toContain('「包边」做的是哪个部位？');
     await action('其余的不做，去提交')!.trigger('click');
     await flushPromises();
+    expect(bubble().text()).toContain('外袋还没填工价');
+    await pickParts(wrapper, ['part-1']);
     expect(bubble().text()).toContain('核对一下');
     expect(page.get('[data-testid="guide-list"]').text()).toBe('椅面 · 订中皮：0.5 元 / 套');
   });
 
   it('第一道不做时，直接点要做的那一行，引导跟过去', async () => {
     const wrapper = await openWithGuide(reportingContext('SEWING', ['订中皮', '包边', '车袋'], ['椅面', '外袋']));
+    await pickParts(wrapper, ['part-1', 'part-2']);
+    await openSchemes(wrapper);
     await page.get('.pick').trigger('click');
     await flushPromises();
     expect(bubble().text()).toContain('这道不做就空着，直接点你要做的那一行');
@@ -202,18 +219,15 @@ describe('教我做工价', () => {
     expect(bubble().text()).toContain('「车袋」做一次给多少钱？');
   });
 
-  it('裁剪可以勾好几种裁片，显示已勾几种，点“勾好了”才去填价', async () => {
-    const wrapper = await openWithGuide(reportingContext('CUTTING', ['整套'], ['布面', '中贴', '外袋']));
+  it('裁剪先选部位，一个部位一行，直接填价', async () => {
+    const wrapper = await openWithGuide(reportingContext('CUTTING', ['整套'], ['椅面', '左扶手', '外袋']));
+    await pickParts(wrapper, ['part-1', 'part-3']);
+    await openSchemes(wrapper);
     await page.get('.pick').trigger('click');
     await flushPromises();
-    expect(bubble().text()).toContain('哪几种裁片算一套，都勾上');
-    page.get<HTMLInputElement>('[data-testid="cutting-group-select"] input').element.focus();
-    await choose(wrapper, 'cutting-group-select', ['part-1']);
-    await choose(wrapper, 'cutting-group-select', ['part-1', 'part-2']);
-    expect(bubble().text()).toContain('已勾 2 种');
-    await action('勾好了')!.trigger('click');
-    await flushPromises();
+    expect(prices()).toHaveLength(2);
     expect(bubble().text()).toContain('「整套」做一次给多少钱？');
+    expect(bubble().text()).toContain('椅面');
   });
 
   it('装配不用选部位，直接填单价；填错格式时说明白', async () => {

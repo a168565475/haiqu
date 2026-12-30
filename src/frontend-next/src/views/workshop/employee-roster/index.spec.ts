@@ -40,7 +40,7 @@ const worker = {
 const page = (...data: object[]) => ({ data, meta: { page: 1, page_size: 50, total: data.length, total_pages: 1 } });
 
 let wrapper: VueWrapper;
-async function open(props: { lockedWorkshop?: string } = {}) {
+async function open(props: { lockedWorkshop?: string; workshopName?: string } = {}) {
   wrapper = mount(EmployeeRoster, {
     props,
     attachTo: document.body,
@@ -86,6 +86,20 @@ afterEach(() => {
 });
 
 describe('车间员工名单', () => {
+  it('按车间名称打开时只看这个车间，不能换', async () => {
+    const other = { ...metal, id: 'other-workshop', name: '别的车间' };
+    api.fetchWorkshopEmployeeOptions.mockResolvedValue({
+      workshops: [other, metal],
+      editable_workshops: [other, metal]
+    });
+    await open({ workshopName: metal.name });
+    expect(api.fetchWorkshopConfigList).toHaveBeenLastCalledWith(
+      'employees',
+      expect.objectContaining({ workshop: metal.id })
+    );
+    expect(wrapper.find('[aria-label="车间"]').exists()).toBe(false);
+  });
+
   it('移除只从名单去掉，取消时不提交', async () => {
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel');
     await open({ lockedWorkshop: 'metal' });

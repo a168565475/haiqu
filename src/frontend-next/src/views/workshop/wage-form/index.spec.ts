@@ -264,6 +264,13 @@ function selectByTestId(wrapper: ReturnType<typeof mount>, testId: string) {
   return select;
 }
 
+async function pickParts(wrapper: ReturnType<typeof mount>, ids: string[]) {
+  const select = selectByTestId(wrapper, 'wage-part-select');
+  select.vm.$emit('update:modelValue', ids);
+  select.vm.$emit('visible-change', false);
+  await flushPromises();
+}
+
 async function pickOperationScheme(wrapper: ReturnType<typeof mount>, name = '标准工序品名') {
   await wrapper.get('[data-testid="choose-operation-scheme"]').trigger('click');
   await flushPromises();
@@ -380,7 +387,7 @@ describe('工价方案产品上下文切换', () => {
     expect(manager?.dataset.selected).toBe('');
     // 普通大小的窗口，不再占满全屏，免得看着像跳到了生产配置
     const dialog = manager?.closest('[role="dialog"]');
-    expect(dialog?.textContent).toContain('选工价方案');
+    expect(dialog?.textContent).toContain('选择或新建方案');
     expect(dialog?.classList.contains('is-maximized')).toBe(false);
 
     document.body.querySelector<HTMLButtonElement>('[data-testid="stub-schemes-changed"]')?.click();
@@ -518,6 +525,9 @@ describe('工价方案产品上下文切换', () => {
     api.context.mockResolvedValue(context);
     route.query = { schedule_product_id: 'product-a', workshop_id: 'workshop-1', craft_id: 'craft-1' };
     const wrapper = await render();
+    expect(document.body.querySelector('[data-testid="operation-manager-stub"]')).toBeNull();
+    await pickParts(wrapper, ['sewn-part-1', 'sewn-part-2']);
+    expect(document.body.querySelector('[data-testid="operation-manager-stub"]')).not.toBeNull();
     await pickOperationScheme(wrapper);
     expect(wrapper.get('[data-testid="wage-skipped"]').text()).toContain('还有 1 道没选部位');
     expect(wrapper.get('[data-testid="required-quantity"]').text()).toBe('先选部位');
@@ -992,154 +1002,159 @@ describe('工价方案产品上下文切换', () => {
     expect(api.submit).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['CUTTING', 'cut-piece-1', '椅面裁片-A款', '100'],
-    ['SEWING', 'sewn-part-1', '椅面部位-A款', '200']
-  ] as const)(
-    '%s 工价只使用对应 BOM 对象并按 BOM 配比计算',
-    async (category, expectedId, expectedLabel, expectedQuantity) => {
-      api.context.mockResolvedValue(componentReportingContext(category));
-      const wrapper = await render();
-      productSelect(wrapper).vm.$emit('update:modelValue', 'product-a');
-      await flushPromises();
-      workshopSelect(wrapper).vm.$emit('update:modelValue', 'workshop-1');
-      await flushPromises();
-      selectByTestId(wrapper, 'wage-craft-select').vm.$emit('update:modelValue', 'craft-1');
-      await flushPromises();
-      await pickOperationScheme(wrapper);
-
-      const bomSelect = selectByTestId(wrapper, category === 'CUTTING' ? 'cutting-group-select' : 'bom-display-select');
-      expect(
-        bomSelect.findAllComponents({ name: 'ElOption' }).map(option => [option.props('value'), option.props('label')])
-      ).toEqual([[expectedId, expectedLabel]]);
-      bomSelect.vm.$emit('update:modelValue', category === 'CUTTING' ? [expectedId] : expectedId);
-      bomSelect.vm.$emit('change', expectedId);
-      await nextTick();
-      expect(wrapper.text()).toContain(expectedQuantity);
-      expect(wrapper.get('[data-testid="counting-mode"]').text()).toBe('按套');
-      if (category === 'SEWING')
-        expect(wrapper.findAllComponents({ name: 'ElSelect' }).some(item => item.text().includes('按片'))).toBe(false);
-    }
-  );
-
-  it('按套混选共用和单色裁片只累加各自覆盖的订单量，缺失用量仍提示完善 BOM', async () => {
-    const context = componentReportingContext('CUTTING');
-    const piece = context.bom_items[0];
-    api.context.mockResolvedValue({
-      ...context,
-      task_member_ids: ['navy', 'gray', 'other'],
-      task_quantity: 5100,
-      bom_items: [
-        { ...piece, id: 'seat', task_quantities: { navy: 1800, gray: 3200 } },
-        { ...piece, id: 'lining', component_identity: 'navy-lining', task_quantities: { navy: 1800 } },
-        { ...piece, id: 'foam', component_identity: 'gray-foam', task_quantities: { gray: 3200 } },
-        { ...piece, id: 'invalid', component_identity: 'bad', task_quantities: { gray: 3200 }, pieces_per_part: null }
-      ]
-    });
+  it.each(['CUTTING', 'SEWING'] as const)('%s 工价按部位算，只有一个部位时自动选上', async category => {
+    api.context.mockResolvedValue(componentReportingContext(category));
     const wrapper = await render();
     productSelect(wrapper).vm.$emit('update:modelValue', 'product-a');
     await flushPromises();
     workshopSelect(wrapper).vm.$emit('update:modelValue', 'workshop-1');
     await flushPromises();
+    expect(selectByTestId(wrapper, 'wage-part-select').props('modelValue')).toEqual(['sewn-part-1']);
     await pickOperationScheme(wrapper);
-    const select = selectByTestId(wrapper, 'cutting-group-select');
-    async function quantity(ids: string[]) {
-      select.vm.$emit('update:modelValue', ids);
-      await nextTick();
-      return wrapper.get('[data-testid="required-quantity"]').text();
-    }
-    expect(await quantity(['lining'])).toBe('1,800');
-    expect(await quantity(['seat', 'lining'])).toBe('5,000');
-    expect(await quantity(['lining', 'foam'])).toBe('5,000');
-    expect(await quantity(['foam', 'seat', 'lining'])).toBe('5,000');
-    expect(await quantity(['foam'])).toBe('3,200');
-    expect(await quantity(['seat', 'invalid'])).toBe('待完善 BOM');
+    const bomSelect = selectByTestId(wrapper, 'bom-display-select');
+    expect(
+      bomSelect.findAllComponents({ name: 'ElOption' }).map(option => [option.props('value'), option.props('label')])
+    ).toEqual([['sewn-part-1', '椅面部位-A款']]);
+    expect(bomSelect.props('modelValue')).toBe('sewn-part-1');
+    expect(wrapper.get('[data-testid="required-quantity"]').text()).toBe('200');
+    expect(wrapper.get('[data-testid="counting-mode"]').text()).toBe('按套');
   });
 
-  it('同名不同规格的裁片只选一次，提交仍带齐各色的原裁片', async () => {
+  /** 椅面、左扶手、外袋三个部位；方案里有“整套”和“外袋”两道工序，都定了价 */
+  async function openCutting(parts: string[]) {
     const context = componentReportingContext('CUTTING');
-    const piece = context.bom_items[0];
-    const choice = { label: '内衬布-网布（藏青、深灰）', ids: ['navy-lining', 'gray-lining'] };
-    api.context.mockResolvedValue({
-      ...context,
-      task_member_ids: ['navy', 'gray'],
-      task_quantity: 5000,
-      bom_items: [
-        {
-          ...piece,
-          id: 'navy-lining',
-          component_identity: 'navy-piece',
-          task_quantities: { navy: 1800 },
-          name: '内衬布',
-          specification: '未知',
-          cutting_choice: choice
-        },
-        {
-          ...piece,
-          id: 'gray-lining',
-          component_identity: 'gray-piece',
-          task_quantities: { gray: 3200 },
-          name: '内衬布',
-          specification: '同色',
-          cutting_choice: choice
-        }
-      ]
-    });
-    api.create.mockResolvedValue({ data: { id: 'scheme-cut' }, etag: '"1"' });
-    api.submit.mockResolvedValue({ data: { id: 'scheme-cut' }, etag: '"2"' });
-    const wrapper = await render();
-    productSelect(wrapper).vm.$emit('update:modelValue', 'product-a');
-    await flushPromises();
-    workshopSelect(wrapper).vm.$emit('update:modelValue', 'workshop-1');
-    await flushPromises();
-    await pickOperationScheme(wrapper);
-    const select = selectByTestId(wrapper, 'cutting-group-select');
-    expect(select.findAllComponents({ name: 'ElOption' }).map(option => option.props('label'))).toEqual([choice.label]);
-    select.vm.$emit('update:modelValue', ['navy-lining']);
-    await nextTick();
-    expect(select.props('modelValue')).toEqual(['navy-lining']);
-    expect(wrapper.get('[data-testid="required-quantity"]').text()).toBe('5,000');
-    select.vm.$emit('update:modelValue', []);
-    await nextTick();
-    expect(select.props('modelValue')).toEqual([]);
-    select.vm.$emit('update:modelValue', ['navy-lining']);
-    declaredPriceInput(wrapper).vm.$emit('update:modelValue', '0.5');
-    await nextTick();
-    await wrapper.findAll('[data-testid="form-actions"] button').at(-1)!.trigger('click');
-    await flushPromises();
-    expect(api.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        task_scope: true,
-        lines: [expect.objectContaining({ bom_line_ids: choice.ids, counting_mode: 'GROUP' })]
-      })
-    );
-  });
-
-  it('裁片多选折叠多余标签，保留三个已选裁片', async () => {
-    const context = componentReportingContext('CUTTING');
-    const piece = context.bom_items[0];
-    context.bom_items.push(
-      { ...piece, id: 'cut-piece-2', component_identity: 'cut-piece-identity-2', label: '侧片-A款' },
-      { ...piece, id: 'cut-piece-3', component_identity: 'cut-piece-identity-3', label: '底片-A款' }
-    );
+    const [, seat] = context.bom_items;
+    context.bom_items = [
+      { ...seat!, id: 'seat', name: '椅面', label: '椅面', parts_per_product: 1 },
+      { ...seat!, id: 'arm', component_identity: 'arm', name: '左扶手', label: '左扶手', parts_per_product: 1 },
+      { ...seat!, id: 'bag', component_identity: 'bag', name: '外袋', label: '外袋', parts_per_product: 2 }
+    ];
+    const [cut] = context.operations;
+    context.operations = [
+      { ...cut!, name: '整套', unit_price: '0.1650', times_per_product: 1 },
+      { ...cut!, id: 'operation-bag', name: '外袋', unit_price: '0.0300', times_per_product: 1 }
+    ];
     api.context.mockResolvedValue(context);
+    route.query = { schedule_product_id: 'product-a', workshop_id: 'workshop-1', craft_id: 'craft-1' };
     const wrapper = await render();
-    productSelect(wrapper).vm.$emit('update:modelValue', 'product-a');
-    await flushPromises();
-    workshopSelect(wrapper).vm.$emit('update:modelValue', 'workshop-1');
-    await flushPromises();
+    await pickParts(wrapper, parts);
     await pickOperationScheme(wrapper);
+    return wrapper;
+  }
+  const partValues = (wrapper: ReturnType<typeof mount>) =>
+    wrapper
+      .findAllComponents(ElSelect)
+      .filter(item => item.attributes('data-testid') === 'bom-display-select')
+      .map(item => item.props('modelValue'));
 
-    const select = selectByTestId(wrapper, 'cutting-group-select');
-    const selectedIds = ['cut-piece-1', 'cut-piece-2', 'cut-piece-3'];
-    select.vm.$emit('update:modelValue', selectedIds);
-    await flushPromises();
-    expect(select.props('modelValue')).toEqual(selectedIds);
-    expect(select.props('collapseTagsTooltip')).toBe(true);
-    expect(select.findAll('.el-select__selection .el-select__tags-text').map(tag => tag.text())).toEqual([
-      '椅面裁片-A款',
-      '+ 2'
+  it('裁剪选了几个部位就一个部位一行，整套的单价不带，工序和部位同名的带出单价', async () => {
+    const wrapper = await openCutting(['seat', 'arm', 'bag']);
+    expect(partValues(wrapper)).toEqual(['seat', 'arm', 'bag']);
+    expect(rowTexts(wrapper, 'wage-unit-price')).toEqual(['', '', '0.03']);
+    expect(wrapper.findAll('[data-testid="required-quantity"]').map(item => item.text())).toEqual([
+      '100',
+      '100',
+      '200'
     ]);
+
+    const warning = vi.spyOn(ElMessage, 'warning');
+    await submitForm(wrapper);
+    expect(warning).toHaveBeenLastCalledWith('椅面、左扶手还没填工价，不做就在“部位”里去掉。');
+    expect(api.create).not.toHaveBeenCalled();
+
+    await wrapper.findAll('input[data-testid="wage-unit-price"]')[0]!.setValue('0.08');
+    await pickParts(wrapper, ['seat', 'bag']);
+    expect(partValues(wrapper)).toEqual(['seat', 'bag']);
+    expect(rowTexts(wrapper, 'wage-unit-price')).toEqual(['0.08', '0.03']);
+    await submitForm(wrapper);
+    expect(api.create.mock.calls[0]![0].lines).toEqual([
+      expect.objectContaining({
+        bom_line_id: 'seat',
+        operation_id: 'operation-1',
+        counting_mode: 'SET',
+        unit_price: '0.08'
+      }),
+      expect.objectContaining({ bom_line_id: 'bag', operation_id: 'operation-bag', unit_price: '0.03' })
+    ]);
+    expect(api.create.mock.calls[0]![0].lines[0]).not.toHaveProperty('wholeSetPrice');
+    // 按部位填的价不是整套的价，不能存回方案
+    expect(store.save).not.toHaveBeenCalled();
+  });
+
+  it('裁剪只做一个部位时，照常带出方案的单价', async () => {
+    const wrapper = await openCutting(['seat']);
+    expect(partValues(wrapper)).toEqual(['seat']);
+    expect(rowTexts(wrapper, 'wage-unit-price')).toEqual(['0.165']);
+  });
+
+  it('没选部位不能提交；换了部位，自己填过的留着', async () => {
+    const context = componentReportingContext('SEWING');
+    context.bom_items.push({ ...context.bom_items[1]!, id: 'sewn-part-2', name: '外袋', label: '外袋' });
+    context.operations.push({ ...context.operations[0]!, id: 'operation-2', name: '包边' });
+    api.context.mockResolvedValue(context);
+    route.query = { schedule_product_id: 'product-a', workshop_id: 'workshop-1', craft_id: 'craft-1' };
+    const wrapper = await render();
+    const warning = vi.spyOn(ElMessage, 'warning');
+    await wrapper.get('[data-testid="choose-operation-scheme"]').trigger('click');
+    expect(warning).toHaveBeenLastCalledWith('请先选这次做哪几个部位。');
+    await submitForm(wrapper);
+    expect(warning).toHaveBeenLastCalledWith('请先选这次做哪几个部位。');
+
+    await pickParts(wrapper, ['sewn-part-1']);
+    await pickOperationScheme(wrapper);
+    await wrapper.findAll('input[data-testid="wage-unit-price"]')[1]!.setValue('0.2');
+    await pickParts(wrapper, ['sewn-part-1', 'sewn-part-2']);
+    expect(partValues(wrapper)).toEqual([null, 'sewn-part-1']);
+    expect(rowTexts(wrapper, 'wage-unit-price')).toEqual(['', '0.2']);
+    await submitForm(wrapper);
+    expect(warning).toHaveBeenLastCalledWith('外袋还没填工价，不做就在“部位”里去掉。');
+  });
+
+  it('以前按裁片算的裁剪工价，改的时候重新选部位、填单价，原价放在以往工价', async () => {
+    route.params = { schemeId: 'old-cut' };
+    api.context.mockResolvedValue(componentReportingContext('CUTTING'));
+    api.detail.mockResolvedValue({
+      data: {
+        ...historyScheme(),
+        id: 'old-cut',
+        status: 'RETURNED',
+        remark: '',
+        schedule_product_id: 'product-a',
+        workshop: { id: 'workshop-1', name: '裁剪车间' },
+        crafts: [{ id: 'craft-1', name: '裁剪' }],
+        events: [],
+        lines: [
+          {
+            ...historyScheme().lines[0],
+            work_item_id: 'old-item',
+            operation_id: 'operation-1',
+            craft_id: 'craft-1',
+            display_name: '椅面裁片-A款',
+            counting_mode: 'GROUP',
+            cutting_components: [{ component_identity: 'cut-piece-identity', name: '椅面裁片-A款' }],
+            previous_price: null,
+            declared_price: '0.1650',
+            status: 'ACTIVE'
+          }
+        ]
+      },
+      etag: '"1"'
+    });
+    const wrapper = await render();
+    expect(
+      wrapper.findAllComponents(ElSelect).some(item => item.attributes('data-testid') === 'wage-part-select')
+    ).toBe(false);
+    expect(partValues(wrapper)).toEqual([null]);
+    expect(rowTexts(wrapper, 'wage-unit-price')).toEqual(['']);
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="以往工价"]').element.value).toBe('0.165');
+    selectByTestId(wrapper, 'bom-display-select').vm.$emit('update:modelValue', 'sewn-part-1');
+    selectByTestId(wrapper, 'bom-display-select').vm.$emit('change', 'sewn-part-1');
+    await wrapper.get('input[data-testid="wage-unit-price"]').setValue('0.1');
+    api.update.mockResolvedValue({ data: { id: 'old-cut' }, etag: '"2"' });
+    await submitForm(wrapper);
+    const [line] = api.update.mock.calls[0]![1].lines;
+    expect(line).toMatchObject({ bom_line_id: 'sewn-part-1', counting_mode: 'SET', unit_price: '0.1' });
+    expect(line).not.toHaveProperty('work_item_id');
   });
 
   it('按当前车间、工艺和所选方案过滤工序', async () => {
@@ -1160,7 +1175,7 @@ describe('工价方案产品上下文切换', () => {
 
     workshopSelect(wrapper).vm.$emit('update:modelValue', 'workshop-1');
     await flushPromises();
-    expect(wrapper.get('[data-testid="choose-operation-scheme"]').text()).toBe('选择方案');
+    expect(wrapper.get('[data-testid="choose-operation-scheme"]').text()).toBe('选择或新建方案');
     expect(wrapper.find('[data-testid="operation-product-name-field"]').exists()).toBe(false);
     await pickOperationScheme(wrapper);
     await wrapper.find('[data-testid="add-line"]').trigger('click');

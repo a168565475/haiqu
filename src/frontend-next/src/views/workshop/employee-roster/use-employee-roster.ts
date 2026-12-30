@@ -24,7 +24,7 @@ const PAGE_SIZE = 100;
 const categories = ['METAL', 'CUTTING', 'SEWING', 'ASSEMBLY'] as const;
 
 /** 车间员工名单：移除只影响本车间显示，添加的人只在本车间出现 */
-export function useEmployeeRoster(lockedWorkshop?: string) {
+export function useEmployeeRoster(lockedWorkshop?: string, workshopName?: string) {
   const auth = useAuthStore();
   const can = (action: 'view' | 'change') =>
     auth.user?.is_superuser === true || auth.hasPermission(`workshop_config.${action}_workshopemployee`);
@@ -123,8 +123,10 @@ export function useEmployeeRoster(lockedWorkshop?: string) {
     try {
       const options = await fetchWorkshopEmployeeOptions();
       workshops.value = options.workshops;
+      if (workshopName) workshop.value = options.workshops.find(item => item.name === workshopName)?.id ?? '';
+      const locked = lockedWorkshop || workshopName;
       editableWorkshops.value = options.editable_workshops.filter(
-        item => item.status === 'ACTIVE' && (!lockedWorkshop || item.id === lockedWorkshop)
+        item => item.status === 'ACTIVE' && (!locked || item.id === workshop.value)
       );
     } catch (cause) {
       error.value = apiErrorMessage(cause, { fallback: '车间选项加载失败，请重试。' });

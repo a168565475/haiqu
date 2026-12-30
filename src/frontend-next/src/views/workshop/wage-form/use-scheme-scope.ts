@@ -10,6 +10,8 @@ const newForm = (query: LocationQuery) => ({
   scheduleProductId: String(query.schedule_product_id || ''),
   workshopId: String(query.workshop_id || ''),
   craftIds: query.craft_id ? [String(query.craft_id)] : ([] as string[]),
+  /** 这次做哪几个部位；只有新建车缝、裁剪工价时先选 */
+  partIds: [] as string[],
   operationProductName: '',
   remark: '',
   historySourceSchemeId: null as string | null,
@@ -65,13 +67,19 @@ export function useSchemeScope() {
   const usesBomName = computed(() => ['METAL', 'CUTTING', 'SEWING'].includes(selectedPlanCategory.value));
   const isSewingCraft = computed(() => selectedPlanCategory.value === 'SEWING');
   const isCuttingCraft = computed(() => selectedPlanCategory.value === 'CUTTING');
+  /** 裁剪和车缝都按部位算 */
+  const usesParts = computed(() => isSewingCraft.value || isCuttingCraft.value);
 
   const bomItemsForCraft = computed(() =>
     (context.value?.bom_items || []).filter(item => {
       if (selectedPlanCategory.value === 'METAL') return item.source_type === 'METAL';
-      if (isCuttingCraft.value) return item.component_kind === 'CUT_PIECE';
-      return isSewingCraft.value && item.component_kind === 'SEWN_PART';
+      return usesParts.value && item.component_kind === 'SEWN_PART';
     })
+  );
+  const picksParts = computed(() => usesParts.value && !isChange.value);
+  /** 明细里能选的部位：新建时只有先选好的那几个 */
+  const lineParts = computed(() =>
+    picksParts.value ? bomItemsForCraft.value.filter(item => form.partIds.includes(item.id)) : bomItemsForCraft.value
   );
 
   const operationProductNameOptions = computed(() => {
@@ -100,7 +108,10 @@ export function useSchemeScope() {
   const requiredQuantity = (line: FormLine) => requiredQuantityOf(line, quantityScope());
 
   function readContext(productId?: string) {
-    if (!productId || (isChange.value && !groupId.value)) return fetchReportingContext(productId);
+    if (!productId) return fetchReportingContext(productId);
+    if (isChange.value && !groupId.value) {
+      return fetchReportingContext(productId, 'wage_scheme', undefined, form.craftIds[0]);
+    }
     return fetchReportingContext(productId, 'wage_scheme', { craft_id: form.craftIds[0], group_id: groupId.value });
   }
 
@@ -120,6 +131,9 @@ export function useSchemeScope() {
     usesBomName,
     isSewingCraft,
     isCuttingCraft,
+    usesParts,
+    picksParts,
+    lineParts,
     bomItemsForCraft,
     operationProductNameOptions,
     operationOptions,

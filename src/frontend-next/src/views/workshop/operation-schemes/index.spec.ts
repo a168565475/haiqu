@@ -136,6 +136,47 @@ describe('工价方案卡片', () => {
     expect(page.get('[data-testid="scheme-save"]').attributes('disabled')).toBeDefined();
   });
 
+  it('名称重了当场说，能直接打开原来的；没重才能保存', async () => {
+    await open();
+    await wrapper.get('[data-testid="scheme-new"]').trigger('click');
+    await flushPromises();
+    const name = page.get<HTMLInputElement>('[data-testid="scheme-name"]');
+    await name.setValue('新椅子');
+    expect(page.find('[data-testid="scheme-duplicated"]').exists()).toBe(false);
+    await name.setValue(' 五档椅 ');
+    expect(page.get('[data-testid="scheme-duplicated"]').text()).toContain('已有这个方案');
+    expect(page.get('[data-testid="scheme-save"]').attributes('disabled')).toBeDefined();
+    await press('打开原来的');
+    expect(api.read).toHaveBeenCalledWith('assembly', '五档椅');
+    expect(page.text()).toContain('编辑方案：五档椅');
+    expect(page.find('[data-testid="scheme-duplicated"]').exists()).toBe(false);
+  });
+
+  it('定工价时第一张卡就是新建：没有对得上的就写明，名称填好，建完直接选用', async () => {
+    await open({ craftId: 'assembly', selectable: true, productName: '空心椅' });
+    const card = wrapper.get('[data-testid="scheme-new"]');
+    expect(card.element).toBe(wrapper.get('.scheme-grid').element.firstElementChild);
+    expect(card.text()).toContain('没有“空心椅”的方案');
+    await card.trigger('click');
+    await flushPromises();
+    expect(page.get<HTMLInputElement>('[data-testid="scheme-name"]').element.value).toBe('空心椅');
+    await inputs('scheme-row-name')[0]!.setValue('整套');
+    await press('保存');
+    expect(payload()).toMatchObject({ craft: 'assembly', name: '空心椅', version: '' });
+    expect(wrapper.emitted('changed')).toEqual([['空心椅']]);
+    expect(wrapper.emitted('select')).toEqual([['空心椅']]);
+  });
+
+  it('有对得上的方案时，新建那张卡不说没有；改原来的方案不会自动换', async () => {
+    await open({ craftId: 'assembly', selectable: true, productName: '大号五档椅' });
+    expect(wrapper.get('[data-testid="scheme-new"]').text()).toBe('新建方案');
+    await wrapper.get('[aria-label="编辑方案 五档椅"]').trigger('click');
+    await flushPromises();
+    await press('保存');
+    expect(wrapper.emitted('changed')).toEqual([['五档椅']]);
+    expect(wrapper.emitted('select')).toBeUndefined();
+  });
+
   it('管材只填工序名，可以一次加多道', async () => {
     api.read.mockResolvedValue({ craft: 'tube', name: '', version: '', rows: [] });
     await open({ craftId: 'tube' });

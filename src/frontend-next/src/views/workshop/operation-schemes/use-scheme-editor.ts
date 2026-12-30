@@ -11,6 +11,8 @@ export interface EditorTarget {
   craftName: string;
   /** 要改的方案；不填是新建 */
   name?: string;
+  /** 新建时先填上的名称 */
+  suggestedName?: string;
   /** 从这个方案复制一份 */
   copyFrom?: string;
   /** 管材工序不分方案、没有单价 */
@@ -18,7 +20,7 @@ export interface EditorTarget {
 }
 
 /** 编辑、新建、复制方案共用的一张表，填完一次保存 */
-export function useSchemeEditor(onSaved: (name: string) => void) {
+export function useSchemeEditor(onSaved: (name: string, created: boolean) => void, names: () => string[] = () => []) {
   const visible = ref(false);
   const target = ref<EditorTarget>();
   const form = reactive({ name: '', rows: [] as EditorRow[] });
@@ -39,6 +41,8 @@ export function useSchemeEditor(onSaved: (name: string) => void) {
     if (existing.value) return `编辑方案：${target.value?.name}`;
     return target.value?.copyFrom ? `复制方案：${target.value.copyFrom}` : '新建方案';
   });
+  /** 新建、复制时名称和已有的方案重了 */
+  const duplicated = computed(() => !existing.value && names().includes(form.name.trim()));
   const total = computed(() => sumWageAmounts(form.rows.map(rowTotal)));
   const count = computed(() => form.rows.filter(row => !isBlank(row)).length);
   const content = () => JSON.stringify([form.name, form.rows.map(({ key: _key, ...row }) => row)]);
@@ -57,7 +61,7 @@ export function useSchemeEditor(onSaved: (name: string) => void) {
     latest += 1;
     const current = latest;
     target.value = next;
-    Object.assign(form, { name: next.name ?? '', rows: [] });
+    Object.assign(form, { name: next.name ?? next.suggestedName ?? '', rows: [] });
     version.value = '';
     error.value = '';
     unreadable.value = false;
@@ -117,7 +121,7 @@ export function useSchemeEditor(onSaved: (name: string) => void) {
     if (saving.value || loading.value || unreadable.value || !target.value) return;
     const name = target.value.tube ? '' : form.name.trim();
     error.value = !target.value.tube && !name ? '请先填方案名称。' : rowsProblem(form.rows, priced.value);
-    if (error.value) return;
+    if (error.value || duplicated.value) return;
     saving.value = true;
     try {
       const { craftId } = target.value;
@@ -130,12 +134,19 @@ export function useSchemeEditor(onSaved: (name: string) => void) {
       saved.value = true;
       visible.value = false;
       ElMessage.success(target.value.tube ? '管材工序已保存。' : `方案“${name}”已保存。`);
-      onSaved(name);
+      onSaved(name, !existing.value);
     } catch (cause) {
       error.value = apiErrorMessage(cause, { fallback: '没有保存成功，请核对后重试。' });
     } finally {
       saving.value = false;
     }
+  }
+
+  /** 名称重了，改去编辑原来那个；已经填了工序的先问一句 */
+  async function openDuplicated() {
+    const next = { ...target.value!, name: form.name.trim(), copyFrom: undefined, suggestedName: undefined };
+    if (count.value) await beforeClose(() => open(next));
+    else await open(next);
   }
 
   async function beforeClose(done: () => void) {
@@ -165,6 +176,8 @@ export function useSchemeEditor(onSaved: (name: string) => void) {
     unreadable,
     priced,
     existing,
+    duplicated,
+    openDuplicated,
     title,
     total,
     count,

@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.core.api.concurrency import require_matching_etag
 from apps.production_scheduling.models import ProductionScheduleProduct
+from apps.workshop_config.models import Craft, PlanCategory
 from .models import WageScheme, WageTaskGroupColumn, WorkReportLine, task_wage_columns_available
 from .selectors import reporting_source_crafts, reporting_source_products, wage_schemes_with_context
 from apps.core.api.exceptions import Conflict
@@ -70,10 +71,15 @@ def cutting_choices(options):
     return options
 
 
-def task_bom_options(products):
+def is_cutting_craft(craft_id):
+    return bool(craft_id) and Craft.objects.filter(pk=craft_id, plan_category=PlanCategory.CUTTING).exists()
+
+
+def task_bom_options(products, *, cutting=False):
     by_signature = defaultdict(list)
     for product in products:
-        options = bom_options_for_product_line(product.product_line_id, schedule_product_id=product.pk)
+        # 外发车缝的部位，布还是厂里裁。
+        options = bom_options_for_product_line(product.product_line_id, schedule_product_id=None if cutting else product.pk)
         for option in options:
             by_signature[_wage_choice_key(option)].append((product, option))
     groups = []
@@ -140,7 +146,7 @@ def group_versions(scheme):
 
 
 def _source_payloads(products, data, versions):
-    _, source_map = task_bom_options(products)
+    _, source_map = task_bom_options(products, cutting=is_cutting_craft(data["craft_ids"][0]))
     by_product = {product.pk: [] for product in products}
     old_lines = {str(line.work_item_id): line.task_line_number for version in versions for line in version.lines.all()}
     work_items = {(version.schedule_product_id, line.task_line_number): line.work_item_id
@@ -289,7 +295,8 @@ def check_group_components(versions):
     jobs = {}
     for member in versions:
         catalog = {row["component_identity"]: row for row in bom_options_for_product_line(
-            member.product_line_id, schedule_product_id=member.schedule_product_id)}
+            member.product_line_id,
+            schedule_product_id=None if member.scope_craft.plan_category == PlanCategory.CUTTING else member.schedule_product_id)}
         lines = [line for line in member.lines.all() if line.status == "ACTIVE" or line.bom_component_kind_snapshot != "SEWN_PART"]
         groups = wage_line_cutting_components(lines)
         for line in lines:

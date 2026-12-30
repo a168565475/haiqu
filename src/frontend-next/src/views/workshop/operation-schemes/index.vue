@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, useTemplateRef } from 'vue';
 import { CopyDocument, Edit, Guide, Plus, Refresh, Search } from '@element-plus/icons-vue';
+import { suggestScheme } from '../wage-form/suggest-scheme';
 import SchemeEditor from './scheme-editor.vue';
 import { operationLabel, useSchemeBoard } from './use-scheme-board';
 import type { EditorTarget } from './use-scheme-editor';
@@ -12,6 +13,8 @@ const props = defineProps<{
   /** 现在选用的方案 */
   selected?: string;
   selectable?: boolean;
+  /** 正在定工价的产品，用来看有没有对得上的方案 */
+  productName?: string;
 }>();
 const emit = defineEmits<{ select: [name: string]; changed: [name: string]; editing: [open: boolean] }>();
 defineOptions({ name: 'OperationSchemes' });
@@ -21,6 +24,11 @@ const { canView, canEdit, crafts, craftId: currentCraft, craft, isTube, shown, c
 const editor = useTemplateRef<InstanceType<typeof SchemeEditor>>('editor');
 const region = useTemplateRef<HTMLElement>('region');
 const ready = computed(() => canEdit.value && Boolean(craft.value));
+const names = computed(() => cards.value.map(card => card.name));
+const product = computed(() => props.productName?.trim() ?? '');
+const matched = computed(() => suggestScheme(product.value, names.value));
+/** 名称还没人用过时，新建就先填上产品名 */
+const suggestedName = computed(() => (names.value.includes(product.value) ? '' : product.value));
 
 function edit(options: Partial<EditorTarget> = {}, guide = false) {
   if (!craft.value) return;
@@ -28,8 +36,13 @@ function edit(options: Partial<EditorTarget> = {}, guide = false) {
 }
 
 /** 存完停在刚才的方案上，不用再找一遍 */
-async function saved(name: string) {
+async function saved(name: string, created: boolean) {
   emit('changed', name);
+  // 定工价时新建的就是要用的，不用再回来找
+  if (props.selectable && created) {
+    emit('select', name);
+    return;
+  }
   await board.load();
   show(name);
 }
@@ -75,7 +88,13 @@ onMounted(async () => {
           <ElButton class="ml-auto!" :icon="Guide" @click="edit({}, true)">
             {{ isTube ? '教我加工序' : '教我建方案' }}
           </ElButton>
-          <ElButton type="primary" :icon="isTube ? Edit : Plus" data-testid="scheme-new" @click="edit()">
+          <ElButton
+            v-if="!selectable"
+            type="primary"
+            :icon="isTube ? Edit : Plus"
+            data-testid="scheme-new"
+            @click="edit()"
+          >
             {{ isTube ? '管理工序' : '新建方案' }}
           </ElButton>
         </template>
@@ -86,10 +105,23 @@ onMounted(async () => {
           {{ error }}
           <ElButton @click="board.load">重试</ElButton>
         </div>
-        <p v-else-if="!loading && !shown.length" class="py-24px text-secondary">
+        <p v-else-if="!loading && !shown.length && (cards.length || !selectable)" class="py-24px text-secondary">
           {{ cards.length ? '没有找到，换个词试试。' : `还没有${isTube ? '工序' : '方案'}，点右上角的按钮建一个。` }}
         </p>
         <div class="scheme-grid" :class="{ 'is-tube': isTube }">
+          <button
+            v-if="selectable && ready && !loading && !error"
+            type="button"
+            class="scheme-card is-new"
+            data-testid="scheme-new"
+            @click="edit({ suggestedName })"
+          >
+            <span class="flex-y-center gap-6px text-15px font-600">
+              <ElIcon><Plus /></ElIcon>
+              新建方案
+            </span>
+            <span v-if="product && !matched">没有“{{ product }}”的方案，点这里新建</span>
+          </button>
           <article
             v-for="card in shown"
             :key="card.name"
@@ -145,7 +177,7 @@ onMounted(async () => {
         </div>
       </div>
     </template>
-    <SchemeEditor ref="editor" @saved="saved" @editing="emit('editing', $event)" />
+    <SchemeEditor ref="editor" :names="names" @saved="saved" @editing="emit('editing', $event)" />
   </section>
 </template>
 
@@ -173,6 +205,19 @@ onMounted(async () => {
   &.is-selected {
     outline: 2px solid var(--erp-color-brand);
     outline-offset: -1px;
+  }
+}
+
+.is-new {
+  align-items: flex-start;
+  justify-content: center;
+  border: 1px dashed var(--erp-color-brand);
+  color: var(--erp-color-brand);
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    background: var(--erp-color-hover);
   }
 }
 

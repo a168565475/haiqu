@@ -83,13 +83,23 @@ afterEach(() => {
 
 async function setup() {
   wrapper = mount(WorkshopPlanListView, {
-    global: { plugins: [ElementPlus], stubs: { EmployeeAssignmentsDialog: true } }
+    global: { plugins: [ElementPlus], stubs: { EmployeeAssignmentsDialog: true, WorkshopEmployeeRoster: true } }
   });
   await flushPromises();
   return wrapper;
 }
 
 describe('作业计划列表', () => {
+  it('员工派工旁边能打开本车间的员工名单', async () => {
+    state.route.name = 'workshop-cutting-plan';
+    const page = await setup();
+    const manage = page.get('[data-testid="manage-employees"]');
+    expect(manage.element.nextElementSibling?.textContent?.trim()).toBe('员工派工');
+    await manage.trigger('click');
+    await flushPromises();
+    expect(page.getComponent({ name: 'WorkshopEmployeeRoster' }).props('workshopName')).toBe('车缝车间');
+  });
+
   it('同任务只占一行，裁剪领料直接按任务进入，不带产品颜色', async () => {
     state.route.name = 'workshop-cutting-plan';
     const navy = {

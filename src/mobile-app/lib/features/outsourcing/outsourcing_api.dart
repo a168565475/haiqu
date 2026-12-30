@@ -1,4 +1,5 @@
 import '../../core/api_client.dart';
+import '../../core/api_error.dart';
 import 'strings.dart';
 
 const printingCode = 'SCREEN_PRINTING', sewingCode = 'SEWING';
@@ -966,6 +967,24 @@ Future<SewingOrder> fetchSewingOrder(
     query: _scope(warehouse: warehouse),
   );
   return SewingOrder.fromJson(answer['data'] as Json);
+}
+
+/// 这个编号是丝印单还是车缝单。只能看丝印单的人，查得到丝印单的就是丝印单。
+Future<bool> isPrintingOrder(
+  ApiClient api,
+  String id, {
+  bool warehouse = false,
+}) async {
+  try {
+    final answer = await api.get(
+      '$_sewing$id/',
+      query: _scope(warehouse: warehouse),
+    );
+    return (answer['data'] as Json)['screen_print_pieces'] == true;
+  } on ForbiddenError {
+    await fetchPrintingOrder(api, id);
+    return true;
+  }
 }
 
 Future<PickupTargets> fetchPickupTargets(

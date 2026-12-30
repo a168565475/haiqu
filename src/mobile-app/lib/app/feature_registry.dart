@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/outsourcing/module.dart';
 import '../features/wages/module.dart';
+import 'web_paths.dart';
 
 typedef TargetBuilder = Widget Function(
   BuildContext context,
@@ -15,6 +16,7 @@ class FeatureModule {
     required this.id,
     this.entries = const {},
     this.targets = const {},
+    this.webPaths = const [],
     this.tab,
     this.onShellReady,
   });
@@ -26,6 +28,9 @@ class FeatureModule {
 
   /// 去向的 kind → 页面。
   final Map<String, TargetBuilder> targets;
+
+  /// 电脑端的哪些地址是这个模块的页面，助手带路时用。
+  final List<WebPath> webPaths;
 
   /// 这个模块自己带一个底部标签时填。
   final TabSpec? tab;

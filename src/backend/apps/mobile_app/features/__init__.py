@@ -2,7 +2,7 @@
 from functools import partial
 
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
-from apps.outsourcing.tube_selectors import VIEW_PERMISSION
+from apps.outsourcing.tube_selectors import RETURN_PERMISSION, VIEW_PERMISSION
 
 from .. import todo, workbench
 from . import outsourcing, work
@@ -29,6 +29,7 @@ for source in (
 
 workbench.register(workbench.Entry(
     "outsourcing.printing", "outsourcing", "丝印", CUT_PIECE_PRINTING, ("outsourcing.overdue.printing",)))
+# 仓管收车缝的货，但没有查看外发单的权限：也给他入口，走仓库那条路
 workbench.register(workbench.Entry(
-    "outsourcing.sewing", "outsourcing", "车缝", VIEW_PERMISSION, ("outsourcing.overdue.sewing",),
-    visible=partial(outsourcing.sees_craft, code=SEWING)))
+    "outsourcing.sewing", "outsourcing", "车缝", (VIEW_PERMISSION, RETURN_PERMISSION), ("outsourcing.overdue.sewing",),
+    visible=lambda request: outsourcing.way_in(request, SEWING) is not None, scope=partial(outsourcing.way_in, code=SEWING)))

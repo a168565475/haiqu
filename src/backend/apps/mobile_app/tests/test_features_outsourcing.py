@@ -14,7 +14,8 @@ from apps.access_control.module_operations import CUT_PIECE_PRINTING
 from apps.mobile_app.features import outsourcing
 from apps.organizations.models import EmployeeRoleAssignment, RoleProfile
 from apps.outsourcing.models import TubeOutsourcingLine, TubeOutsourcingOrder
-from apps.outsourcing.tests.test_pickup_flow import SETTINGS, VIEW
+from apps.outsourcing.tests.test_cut_dispatch_flow import RETURN
+from apps.outsourcing.tests.test_pickup_flow import DISPATCH, SETTINGS, VIEW
 from apps.outsourcing.tests.test_sewing_group import SewingGroupFixture
 
 
@@ -255,3 +256,51 @@ class OutsourcingFeatureTests(SewingGroupFixture, APITestCase):
         self.order("SEWING", -1)
         data = self.todo()
         self.assertEqual((data["board"], data["badges"], self.entries()), ([], {}, []))
+
+    def sewing_scope(self):
+        """没有这个入口是 None，有入口、没写 scope 是空。"""
+        groups = self.client.get("/api/v1/app/config/").data["data"]["workbench"]
+        return next((entry.get("scope", "") for group in groups for entry in group["entries"]
+                     if entry["key"] == "outsourcing.sewing"), None)
+
+    def test_the_warehouse_keeper_comes_in_by_the_warehouse_way(self):
+        """仓管没有查看外发单的权限：入口告诉手机走仓库那条路，看到的单和电脑端仓库工作台一样，打得开、能看还差多少。"""
+        self.login_as("WAREHOUSE_KEEPER", codes=(DISPATCH, RETURN))
+        order = self.order("SEWING", -1)
+        inside = self.order("SEWING", -1, "PENDING_DISPATCH")
+        inside.source_snapshot["sewing_part_assignments"] = {"internal": [], "has_external": False, "internal_factory_id": None}
+        inside.save(update_fields=["source_snapshot"])
+        self.assertEqual((self.entries(), self.sewing_scope()), ([("外发", "outsourcing.sewing", "车缝")], "warehouse"))
+        lists, detail = "/api/v1/unified-outsourcing-orders/", f"/api/v1/tube-outsourcing-orders/{order.pk}/"
+        for url in (lists, detail):
+            self.assertEqual(self.client.get(url).status_code, 403)
+        rows = self.client.get(lists, {"warehouse_stage": "all", "craft_id": str(self.external_sewing.pk), "open_only": "true"}).data["data"]
+        self.assertEqual([row["id"] for row in rows], [str(order.pk)])  # 全在本厂做的不归他收
+        opened = self.client.get(detail, {"warehouse_stage": "all"})
+        self.assertEqual((opened.status_code, opened.data["data"]["permissions"]["can_receive"]), (200, True))
+        targets = self.client.get(detail + "receipt-targets/").data["data"]["products"]
+        self.assertEqual([line["remaining_quantity"] for product in targets for line in product["lines"]], [100])
+        self.assertEqual((self.todo()["board"], self.todo()["sections"], self.todo()["badges"]), ([], [], {}))  # 这一步没有待办
+
+    def test_whoever_may_look_comes_in_the_usual_way(self):
+        self.login_as("OUTSOURCING")
+        self.assertEqual(self.sewing_scope(), "")
+        self.grant(RETURN)  # 厂长那样，能看又能收
+        self.assertEqual(self.sewing_scope(), "")
+
+    def test_receiving_only_another_craft_opens_nothing_here(self):
+        """喷塑那个岗位只收喷塑，看不到车缝入口。"""
+        self.login_as("COATING_MATERIALS", codes=())
+        for code in (VIEW, RETURN):
+            self.grant(code, "CRAFT", [self.craft])
+        self.assertIsNone(self.sewing_scope())
+
+    def test_looking_at_one_craft_and_receiving_every_craft_uses_the_warehouse_way(self):
+        self.login_as("COATING_MATERIALS", codes=())
+        self.grant(VIEW, "CRAFT", [self.craft])
+        self.grant(RETURN)
+        self.assertEqual(self.sewing_scope(), "warehouse")
+
+    def test_sending_alone_does_not_open_the_entry(self):
+        self.login_as("OTHER_SENDER", codes=(DISPATCH,))
+        self.assertIsNone(self.sewing_scope())

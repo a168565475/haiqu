@@ -6,6 +6,7 @@ from ..models import AppDevice
 class WorkbenchEntrySerializer(serializers.Serializer):
     key = serializers.CharField()
     title = serializers.CharField()
+    scope = serializers.CharField(required=False, help_text="warehouse：没有查看权限，取列表和详情要带 warehouse_stage=all；照常取的没有这一项")
 
 
 class WorkbenchGroupSerializer(serializers.Serializer):

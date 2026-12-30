@@ -3,7 +3,11 @@ from datetime import date, timedelta
 
 from django.utils import timezone
 
+from apps.access_control.module_policy import has_permission
+from apps.access_control.resource_scopes import filter_crafts
+from apps.outsourcing.tube_selectors import RETURN_PERMISSION
 from apps.outsourcing.unified_selectors import unified_order_candidates, unified_order_rows, workshop_crafts
+from apps.workshop_config.models import Craft
 
 from ..todo import Row
 
@@ -14,6 +18,16 @@ ROLES = frozenset({"OUTSOURCING", "MERCHANDISER"})
 
 def sees_craft(request, code: str) -> bool:
     return workshop_crafts(request).filter(outsourcing_code=code).exists()
+
+
+def way_in(request, code: str) -> str | None:
+    """从哪条路看得到这道工艺的单：看得到外发单的是 ""；看不到、但归他收货的走仓库那条路，是 "warehouse"；都不行是 None。"""
+    if sees_craft(request, code):
+        return ""
+    crafts = Craft.objects.filter(craft_type="EXTERNAL", status="ACTIVE", outsourcing_code=code)
+    if has_permission(request, RETURN_PERMISSION) and filter_crafts(crafts, request, RETURN_PERMISSION, "pk").exists():
+        return "warehouse"
+    return None
 
 
 def week_end(today: date) -> date:

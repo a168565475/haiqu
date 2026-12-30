@@ -16,9 +16,10 @@ class Entry:
     key: str  # 'outsourcing.printing'
     group: str  # 'outsourcing'
     title: str  # '丝印'
-    permission: str
+    permission: str | tuple[str, ...]  # 几条里有一条就行
     todo_sources: tuple[str, ...] = ()  # 入口上的数字取哪几个待办来源
     visible: Callable[[Request], bool] | None = None  # 有权限以外再问一句
+    scope: Callable[[Request], str] | None = None  # 这个人要换一条路取数时，告诉手机是哪条；照常取的是空
 
 
 # 分组和先后照电脑端菜单
@@ -41,15 +42,25 @@ def _visible(entry, request) -> bool:
         return False
 
 
+def _permitted(entry, request) -> bool:
+    codes = entry.permission if isinstance(entry.permission, tuple) else (entry.permission,)
+    return any(has_permission(request, code) for code in codes)
+
+
 def allowed_entries(request) -> list[Entry]:
-    return [entry for entry in ENTRIES if has_permission(request, entry.permission) and _visible(entry, request)]
+    return [entry for entry in ENTRIES if _permitted(entry, request) and _visible(entry, request)]
+
+
+def _shown(entry, request) -> dict:
+    scope = entry.scope(request) if entry.scope else ""
+    return {"key": entry.key, "title": entry.title, **({"scope": scope} if scope else {})}
 
 
 def entries_for(request) -> list[dict]:
     allowed = allowed_entries(request)
     groups = [
         {"key": key, "title": title,
-         "entries": [{"key": entry.key, "title": entry.title} for entry in allowed if entry.group == key]}
+         "entries": [_shown(entry, request) for entry in allowed if entry.group == key]}
         for key, title in GROUPS
     ]
     return [group for group in groups if group["entries"]]

@@ -40,6 +40,8 @@ const payment = (changes: Partial<Payment>): Payment => ({
   paid_by: '',
   receipts: [],
   robot_error: '',
+  approval_error: '',
+  in_dingtalk: false,
   allowed_actions: ['approve', 'reject'],
   ...changes
 });

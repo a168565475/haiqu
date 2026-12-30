@@ -10,7 +10,7 @@ from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 
-from . import robot
+from . import approvals, robot
 from .lookup import find_or_404
 from .models import BizAdjustment, BizOrder, BizSample, BizSupplier, BuyerCompany, PaymentStatus, RobotEvent, SampleRefund
 from .orders import lock_order
@@ -37,10 +37,12 @@ def _audit(request, object_type, pk, before):
 
 @transaction.atomic
 def delete_order(request, pk):
+    """返回要告诉他的话；没有就是空的。"""
     order = lock_order(request, pk, CHANGE_ORDER)
     require_matching_etag(request, order)
     payments = list(order.payments.all())
     _check_paid(request, payments, "这张订单")
+    notice = "".join(filter(None, dict.fromkeys(approvals.revoke_for_delete(payment) for payment in payments)))
     offsets = list(order.adjustments.filter(sample__isnull=False).values_list("sample_id", flat=True))
     _audit(request, "BIZ_ORDER", order.pk, {
         "order_no": order.order_no, "status": order.status, "supplier": order.supplier.full_name if order.supplier else "",
@@ -54,6 +56,7 @@ def delete_order(request, pk):
     # 抵在这张订单上的样品费没处抵了，回到待退
     BizSample.objects.filter(pk__in=offsets).update(refund=SampleRefund.WAITING, refund_due_on=timezone.localdate(), refunded_on=None, updated_at=timezone.now())
     order.delete()
+    return notice
 
 
 @transaction.atomic

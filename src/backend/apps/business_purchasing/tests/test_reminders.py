@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from django.core.management import call_command
 from django.utils import timezone
 
-from apps.business_purchasing import reminders, robot
+from apps.business_purchasing import approvals, reminders, robot
 from apps.business_purchasing.models import BizOrder, BizReminderRule, BizSample, BizShipment
 from apps.wecom.models import NotificationEvent, NotificationRecipient
 
@@ -118,11 +118,11 @@ class ReminderTests(BusinessPurchasingCase):
         """借通知后台发；提醒出错时它照常往下跑。"""
         from apps.wecom.management.commands import process_notification_deliveries as worker
 
-        for result, logged in ((2, 0), (RuntimeError("坏了"), 2)):
-            with patch.object(reminders, "run_if_due", side_effect=[result]) as run, patch.object(robot, "send_waiting", side_effect=[1, result]) as group, patch.object(worker.logger, "exception") as log, \
+        for result, logged in ((2, 0), (RuntimeError("坏了"), 3)):
+            with patch.object(reminders, "run_if_due", side_effect=[result]) as run, patch.object(robot, "send_waiting", side_effect=[1, result]) as group, patch.object(approvals, "run", side_effect=[None, result]) as asked, patch.object(worker.logger, "exception") as log, \
                     patch.object(worker, "close_old_connections"), patch.object(worker.time, "sleep", side_effect=[None, KeyboardInterrupt]):
                 call_command("process_notification_deliveries", watch=True, execute=True, stdout=StringIO())
-            self.assertEqual((run.call_count, group.call_count, log.call_count), (1, 2, logged))
+            self.assertEqual((run.call_count, group.call_count, asked.call_count, log.call_count), (1, 2, 2, logged))
 
     def test_off_means_nothing_is_sent(self):
         self.active(timezone.localdate() + timedelta(days=3))

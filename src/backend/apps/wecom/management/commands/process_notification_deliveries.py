@@ -72,7 +72,7 @@ class Command(BaseCommand):
                 if reminded_at is None or time.monotonic() - reminded_at >= REMINDER_INTERVAL:
                     reminded_at = time.monotonic()
                     self._daily_reminders()
-                self._sample_fees_to_group()
+                self._dingtalk()
                 config = WeComConfig.objects.first()
                 if config is None or not config.enabled or not configuration_complete(config):
                     if not waiting_configuration:
@@ -98,14 +98,19 @@ class Command(BaseCommand):
         except Exception:
             logger.exception("业务采购提醒这一轮没跑成，下一轮再试")
 
-    def _sample_fees_to_group(self):
-        """业务采购的样品费申请发到钉钉群，也借这个进程。"""
+    def _dingtalk(self):
+        """业务采购发钉钉群、发起和查询钉钉审批，也借这个进程。"""
         from apps.business_purchasing.robot import send_waiting
         try:
             if sent := send_waiting():
                 self.stdout.write(f"发到钉钉群 {sent} 条。")
         except Exception:
             logger.exception("钉钉群消息这一轮没发成，下一轮再试")
+        from apps.business_purchasing.approvals import run
+        try:
+            run()
+        except Exception:
+            logger.exception("钉钉审批这一轮没跑成，下一轮再试")
 
     def _process_batch(self, options, *, delivery_ids, watch=False):
         limit = options["limit"]

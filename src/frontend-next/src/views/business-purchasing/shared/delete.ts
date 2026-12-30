@@ -32,6 +32,7 @@ export function orderDeleteLines(order: OrderDetail): string[] {
   const together = counts.filter(([count]) => count).map(([count, label]) => `${count} ${label}`);
   return [
     together.length ? `一起删掉：${together.join('、')}` : '',
+    payments.some(row => row.in_dingtalk && row.status === 'PENDING') ? '钉钉里正在批的付款会一起撤销' : '',
     paidLine(payments.filter(row => row.status === 'PAID').reduce((sum, row) => sum + Number(row.amount), 0)),
     adjustments.some(row => row.fixed) ? '抵在这张订单上的样品费会回到“待退”' : ''
   ].filter(Boolean);
@@ -63,7 +64,8 @@ export const removeOrder = (id: string) =>
       return false;
     }
     if (!(await confirmDelete(`删除订单 ${data.order_no || '（没填订单号）'}？`, orderDeleteLines(data)))) return false;
-    await deleteBizOrder(id, etag);
+    const left = await deleteBizOrder(id, etag);
+    if (left) ElMessage.warning({ message: left.data.notice, duration: 10000, showClose: true });
     return true;
   });
 

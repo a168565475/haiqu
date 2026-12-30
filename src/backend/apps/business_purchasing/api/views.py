@@ -14,7 +14,7 @@ from apps.core.api.pagination import StandardPageNumberPagination
 from apps.core.api.permissions import HasActiveEmployee
 from apps.organizations.models import Employee
 
-from .. import deletion, files, orders, payments, phrases, records, reminders, robot, samples, selectors, settings_services, suppliers
+from .. import approvals, deletion, files, orders, payments, phrases, records, reminders, robot, samples, selectors, settings_services, suppliers
 from ..contract_pdf import build_contract_pdf
 from ..contract_xlsx import build_contract_xlsx
 from ..contracts import contract_filename, contract_snapshot, generate_contract, save_original, snapshot_images
@@ -32,7 +32,7 @@ from ..staff import business_staff
 from ..workbench import workbench
 from . import output
 from .serializers import (
-    RECORD_SERIALIZERS, AliasesWriteSerializer, ApplyPaymentSerializer, ApplySampleFeeSerializer, ApproversSerializer, BuyerWriteSerializer,
+    RECORD_SERIALIZERS, AliasesWriteSerializer, ApplyPaymentSerializer, ApprovalFormSerializer, DingPeopleSerializer, ApplySampleFeeSerializer, ApproversSerializer, BuyerWriteSerializer,
     LastPriceQuerySerializer, OrderQuerySerializer, OrderWriteSerializer, OriginalSerializer, PaymentQuerySerializer, PaySerializer, PhraseSerializer,
     ReasonSerializer, ReminderRuleSerializer, RobotSerializer, SampleQuerySerializer, SampleWriteSerializer, SupplierQuerySerializer, SupplierWriteSerializer, TemplateWriteSerializer,
     UploadSerializer,
@@ -100,7 +100,7 @@ class SupplierViewSet(BaseViewSet):
 class SettingsViewSet(BaseViewSet):
     queryset = BuyerCompany.objects.none()
     serializer_class = BuyerWriteSerializer
-    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "approvers", "reminders", "send_reminders", "robot", "try_robot", "add_phrase", "phrase"), MANAGE_SETTINGS),
+    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "approvers", "reminders", "send_reminders", "robot", "try_robot", "approval_form", "read_approval_form", "approval_people", "add_phrase", "phrase"), MANAGE_SETTINGS),
                       "options": ANY}
 
     @action(detail=False, methods=["get"], url_path="settings")
@@ -177,6 +177,27 @@ class SettingsViewSet(BaseViewSet):
         if request.method == "PUT":
             robot.save(request, **self.checked(RobotSerializer, request.data))
         return self.reply(robot.payload())
+
+    @extend_schema(request=ApprovalFormSerializer)
+    @action(detail=False, methods=["get", "put"], url_path="approval-form")
+    def approval_form(self, request):
+        """货款走哪张钉钉审批单，每个格子填什么。"""
+        if request.method == "PUT":
+            approvals.save(request, **self.checked(ApprovalFormSerializer, request.data))
+        return self.reply(approvals.payload())
+
+    @extend_schema(request=None)
+    @action(detail=False, methods=["post"], url_path="approval-form/read")
+    def read_approval_form(self, request):
+        approvals.read_form(request)
+        return self.reply(approvals.payload())
+
+    @extend_schema(request=DingPeopleSerializer)
+    @action(detail=False, methods=["put"], url_path="approval-people")
+    def approval_people(self, request):
+        """申请人的钉钉手机号；存完马上去钉钉核对。"""
+        approvals.save_people(request, self.checked(DingPeopleSerializer, request.data)["people"])
+        return self.reply({"missing": approvals.find_people(), **approvals.payload()})
 
     @extend_schema(request=None)
     @action(detail=False, methods=["post"], url_path="robot/test")
@@ -269,8 +290,8 @@ class OrderViewSet(BaseViewSet):
         return self.show(orders.save_order(request, self.checked(OrderWriteSerializer, request.data), pk))
 
     def destroy(self, request, pk=None):
-        deletion.delete_order(request, pk)
-        return Response(status=204)
+        notice = deletion.delete_order(request, pk)
+        return self.reply({"notice": notice}) if notice else Response(status=204)
 
     @action(detail=True, methods=["get"], url_path="copy")
     def copy(self, request, pk=None):

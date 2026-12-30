@@ -1,7 +1,7 @@
 """接口返回的样子。"""
 from apps.core.api.concurrency import etag_for_instance
 
-from .. import robot
+from .. import approvals, robot
 from ..contracts import contract_outdated
 from ..deletion import may_delete
 from ..files import file_payload
@@ -197,6 +197,7 @@ def payment_payload(request, payment):
     # 审批的人要看得到打给谁；其他没有权限的人只看后四位
     full = can(request, PAY) or can(request, SUPPLIER_ACCOUNT) or (payment.status == PaymentStatus.PENDING and is_approver(request))
     payee = payment.payee
+    approval_label, approval_error = approvals.state(payment)
     actions = ["approve", "reject"] if may_decide(request, payment) else []
     if can(request, PAY):
         actions += {PaymentStatus.APPROVED: ["pay"], PaymentStatus.PAID: ["undo"]}.get(payment.status, [])
@@ -204,7 +205,7 @@ def payment_payload(request, payment):
     actions += ["resend"] if may_resend(request, payment) else []
     return {
         "id": str(payment.pk), "etag": etag_for_instance(payment), "kind": payment.kind, "kind_label": payment.get_kind_display(),
-        "status": payment.status, "status_label": payment.get_status_display(), "amount": str(payment.amount), "note": payment.note,
+        "status": payment.status, "status_label": approval_label or payment.get_status_display(), "amount": str(payment.amount), "note": payment.note,
         "warnings": payment.warnings, "order_id": str(order.pk) if order else None, "sample_id": str(sample.pk) if sample else None,
         "source_no": order.order_no if order else sample.sample_no,
         "product_name": "、".join(product.name for product in order.products.all()) if order else sample.name,
@@ -214,7 +215,8 @@ def payment_payload(request, payment):
                   "number": payee.get("number", "") if full else mask(payee.get("number", ""))},
         "applied_by": payment.applied_by.display_name, "applied_at": payment.created_at,
         "decided_by": payment.decided_by.display_name if payment.decided_by else "", "decided_at": payment.decided_at, "reason": payment.reason,
-        "robot_error": robot.failure(payment), "paid_on": payment.paid_on, "paid_by": payment.paid_by.display_name if payment.paid_by else "",
+        "robot_error": robot.failure(payment), "approval_error": approval_error, "in_dingtalk": payment.channel == approvals.CHANNEL,
+        "paid_on": payment.paid_on, "paid_by": payment.paid_by.display_name if payment.paid_by else "",
         "receipts": [file_payload(file) for file in payment.receipts.all()], "allowed_actions": actions,
     }
 

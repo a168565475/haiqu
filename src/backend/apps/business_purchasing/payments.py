@@ -1,4 +1,6 @@
-"""付款：申请、审批、财务登记。钱由人在银行付，这里只记。样品费不审批，申请了就等付款。
+"""付款：申请、审批、财务登记。钱由人在银行付，这里只记。
+
+样品费不审批，申请了就等付款；定金、尾款在设置里打开了钉钉审批的，去钉钉里批（approvals.py），没打开的在 ERP 里批。
 
 先锁订单或样品单，再锁付款，两个人同时申请尾款也不会超过欠的数。
 """
@@ -11,7 +13,7 @@ from apps.core.api.concurrency import require_matching_etag
 from apps.core.api.exceptions import Conflict
 from apps.core.audit import write_audit_log
 
-from . import robot
+from . import approvals, robot
 from .files import claim_file
 from .idempotency import claim
 from .ledger import order_ledger
@@ -24,7 +26,7 @@ OPEN = (PaymentStatus.PENDING, PaymentStatus.APPROVED)
 
 
 def loaded(queryset):
-    return queryset.select_related("order__supplier", "order__buyer", "sample__supplier", "applied_by", "decided_by", "paid_by").prefetch_related(
+    return queryset.select_related("order__supplier", "order__buyer", "sample__supplier", "applied_by", "decided_by", "paid_by", "approval").prefetch_related(
         "receipts", "order__products", "robot_messages")
 
 
@@ -84,8 +86,14 @@ def apply_for_order(request, pk, data):
     if data["amount"] > book.available:
         waiting = f"，另有 {book.in_flight:,.2f} 已经申请" if book.in_flight else ""
         raise ValidationError({"amount": f"最多还能申请 {book.available:,.2f}{waiting}。"})
-    _create(request, mutation, source={"order": order}, supplier_id=order.supplier_id, account=data["account"], kind=data["kind"],
-            amount=data["amount"], note=data["note"].strip(), warnings=order_warnings(data["kind"], order, book))
+    form = approvals.ready_form()
+    if form:
+        approvals.check_applicant(request.employee)
+    payment = _create(request, mutation, source={"order": order}, supplier_id=order.supplier_id, account=data["account"], kind=data["kind"],
+                      amount=data["amount"], note=data["note"].strip(), warnings=order_warnings(data["kind"], order, book),
+                      channel=approvals.CHANNEL if form else "ERP")
+    if form:
+        approvals.submit(form, payment, order, book, request.employee)
 
 
 @transaction.atomic
@@ -143,6 +151,8 @@ def record_decision(payment, *, approved, employee, reason="", external_id=""):
 def decide(request, pk, *, approved, reason=""):
     payment = _locked(request, pk)
     _expect(payment, PaymentStatus.PENDING, "再审批")
+    if payment.channel != "ERP":
+        raise Conflict("这笔在钉钉里批，这里不能批。")
     if not may_decide(request, payment):
         raise PermissionDenied("自己申请的要由别人批。" if is_approver(request) else "你不在审批人名单里。")
     if not approved and not reason.strip():
@@ -165,6 +175,8 @@ def withdraw(request, pk):
         raise Conflict(f"这笔付款{payment.get_status_display()}，不能撤回。")
     if not may_withdraw(request, payment):
         raise PermissionDenied("只有申请人和这张单子的负责人能撤回。")
+    if payment.status == PaymentStatus.PENDING and payment.channel == approvals.CHANNEL:
+        approvals.revoke(payment, f"{request.employee.display_name} 在 ERP 里撤回了")
     payment.status = PaymentStatus.WITHDRAWN
     payment.save()
     _audit(request, payment, "WITHDRAW")
@@ -190,12 +202,20 @@ def pay(request, pk, *, paid_on, file_ids):
 
 
 def may_resend(request, payment):
-    return bool(robot.failure(payment)) and (can(request, PAY) or may_withdraw(request, payment))
+    return bool(robot.failure(payment) or approvals.state(payment)[1]) and (can(request, PAY) or may_withdraw(request, payment))
 
 
 def resend(request, pk):
     payment = find_or_404(loaded(visible_payments(request)), "笔付款", pk=pk)
-    robot.resend(request, payment, allowed=can(request, PAY) or may_withdraw(request, payment))
+    allowed = can(request, PAY) or may_withdraw(request, payment)
+    if payment.sample_id:
+        return robot.resend(request, payment, allowed=allowed)
+    if not allowed:
+        raise PermissionDenied("当前账号没有执行此操作的权限。")
+    with transaction.atomic():
+        payment = _locked(request, pk, check_etag=False)
+        approvals.resend(payment, payment.order, order_ledger(payment.order_id))
+        _audit(request, payment, "RESEND_TO_DINGTALK")
 
 
 @transaction.atomic

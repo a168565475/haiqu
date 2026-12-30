@@ -91,6 +91,39 @@ export interface ReminderRule {
   missed: string[];
 }
 
+/** 审批单上的一个格子；表格里还有格子 */
+export interface ApprovalField {
+  key: string;
+  name: string;
+  component: string;
+  required: boolean;
+  options: string[];
+  fillable: boolean;
+  children?: ApprovalField[];
+}
+export interface ApprovalRule {
+  source: string;
+  text?: string;
+  choices?: Record<string, string>;
+}
+/** 货款走哪张钉钉审批单；密钥不回显 */
+export interface ApprovalSetting {
+  enabled: boolean;
+  client_id: string;
+  configured: boolean;
+  process_code: string;
+  form_name: string;
+  fields: ApprovalField[];
+  mapping: Record<string, ApprovalRule>;
+  /** 还差什么才能打开 */
+  problems: string[];
+  sources: { key: string; label: string }[];
+  /** 每种格子能填什么 */
+  allowed: Record<string, string[]>;
+  people: { employee_id: string; name: string; mobile: string; found: boolean }[];
+  failure: { order_no: string; error: string; at: string } | null;
+}
+
 /** 样品费发到哪个钉钉群；地址和密钥不回显 */
 export interface RobotSetting {
   enabled: boolean;
@@ -211,6 +244,9 @@ export interface Payment {
   receipts: BizFile[];
   /** 没发到钉钉群的原因 */
   robot_error: string;
+  /** 没发到钉钉审批的原因 */
+  approval_error: string;
+  in_dingtalk: boolean;
   allowed_actions: PaymentAction[];
 }
 

@@ -144,11 +144,19 @@ onMounted(list.load);
         <template #default="{ row }">
           <p v-if="row.note">{{ row.note }}</p>
           <p v-if="row.warnings.length" class="text-12px text-warning">{{ row.warnings.join('；') }}</p>
+          <p v-if="row.approval_error" class="text-12px text-danger">没发到钉钉：{{ row.approval_error }}</p>
+          <p v-if="row.in_dingtalk && row.status === 'PENDING' && !row.approval_error" class="text-12px text-secondary">
+            {{ row.status_label }}
+          </p>
           <p v-if="row.robot_error" class="text-12px text-danger">没发到钉钉群：{{ row.robot_error }}</p>
-          <p v-if="row.reason" class="text-12px text-danger">{{ row.decided_by }}退回：{{ row.reason }}</p>
+          <p v-if="row.reason" class="text-12px text-danger">
+            {{ row.status === 'REJECTED' ? `${row.decided_by || '钉钉'}退回：` : '' }}{{ row.reason }}
+          </p>
         </template>
       </ElTableColumn>
-      <ElTableColumn v-if="status === 'APPROVED' || status === 'PAID'" label="批的人" prop="decided_by" width="90" />
+      <ElTableColumn v-if="status === 'APPROVED' || status === 'PAID'" label="批的人" width="90">
+        <template #default="{ row }">{{ row.decided_by || (row.in_dingtalk ? '钉钉' : '') }}</template>
+      </ElTableColumn>
       <ElTableColumn v-if="status === 'PAID'" label="付款日期" width="110">
         <template #default="{ row }">{{ formatDate(row.paid_on) }}</template>
       </ElTableColumn>
@@ -182,7 +190,7 @@ onMounted(list.load);
               </ElButton>
               <ElButton v-else-if="action === 'undo'" size="small" @click="undo(row)">登记错了</ElButton>
               <ElButton v-else size="small" :loading="busy === row.id + action" @click="act(row, action)">
-                {{ action === 'resend' ? '重发到群' : '撤回' }}
+                {{ action === 'withdraw' ? '撤回' : row.approval_error ? '重发到钉钉' : '重发到群' }}
               </ElButton>
             </template>
           </div>

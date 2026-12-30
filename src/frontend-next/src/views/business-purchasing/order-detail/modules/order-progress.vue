@@ -32,7 +32,9 @@ function isLive(payment: Payment) {
 const paymentNote = (row: Payment) =>
   [
     row.paid_on && `${formatDate(row.paid_on)} 付`,
-    row.status === 'REJECTED' && `${row.decided_by}：${row.reason}`,
+    row.status === 'REJECTED' && `${row.decided_by || '钉钉'}：${row.reason}`,
+    row.status === 'WITHDRAWN' && row.reason,
+    row.approval_error && `没发到钉钉：${row.approval_error}`,
     row.note
   ]
     .filter(Boolean)

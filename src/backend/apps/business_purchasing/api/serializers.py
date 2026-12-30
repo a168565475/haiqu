@@ -302,6 +302,28 @@ class SampleQuerySerializer(serializers.Serializer):
     fee = serializers.ChoiceField(choices=["UNPAID", "PAID"], required=False)
 
 
+class ApprovalFormSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    client_id = serializers.CharField(allow_blank=True, max_length=100)
+    secret = serializers.CharField(required=False, default="", allow_blank=True, max_length=200, write_only=True)
+    process_code = serializers.CharField(allow_blank=True, max_length=100)
+    mapping = serializers.DictField(child=serializers.DictField(), default=dict)
+
+
+class DingPersonSerializer(serializers.Serializer):
+    employee_id = serializers.UUIDField()
+    mobile = serializers.RegexField(r"^(1\d{10}|\+\d{1,4}-\d{5,15})$", error_messages={"invalid": "手机号不对，要 11 位数字。"})
+
+    def validate_employee_id(self, value):
+        if not Employee.objects.filter(pk=value, archived_at__isnull=True).exists():
+            raise serializers.ValidationError("有员工不存在，请刷新后重试。")
+        return value
+
+
+class DingPeopleSerializer(serializers.Serializer):
+    people = DingPersonSerializer(many=True, max_length=200)
+
+
 class RobotSerializer(serializers.Serializer):
     enabled = serializers.BooleanField()
     webhook = serializers.CharField(required=False, allow_blank=True, max_length=500, write_only=True)

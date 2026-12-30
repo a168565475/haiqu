@@ -1,6 +1,7 @@
 import type { AxiosResponse } from 'axios';
 import { createClientUuid } from '@/utils/clientUuid';
 import type {
+  ApprovalSetting,
   BizFile,
   BizOptions,
   BizPage,
@@ -92,7 +93,9 @@ export const createBizOrder = async (body: object, key: string) =>
   versioned(await apiClient.post<Data<OrderDetail>>(`${root}orders/`, body, once(key)));
 export const updateBizOrder = async (id: string, body: object, etag: string) =>
   versioned(await apiClient.put<Data<OrderDetail>>(`${root}orders/${id}/`, body, match(etag)));
-export const deleteBizOrder = (id: string, etag: string) => apiClient.delete(`${root}orders/${id}/`, match(etag));
+/** 返回要告诉他的话，没有就是空的 */
+export const deleteBizOrder = async (id: string, etag: string) =>
+  (await apiClient.delete<Data<{ notice: string }> | ''>(`${root}orders/${id}/`, match(etag))).data || null;
 export const generateBizContract = async (id: string, etag: string) =>
   versioned(await apiClient.post<Data<OrderDetail>>(`${root}orders/${id}/contracts/`, {}, match(etag)));
 export const changeBizOrder = async (
@@ -146,6 +149,14 @@ export const createBizSample = async (body: Body, key: string) =>
 export const updateBizSample = async (sample: Sample, body: Body) =>
   (await apiClient.put<Data<Sample>>(`${root}samples/${sample.id}/`, body, match(sample.etag))).data.data;
 export const deleteBizSample = (sample: Sample) => apiClient.delete(`${root}samples/${sample.id}/`, match(sample.etag));
+export const fetchApprovalForm = () => read<ApprovalSetting>('approval-form/');
+export const saveApprovalForm = async (
+  body: Pick<ApprovalSetting, 'enabled' | 'client_id' | 'process_code' | 'mapping'> & { secret: string }
+) => (await apiClient.put<Data<ApprovalSetting>>(`${root}approval-form/`, body)).data.data;
+export const readApprovalForm = async () =>
+  (await apiClient.post<Data<ApprovalSetting>>(`${root}approval-form/read/`)).data.data;
+export const saveApprovalPeople = async (people: { employee_id: string; mobile: string }[]) =>
+  (await apiClient.put<Data<ApprovalSetting & { missing: string[] }>>(`${root}approval-people/`, { people })).data.data;
 export const fetchRobot = () => read<RobotSetting>('robot/');
 export const saveRobot = async (body: { enabled: boolean; webhook: string; secret: string }) =>
   (await apiClient.put<Data<RobotSetting>>(`${root}robot/`, body)).data.data;

@@ -572,3 +572,66 @@ class BizRobotMessage(TimeStampedModel):
         ordering = ["created_at", "id"]
         default_permissions = ()
         indexes = [models.Index(fields=["status", "created_at"], name="biz_robot_message_queue")]
+
+
+class BizApprovalForm(TimeStampedModel):
+    """货款走客户自己的钉钉审批，只有一条：用哪个应用、哪张审批单、每个格子填什么。"""
+
+    enabled = models.BooleanField(default=False)
+    client_id = models.CharField(max_length=100, blank=True)
+    secret_ciphertext = models.TextField(blank=True)
+    process_code = models.CharField("审批单的模板编号", max_length=100, blank=True)
+    form_name = models.CharField(max_length=200, blank=True)
+    # 从钉钉读来的格子，和每个格子填 ERP 的什么
+    fields = models.JSONField(default=list, blank=True)
+    mapping = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "biz_approval_form"
+        default_permissions = ()
+
+
+class BizDingPerson(TimeStampedModel):
+    """申请人在钉钉里是谁。按手机号去钉钉查，查到了记下来。"""
+
+    employee = models.OneToOneField("organizations.Employee", on_delete=models.CASCADE, related_name="+")
+    mobile = models.CharField(max_length=30)
+    ding_user = models.CharField(max_length=100, blank=True)
+    ding_department = models.CharField(max_length=50, blank=True)
+
+    class Meta:
+        db_table = "biz_ding_person"
+        default_permissions = ()
+
+
+class ApprovalStatus(models.TextChoices):
+    WAITING = "WAITING", "等着发到钉钉"
+    SENDING = "SENDING", "正在发"
+    RUNNING = "RUNNING", "钉钉审批中"
+    FINISHED = "FINISHED", "有结果了"
+    FAILED = "FAILED", "没发成"
+
+
+class BizApproval(TimeStampedModel):
+    """一笔付款在钉钉里的那张审批单。填什么在申请那一刻定下来；订单删了，还没撤掉的照样去撤。"""
+
+    payment = models.OneToOneField(BizPayment, null=True, blank=True, on_delete=models.SET_NULL, related_name="approval")
+    status = models.CharField(max_length=20, choices=ApprovalStatus.choices, default=ApprovalStatus.WAITING)
+    process_code = models.CharField(max_length=100)
+    applicant = _employee(null=False)
+    # 要填的格子 [{"name", "value"}]；联系人、部门两种格子发的时候才知道填什么
+    values = models.JSONField(default=list)
+    instance_id = models.CharField(max_length=100, blank=True)
+    # 上次发完没等到回答：先去钉钉查有没有这张，没有再发，免得批两张
+    unsure_since = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    checked_at = models.DateTimeField(null=True, blank=True)
+    error = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        db_table = "biz_approval"
+        ordering = ["created_at", "id"]
+        default_permissions = ()
+        indexes = [models.Index(fields=["status", "created_at"], name="biz_approval_queue")]
+        constraints = [models.UniqueConstraint(fields=["instance_id"], condition=~Q(instance_id=""), name="biz_approval_instance_unique")]

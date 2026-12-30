@@ -72,8 +72,10 @@ onMounted(load);
         :placeholder="robot.configured ? '已经填好，要换才填' : ''"
       />
     </ElFormItem>
-    <ElButton type="primary" :loading="saving" @click="save">保存</ElButton>
-    <ElButton v-if="robot.configured" :loading="trying" @click="tryOut">发一条试试</ElButton>
+    <div class="panel-buttons">
+      <ElButton type="primary" :loading="saving" @click="save">保存</ElButton>
+      <ElButton v-if="robot.configured" :loading="trying" @click="tryOut">发一条试试</ElButton>
+    </div>
     <p v-if="robot.last && !robot.last.sent" class="last-failure mt-16px">
       {{ formatDateTime(robot.last.at) }}
       “{{ robot.last.title }}”没发出去：{{ robot.last.error }}
@@ -82,6 +84,15 @@ onMounted(load);
 </template>
 
 <style scoped lang="scss">
+.panel-buttons {
+  display: flex;
+  gap: 8px;
+
+  .el-button {
+    margin-left: 0;
+  }
+}
+
 .last-failure {
   color: var(--erp-color-danger);
 }

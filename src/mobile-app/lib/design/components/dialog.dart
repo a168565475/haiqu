@@ -9,6 +9,9 @@ enum DialogAnswer { accept, reject }
 
 /// 弹一句话出来，点外面不会关。只有一个按钮的，按手机的返回键也能关；
 /// 两个按钮的必须选一个。
+///
+/// 给了 [onAccept] 时，按蓝的先去办它，办的时候两个按钮都按不动：回来是空的
+/// 才关；回来一句话就不关，按钮上面用红字写出来，还能再按。
 Future<DialogAnswer?> showAppDialog(
   BuildContext context, {
   required String title,
@@ -16,6 +19,7 @@ Future<DialogAnswer?> showAppDialog(
   String? text,
   String? reject,
   required String accept,
+  Future<String?> Function()? onAccept,
 }) => showGeneralDialog<DialogAnswer>(
   context: context,
   barrierColor: context.tokens.shade,
@@ -26,19 +30,70 @@ Future<DialogAnswer?> showAppDialog(
       translation: const Offset(0, -0.04),
       child: PopScope(
         canPop: reject == null,
-        child: AppDialog(
-          title: title,
-          strong: strong,
-          text: text,
-          reject: reject,
-          onReject: () => Navigator.pop(context, DialogAnswer.reject),
-          accept: accept,
-          onAccept: () => Navigator.pop(context, DialogAnswer.accept),
+        child: _Asking(
+          onAccept: onAccept,
+          builder: (note, onReject, onAccept) => AppDialog(
+            title: title,
+            strong: strong,
+            text: text,
+            note: note,
+            reject: reject,
+            onReject: onReject,
+            accept: accept,
+            onAccept: onAccept,
+          ),
         ),
       ),
     ),
   ),
 );
+
+/// 记着弹出来的这一次办到哪了。
+class _Asking extends StatefulWidget {
+  const _Asking({required this.onAccept, required this.builder});
+
+  final Future<String?> Function()? onAccept;
+  final Widget Function(
+    String? note,
+    VoidCallback? onReject,
+    VoidCallback? onAccept,
+  )
+  builder;
+
+  @override
+  State<_Asking> createState() => _AskingState();
+}
+
+class _AskingState extends State<_Asking> {
+  bool _busy = false;
+  String? _note;
+
+  void _close(DialogAnswer answer) => Navigator.pop(context, answer);
+
+  Future<void> _accept() async {
+    final onAccept = widget.onAccept;
+    if (onAccept != null) {
+      setState(() => _busy = true);
+      final note = await onAccept();
+      if (!mounted) return;
+      if (note != null) {
+        setState(() {
+          _busy = false;
+          _note = note;
+        });
+        return;
+      }
+    }
+    _close(DialogAnswer.accept);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(
+    _note,
+    _busy ? null : () => _close(DialogAnswer.reject),
+    _busy ? null : _accept,
+  );
+}
 
 /// `.dlg`：标题，黑字一行，灰字一段，一个或两个按钮。
 class AppDialog extends StatelessWidget {
@@ -47,6 +102,7 @@ class AppDialog extends StatelessWidget {
     required this.title,
     this.strong,
     this.text,
+    this.note,
     this.reject,
     this.onReject,
     required this.accept,
@@ -57,11 +113,16 @@ class AppDialog extends StatelessWidget {
   final String? strong;
   final String? text;
 
+  /// 按钮上面的一句红字，如没收到结果。
+  final String? note;
+
   /// 左边灰的按钮，没有就只有一个蓝的。
   final String? reject;
   final VoidCallback? onReject;
   final String accept;
-  final VoidCallback onAccept;
+
+  /// 空的就是按不动，和主按钮一样变淡。
+  final VoidCallback? onAccept;
 
   @override
   Widget build(BuildContext context) {
@@ -90,6 +151,13 @@ class AppDialog extends StatelessWidget {
                 SizedBox(height: tokens.space.dialogText),
               if (strong != null) _words(context, strong!, strong: true),
               if (text != null) _words(context, text!, strong: false),
+              if (note != null) ...[
+                SizedBox(height: tokens.space.dialogText),
+                Label(
+                  note!,
+                  style: tokens.text.note.copyWith(color: tokens.red),
+                ),
+              ],
               SizedBox(height: tokens.space.dialogButtons),
               Row(
                 spacing: tokens.space.dialogButtonGap,
@@ -107,7 +175,7 @@ class AppDialog extends StatelessWidget {
                     accept,
                     onAccept,
                     ink: tokens.paper,
-                    fill: tokens.accent,
+                    fill: onAccept == null ? tokens.accentOff : tokens.accent,
                   ),
                 ],
               ),

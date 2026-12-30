@@ -24,33 +24,48 @@ import '../../support/todo.dart';
 const offline = SocketException('断网');
 
 void main() {
-  final store = PendingPickupStore();
+  late PendingPickupStore store;
+
+  setUp(() {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    FlutterSecureStorage.setMockInitialValues({});
+    store = PendingPickupStore();
+  });
 
   test(
-    'the store keeps one pending pickup across restarts and clears it',
+    'the store keeps a pending pickup across restarts and clears it',
     () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
-      FlutterSecureStorage.setMockInitialValues({});
-      expect(await store.read(), isNull);
-      await store.write(pendingPickup(person: '3'));
+      expect(await store.read('7'), isNull);
       await store.write(pendingPickup());
-      final read = (await PendingPickupStore().read())!;
+      final read = (await PendingPickupStore().read('7'))!;
       expect(read.toJson(), pendingPickup().toJson());
       expect(read.draft.toBody(), pendingPickup().draft.toBody());
       // 只删说的那一笔：后来又存了一笔的，不能被上一笔的结果删掉。
-      await store.clear('别的编号');
-      expect(await store.read(), isNotNull);
-      await store.clear('r-1');
-      expect(await store.read(), isNull);
-      expect(await PendingPickupStore().read(), isNull);
+      await store.clear(pendingPickup(requestId: '别的编号'));
+      expect(await store.read('7'), isNotNull);
+      await store.clear(pendingPickup());
+      expect(await store.read('7'), isNull);
+      expect(await PendingPickupStore().read('7'), isNull);
     },
   );
 
+  test('everybody has their own', () async {
+    await store.write(pendingPickup());
+    await store.write(pendingPickup(person: '8', requestId: 'r-8'));
+    for (final phone in [store, PendingPickupStore()]) {
+      expect((await phone.read('7'))?.draft.requestId, 'r-1');
+      expect((await phone.read('8'))?.draft.requestId, 'r-8');
+      expect(await phone.read('9'), isNull);
+    }
+    await store.clear(pendingPickup(person: '8', requestId: 'r-8'));
+    expect(await store.read('8'), isNull);
+    expect(await store.read('7'), isNotNull);
+  });
+
   test('a damaged record counts as none', () async {
-    TestWidgetsFlutterBinding.ensureInitialized();
     for (final damaged in ['', '{', '[]', '{"person": 7}']) {
-      FlutterSecureStorage.setMockInitialValues({'pending_pickup': damaged});
-      expect(await store.read(), isNull);
+      FlutterSecureStorage.setMockInitialValues({'pending_pickup:7': damaged});
+      expect(await store.read('7'), isNull);
     }
   });
 
@@ -106,7 +121,7 @@ void main() {
       await tester.tap(find.text('知道了'));
       await tester.settle();
       expect(find.byType(AppDialog), findsNothing);
-      expect(await store.read(), isNull);
+      expect(await store.read('7'), isNull);
     },
   );
 
@@ -130,7 +145,7 @@ void main() {
       final sent = server.last(dispatch);
       expect(sent.body, pendingPickup().draft.toBody());
       expect(sent.headers['If-Match'], '"s-0101-v3"');
-      expect(await store.read(), isNull);
+      expect(await store.read('7'), isNull);
       expect(find.byType(PickupDonePage), findsOneWidget);
 
       // 完成回丝印单，再返回才是待办。
@@ -147,20 +162,108 @@ void main() {
     await tester.tap(find.text('不登记了'));
     await tester.settle();
     expect(find.byType(AppDialog), findsNothing);
-    expect(await store.read(), isNull);
+    expect(await store.read('7'), isNull);
     expect(server.count(dispatch), 0);
   });
 
-  testWidgets('without an answer again it stays stored and nothing is shown', (
+  group('no answer again', () {
+    const red = '没收到结果，再按一次不会登记重复';
+
+    /// 打开 App，弹出来以后按“再登记一次”，又没收到结果。
+    Future<FakeAdapter> again(WidgetTester tester) async {
+      final server = await open(tester, dataReply({'registered': false}));
+      server.on(dispatch, offline);
+      await tester.tap(find.text('再登记一次'));
+      await tester.settle();
+      return server;
+    }
+
+    testWidgets(
+      'the dialog stays with the red line, and can be pressed again',
+      (tester) async {
+        final server = await again(tester);
+        expect(dialog(tester).title, '上次那一笔没登记上');
+        expect(dialog(tester).note, red);
+        expect(await store.read('7'), isNotNull);
+        await tester.settleImages();
+        await expectShot(tester, screen, 'page_todo_pending_pickup_unknown');
+
+        server.replace(dispatch, dataReply({}));
+        await tester.tap(find.text('再登记一次'));
+        await tester.settle();
+        expect(find.byType(AppDialog), findsNothing);
+        expect(find.byType(PickupDonePage), findsOneWidget);
+        final bodies = [for (final sent in server.all(dispatch)) sent.body];
+        expect(bodies, [
+          pendingPickup().draft.toBody(),
+          pendingPickup().draft.toBody(),
+        ]);
+        expect(await store.read('7'), isNull);
+      },
+    );
+
+    testWidgets('neither button works while it is on its way', (tester) async {
+      final server = await open(tester, dataReply({'registered': false}));
+      final answer = Completer<Object>();
+      server.on(dispatch, answer.future);
+      await tester.tap(find.text('再登记一次'));
+      await tester.pump();
+      await tester.tap(find.text('再登记一次'), warnIfMissed: false);
+      await tester.tap(find.text('不登记了'), warnIfMissed: false);
+      await tester.settle();
+      expect(server.count(dispatch), 1);
+      expect(find.byType(AppDialog), findsOneWidget);
+      answer.complete(dataReply({}));
+      await tester.settle();
+      expect(find.byType(PickupDonePage), findsOneWidget);
+    });
+
+    testWidgets('不登记了 forgets it when it really did not land', (tester) async {
+      await again(tester);
+      await tester.tap(find.text('不登记了'));
+      await tester.settle();
+      expect(find.byType(AppDialog), findsNothing);
+      expect(await store.read('7'), isNull);
+    });
+
+    testWidgets('不登记了 says so when it had landed after all', (tester) async {
+      final server = await again(tester);
+      server.replace(pickupResult('r-1'), dataReply({'registered': true}));
+      await tester.tap(find.text('不登记了'));
+      await tester.settle();
+      expect(dialog(tester).title, '上次那一笔已经登记上了');
+      await tester.tap(find.text('知道了'));
+      await tester.settle();
+      expect(find.byType(AppDialog), findsNothing);
+      expect(await store.read('7'), isNull);
+    });
+
+    testWidgets('不登记了 without a connection keeps it for the next time', (
+      tester,
+    ) async {
+      final server = await again(tester);
+      server.replace(pickupResult('r-1'), offline);
+      await tester.tap(find.text('不登记了'));
+      await tester.settle();
+      expect(find.byType(AppDialog), findsNothing);
+      expect(await store.read('7'), isNotNull);
+    });
+  });
+
+  testWidgets('a pickup voided meanwhile says so and is forgotten', (
     tester,
   ) async {
+    const voided = '这一笔已被作废，请重新登记。';
     final server = await open(tester, dataReply({'registered': false}));
-    server.on(dispatch, offline);
+    server.on(dispatch, FakeReply(409, json: errorBody(voided)));
     await tester.tap(find.text('再登记一次'));
     await tester.settle();
+    expect((dialog(tester).title, dialog(tester).text), ('没登记上', voided));
+    expect(dialog(tester).reject, isNull);
+    await tester.tap(find.text('知道了'));
+    await tester.settle();
     expect(find.byType(AppDialog), findsNothing);
-    expect(find.byType(TodoPage), findsOneWidget);
-    expect(await store.read(), isNotNull);
+    expect(await store.read('7'), isNull);
   });
 
   testWidgets('a refusal says why and forgets it', (tester) async {
@@ -172,7 +275,7 @@ void main() {
     await tester.tap(find.text('知道了'));
     await tester.settle();
     expect(find.byType(AppDialog), findsNothing);
-    expect(await store.read(), isNull);
+    expect(await store.read('7'), isNull);
   });
 
   testWidgets(
@@ -182,7 +285,7 @@ void main() {
       final server = await open(tester, offline);
       expect(server.count(pickupResult('r-1')), 1);
       expect(find.byType(AppDialog), findsNothing);
-      expect(await store.read(), isNotNull);
+      expect(await store.read('7'), isNotNull);
     },
   );
 
@@ -220,7 +323,7 @@ void main() {
       );
       expect(server.count(pickupResult('r-1')), 0);
       expect(find.byType(AppDialog), findsNothing);
-      expect((await store.read())?.person, '8');
+      expect(await store.read('8'), isNotNull);
     },
   );
 }

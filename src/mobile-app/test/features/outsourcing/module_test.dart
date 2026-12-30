@@ -53,7 +53,7 @@ void main() {
     return server;
   }
 
-  int craft(WidgetTester tester) =>
+  int? craft(WidgetTester tester) =>
       tester.widget<SubTabs>(find.byType(SubTabs)).selected;
 
   bool onlyOverdue(WidgetTester tester) =>

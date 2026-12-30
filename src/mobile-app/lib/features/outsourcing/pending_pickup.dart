@@ -45,19 +45,20 @@ class PendingPickup {
   };
 }
 
-/// 存在手机上，关掉 App 也还在，一次只存一笔。
+/// 存在手机上，关掉 App 也还在。各人存各人的，一个人只存一笔。
 class PendingPickupStore {
   static const _store = SecureStore();
-  static const _key = 'pending_pickup';
 
   /// 有的手机密钥库是坏的，存不进去也不报错：至少在关掉 App 之前记得。
-  PendingPickup? _remembered;
+  final _remembered = <String, PendingPickup>{};
+
+  static String _key(String person) => 'pending_pickup:$person';
 
   /// 存坏了就当没有。
-  Future<PendingPickup?> read() async {
-    if (_remembered != null) return _remembered;
+  Future<PendingPickup?> read(String person) async {
+    if (_remembered[person] case final pending?) return pending;
     try {
-      final saved = jsonDecode(await _store.read(_key) ?? 'null');
+      final saved = jsonDecode(await _store.read(_key(person)) ?? 'null');
       return saved == null ? null : PendingPickup.fromJson(saved as Json);
     } on FormatException {
       return null;
@@ -67,15 +68,17 @@ class PendingPickupStore {
   }
 
   Future<void> write(PendingPickup pending) {
-    _remembered = pending;
-    return _store.write(_key, jsonEncode(pending.toJson()));
+    _remembered[pending.person] = pending;
+    return _store.write(_key(pending.person), jsonEncode(pending.toJson()));
   }
 
-  /// 弄清楚了，删掉。后来又存了别的一笔时，那一笔不动。
-  Future<void> clear(String requestId) async {
-    if ((await read())?.draft.requestId != requestId) return;
-    _remembered = null;
-    await _store.delete(_key);
+  /// 弄清楚了，删掉。这个人后来又存了别的一笔时，那一笔不动。
+  Future<void> clear(PendingPickup pending) async {
+    final person = pending.person;
+    final stored = await read(person);
+    if (stored?.draft.requestId != pending.draft.requestId) return;
+    _remembered.remove(person);
+    await _store.delete(_key(person));
   }
 }
 
@@ -202,58 +205,65 @@ Future<PendingOutcome> _resolve(
   final session = ref.read(sessionProvider.notifier);
 
   await sender.settled;
-  final pending = await store.read();
-  if (pending == null) return PendingOutcome.clear;
-
+  final PendingPickup? pending;
   final bool registered;
   try {
     // 打开时没连上的，这时还不知道是谁。
     await session.ensureKnown();
     if (!context.mounted) return PendingOutcome.unknown;
-    if (pending.person != signedInPerson(ref)) return PendingOutcome.clear;
+    final person = signedInPerson(ref);
+    if (person == null) return PendingOutcome.unknown;
+    pending = await store.read(person);
+    if (pending == null) return PendingOutcome.clear;
     registered = await fetchPickupResult(api, pending.draft.requestId);
   } catch (_) {
     return PendingOutcome.unknown;
   }
   if (!context.mounted) return PendingOutcome.unknown;
-
-  final summary = pending.summary;
-  final answer = await showAppDialog(
-    context,
-    title: registered
-        ? OutsourcingStrings.lastRegistered
-        : OutsourcingStrings.lastNotRegistered,
-    strong: OutsourcingStrings.lastWhat(
-      '${summary.productName} ${summary.colorName}'.trim(),
-      OutsourcingStrings.pickedUp(summary.total, summary.unit),
-    ),
-    text: OutsourcingStrings.lastWhere(
-      summary.fromFactory,
-      summary.toFactories,
-      summary.date,
-    ),
-    reject: registered ? null : OutsourcingStrings.giveUp,
-    accept: registered ? OutsourcingStrings.ok : OutsourcingStrings.again,
-  );
-  if (registered || answer == DialogAnswer.reject) {
-    await store.clear(pending.draft.requestId);
+  if (registered) {
+    await _showRegistered(context, pending.summary);
+    await store.clear(pending);
     return PendingOutcome.clear;
   }
+
+  PickupAnswer? result;
+  final asked = pending;
+  final answer = await _showLast(
+    context,
+    pending.summary,
+    title: OutsourcingStrings.lastNotRegistered,
+    reject: OutsourcingStrings.giveUp,
+    accept: OutsourcingStrings.again,
+    onAccept: () async {
+      final answer = result = await sender.send(asked, again: true);
+      return answer is PickupUnknown ? OutsourcingStrings.noAnswer : null;
+    },
+  );
   // 弹着的时候退出了登录，没有选。
   if (answer == null || !context.mounted) return PendingOutcome.unknown;
 
-  final result = await sender.send(pending, again: true);
-  if (!context.mounted || result is PickupUnknown) {
-    return PendingOutcome.unknown;
+  if (answer == DialogAnswer.reject && result != null) {
+    // 刚才那一下也许登上了，弄清楚才能不要。
+    final bool landed;
+    try {
+      landed = await fetchPickupResult(api, pending.draft.requestId);
+    } catch (_) {
+      return PendingOutcome.unknown;
+    }
+    if (landed) {
+      if (!context.mounted) return PendingOutcome.unknown;
+      await _showRegistered(context, pending.summary);
+    }
   }
-  await store.clear(pending.draft.requestId);
-  if (!context.mounted) return PendingOutcome.clear;
-  if (result is PickupRefused) {
-    await showNotRegistered(context, result.error);
+  await store.clear(pending);
+  if (answer == DialogAnswer.reject) return PendingOutcome.clear;
+  if (!context.mounted) return PendingOutcome.registered;
+  if (result case PickupRefused(:final error)) {
+    await showNotRegistered(context, error);
     return PendingOutcome.clear;
   }
   final done = PickupDonePage(
-    summary: summary,
+    summary: pending.summary,
     printingOrderId: pending.printingOrderId,
   );
   if (show != null) {
@@ -265,6 +275,39 @@ Future<PendingOutcome> _resolve(
   }
   return PendingOutcome.registered;
 }
+
+Future<void> _showRegistered(BuildContext context, PickupSummary summary) =>
+    _showLast(
+      context,
+      summary,
+      title: OutsourcingStrings.lastRegistered,
+      accept: OutsourcingStrings.ok,
+    );
+
+/// “上次那一笔”的弹窗，下面写着是哪一笔。
+Future<DialogAnswer?> _showLast(
+  BuildContext context,
+  PickupSummary summary, {
+  required String title,
+  String? reject,
+  required String accept,
+  Future<String?> Function()? onAccept,
+}) => showAppDialog(
+  context,
+  title: title,
+  strong: OutsourcingStrings.lastWhat(
+    '${summary.productName} ${summary.colorName}'.trim(),
+    OutsourcingStrings.pickedUp(summary.total, summary.unit),
+  ),
+  text: OutsourcingStrings.lastWhere(
+    summary.fromFactory,
+    summary.toFactories,
+    summary.date,
+  ),
+  reject: reject,
+  accept: accept,
+  onAccept: onAccept,
+);
 
 /// 服务器不让登记：弹出它说的那句话。
 Future<void> showNotRegistered(BuildContext context, ApiError error) =>

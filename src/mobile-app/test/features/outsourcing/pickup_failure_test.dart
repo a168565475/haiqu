@@ -30,7 +30,7 @@ extension on FakeAdapter {
 
 void main() {
   /// 手机上存着的那一笔。
-  Future<PendingPickup?> stored() => PendingPickupStore().read();
+  Future<PendingPickup?> stored() => PendingPickupStore().read('7');
 
   /// 填好 1000 件，按“登记拉货”，得到 [reply]。
   Future<FakeAdapter> submitDrawn(WidgetTester tester, Object reply) async {
@@ -472,6 +472,35 @@ void main() {
   });
 
   group('没收到结果以后又被拒', () {
+    testWidgets(
+      'a pickup voided meanwhile says so, then a new one can go out',
+      (tester) async {
+        const voided = '这一笔已被作废，请重新登记。';
+        final server = await submitDrawn(tester, offline);
+        server
+          ..replace(dispatch, FakeReply(409, json: errorBody(voided)))
+          ..on(
+            pickupResult(server.requestId),
+            dataReply({'registered': false}),
+          );
+        await tester.submit();
+        expect(tester.widget<AppDialog>(find.byType(AppDialog)).text, voided);
+        expect(await stored(), isNull);
+        await tester.tap(find.text('知道了'));
+        await tester.settle();
+
+        server.replace(dispatch, dataReply({}));
+        await tester.submit();
+        final ids = [
+          for (final request in server.all(dispatch))
+            (request.body! as Map<String, dynamic>)['client_request_id'],
+        ];
+        expect(ids[1], ids[0]);
+        expect(ids[2], isNot(ids[0]));
+        expect(find.byType(PickupDonePage), findsOneWidget);
+      },
+    );
+
     testWidgets('it asks whether the first one landed before believing it', (
       tester,
     ) async {

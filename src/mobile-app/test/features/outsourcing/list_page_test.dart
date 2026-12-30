@@ -28,7 +28,7 @@ void main() {
       (item.title, item.count),
   ];
 
-  int selected(WidgetTester tester) =>
+  int? selected(WidgetTester tester) =>
       tester.widget<SubTabs>(find.byType(SubTabs)).selected;
 
   bool chipOn(WidgetTester tester) =>
@@ -126,6 +126,74 @@ void main() {
     await tester.openOver(serve(), const OutsourcingListPage(overdue: true));
     expect(chipOn(tester), isTrue);
     expect(tabs(tester), [('丝印', 2), ('车缝', 1)]);
+  });
+
+  group('from 超期没回 on the board', () {
+    /// 只有车缝有超期的；[printing] 为真时丝印也有了。
+    ReplyTo late({bool Function()? printing}) => (request) {
+      final has =
+          request.query['craft_id'] == 'c-sew' || (printing?.call() ?? false);
+      return pageReply([if (has) sewingRow(overdue: 2)]);
+    };
+
+    testWidgets('it opens on the first craft that has overdue orders', (
+      tester,
+    ) async {
+      await tester.openOver(
+        serve(late()),
+        const OutsourcingListPage(overdue: true),
+      );
+      expect(tabs(tester), [('丝印', 0), ('车缝', 1)]);
+      expect(selected(tester), 1);
+      expect(chipOn(tester), isTrue);
+      expect(find.byType(OrderTicket), findsOneWidget);
+    });
+
+    testWidgets('when printing has some it stays on printing', (tester) async {
+      await tester.openOver(serve(), const OutsourcingListPage(overdue: true));
+      expect(tabs(tester), [('丝印', 2), ('车缝', 1)]);
+      expect(selected(tester), 0);
+    });
+
+    testWidgets('when none has any it is the first craft', (tester) async {
+      await tester.openOver(
+        serve(pageReply([])),
+        const OutsourcingListPage(overdue: true),
+      );
+      expect(selected(tester), 0);
+      expect(find.text('没有超期的'), findsOneWidget);
+    });
+
+    testWidgets('no craft is underlined before it is known which', (
+      tester,
+    ) async {
+      final answer = Completer<Object>();
+      await tester.openOver(
+        serve(answer.future),
+        const OutsourcingListPage(overdue: true),
+      );
+      expect(selected(tester), isNull);
+      // 等不及先点了的，听他的。
+      await tester.tap(craftTab('丝印'));
+      await tester.pump();
+      answer.complete(pageReply([]));
+      await tester.settle();
+      expect(selected(tester), 0);
+    });
+
+    testWidgets('it does not jump to another craft later', (tester) async {
+      var printing = false;
+      await tester.openOver(
+        serve(late(printing: () => printing)),
+        const OutsourcingListPage(overdue: true),
+      );
+      printing = true;
+      await tester.tap(find.byType(OrderTicket));
+      await tester.settle();
+      await tester.goBack();
+      expect(tabs(tester), [('丝印', 1), ('车缝', 1)]);
+      expect(selected(tester), 1);
+    });
   });
 
   testWidgets('an answer that comes late does not undo a newer one', (

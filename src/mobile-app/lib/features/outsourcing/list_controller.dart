@@ -24,7 +24,15 @@ class OrderListController extends ChangeNotifier {
   List<Craft> get crafts => _crafts ?? const [];
 
   /// 这个标签下的单子；还没取到，或者没取成，是空的。
-  OrderFeed? feedOf(int craft) => _feeds.elementAtOrNull(craft);
+  OrderFeed? feedOf(int? craft) =>
+      craft == null ? null : _feeds.elementAtOrNull(craft);
+
+  /// 第一个有单子的标签；都没有就是第一个，还没取到是空的。
+  int? get firstWithOrders {
+    if (_feeds.isEmpty || _feeds.contains(null)) return null;
+    final index = _feeds.indexWhere((feed) => feed!.total > 0);
+    return index < 0 ? 0 : index;
+  }
 
   @override
   void dispose() {
@@ -68,9 +76,9 @@ class OrderListController extends ChangeNotifier {
   }
 
   /// 滑到底时调。没取成不说，再往下滑会再取。
-  Future<void> more(int craft) async {
+  Future<void> more(int? craft) async {
     final feed = feedOf(craft);
-    if (feed == null || !feed.hasMore || _gettingMore) return;
+    if (craft == null || feed == null || !feed.hasMore || _gettingMore) return;
     _gettingMore = true;
     try {
       final longer = await feed.more();

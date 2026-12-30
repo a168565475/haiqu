@@ -24,7 +24,9 @@ class SubTabs extends StatelessWidget {
   });
 
   final List<SubTab> items;
-  final int selected;
+
+  /// 还不知道开哪个时是空的，一个都不加下划线。
+  final int? selected;
   final ValueChanged<int> onTap;
 
   @override

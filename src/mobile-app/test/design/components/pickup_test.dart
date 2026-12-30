@@ -211,6 +211,40 @@ void main() {
     await expectShot(tester, components, 'done_header');
   });
 
+  testWidgets('a dialog that tries stays open until it knows', (tester) async {
+    DialogAnswer? answer;
+    final notes = <String?>['没收到结果', null];
+    tester.usePhone();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: testTheme(),
+        home: Builder(
+          builder: (context) => LinkText(
+            '打开',
+            onTap: () async => answer = await showAppDialog(
+              context,
+              title: '上次那一笔没登记上',
+              reject: '不登记了',
+              accept: '再登记一次',
+              onAccept: () async => notes.removeAt(0),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pump();
+    await tester.tap(find.text('再登记一次'));
+    await tester.pump();
+    final note = tester.widget<Text>(find.text('没收到结果'));
+    expect(note.style?.color, tokens.red);
+    expect(answer, isNull);
+    await tester.tap(find.text('再登记一次'));
+    await tester.pump();
+    expect(find.byType(AppDialog), findsNothing);
+    expect(answer, DialogAnswer.accept);
+  });
+
   testWidgets('the two dialogs', (tester) async {
     await tester.pumpComponents([
       AppDialog(

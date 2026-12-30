@@ -174,7 +174,7 @@ class _PickupPageState extends ConsumerState<PickupPage> {
       _form.sendingEnded(answered: false);
       return;
     }
-    await store.clear(pending.draft.requestId);
+    await store.clear(pending);
     if (!mounted) return;
     if (answer is PickupRefused) {
       _unanswered = null;

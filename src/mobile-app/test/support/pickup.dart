@@ -37,36 +37,41 @@ final drawnTargets = [
 ];
 
 /// 没收到结果就关了的一笔，照设计稿 `13` 右。登录的人在测试里是 7 号。
-PendingPickup pendingPickup({String person = '7'}) => PendingPickup(
-  person: person,
-  printingOrderId: 'p-0147',
-  draft: PickupDraft(
-    requestId: 'r-1',
-    planId: 's-0101',
-    etag: '"s-0101-v3"',
-    merged: false,
-    date: DateTime(2026, 12, 29),
-    remark: '',
-    quantities: {'c-1': 800, 'c-2': 200},
-    printLineIds: {'c-1': 'l-1', 'c-2': 'l-2'},
-  ),
-  summary: PickupSummary(
-    productName: '露营椅',
-    colorName: '卡其',
-    taskNumber: 'SC-2612-0158',
-    fromFactory: '永兴丝印',
-    toFactories: '顺发车缝',
-    orderNumber: 'CF-2612-0101',
-    unit: '件',
-    date: DateTime(2026, 12, 29),
-    total: 1000,
-    lines: const [(name: '坐布', quantity: 800), (name: '扶手套', quantity: 200)],
-  ),
-);
+PendingPickup pendingPickup({String person = '7', String requestId = 'r-1'}) =>
+    PendingPickup(
+      person: person,
+      printingOrderId: 'p-0147',
+      draft: PickupDraft(
+        requestId: requestId,
+        planId: 's-0101',
+        etag: '"s-0101-v3"',
+        merged: false,
+        date: DateTime(2026, 12, 29),
+        remark: '',
+        quantities: {'c-1': 800, 'c-2': 200},
+        printLineIds: {'c-1': 'l-1', 'c-2': 'l-2'},
+      ),
+      summary: PickupSummary(
+        productName: '露营椅',
+        colorName: '卡其',
+        taskNumber: 'SC-2612-0158',
+        fromFactory: '永兴丝印',
+        toFactories: '顺发车缝',
+        orderNumber: 'CF-2612-0101',
+        unit: '件',
+        date: DateTime(2026, 12, 29),
+        total: 1000,
+        lines: const [
+          (name: '坐布', quantity: 800),
+          (name: '扶手套', quantity: 200),
+        ],
+      ),
+    );
 
 /// 手机上存着 [pending] 时，安全存储里的样子。
 Map<String, String> storedPickup(PendingPickup? pending) => {
-  if (pending != null) 'pending_pickup': jsonEncode(pending.toJson()),
+  if (pending != null)
+    'pending_pickup:${pending.person}': jsonEncode(pending.toJson()),
 };
 
 /// 登记拉货这一页在测试里怎么填、怎么看。

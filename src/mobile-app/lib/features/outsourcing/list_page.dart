@@ -22,7 +22,8 @@ class OutsourcingListPage extends ConsumerStatefulWidget {
     this.overdue = false,
   });
 
-  /// 一进来在哪个工艺；没给，或者这个人看不到，就是第一个。
+  /// 一进来在哪个工艺；这个人看不到就是第一个。没给时看 [overdue]：
+  /// 只看超期的开第一个有超期单的，不然点了看板却说没有超期的；别的开第一个。
   final String? initialCode;
 
   /// 一进来“只看超期”勾没勾。
@@ -41,13 +42,24 @@ class _OutsourcingListPageState extends ConsumerState<OutsourcingListPage> {
   final _scroll = ScrollController();
   late String? _code = widget.initialCode;
 
-  int get _selected =>
-      max(0, _list.crafts.indexWhere((craft) => craft.code == _code));
+  /// 还不知道该开哪个时是空的。
+  int? get _selected => _code == null && widget.overdue
+      ? null
+      : max(0, _list.crafts.indexWhere((craft) => craft.code == _code));
 
   @override
   void initState() {
     super.initState();
+    if (_code == null && widget.overdue) _list.addListener(_settleCraft);
     unawaited(_list.load());
+  }
+
+  /// 第一次取到以后定下来，后来数变了也不跳走。
+  void _settleCraft() {
+    final first = _list.firstWithOrders;
+    if (_code == null && first == null) return;
+    _list.removeListener(_settleCraft);
+    if (_code == null) setState(() => _code = _list.crafts[first!].code);
   }
 
   @override

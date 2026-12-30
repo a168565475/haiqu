@@ -65,9 +65,9 @@ class UnifiedOrderFilters(serializers.Serializer):
 
 
 def still_open(orders):
-    """没结束：一张单，或者一张合单的几款。全在本厂做的不算。"""
-    return (any(order.status in OPEN_STATUSES for order in orders)
-            and any(order.source_snapshot.get('sewing_part_assignments', {}).get('has_external', True) for order in orders))
+    """没结束：一张单，或者一张合单的几款里还有要等外厂回货的。全在本厂做的那几款不算。"""
+    return any(order.status in OPEN_STATUSES
+               and order.source_snapshot.get('sewing_part_assignments', {}).get('has_external', True) for order in orders)
 
 
 def overdue_days(due, is_open):
@@ -182,9 +182,8 @@ def _tube_candidates(request, filters, *, queryset, detail_access=None):
     result = visible.filter(group_key__in=matched_keys, pk=Subquery(representative.values('pk')[:1]))
     # 交期按列表行上显示的那张算；没结束和 still_open 同一条规矩，合单看整组。
     if filters.get('open_only'):
-        members = visible.filter(group_key=OuterRef('group_key'))
-        result = result.filter(Exists(members.filter(status__in=OPEN_STATUSES)),
-                               Exists(members.exclude(source_snapshot__contains=IN_HOUSE)))
+        result = result.filter(Exists(visible.filter(group_key=OuterRef('group_key'), status__in=OPEN_STATUSES)
+                                      .exclude(source_snapshot__contains=IN_HOUSE)))
     if filters.get('due_from'):
         result = result.filter(expected_return_date__gte=filters['due_from'])
     if filters.get('due_to'):

@@ -129,15 +129,23 @@ class UnifiedDueFilterTests(SewingGroupFixture, APITestCase):
         self.assertEqual([self.rows()[pk]['overdue_days'] for pk in (inside, outside)], [0, 3])  # 不筛的时候还列着
         self.assertEqual(self.client.get(f'{BASE}{inside}/').data['data']['overdue_days'], 0)
 
-    def test_a_merged_order_leaves_only_when_every_colour_is_done_in_house(self):
-        both = self.order(-2, 'PENDING_DISPATCH')
-        self.in_house(both, self.order(-2, 'PENDING_DISPATCH', sewing_group_id=both))
-        one = self.order(-2, 'PENDING_DISPATCH')
-        self.order(-2, 'PENDING_DISPATCH', sewing_group_id=one)
-        self.in_house(one)
-        self.assertEqual(set(self.rows(open_only='true')), {one})
+    def test_a_merged_order_is_waited_for_while_an_outside_colour_is_due(self):
+        """在本厂做的那几款不算：没有一款还在等外厂回货，整张就不算没结束。"""
+        def merged(inside_status, *others):
+            root = self.order(-2, inside_status)
+            for status, inside in others:
+                member = self.order(-2, status, sewing_group_id=root)
+                if inside:
+                    self.in_house(member)
+            self.in_house(root)
+            return root
+        all_inside = merged('PENDING_DISPATCH', ('PENDING_DISPATCH', True))
+        waiting = merged('PENDING_DISPATCH', ('PENDING_DISPATCH', False), ('COMPLETED', False))
+        all_back = merged('PENDING_DISPATCH', ('COMPLETED', False), ('COMPLETED', False))
+        for filters in ({'open_only': 'true'}, {'overdue': 'true'}):
+            self.assertEqual(set(self.rows(**filters)), {waiting})
         rows = self.rows()
-        self.assertEqual([rows[pk]['overdue_days'] for pk in (both, one)], [0, 2])
+        self.assertEqual([rows[pk]['overdue_days'] for pk in (all_inside, waiting, all_back)], [0, 2, 0])
 
     def test_internal_keys_narrow_by_date_and_craft(self):
         early, middle, late = self.order(-1), self.order(0), self.order(5)

@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/session.dart';
 import '../../core/strings.dart';
 import '../../design/components/components.dart';
+import 'order_view.dart';
 import 'outsourcing_api.dart';
 import 'strings.dart';
 
@@ -19,10 +21,45 @@ final sewingOrderProvider = FutureProvider.family<SewingOrder, String>(
   retry: (_, _) => null,
 );
 
-/// 重取一张单，取完才算完。取不到不抛错，页面自己会显示“没连上”。
-Future<void> reloadOrder<T>(WidgetRef ref, FutureProvider<T> order) async {
-  ref.invalidate(order);
-  await ref.read(order.future).then((_) {}, onError: (_) {});
+/// 整张单：合单的把每一款都取回来，有一款没取到就算没取到。
+final wholePrintingOrderProvider =
+    FutureProvider.family<WholeOrder<PrintingOrder>, String>(
+      (ref, id) => _whole(ref, id, printingOrderProvider.call),
+      isAutoDispose: true,
+      retry: (_, _) => null,
+    );
+
+final wholeSewingOrderProvider =
+    FutureProvider.family<WholeOrder<SewingOrder>, String>(
+      (ref, id) => _whole(ref, id, sewingOrderProvider.call),
+      isAutoDispose: true,
+      retry: (_, _) => null,
+    );
+
+Future<WholeOrder<T>> _whole<T extends OrderDetails>(
+  Ref ref,
+  String id,
+  FutureProvider<T> Function(String id) one,
+) async {
+  final opened = await ref.watch(one(id).future);
+  if (opened.colors.length < 2) return WholeOrder([opened]);
+  return WholeOrder(
+    await Future.wait([
+      for (final color in opened.colors) ref.watch(one(color.id).future),
+    ]),
+  );
+}
+
+/// 重取，取完才算完。取不到不抛错，页面自己会显示“没连上”。
+///
+/// [orders] 是一款一款取的那一组，开着的都重取；[shown] 是页面上看着的。
+Future<void> reloadOrders<T>(
+  WidgetRef ref, {
+  required ProviderOrFamily orders,
+  required FutureProvider<T> shown,
+}) async {
+  ref.invalidate(orders);
+  await ref.read(shown.future).then((_) {}, onError: (_) {});
 }
 
 /// 丝印单、车缝单共用的架子：下拉重取，取不到时“没连上”。
@@ -61,6 +98,39 @@ class OrderDetail<T> extends StatelessWidget {
             actionLabel: CommonStrings.retry,
             onAction: reload,
           ),
+      ],
+    );
+  }
+}
+
+/// 合单的整单页：头是整单的，下面每个颜色一张，点了进它自己的单子页。
+class ColorTickets<T extends OrderDetails> extends StatelessWidget {
+  const ColorTickets({
+    super.key,
+    required this.hero,
+    required this.order,
+    required this.onOpen,
+  });
+
+  final OrderHero hero;
+  final WholeOrder<T> order;
+  final ValueChanged<String> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        hero,
+        TicketList(
+          title: OutsourcingStrings.colors,
+          children: [
+            for (final part in order.parts)
+              part.head.colorTicket(
+                order.nameOf(part),
+                onTap: () => onOpen(part.head.id),
+              ),
+          ],
+        ),
       ],
     );
   }

@@ -135,6 +135,83 @@ void main() {
     expect((row.done, row.outOf), (310, 650));
   });
 
+  group('several colours merged into one order', () {
+    test('a row is named by the product and how many colours', () async {
+      final row = await only(mergedRow(sewingRow(), sewingShades));
+      expect((row.productName, row.colorName), ('露营椅', '3 色'));
+      // 数本来就是整单的。
+      expect((row.done, row.outOf), (1800, 2400));
+    });
+
+    test('different products read as the first one and how many', () async {
+      final row = await only(
+        mergedRow(sewingRow(), [
+          ...sewingShades,
+          shade('s-4', '灰', 0, 10, product: '折叠桌布套'),
+        ]),
+      );
+      expect((row.productName, row.colorName), ('露营椅', '等 4 款'));
+    });
+
+    test('an order of one product keeps its colour', () async {
+      final row = await only({
+        ...sewingRow(),
+        'product_count': 1,
+        'sewing_products': <Object>[],
+      });
+      expect((row.productName, row.colorName), ('露营椅', '卡其'));
+    });
+
+    WholeOrder<SewingOrder> whole(List<Shade> shades) => WholeOrder([
+      for (final shade in shades)
+        SewingOrder.fromJson(
+          jsonDecode(jsonEncode(shadeDetail(shade, shades)))
+              as Map<String, dynamic>,
+        ),
+    ]);
+
+    test('the whole adds its colours up', () {
+      final order = whole(sewingShades);
+      expect(order.merged, isTrue);
+      expect((order.head.done, order.head.outOf), (2400, 4400));
+      expect(order.missing, 2000);
+      expect((order.head.productName, order.head.colorName), ('露营椅', '3 色'));
+      expect(order.head.taskNumber, 'SC-2612-0158');
+      expect(order.head.factoryNames, ['顺发车缝', '陈师傅']);
+    });
+
+    test('its due date is the earliest of the colours still open', () {
+      final open = whole(sewingShades).head;
+      expect((open.dueDate, open.overdueDays), (DateTime(2026, 12, 28), 1));
+
+      final late = whole([
+        sewingShades[0],
+        shade('s-2', '军绿', 1200, 1200, due: '2026-12-28', status: 'COMPLETED'),
+        sewingShades[2],
+      ]).head;
+      expect((late.dueDate, late.overdueDays), (DateTime(2027, 1, 2), 0));
+      expect(late.ended, isFalse);
+    });
+
+    test('it has ended when every colour has', () {
+      Shade ended(String id, String status) =>
+          shade(id, id, 1, 1, status: status);
+      final done = whole([ended('a', 'COMPLETED'), ended('b', 'CANCELLED')]);
+      expect((done.head.ended, done.head.cancelled), (true, false));
+      final gone = whole([ended('a', 'CANCELLED'), ended('b', 'CANCELLED')]);
+      expect(gone.head.cancelled, isTrue);
+    });
+
+    test('one order alone is itself', () async {
+      server.replace(sewing, dataReply(sewingDetail()));
+      final only = await fetchSewingOrder(api, 's-0158');
+      final order = WholeOrder([only]);
+      expect(order.merged, isFalse);
+      expect(order.head, same(only.head));
+      expect(order.missing, 600);
+    });
+  });
+
   test('an order without a due date has none', () async {
     final row = await only({...printingRow(), 'delivery_date': null});
     expect(row.dueDate, isNull);

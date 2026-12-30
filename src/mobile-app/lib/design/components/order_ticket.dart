@@ -95,6 +95,8 @@ class OrderTicket extends StatelessWidget {
 
   final String name;
   final String soft;
+
+  /// 单号；空的就不显示，如合单里的一个颜色。
   final String number;
   final String factories;
   final int done;
@@ -165,7 +167,8 @@ class OrderTicket extends StatelessWidget {
             child: Row(
               spacing: tokens.space.ticketMetaGap,
               children: [
-                Num(number, style: tokens.text.rowNumber, color: tokens.t2),
+                if (number.isNotEmpty)
+                  Num(number, style: tokens.text.rowNumber, color: tokens.t2),
                 Flexible(
                   child: Label(
                     factories,

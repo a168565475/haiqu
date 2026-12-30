@@ -377,3 +377,142 @@ Object drawnOrders(SentRequest request) {
       ? pageReply(overdue ? drawnPrintingRows.sublist(0, 2) : drawnPrintingRows)
       : pageReply([sewingRow()], total: overdue ? 1 : 4);
 }
+
+/// 合单里的一款：编号、产品、颜色、做了多少、一共多少、哪天交、超几天、加工厂。
+typedef Shade = ({
+  String id,
+  String product,
+  String color,
+  int done,
+  int outOf,
+  String due,
+  int overdue,
+  String status,
+  List<String> factories,
+});
+
+Shade shade(
+  String id,
+  String color,
+  int done,
+  int outOf, {
+  String product = '露营椅',
+  String due = '2027-01-02',
+  int overdue = 0,
+  String status = 'PROCESSING',
+  List<String> factories = const ['顺发车缝'],
+}) => (
+  id: id,
+  product: product,
+  color: color,
+  done: done,
+  outOf: outOf,
+  due: due,
+  overdue: overdue,
+  status: status,
+  factories: factories,
+);
+
+/// 露营椅三个颜色合成一张，编的。
+final sewingShades = [
+  shade('s-1', '卡其', 1800, 2400, factories: ['顺发车缝', '陈师傅']),
+  shade('s-2', '军绿', 600, 1200, due: '2026-12-28', overdue: 1),
+  shade('s-3', '黑', 0, 800, due: '2027-01-06', factories: ['陈师傅']),
+];
+final printingShades = [
+  shade('p-1', '卡其', 1450, 3000, factories: ['永兴丝印', '宏达印花']),
+  shade(
+    'p-2',
+    '军绿',
+    1200,
+    1200,
+    due: '2026-12-28',
+    overdue: 1,
+    factories: ['永兴丝印'],
+  ),
+  shade('p-3', '黑', 0, 800, due: '2027-01-06', factories: ['宏达印花']),
+];
+
+List<Map<String, Object?>> _members(List<Shade> shades) => [
+  for (final shade in shades)
+    {
+      'id': shade.id,
+      'order_number': 'CF-2612-0101',
+      'status': shade.status,
+      'product_name': shade.product,
+      'product_color_display': shade.color,
+      'etag': '"${shade.id}"',
+    },
+];
+
+/// 列表里合单的一行：名字是代表那一款的，数是整单的。
+Map<String, Object?> mergedRow(Map<String, Object?> row, List<Shade> shades) =>
+    {
+      ...row,
+      'id': shades.first.id,
+      'product_count': shades.length,
+      'sewing_products': _members(shades),
+    };
+
+/// 合单里一款自己的详情，各行都是整数，加起来是 [Shade] 里的数。
+Map<String, Object?> shadeDetail(
+  Shade shade,
+  List<Shade> shades, {
+  bool printing = false,
+  bool canPickup = false,
+}) {
+  final base = printing ? printingDetail(canPickup: canPickup) : sewingDetail();
+  final count = shade.factories.length;
+  return {
+    ...base,
+    'id': shade.id,
+    'product_name': shade.product,
+    'color': shade.color,
+    'task_number': 'SC-2612-0158',
+    'expected_return_date': shade.due,
+    'overdue_days': shade.overdue,
+    'status': shade.status,
+    'sewing_group_id': shades.first.id,
+    'sewing_products': _members(shades),
+    'lines': [
+      for (final (index, factory) in shade.factories.indexed)
+        {
+          'part_name': '部位${index + 1}',
+          'factory_name': factory,
+          'bom_quantity': '${shade.outOf ~/ count}',
+          'dispatched_quantity': printing ? '${shade.outOf ~/ count}' : '0',
+          'received_quantity': '${shade.done ~/ count}',
+          'transferred_quantity': '0',
+          'receivable_quantity': printing
+              ? '${(shade.outOf - shade.done) ~/ count}'
+              : '0',
+        },
+    ],
+  };
+}
+
+String printingOf(String id) => 'GET /api/v1/cut-piece-printing-orders/$id/';
+String sewingOf(String id) => 'GET /api/v1/tube-outsourcing-orders/$id/';
+
+extension MergedServer on FakeAdapter {
+  /// 合单里每一款的详情都能取到。[pickable] 是能登记拉货的那几款。
+  void onShades(
+    List<Shade> shades, {
+    bool printing = false,
+    Set<String> pickable = const {},
+  }) {
+    for (final shade in shades) {
+      on(
+        printing ? printingOf(shade.id) : sewingOf(shade.id),
+        dataReply(
+          shadeDetail(
+            shade,
+            shades,
+            printing: printing,
+            canPickup: pickable.contains(shade.id),
+          ),
+        ),
+      );
+    }
+  }
+}

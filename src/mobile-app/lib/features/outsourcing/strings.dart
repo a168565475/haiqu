@@ -22,6 +22,11 @@ abstract final class OutsourcingStrings {
   static const sewingOrder = '车缝单';
   static const part = '部位';
   static const pieces = '裁片';
+  static const colors = '颜色';
+
+  /// 合单：产品一样时写几个颜色，不一样时写一共几款。
+  static String colorCount(int count) => '$count 色';
+  static String productCount(int count) => '等 $count 款';
   static const sentPieces = '发出的裁片';
   static const pickups = '拉货记录';
   static const receipts = '回货记录';

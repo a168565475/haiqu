@@ -22,7 +22,7 @@ class PickupDonePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return PopScope(
       onPopInvokedWithResult: (popped, _) {
-        if (popped) ref.invalidate(printingOrderProvider(printingOrderId));
+        if (popped) ref.invalidate(printingOrderProvider);
       },
       child: AppPage(
         header: DoneHeader(

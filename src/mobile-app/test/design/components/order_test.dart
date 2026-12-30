@@ -207,6 +207,26 @@ void main() {
     expect(bar(), tokens.green);
   });
 
+  testWidgets('a ticket without a number starts with the factories', (
+    tester,
+  ) async {
+    await tester.pumpComponents([
+      const OrderTicket(
+        name: '卡其',
+        soft: '',
+        number: '',
+        factories: '顺发车缝',
+        done: 1800,
+        outOf: 2400,
+        side: '01-02 交',
+      ),
+    ]);
+    expect(
+      tester.getTopLeft(find.text('顺发车缝')).dx,
+      tester.getTopLeft(find.text('卡其')).dx,
+    );
+  });
+
   testWidgets('a bar never runs past its end', (tester) async {
     for (final (done, outOf, part) in [
       (1300, 1200, 1.0),

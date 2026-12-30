@@ -10,6 +10,8 @@ const _sewing = '/api/v1/tube-outsourcing-orders/';
 /// 去向里的 `access` 是它的打开丝印单，别的打开车缝单。
 const printingAccess = 'CUT_PIECE_PRINTING';
 
+const _completed = 'COMPLETED', _cancelled = 'CANCELLED';
+
 typedef Json = Map<String, dynamic>;
 
 class Craft {
@@ -19,6 +21,37 @@ class Craft {
   final String name;
   final String code;
 }
+
+/// 几个颜色合成一张的单（合单）里的一款。
+class OrderColor {
+  OrderColor({required this.id, required this.product, required this.color});
+
+  factory OrderColor.fromJson(Json json) => OrderColor(
+    id: json['id'] as String,
+    product: json['product_name'] as String? ?? '',
+    color: json['product_color_display'] as String? ?? '',
+  );
+
+  final String id;
+  final String product;
+  final String color;
+
+  static List<OrderColor> listOf(Json json) => [
+    for (final color in _list(json['sewing_products'] ?? const []))
+      OrderColor.fromJson(color),
+  ];
+}
+
+/// 合单怎么叫：产品都一样是“露营椅”“4 色”，不一样是第一款的名字和“等 4 款”。
+({String name, String soft}) _mergedName(List<OrderColor> colors) => (
+  name: colors.first.product,
+  soft: _sameProduct(colors)
+      ? OutsourcingStrings.colorCount(colors.length)
+      : OutsourcingStrings.productCount(colors.length),
+);
+
+bool _sameProduct(List<OrderColor> colors) =>
+    colors.every((color) => color.product == colors.first.product);
 
 /// 一张外发单：列表里的一行，也是详情的头。
 class OrderRow {
@@ -45,6 +78,8 @@ class OrderRow {
     final code = craft['outsourcing_code'] as String;
     // 待办里也是这样认的：超级管理员看裁片丝印单，列表给的是 TUBE；印在车缝好
     // 的部位上的单工艺也是丝印，却不是裁片丝印单，丝印单的接口里没有它。
+    final colors = OrderColor.listOf(json);
+    final merged = colors.length > 1 ? _mergedName(colors) : null;
     final cutPieces = _list(summary['quantity_totals'])
         .any((amount) => amount.containsKey('receivable_quantity'));
     return OrderRow(
@@ -53,8 +88,8 @@ class OrderRow {
       craftCode: code,
       craftName: craft['name'] as String,
       taskNumber: json['production_task_number'] as String,
-      productName: product['product_name'] as String? ?? '',
-      colorName: product['color_name'] as String? ?? '',
+      productName: merged?.name ?? product['product_name'] as String? ?? '',
+      colorName: merged?.soft ?? product['color_name'] as String? ?? '',
       status: json['status'] as String,
       factoryNames: (json['factory_names'] as List).cast<String>(),
       dueDate: _date(json['delivery_date']),
@@ -123,9 +158,9 @@ class OrderRow {
     'access': access,
   };
 
-  bool get cancelled => status == 'CANCELLED';
+  bool get cancelled => status == _cancelled;
 
-  bool get ended => cancelled || status == 'COMPLETED';
+  bool get ended => cancelled || status == _completed;
 }
 
 class OrderPage {
@@ -172,9 +207,74 @@ class RecordRow {
   final DateTime date;
 }
 
-class PrintingOrder {
+/// 一款的单子详情，丝印单、车缝单都是。
+abstract interface class OrderDetails {
+  OrderRow get head;
+  int get missing;
+
+  /// 和它合在一张单里的各款，含它自己；不是合单的不到两款。
+  List<OrderColor> get colors;
+}
+
+/// 整张单：不是合单的就一款，合单的几款按单子上的先后。
+class WholeOrder<T extends OrderDetails> {
+  WholeOrder(this.parts);
+
+  final List<T> parts;
+
+  bool get merged => parts.length > 1;
+
+  int get missing => _sum(parts, (part) => part.missing);
+
+  /// 数是各款加起来的，加工厂合在一起；交期看还没结束的里最早的那一款。
+  late final OrderRow head = merged ? _mergedHead() : parts.single.head;
+
+  OrderRow _mergedHead() {
+    final heads = [for (final part in parts) part.head];
+    final open = [
+      for (final head in heads)
+        if (!head.ended) head,
+    ];
+    final soonest = (open.isEmpty ? heads : open).reduce(
+      (a, b) => _before(b.dueDate, a.dueDate) ? b : a,
+    );
+    final name = _mergedName(parts.first.colors);
+    return OrderRow(
+      id: heads.first.id,
+      access: heads.first.access,
+      craftCode: heads.first.craftCode,
+      craftName: heads.first.craftName,
+      taskNumber: heads.first.taskNumber,
+      productName: name.name,
+      colorName: name.soft,
+      status: open.isNotEmpty
+          ? soonest.status
+          : heads.every((head) => head.cancelled)
+          ? _cancelled
+          : _completed,
+      factoryNames: {for (final head in heads) ...head.factoryNames}.toList(),
+      dueDate: soonest.dueDate,
+      overdueDays: soonest.overdueDays,
+      done: _sum(heads, (head) => head.done),
+      outOf: _sum(heads, (head) => head.outOf),
+    );
+  }
+
+  /// 这一款在“颜色”那一段里怎么叫：产品都一样就只写颜色。
+  ({String name, String soft}) nameOf(T part) {
+    final colors = parts.first.colors;
+    final color = colors.firstWhere((color) => color.id == part.head.id);
+    final shown = color.color.isEmpty ? part.head.colorName : color.color;
+    return _sameProduct(colors)
+        ? (name: shown, soft: '')
+        : (name: color.product, soft: shown);
+  }
+}
+
+class PrintingOrder implements OrderDetails {
   PrintingOrder({
     required this.head,
+    required this.colors,
     required this.pieces,
     required this.pickups,
     required this.canPickup,
@@ -200,6 +300,7 @@ class PrintingOrder {
         done: _sum(pieces, (piece) => piece.returned),
         outOf: _sum(pieces, (piece) => piece.sent),
       ),
+      colors: OrderColor.listOf(json),
       pieces: pieces,
       pickups: _newestFirst([
         for (final record in _list(json['transferred_records']))
@@ -209,11 +310,15 @@ class PrintingOrder {
     );
   }
 
+  @override
   final OrderRow head;
+  @override
+  final List<OrderColor> colors;
   final List<PartLine> pieces;
   final List<RecordRow> pickups;
   final bool canPickup;
 
+  @override
   int get missing => _sum(pieces, (piece) => piece.missing);
 
   static RecordRow _pickup(Json record) {
@@ -233,9 +338,10 @@ class PrintingOrder {
   }
 }
 
-class SewingOrder {
+class SewingOrder implements OrderDetails {
   SewingOrder({
     required this.head,
+    required this.colors,
     required this.parts,
     required this.pieces,
     required this.receipts,
@@ -254,6 +360,7 @@ class SewingOrder {
         done: _sum(parts, (part) => part.returned),
         outOf: _sum(parts, (part) => part.planned),
       ),
+      colors: OrderColor.listOf(json),
       parts: parts,
       pieces: [
         for (final input in _list(json['inputs']))
@@ -275,12 +382,16 @@ class SewingOrder {
     );
   }
 
+  @override
   final OrderRow head;
+  @override
+  final List<OrderColor> colors;
   final List<PartLine> parts;
   final List<PartLine> pieces;
   final List<RecordRow> receipts;
   final List<RecordRow> dispatches;
 
+  @override
   int get missing => _sum(parts, (part) => part.missing);
 
   static PartLine _part(Json line, {required bool factory}) {
@@ -595,6 +706,10 @@ Future<bool> fetchPickupResult(ApiClient api, String requestId) async {
 
 /// `2026-12-29`
 String isoDate(DateTime date) => '${date.year}-${OutsourcingStrings.day(date)}';
+
+/// 没有交期的排在最后。
+bool _before(DateTime? a, DateTime? b) =>
+    a != null && (b == null || a.isBefore(b));
 
 DateTime? _date(Object? value) =>
     value == null ? null : DateTime.parse(value as String);

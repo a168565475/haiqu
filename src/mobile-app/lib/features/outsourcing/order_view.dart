@@ -51,4 +51,20 @@ extension OrderView on OrderRow {
     tone: tone,
     onTap: onTap,
   );
+
+  /// 合单里的一个颜色：单号都一样，不再写。
+  OrderTicket colorTicket(
+    ({String name, String soft}) name, {
+    required VoidCallback onTap,
+  }) => OrderTicket(
+    name: name.name,
+    soft: name.soft,
+    number: '',
+    factories: factories,
+    done: done,
+    outOf: outOf,
+    side: side,
+    tone: tone,
+    onTap: onTap,
+  );
 }

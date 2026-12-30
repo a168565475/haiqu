@@ -233,7 +233,7 @@ def plan_detail_data(order, data, request):
             if module_policy.has_permission(request, permission):
                 try:
                     require_saved_order_access(request, order, permission)
-                except APIException:
+                except (APIException, Http404):  # 这一项权限管不到本单，按没有算
                     continue
                 permissions[field] = field != 'can_cancel' or (not order.dispatch_batches.exists()
                     and (assignment is None or (order.status == 'PENDING_DISPATCH' and not internal_sewing_assignment_in_use(order))))

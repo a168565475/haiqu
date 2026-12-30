@@ -9,6 +9,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.access_control.module_operations import CUT_PIECE_PRINTING
+from apps.access_control.production_role_templates import templates
 from apps.outsourcing.material_flow import lock_request
 from apps.outsourcing.models import TubeOutsourcingLine, TubeOutsourcingOrder
 from apps.outsourcing.plan_models import SewingGroupRecord
@@ -170,6 +171,27 @@ class NoPickupTargetsTests(TargetsFixture, APITestCase):
         self.grant(flow.DISPATCH)
         self.assertEqual(self.only_target()['total'], 12)
         self.assertTrue(self.client.get(f"{PRINT}{self.printing['id']}/").data['data']['permissions']['can_pickup'])
+
+
+@override_settings(**flow.SETTINGS)
+class WholeOutsourcingRoleTests(TargetsFixture, APITestCase):
+    """外协岗位的权限一条不少地配上：他还能取消外发单，可取消那一条管不到丝印单，不能因此连单子都打不开。"""
+    codes = tuple(row['permission'] for row in templates({name: uuid.uuid4() for name in ('金工车间', '装配车间', '车缝车间')})['OUTSOURCING'])
+
+    def test_he_opens_a_printing_order_and_registers_a_pickup(self):
+        self.assertIn('outsourcing.cancel_outsourcingorder', self.codes)
+        for status in ('PROCESSING', 'PENDING_DISPATCH'):
+            TubeOutsourcingOrder.objects.filter(pk=self.printing['id']).update(status=status)
+            response = self.client.get(f"{PRINT}{self.printing['id']}/")
+            self.assertEqual(response.status_code, 200, response.data)
+            allowed = response.data['data']['permissions']
+            self.assertEqual((allowed['can_pickup'], allowed['can_cancel'], allowed['can_dispatch']), (True, False, False))
+        target = self.only_target()
+        self.assertEqual(self.send(target, target['total']).status_code, 200)
+
+    def test_he_creates_a_printing_order(self):
+        TubeOutsourcingOrder.objects.filter(pk=self.printing['id']).update(status='CANCELLED')
+        self.create_print_plan(self.factory)  # 里面核对了 201
 
 
 @override_settings(**flow.SETTINGS)

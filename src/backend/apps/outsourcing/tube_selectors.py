@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from django.conf import settings
 from django.db.models import Exists, OuterRef, Prefetch, Q, Subquery
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -387,7 +388,7 @@ def saved_order_data(order, *, created=False, request=None, action_record=None, 
             if module_policy.has_permission(request, permission):
                 try:
                     require_saved_order_access(request, order, permission)
-                except APIException:
+                except (APIException, Http404):  # 这一项权限管不到本单，按没有算
                     continue
                 permissions[field] = True
     lines, total_quantity, total_stock, total_meters = [], 0, 0, Decimal('0')

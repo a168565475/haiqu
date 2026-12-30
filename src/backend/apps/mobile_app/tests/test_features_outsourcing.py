@@ -42,13 +42,13 @@ class OutsourcingFeatureTests(SewingGroupFixture, APITestCase):
         self.templates = {"SCREEN_PRINTING": self.create_print_plan(self.factory)["id"], "SEWING": self.create_part_plan()["id"]}
         TubeOutsourcingOrder.objects.filter(pk__in=self.templates.values()).update(status="CANCELLED")
 
-    def order(self, code, due, status="PROCESSING"):
+    def order(self, code, due, status="PROCESSING", *, name="月亮椅", **changes):
         """照样子再开一张：换一款产品，交期、状态照给的。due 是天数（今天起）或日期。"""
         due = due if isinstance(due, date) else self.today + timedelta(days=due)
         source, number = TubeOutsourcingOrder.objects.get(pk=self.templates[code]), TubeOutsourcingOrder.objects.count()
-        line = self.duplicate(self.product_line, line_number=10 + number)
+        line = self.duplicate(self.product_line, line_number=10 + number, product_name_snapshot=name)
         order = self.duplicate(source, product_line=line, order_number=f"WF-2612-{number:04}", client_request_id=uuid4(),
-                               planned_dispatch_date=due, expected_return_date=due, status=status)
+                               planned_dispatch_date=due, expected_return_date=due, status=status, **changes)
         for row in source.lines.all():
             self.duplicate(row, order=order)
         return order
@@ -140,7 +140,7 @@ class OutsourcingFeatureTests(SewingGroupFixture, APITestCase):
 
     def test_a_printing_order_with_everything_back_says_so(self):
         row = {"product": {"product_name": "月亮椅", "color_name": "墨绿"}, "production_task_number": "SC-2612-0158",
-               "factory_names": ["永兴丝印", "顺发车缝"], "id": "1", "detail_access": "CUT_PIECE_PRINTING", "overdue_days": 0,
+               "factory_names": ["永兴丝印", "顺发车缝"], "id": "1", "detail_access": "CUT_PIECE_PRINTING", "overdue_days": 0, "product_count": 1,
                "delivery_date": date(2026, 12, 30), "craft": {"name": "丝印"},
                "plan_summary": {"quantity_totals": [{"unit": "片", "dispatched_quantity": "1200", "receivable_quantity": "0"}]}}
         shown = outsourcing.order_row(row)
@@ -157,10 +157,54 @@ class OutsourcingFeatureTests(SewingGroupFixture, APITestCase):
     def test_a_sewing_order_fully_returned_says_so(self):
         """多回的不算欠：还差不会是负数。"""
         row = {"product": {}, "production_task_number": "", "factory_names": [], "id": "1", "detail_access": "TUBE",
-               "overdue_days": 0, "delivery_date": date(2027, 1, 2), "craft": {"name": "车缝"},
+               "overdue_days": 0, "product_count": 1, "delivery_date": date(2027, 1, 2), "craft": {"name": "车缝"},
                "plan_summary": {"quantity_totals": [{"unit": "件", "bom_quantity": "600", "received_quantity": "610"}]}}
         shown = outsourcing.order_row(row)
         self.assertEqual((shown.tail, shown.side), ("车缝已回齐", "01-02 交"))
+
+    def test_a_merged_order_says_how_many_colours_it_has(self):
+        """几个颜色合成一张的，不能写成只是其中一色。"""
+        self.login_as("OUTSOURCING")
+        root = self.order("SEWING", -1)
+        for _ in range(3):
+            self.order("SEWING", -1, sewing_group=root)
+        row, = self.section("outsourcing.overdue")["rows"]
+        self.assertEqual((row["title"], row["soft"], row["tail"], row["target"]["id"]), ("月亮椅", "4 色", "车缝还差 400", str(root.pk)))
+
+    def test_a_merged_order_of_different_products_names_the_first(self):
+        self.login_as("OUTSOURCING")
+        root = self.order("SEWING", -1)
+        self.order("SEWING", -1, name="露营椅", sewing_group=root)
+        row, = self.section("outsourcing.overdue")["rows"]
+        self.assertEqual((row["title"], row["soft"]), ("月亮椅", "等 2 款"))
+
+    def test_the_numbers_are_what_the_lists_show(self):
+        """入口和看板上的数，和点进去外发列表里的条数一样；外协、厂长都是。"""
+        root = self.order("SEWING", -1)
+        self.order("SEWING", -1, sewing_group=root)
+        inside = self.order("SEWING", -1, "PENDING_DISPATCH")
+        inside.source_snapshot["sewing_part_assignments"] = {"internal": [], "has_external": False, "internal_factory_id": None}
+        inside.save(update_fields=["source_snapshot"])
+        for days in (-1, 0):
+            self.order("SEWING", days)
+            self.order("SCREEN_PRINTING", days)
+
+        def listed(**params):
+            response = self.client.get("/api/v1/unified-outsourcing-orders/", {"overdue": "true", **params})
+            return response.data["meta"]["total"]
+        for role in ("OUTSOURCING", "FACTORY_MANAGER"):
+            if role == "FACTORY_MANAGER":
+                EmployeeRoleAssignment.objects.filter(role_profile__role_code="OUTSOURCING").update(
+                    role_profile=RoleProfile.objects.filter(role_code=role).first() or RoleProfile.objects.create(
+                        role_code=role, display_name="厂长", auth_group=Group.objects.create(name=role)))
+            else:
+                self.login_as(role)
+            with self.subTest(role=role):
+                data = self.todo()
+                self.assertEqual(data["badges"], {"outsourcing.printing": listed(craft_id=str(self.print_craft.pk)),
+                                                  "outsourcing.sewing": listed(craft_id=str(self.external_sewing.pk))})
+                self.assertEqual(data["badges"], {"outsourcing.printing": 1, "outsourcing.sewing": 2})
+                self.assertEqual([row["value"] for row in data["board"][:1]], [listed()] if role == "OUTSOURCING" else [])
 
     def test_this_week_runs_from_today_to_sunday(self):
         self.login_as("OUTSOURCING")

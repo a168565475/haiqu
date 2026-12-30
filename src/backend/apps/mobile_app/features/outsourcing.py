@@ -82,13 +82,23 @@ def _progress(row: dict) -> str:
     return f"还差 {missing}" if missing else "已回齐"
 
 
+def _name(row: dict) -> tuple[str, str]:
+    """（产品名，浅色的字）。几款合成一张的不能写成只是其中一色：“月亮椅 4 色”“月亮椅 等 4 款”。"""
+    count = row["product_count"]
+    if count == 1:
+        return row["product"].get("product_name", ""), row["product"].get("color_name", "")
+    names = [product["product_name"] for product in row["sewing_products"]]
+    return names[0], f"{count} 色" if len(set(names)) == 1 else f"等 {count} 款"
+
+
 def order_row(row: dict) -> Row:
     """外发列表的一行 → 待办里的一行。"""
+    title, soft = _name(row)
     late = row["overdue_days"]
     # 超级管理员看裁片丝印单，列表给的是 TUBE；手机上还是要打开丝印单
     access = "CUT_PIECE_PRINTING" if _prints_cut_pieces(row) else row["detail_access"]
     return Row(
-        title=row["product"].get("product_name", ""), soft=row["product"].get("color_name", ""),
+        title=title, soft=soft,
         tail=row["craft"]["name"] + _progress(row), number=row["production_task_number"], sub="、".join(row["factory_names"]),
         side=f"超 {late} 天" if late else f"{row['delivery_date']:%m-%d} 交", tone="danger" if late else "",
         target={"kind": "outsourcing_order", "id": row["id"], "access": access})

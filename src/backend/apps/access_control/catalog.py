@@ -66,7 +66,7 @@ def scopes_for(code):
     from .resource_scopes import configured, scope_kind
     from .role_policy import CUT_PIECE_PRINTING, FOLLOWED_TASK_PERMISSIONS, PACKAGING_PERMISSION, STATEMENT_OWN_PERMISSIONS
     if code in OWN_SCOPED:
-        return ('OWN', 'ALL')
+        return ('OWN', 'TEAM', 'ALL')
     if code == PACKAGING_PERMISSION:
         return ('FOLLOWED',)
     if code == CUT_PIECE_PRINTING:  # 跟单办本人跟的单；厂长、外协办全部

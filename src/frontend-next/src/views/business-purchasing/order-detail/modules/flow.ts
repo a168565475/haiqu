@@ -15,6 +15,18 @@ export interface Step {
 /** 一张单从建好到能付款，一步一行：谁办的、哪天、现在等谁 */
 export function flowSteps(order: OrderDetail): Step[] {
   const { review, contracts, people } = order;
+  // 旧合同是导进来的，前面几步早办完了，只留盖章合同这一行
+  if (order.imported_from)
+    return [
+      {
+        key: 'signed',
+        label: '盖章',
+        state: review.files.length ? 'done' : 'later',
+        who: '',
+        on: null,
+        waiting: '还没传'
+      }
+    ];
   const latest = contracts[0];
   const buyer = people.purchaser?.name;
   const hasContract = Boolean(latest) && !order.contract_outdated;

@@ -13,7 +13,7 @@ const people = computed(() => searchByPinyin(props.everyone, keyword.value, row 
 
 <template>
   <ElForm class="max-w-600px p-16px" label-position="top" @submit.prevent>
-    <ElFormItem label="谁来审盖章合同（一个人通过就算，自己交的要别人审）">
+    <ElFormItem label="业务员没分团队的，盖章合同谁来审（分了团队的由客户经理审）">
       <ElSelect
         v-model="reviewers"
         multiple

@@ -46,9 +46,9 @@ export const dialogTitles = {
   status: '确认账号状态变更',
   effective: '员工有效权限',
   newTeam: '新建销售团队',
-  editTeam: '修改团队名称',
+  editTeam: '修改团队',
   teamStatus: '确认团队状态变更',
-  members: '添加未分组成员',
+  members: '修改成员',
   special: '专项操作配置',
   audit: '授权变更详情'
 };

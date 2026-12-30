@@ -182,10 +182,15 @@ class TeamCreateSerializer(StrictSerializer):
 class TeamUpdateSerializer(StrictSerializer):
     name = serializers.CharField(max_length=150, required=False)
     is_active = serializers.BooleanField(required=False)
+    manager_id = serializers.UUIDField(required=False)
 
 
 class TeamMembersSerializer(StrictSerializer):
     employee_ids = serializers.ListField(child=serializers.UUIDField(), max_length=100, allow_empty=False)
+
+
+class TeamMemberListSerializer(StrictSerializer):
+    employee_ids = serializers.ListField(child=serializers.UUIDField(), max_length=100)
 
 
 class TeamSerializer(serializers.ModelSerializer):

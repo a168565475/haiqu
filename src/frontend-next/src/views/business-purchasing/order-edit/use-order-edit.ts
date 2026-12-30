@@ -16,7 +16,14 @@ import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { formatDate } from '@/utils/format';
 import { createPageTab } from '@/utils/pageTabs';
 import { usePageTabsStore } from '@/stores/pageTabs';
-import type { BizOptions, BizSupplier, OrderContent, OrderDetail, TemplateContent } from '@/types/businessPurchasing';
+import type {
+  BizOptions,
+  BizSupplier,
+  OrderContent,
+  OrderDetail,
+  TemplateContent,
+  Versioned
+} from '@/types/businessPurchasing';
 import { bizError, isConflict, isStale, useBizAccess } from '../shared/biz-access';
 import { openAfterLoad } from '../shared/open-after-load';
 import { uploading } from '../shared/uploads';
@@ -50,7 +57,9 @@ export function useOrderEdit() {
   const saveError = ref('');
   const problems = ref<OrderDetail['problems']>([]);
   const etag = ref('');
-  const status = ref<OrderDetail['status']>('DRAFT');
+  /** 服务器上的这张单；新建还没存过的是空的 */
+  const detail = ref<OrderDetail>();
+  const readonly = computed(() => Boolean(detail.value && !detail.value.allowed_actions.includes('edit')));
   const templateOutdated = ref(false);
   /** 这张单子用的那一版条款，不一定是最新的 */
   const template = ref<TemplateContent>();
@@ -65,11 +74,13 @@ export function useOrderEdit() {
     () => draft.value,
     () => ready.value
   );
-  let clean = '';
+  const clean = ref('');
+  /** 改了还没保存 */
+  const dirty = computed(() => Boolean(clean.value) && JSON.stringify(draft.value) !== clean.value);
   /** 读完、存完都记一次，用来判断切回来时能不能直接换成最新的 */
   async function settleDraft() {
     await nextTick();
-    clean = JSON.stringify(draft.value);
+    clean.value = JSON.stringify(draft.value);
     markSaved();
   }
 
@@ -91,19 +102,37 @@ export function useOrderEdit() {
     templateOutdated.value = content.template_outdated;
   }
 
-  async function load() {
-    loading.value = true;
+  function take({ data, etag: version }: Versioned<OrderDetail>) {
+    detail.value = data;
+    etag.value = version;
+  }
+
+  /** 左边办了一件事（传合同、审核、付款……）：合同没在改就换成最新的，正在改的留着 */
+  async function accept(result: Versioned<OrderDetail>) {
+    const editing = dirty.value;
+    take(result);
+    if (editing) return;
+    show(result.data);
+    await settleDraft();
+  }
+
+  async function discard() {
+    if (!detail.value) return;
+    saveError.value = '';
+    problems.value = [];
+    show(detail.value);
+    await settleDraft();
+  }
+
+  /** quiet：切回来时悄悄换成最新的，不闪一下 */
+  async function load(quiet = false) {
+    loading.value = !quiet;
     loadError.value = '';
     try {
       options.value = await fetchBizOptions();
       if (orderId.value) {
         const found = await fetchBizOrder(orderId.value);
-        if (!found.data.allowed_actions.includes('edit')) {
-          await router.replace({ name: 'biz-order-detail', params: { orderId: orderId.value } });
-          return;
-        }
-        etag.value = found.etag;
-        status.value = found.data.status;
+        take(found);
         show(found.data);
         const next = openAfterLoad.get(orderId.value);
         openAfterLoad.delete(orderId.value);
@@ -148,8 +177,7 @@ export function useOrderEdit() {
         : await createBizOrder(body, submitKey);
       created = !orderId.value;
       orderId.value = saved.data.id;
-      etag.value = saved.etag;
-      status.value = saved.data.status;
+      take(saved);
       problems.value = saved.data.problems;
       show(saved.data);
       await settleDraft();
@@ -177,8 +205,8 @@ export function useOrderEdit() {
   }
 
   /** 去别的页面，并关掉现在这个页签，免得留着一份旧内容 */
-  async function leaveTo(name: 'biz-order-edit' | 'biz-order-detail') {
-    await router.replace({ name, params: { orderId: orderId.value } });
+  async function openSaved() {
+    await router.replace({ name: 'biz-order-detail', params: { orderId: orderId.value } });
     if (!tabId) return;
     tabs.removeTab(tabId);
     tabs.persist();
@@ -189,7 +217,7 @@ export function useOrderEdit() {
     if (!created) return false;
     created = false;
     if (open) openAfterLoad.set(orderId.value, open);
-    await leaveTo('biz-order-edit');
+    await openSaved();
     return true;
   }
 
@@ -229,13 +257,14 @@ export function useOrderEdit() {
       const saved = await persist();
       if (!saved) return;
       ElMessage.success(`已交给${saved.people.purchaser?.name ?? '采购'}。`);
-      await leaveTo('biz-order-detail');
+      await settle();
     });
 
   const generate = () =>
     run('generate', async () => {
-      const saved = await persist();
+      const saved = detail.value && !dirty.value ? detail.value : await persist();
       if (!saved) return;
+      problems.value = saved.problems;
       if (saved.problems.length) {
         await settle('check');
         return;
@@ -251,14 +280,14 @@ export function useOrderEdit() {
           return;
         }
       }
-      await generateBizContract(saved.id, etag.value);
+      await accept(await generateBizContract(saved.id, etag.value));
       ElMessage.success('合同已生成。');
-      await leaveTo('biz-order-detail');
+      await settle();
     });
 
   /** 切回来时没有没存的内容，就读一遍最新的，免得拿旧的去存 */
   onPageReturn(() => {
-    if (orderId.value && !busy.value && JSON.stringify(draft.value) === clean) load();
+    if (orderId.value && !busy.value && !dirty.value) load(true);
   });
 
   function applyDelivery(reading: DeliveryReading) {
@@ -300,7 +329,12 @@ export function useOrderEdit() {
     busy,
     saveError,
     problems,
-    status,
+    detail,
+    etag,
+    readonly,
+    dirty,
+    accept,
+    discard,
     templateOutdated,
     template,
     options,

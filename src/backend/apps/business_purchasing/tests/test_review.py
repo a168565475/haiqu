@@ -114,7 +114,7 @@ class ReviewTests(BusinessPurchasingCase):
     def test_nobody_to_review(self):
         pk = self.handed_over()
         BizReviewer.objects.all().delete()
-        self.assertIn("还没定谁来审核", str(self.hand_in(pk).data))
+        self.assertIn("还没分到团队", str(self.hand_in(pk).data))
 
     def test_stage_filter_says_the_same_as_the_label(self):
         ready, waiting = self.handed_over("A1"), self.handed_over("A2")

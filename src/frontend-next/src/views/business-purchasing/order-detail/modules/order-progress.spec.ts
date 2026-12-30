@@ -92,13 +92,15 @@ describe('订单走到哪了', () => {
     open({ has_account: false });
     await press('申请尾款');
     await press('提交申请');
-    expect(document.body.textContent).toContain('请填写供应商的收款账号');
+    expect(document.body.textContent).toContain('户名、开户行、账号三样都要填');
     await fill('收款账号', '6222');
+    await fill('户名', '一号工厂');
+    await fill('开户行', '测试银行');
     vi.mocked(api.applyOrderPayment).mockResolvedValue({ data: order(), etag: 'e' });
     await press('提交申请');
     expect(vi.mocked(api.applyOrderPayment).mock.calls[0][1]).toMatchObject({
       kind: 'BALANCE',
-      account: { number: '6222' }
+      account: { holder: '一号工厂', bank: '测试银行', number: '6222' }
     });
   });
 

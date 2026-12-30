@@ -47,7 +47,8 @@ class FakeDing:
         path, query = urlsplit(url).path, parse_qs(urlsplit(url).query)
         name = {"/v1.0/oauth2/accessToken": "token", "/v1.0/workflow/forms/schemas/processCodes": "form", "/topapi/v2/user/getbymobile": "mobile",
                 "/topapi/v2/user/get": "user", "/v1.0/workflow/processes/instanceIds/query": "recent",
-                "/v1.0/workflow/processInstances/terminate": "terminate"}.get(path) or ("start" if method == "POST" else "instance")
+                "/v1.0/workflow/processInstances/terminate": "terminate",
+                "/topapi/v2/department/listsubid": "departments", "/topapi/v2/user/list": "members"}.get(path) or ("start" if method == "POST" else "instance")
         self.calls.append(name)
         failure = self.fail.get(name)
         if isinstance(failure, Exception):
@@ -67,6 +68,17 @@ class FakeDing:
 
     def user(self, payload, query):
         return 200, {"errcode": 0, "result": {"dept_id_list": [1]}}
+
+    def departments(self, payload, query):
+        return 200, {"errcode": 0, "result": {"dept_id_list": {1: [10, 20], 10: [11]}.get(payload["dept_id"], [])}}
+
+    def members(self, payload, query):
+        pages = {1: [["老板"]], 10: [["业务甲 Amy"], ["同名人"]], 11: [["同名人", "外人"]]}
+        if payload["dept_id"] not in pages:
+            return 200, {"errcode": 50004}
+        page, more = pages[payload["dept_id"]][payload["cursor"]], payload["cursor"] + 1 < len(pages[payload["dept_id"]])
+        return 200, {"errcode": 0, "result": {"has_more": more, "next_cursor": payload["cursor"] + 1,
+                                              "list": [{"userid": f"d{payload['dept_id']}-{payload['cursor']}-{index}", "name": name} for index, name in enumerate(page)]}}
 
     def start(self, payload, query):
         pk = f"inst-{len(self.instances) + 1}"
@@ -319,7 +331,7 @@ class ApprovalTests(MoneyCase):
         self.ready()
         BizDingPerson.objects.all().delete()
         pk = self.signed(self.follower)
-        self.assertIn("手机号还没登记", str(self.apply(self.follower, pk).data))
+        self.assertIn("还不知道你是钉钉里的谁", str(self.apply(self.follower, pk).data))
         self.put("approval-people/", {"people": [{"employee_id": str(self.follower.employee.pk), "mobile": "13800001111"}]})
         self.save(enabled=True, mapping={**MAPPING, "f1": {"source": "note"}})
         self.assertIn("合同编号", str(self.apply(self.follower, pk).data))
@@ -344,3 +356,22 @@ class ApprovalTests(MoneyCase):
         done = self.put("approval-people/", {"people": [{"employee_id": str(self.follower.employee.pk), "mobile": "13800009999"}]})
         self.assertNotIn("fake-token", str(done.data))
         self.assertEqual(done.data["data"]["missing"], ["跟单甲：钉钉不接受（88）"])
+
+    def test_people_are_read_from_dingtalk_and_matched_by_name(self):
+        self.save(secret=SECRET)
+        staff = [self.person(name).employee for name in ("业务甲139", "同名人", "钉钉没有")]
+        with patch.object(approvals, "business_staff", return_value=[(person, True, False) for person in staff]):
+            read = self.post(self.manager, "approval-people/read/")
+        self.assertEqual(read.status_code, 200, read.data)
+        self.assertEqual([(row["name"], row["mobile"], row["found"]) for row in read.data["data"]["people"]], [("业务甲139", "", True)])
+        self.assertEqual(sorted(read.data["data"]["missing"]), ["同名人：有同名的", "钉钉没有：钉钉里没有这个名字"])
+        person = BizDingPerson.objects.get()
+        self.assertEqual((person.ding_user, person.ding_department), ("d10-0-0", "10"))
+        kept = self.put("approval-people/", {"people": [{"employee_id": str(staff[0].pk), "mobile": ""}]})
+        self.assertEqual((kept.status_code, BizDingPerson.objects.get().ding_user), (200, "d10-0-0"))
+        self.assertEqual(self.put("approval-people/", {"people": [{"employee_id": str(staff[1].pk), "mobile": ""}]}).status_code, 400)
+
+    def test_reading_people_without_the_permission_says_so(self):
+        self.save(secret=SECRET)
+        self.ding.fail["departments"] = (200, {"errcode": 60011})
+        self.assertIn("应用没有开通讯录的权限", str(self.post(self.manager, "approval-people/read/").data))

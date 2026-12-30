@@ -4,9 +4,53 @@
   --aside: 140px;
   // 分几批就多几列，纸跟着变宽，不挤别的格子
   --sheet-min: calc(1048px + 104px * var(--batches, 0));
+  --w-color: 130px;
+  --w-quantity: 76px;
+  --w-cartons: 66px;
+  --w-price: 112px;
+  --w-amount: 112px;
+  --w-spec: 84px;
+  --goods: minmax(96px, 116px) 112px minmax(200px, 1fr) auto;
+  --head: 68px minmax(100px, 1.2fr) repeat(4, 56px minmax(82px, 1fr)) 44px minmax(100px, 1fr);
 
   overflow: auto;
   padding: 4px 0 16px;
+
+  // 旁边有流转单：产品表收紧些，常见的屏幕上不用左右拖
+  &.is-beside {
+    --aside: 116px;
+    --sheet-min: calc(868px + 104px * var(--batches, 0));
+    --w-color: 108px;
+    --w-quantity: 64px;
+    --w-cartons: 56px;
+    --w-price: 94px;
+    --w-amount: 92px;
+    --w-spec: 66px;
+    --goods: 72px 96px minmax(166px, 1fr) auto;
+    --head: 64px minmax(84px, 1.2fr) repeat(3, 42px minmax(66px, 1fr)) 50px minmax(66px, 1fr) 40px minmax(90px, 1fr);
+
+    padding-top: 0;
+
+    .goods-image {
+      padding: 6px;
+
+      .picker {
+        --size: 82px;
+      }
+    }
+
+    // 格子窄，箭头收起来，让名字和表头露全；点开照样能选
+    .sheet-head,
+    .goods-head {
+      .el-select__suffix {
+        display: none;
+      }
+    }
+
+    .contract-extras {
+      min-width: 0;
+    }
+  }
 }
 
 .contract-sheet {
@@ -39,7 +83,7 @@
 
   .sheet-head {
     display: grid;
-    grid-template-columns: 68px minmax(100px, 1.2fr) repeat(4, 56px minmax(82px, 1fr)) 44px minmax(100px, 1fr);
+    grid-template-columns: var(--head);
   }
 
   .sheet-party {
@@ -147,7 +191,7 @@
   // 产品表
   .goods-row {
     display: grid;
-    grid-template-columns: minmax(96px, 116px) 112px minmax(200px, 1fr) auto;
+    grid-template-columns: var(--goods);
 
     > * {
       min-width: 0;
@@ -255,7 +299,7 @@
   .spec {
     position: relative;
     display: grid;
-    grid-template-columns: 84px minmax(0, 1fr);
+    grid-template-columns: var(--w-spec) minmax(0, 1fr);
     border-bottom: 1px solid var(--erp-color-border);
 
     .spec-label {

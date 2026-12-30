@@ -85,6 +85,7 @@ async function remove(kind: RecordKind, id: string, text: string) {
       <header>
         <h2>付款</h2>
         <strong v-if="order.status === 'CANCELLED'">已付 {{ yuan(money.paid) }}</strong>
+        <strong v-else-if="order.imported_from && !Number(money.paid)" class="is-none">没登记过</strong>
         <strong v-else-if="owing > 0">还欠 {{ yuan(owing) }}</strong>
         <strong v-else-if="owing < 0" class="is-off">多付 {{ yuan(-owing) }}</strong>
         <strong v-else class="is-done">付清了</strong>
@@ -137,7 +138,9 @@ async function remove(kind: RecordKind, id: string, text: string) {
           申请定金
         </ElButton>
         <ElButton v-if="canApply" @click="apply('BALANCE')">申请尾款</ElButton>
-        <ElButton v-if="can('record')" @click="recordDialog?.open('adjustment')">扣款、加款</ElButton>
+        <ElButton v-if="can('record') && order.status === 'ACTIVE'" @click="recordDialog?.open('adjustment')">
+          扣款、加款
+        </ElButton>
         <ElButton v-if="can('refund') && Number(money.paid)" @click="recordDialog?.open('refund')">供应商退款</ElButton>
       </footer>
     </section>
@@ -145,7 +148,7 @@ async function remove(kind: RecordKind, id: string, text: string) {
     <section aria-label="出货">
       <header>
         <h2>出货</h2>
-        <strong v-if="!order.row.shipped" class="is-none">还没出</strong>
+        <strong v-if="!order.row.shipped" class="is-none">{{ order.imported_from ? '没登记过' : '还没出' }}</strong>
         <strong v-else-if="difference < 0">还差 {{ formatQuantity(-difference) }}</strong>
         <strong v-else-if="difference > 0" class="is-off">多 {{ formatQuantity(difference) }}</strong>
         <strong v-else class="is-done">出齐了</strong>

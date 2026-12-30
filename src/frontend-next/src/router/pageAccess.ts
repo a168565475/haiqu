@@ -56,7 +56,6 @@ const pagePermissions: Record<string, string[]> = {
   'material-return-new': ['material_issues.review_materialissue'],
   'biz-order-create': ['business_purchasing.change_bizorder'],
   'biz-order-copy-create': ['business_purchasing.change_bizorder'],
-  'biz-order-edit': ['business_purchasing.change_bizorder'],
   'biz-order-detail': ['business_purchasing.view_bizorder'],
   'purchase-task-order': ['procurement.view_purchaseorder'],
   'purchase-order-create': ['procurement.add_purchaseorder'],

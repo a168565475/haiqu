@@ -23,7 +23,7 @@ const teamItems = computed(() =>
       empty-text="暂无团队"
       @select="teamId = $event"
     >
-      <template #footer>成员来自业务部，一人只加入一个团队。暂不支持直接换团队。</template>
+      <template #footer>成员来自业务部，一人只加入一个团队。</template>
     </RoleList>
     <PagePanel
       v-if="team"
@@ -33,14 +33,12 @@ const teamItems = computed(() =>
     >
       <template #actions>
         <StatusTag :tone="team.is_active ? 'done' : 'neutral'" :label="team.is_active ? '已启用' : '已停用'" />
-        <ElButton @click="dialogs.open('editTeam')">修改名称</ElButton>
+        <ElButton @click="dialogs.open('editTeam')">修改团队</ElButton>
         <ElButton @click="dialogs.open('teamStatus')">{{ team.is_active ? '停用团队' : '启用团队' }}</ElButton>
-        <ElButton type="primary" :disabled="!team.is_active" @click="dialogs.open('members')">
-          ＋ 添加未分组成员
-        </ElButton>
+        <ElButton type="primary" :disabled="!team.is_active" @click="dialogs.open('members')">修改成员</ElButton>
       </template>
       <p class="px-16px py-10px text-secondary">查看范围取自团队成员的业务归属，编辑、删除及审批需在角色中另外授权。</p>
-      <ElTable :data="teamMembers" row-key="id" empty-text="暂无成员，请添加尚未分组的员工。">
+      <ElTable :data="teamMembers" row-key="id" empty-text="暂无成员">
         <ElTableColumn prop="display_name" label="成员" min-width="140" />
         <ElTableColumn label="所属部门" min-width="160">
           <template #default="{ row }">{{ row.department || '未分配部门' }}</template>

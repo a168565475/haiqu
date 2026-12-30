@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, useTemplateRef } from 'vue';
+import { computed, onMounted, useTemplateRef } from 'vue';
 import { Plus, Refresh } from '@element-plus/icons-vue';
 import { fetchBizSuppliers } from '@/api/businessPurchasing';
 import { useListPage } from '@/hooks/use-list-page';
@@ -16,13 +16,14 @@ const can = useBizAccess();
 const dialog = useTemplateRef<InstanceType<typeof SupplierDialog>>('dialog');
 const list = useListPage<BizSupplier, { q: string; is_disabled: string }>({
   filters: () => ({ q: '', is_disabled: 'false' }),
-  ordering: '',
+  ordering: '-overall' as string,
   fetch: state =>
     fetchBizSuppliers({
       page: state.page,
       page_size: state.pageSize,
       q: state.filters.q || undefined,
-      is_disabled: state.filters.is_disabled || undefined
+      is_disabled: state.filters.is_disabled || undefined,
+      ordering: state.ordering
     }),
   errorMessage: error => bizError(error, '供应商加载失败，请稍后重试。')
 });
@@ -33,6 +34,15 @@ const RATINGS: { key: RatingKey; label: string }[] = [
   { key: 'delivery', label: '交期' },
   { key: 'cooperation', label: '配合度' }
 ];
+
+/** 点表头按这一项排；再点反过来，第三下回到按综合排 */
+const sorting = computed(() => ({
+  prop: state.ordering.replace('-', ''),
+  order: state.ordering.startsWith('-') ? ('descending' as const) : ('ascending' as const)
+}));
+const sort = ({ prop, order }: { prop: string | null; order: string | null }) =>
+  list.changeOrdering(prop && order ? `${order === 'descending' ? '-' : ''}${prop}` : undefined);
+const SORT_ORDERS = ['descending', 'ascending', null] as const;
 
 onMounted(list.load);
 </script>
@@ -62,20 +72,36 @@ onMounted(list.load);
       :loading="loading"
       :error="listError"
       error-title="供应商加载失败"
+      :default-sort="sorting"
       @retry="list.load"
       @update:page="list.changePage"
       @update:page-size="list.changePageSize"
+      @sort-change="sort"
     >
-      <ElTableColumn label="供应商名称" min-width="210" fixed="left" show-overflow-tooltip>
+      <ElTableColumn label="供应商名称" min-width="200" fixed="left" show-overflow-tooltip>
         <template #default="{ row }">
           <ElButton class="px-0!" link type="primary" @click="dialog?.open(row.id)">{{ row.full_name }}</ElButton>
         </template>
       </ElTableColumn>
-      <ElTableColumn label="简称" prop="short_name" min-width="90" show-overflow-tooltip />
-      <ElTableColumn label="联系人" prop="contact" min-width="90" show-overflow-tooltip />
-      <ElTableColumn label="联系电话" prop="phone" min-width="130" show-overflow-tooltip />
-      <ElTableColumn label="擅长产品" prop="strengths" min-width="180" show-overflow-tooltip />
-      <ElTableColumn v-for="item in RATINGS" :key="item.key" :label="item.label" width="116">
+      <ElTableColumn label="简称" prop="short_name" min-width="70" show-overflow-tooltip />
+      <ElTableColumn label="联系人" prop="contact" min-width="76" show-overflow-tooltip />
+      <ElTableColumn label="联系电话" prop="phone" min-width="118" show-overflow-tooltip />
+      <ElTableColumn label="擅长产品" prop="strengths" min-width="130" show-overflow-tooltip />
+      <ElTableColumn label="综合" prop="overall" width="80" sortable="custom" :sort-orders="[...SORT_ORDERS]">
+        <template #default="{ row }">
+          <strong v-if="row.overall" class="font-600">{{ row.overall }}</strong>
+          <template v-else>—</template>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn
+        v-for="item in RATINGS"
+        :key="item.key"
+        :label="item.label"
+        :prop="item.key"
+        width="106"
+        sortable="custom"
+        :sort-orders="[...SORT_ORDERS]"
+      >
         <template #default="{ row }">
           <ElRate
             v-if="(row as BizSupplier)[item.key]"

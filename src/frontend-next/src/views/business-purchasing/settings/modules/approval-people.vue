@@ -3,10 +3,10 @@ import { computed, ref } from 'vue';
 import type { BizSettings } from '@/types/businessPurchasing';
 import { searchByPinyin } from '../../shared/pinyin-search';
 
-/** 会申请付款的人，在钉钉里的手机号；审批单要用他本人的名义发 */
-const props = defineProps<{ everyone: BizSettings['everyone']; saving: boolean }>();
+/** 会申请付款的人在钉钉里是谁，审批单要用他本人的名义发。从钉钉读来的按姓名对上；名字对不上的自己加，填手机号 */
+const props = defineProps<{ everyone: BizSettings['everyone']; saving: boolean; readable: boolean }>();
 const people = defineModel<{ employee_id: string; mobile: string; found: boolean }[]>({ required: true });
-const emit = defineEmits<{ save: [] }>();
+const emit = defineEmits<{ save: []; read: [] }>();
 const keyword = ref('');
 const taken = computed(() => new Set(people.value.map(row => row.employee_id)));
 const choices = (current: string) =>
@@ -16,7 +16,7 @@ const choices = (current: string) =>
 </script>
 
 <template>
-  <h3 class="mb-8px mt-24px font-600">申请人的钉钉手机号</h3>
+  <h3 class="mb-8px mt-24px font-600">申请人</h3>
   <ElTable v-if="people.length" :data="people" class="max-w-600px!">
     <ElTableColumn label="姓名" width="200">
       <template #default="{ row }">
@@ -34,7 +34,8 @@ const choices = (current: string) =>
     </ElTableColumn>
     <ElTableColumn label="钉钉手机号" width="200">
       <template #default="{ row }">
-        <ElInput v-model="row.mobile" inputmode="tel" maxlength="20" aria-label="钉钉手机号" />
+        <span v-if="row.found && !row.mobile" class="text-secondary">不用填</span>
+        <ElInput v-else v-model="row.mobile" inputmode="tel" maxlength="20" aria-label="钉钉手机号" />
       </template>
     </ElTableColumn>
     <ElTableColumn label="钉钉里" width="90">
@@ -47,6 +48,7 @@ const choices = (current: string) =>
     </ElTableColumn>
   </ElTable>
   <div class="panel-buttons">
+    <ElButton v-if="readable" :disabled="saving" @click="emit('read')">从钉钉读取</ElButton>
     <ElButton @click="people.push({ employee_id: '', mobile: '', found: false })">添加</ElButton>
     <ElButton type="primary" :loading="saving" @click="emit('save')">保存人员</ElButton>
   </div>

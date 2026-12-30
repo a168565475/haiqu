@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { fetchApprovalForm, readApprovalForm, saveApprovalForm, saveApprovalPeople } from '@/api/businessPurchasing';
+import {
+  fetchApprovalForm,
+  readApprovalForm,
+  readApprovalPeople,
+  saveApprovalForm,
+  saveApprovalPeople
+} from '@/api/businessPurchasing';
 import { formatDateTime } from '@/utils/format';
 import type { ApprovalRule, ApprovalSetting, BizSettings, BuyerCompany } from '@/types/businessPurchasing';
 import { bizError } from '../../shared/biz-access';
@@ -57,7 +63,7 @@ const read = () => run(async () => show(await readApprovalForm()), '读到了，
 
 async function savePeople() {
   const filled = people.value.filter(row => row.employee_id || row.mobile.trim());
-  if (filled.some(row => !row.employee_id || !row.mobile.trim())) {
+  if (filled.some(row => !row.employee_id || !(row.mobile.trim() || row.found))) {
     ElMessage.warning('姓名和手机号都要填。');
     return;
   }
@@ -70,6 +76,14 @@ async function savePeople() {
       ElMessage.warning({ message: `没核对上：${data.missing.join('；')}`, duration: 8000, showClose: true });
   }, '人员已保存。');
 }
+
+const readPeople = () =>
+  run(async () => {
+    const data = await readApprovalPeople();
+    showPeople(data);
+    if (data.missing.length)
+      ElMessage.warning({ message: `没对上的：${data.missing.join('；')}`, duration: 10000, showClose: true });
+  }, '从钉钉读好了。');
 
 onMounted(load);
 </script>
@@ -136,7 +150,14 @@ onMounted(load);
       <p v-for="text in setting.problems" :key="text" class="is-required mt-8px">{{ text }}</p>
     </template>
 
-    <ApprovalPeople v-model="people" :everyone="everyone" :saving="saving" @save="savePeople" />
+    <ApprovalPeople
+      v-model="people"
+      :everyone="everyone"
+      :saving="saving"
+      :readable="Boolean(setting.configured && setting.client_id)"
+      @save="savePeople"
+      @read="readPeople"
+    />
 
     <p v-if="setting.failure" class="is-required mt-16px">
       {{ formatDateTime(setting.failure.at) }} {{ setting.failure.order_no }}：{{ setting.failure.error }}

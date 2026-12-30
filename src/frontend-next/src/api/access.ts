@@ -44,8 +44,8 @@ export const resetPassword = async (employee: AccessEmployee, password: string) 
 export const setUsername = async (employee: AccessEmployee, username: string) => (await apiClient.post<AccessEmployee>(root + `employees/${employee.id}/set-username/`, {username}, options(employee.etag))).data
 export const getEffectiveAccess = async (employee: AccessEmployee) => (await apiClient.get<EffectiveAccess>(root + `employees/${employee.id}/effective-access/`, options())).data
 export const createTeam = async (data: {code: string; name: string; manager_id: string}) => (await apiClient.post<SalesTeam>(root + 'sales-teams/', data, options())).data
-export const updateTeam = async (team: SalesTeam, data: {name?: string; is_active?: boolean}) => (await apiClient.patch<SalesTeam>(root + `sales-teams/${team.id}/`, data, options(team.etag))).data
-export const addTeamMembers = async (team: SalesTeam, employee_ids: string[]) => (await apiClient.post<SalesTeam>(root + `sales-teams/${team.id}/members/`, {employee_ids}, options(team.etag))).data
+export const updateTeam = async (team: SalesTeam, data: {name?: string; is_active?: boolean; manager_id?: string}) => (await apiClient.patch<SalesTeam>(root + `sales-teams/${team.id}/`, data, options(team.etag))).data
+export const setTeamMembers = async (team: SalesTeam, employee_ids: string[]) => (await apiClient.put<SalesTeam>(root + `sales-teams/${team.id}/members/`, {employee_ids}, options(team.etag))).data
 
 export function accessError(error: unknown): string {
   if (!isAxiosError(error)) return '操作失败，请稍后重试。'

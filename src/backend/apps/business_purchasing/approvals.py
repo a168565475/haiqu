@@ -4,6 +4,7 @@
 - 发完没等到回答的，先去钉钉查有没有这张，没有再发，不会批两张。
 - 结果每分钟去问一次，不用钉钉来找我们，所以不用开新网址、不用新依赖。
 """
+import re
 from datetime import timedelta
 
 from django.db import transaction
@@ -19,6 +20,7 @@ from . import approval_form
 from .ding_api import DingApp, DingError
 from .models import ApprovalStatus, BizApproval, BizApprovalForm, BizDingPerson, BizOrder, BizPayment, PaymentStatus
 from .permissions import enabled
+from .staff import business_staff
 
 CHANNEL = "DINGTALK"
 BATCH = 10
@@ -51,7 +53,7 @@ def _app(form):
 
 def check_applicant(employee):
     if not BizDingPerson.objects.filter(employee=employee).exists():
-        raise ValidationError("你的钉钉手机号还没登记，请在采购设置的“钉钉审批”里加上，再申请。")
+        raise ValidationError("ERP 还不知道你是钉钉里的谁，请在采购设置的“钉钉审批”里点“从钉钉读取”，或者加上你的钉钉手机号，再申请。")
 
 
 def submit(form, payment, order, book, employee):
@@ -66,7 +68,9 @@ def submit(form, payment, order, book, employee):
 def _person(app, employee):
     person = BizDingPerson.objects.filter(employee=employee).first()
     if person is None:
-        raise DingError(f"{employee.display_name}的钉钉手机号没登记")
+        raise DingError(f"{employee.display_name}还没跟钉钉里的人对上")
+    if not person.ding_user and not person.mobile:  # 换过应用，以前读来的不能用了
+        raise DingError(f"{employee.display_name}要重新从钉钉读取")
     if not person.ding_user:
         person.ding_user, person.ding_department = app.find_person(person.mobile)
         person.save(update_fields=["ding_user", "ding_department", "updated_at"])
@@ -358,19 +362,57 @@ def save_people(request, rows):
     wanted = {str(row["employee_id"]): row["mobile"] for row in rows}
     if len(wanted) != len(rows):
         raise ValidationError("同一个人填了两次。")
-    if len(set(wanted.values())) != len(wanted):
+    mobiles = [mobile for mobile in wanted.values() if mobile]
+    if len(set(mobiles)) != len(mobiles):
         raise ValidationError("有两个人的手机号一样。")
     known = {str(row.employee_id): row for row in BizDingPerson.objects.all()}
+    # 从钉钉读来的人已经对上了，不用手机号
+    if any(not mobile and not (pk in known and known[pk].ding_user) for pk, mobile in wanted.items()):
+        raise ValidationError("自己添加的人要填钉钉手机号。")
     BizDingPerson.objects.exclude(employee_id__in=wanted).delete()
     for employee_id, mobile in wanted.items():
         row = known.get(employee_id)
         if row is None:
             BizDingPerson.objects.create(employee_id=employee_id, mobile=mobile)
-        elif row.mobile != mobile:
+        elif mobile and row.mobile != mobile:
             row.mobile, row.ding_user, row.ding_department = mobile, "", ""
             row.save()
     write_audit_log(object_type="BIZ_DING_PEOPLE", object_id=request.employee.pk, action="UPDATE", actor_employee=request.employee, request=request,
                     after_data={"count": len(wanted)})
+
+
+def _plain(name):
+    """“张三 Zora”“张三139…”都当张三；没有中文名的按字母比。"""
+    chinese = "".join(re.findall(r"[\u4e00-\u9fff]", name))
+    return chinese if len(chinese) >= 2 else re.sub(r"[\W\d_]", "", name).lower()
+
+
+def read_people(request):
+    """把钉钉里的人读出来，按姓名跟业务部的人对上。同名的不猜。返回没对上的人。"""
+    form = current()
+    if not (form.client_id and form.secret_ciphertext):
+        raise ValidationError("先填应用的 Client ID、Client Secret，保存后再读。")
+    try:
+        everyone = _app(form).everyone()
+    except DingError as error:
+        raise Conflict(f"没读到：{error.message}。") from None
+    names, staff = {}, {}
+    for user, department, name in everyone:
+        names.setdefault(_plain(name), []).append((user, department))
+    for employee, *_ in business_staff():
+        staff.setdefault(_plain(employee.display_name), []).append(employee)
+    missing = []
+    with transaction.atomic():
+        for name, employees in staff.items():
+            found = names.get(name, []) if name else []
+            if len(employees) > 1 or len(found) != 1:
+                why = "有同名的" if len(employees) > 1 or found else "钉钉里没有这个名字"
+                missing += [f"{employee.display_name}：{why}" for employee in employees if not BizDingPerson.objects.filter(employee=employee).exclude(ding_user="").exists()]
+                continue
+            BizDingPerson.objects.update_or_create(employee=employees[0], defaults={"ding_user": found[0][0], "ding_department": found[0][1]})
+        write_audit_log(object_type="BIZ_DING_PEOPLE", object_id=request.employee.pk, action="READ", actor_employee=request.employee, request=request,
+                        after_data={"read": len(everyone), "missing": len(missing)})
+    return missing
 
 
 def find_people():
@@ -381,7 +423,7 @@ def find_people():
     missing = []
     try:
         app = _app(form)
-        for person in BizDingPerson.objects.filter(ding_user="").select_related("employee"):
+        for person in BizDingPerson.objects.filter(ding_user="").exclude(mobile="").select_related("employee"):
             try:
                 person.ding_user, person.ding_department = app.find_person(person.mobile)
                 person.save(update_fields=["ding_user", "ding_department", "updated_at"])

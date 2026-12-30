@@ -58,12 +58,6 @@ class SupplierTests(BusinessPurchasingCase):
             self.assertEqual(self.post(self.sales, "suppliers/", {"full_name": "二号"}, key=key).status_code, 201)
         self.assertEqual(BizSupplier.objects.count(), 1)
 
-    def test_unfinished_ones_come_last(self):
-        self.create(phone="1")
-        self.create(full_name="没填联系方式")
-        names = [row["full_name"] for row in self.sales.get(f"{ROOT}suppliers/").data["data"]]
-        self.assertEqual(names, ["一号工厂", "没填联系方式"])
-
     def test_search_by_short_name_and_strengths(self):
         self.create(short_name="一号", strengths="折叠椅")
         for q, count in (("一号", 1), ("折叠椅", 1), ("没有", 0)):
@@ -88,3 +82,17 @@ class FileTests(BusinessPurchasingCase):
     def test_fake_image_rejected(self):
         self.assertEqual(self.upload(self.sales, content=b"MZ\x90\x00 not an image").status_code, 400)
         self.assertEqual(self.upload(self.sales, name="a.exe").status_code, 400)
+
+    def test_sorted_by_overall_then_by_one_rating(self):
+        for name, ratings in (("一般", (3, 3, 3, 3)), ("很好", (5, 5, 4, 5)), ("只打了价格", (None, 5, None, None)), ("没打过", (None,) * 4)):
+            BizSupplier.objects.create(full_name=name, **dict(zip(("quality", "price", "delivery", "cooperation"), ratings)))
+
+        def names(ordering=""):
+            rows = self.sales.get(f"{ROOT}suppliers/?ordering={ordering}" if ordering else f"{ROOT}suppliers/").data["data"]
+            return [row["full_name"] for row in rows if row["full_name"] in ("一般", "很好", "只打了价格", "没打过")]
+
+        self.assertEqual(names(), ["很好", "一般", "只打了价格", "没打过"])
+        self.assertEqual(names("-price"), ["很好", "只打了价格", "一般", "没打过"])
+        self.assertEqual(names("price")[0], "一般")
+        self.assertEqual(names("-quality"), ["很好", "一般", "只打了价格", "没打过"])
+        self.assertEqual(self.sales.get(f"{ROOT}suppliers/?ordering=phone").status_code, 400)

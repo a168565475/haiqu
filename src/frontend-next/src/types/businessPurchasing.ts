@@ -20,6 +20,8 @@ export type RatingKey = 'quality' | 'price' | 'delivery' | 'cooperation';
 
 export interface BizSupplier extends Record<RatingKey, number | null> {
   id: string;
+  /** 四项评分的平均，没打过分的是空的 */
+  overall: number | null;
   full_name: string;
   short_name: string;
   address: string;
@@ -419,40 +421,36 @@ export interface LastPrices {
   others: LastPrice[];
 }
 
+export type WorkbenchStepKey = 'supplier' | 'contract' | 'signed' | 'review' | 'pay' | 'ship' | 'invoice';
+export interface WorkbenchStep {
+  /** now 现在该办；part 办了一部分、还没轮到下一次；none 不用办，或者以前没记 */
+  state: 'done' | 'now' | 'part' | 'todo' | 'none';
+  note: string;
+  percent: number | null;
+  late: boolean;
+}
 export interface WorkbenchOrder {
   id: string;
   order_no: string;
   supplier_name: string;
   product_name: string;
   quantity: number;
-}
-
-export interface WorkbenchDelivery extends WorkbenchOrder {
   delivery_on: string | null;
   /** 分批的：现在看的是第几批 */
   batch: number | null;
   batch_count: number;
-}
-
-interface Listed<Row> {
-  count: number;
-  rows: Row[];
+  steps: Record<WorkbenchStepKey, WorkbenchStep>;
 }
 
 export interface BizWorkbench {
   as_of: string;
-  own_only: boolean;
+  /** 看得到哪些订单 */
+  scope: 'ALL' | 'TEAM' | 'OWN';
   active: { count: number; amount: string };
-  deliveries: WorkbenchDelivery[];
-  no_supplier: Listed<WorkbenchOrder & { days: number }>;
-  /** 等盖章的，退回和改过的也在里面，note 说是哪种 */
-  unsigned: Listed<WorkbenchOrder & { days: number | null; note: string }>;
-  reviewing: Listed<WorkbenchOrder & { days: number }>;
-  drafts: Listed<WorkbenchOrder & { updated_at: string }>;
+  /** 没办完的订单，交期近的在前 */
+  orders: WorkbenchOrder[];
   payments: Record<'pending' | 'approved', { count: number; amount: string }>;
-  uninvoiced: Listed<WorkbenchOrder & { days: number }>;
-  /** 样品费该退的，order_no 是样品单编号 */
-  refunds: Listed<WorkbenchOrder & { amount: string }>;
+  refunds: { count: number; amount: string };
   months: { month: string; amount: string }[];
   suppliers: { supplier: string; name: string; amount: string; orders: number }[];
 }

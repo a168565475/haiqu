@@ -6,14 +6,15 @@ from ..contracts import contract_outdated, contract_snapshot
 from ..deletion import may_delete
 from ..files import file_payload
 from ..ledger import is_historic, ledger
-from ..models import AdjustmentKind, AttachmentUse, BizOrder, BizReviewer, OrderStatus, PaymentStatus
+from ..models import AdjustmentKind, AttachmentUse, BizOrder, OrderStatus, PaymentStatus
 from ..order_checks import contract_problems
 from ..order_text import delivery_sentence
 from ..orders import CHANGES, EDITABLE
 from ..payment_terms import payment_label
 from ..payments import loaded as loaded_payments, may_decide, may_resend, may_withdraw
-from ..permissions import CHANGE_ORDER, FOLLOW_ORDER, ORDER_ROLES, PAY, SUPPLIER_ACCOUNT, can, is_approver, visible_orders, visible_samples
+from ..permissions import CHANGE_ORDER, FOLLOW_ORDER, ORDER_ROLES, PAY, SUPPLIER_ACCOUNT, can, is_approver, reviewers_for, visible_orders, visible_samples
 from ..pricing import order_totals
+from ..records import can_record
 from ..stages import STAGES, reviewed, stage
 from ..settings_services import current_template
 from ..suppliers import PLAIN_FIELDS, mask
@@ -27,6 +28,7 @@ def supplier_payload(request, supplier):
     full = can(request, SUPPLIER_ACCOUNT)
     return {
         "id": str(supplier.pk), **{name: getattr(supplier, name) for name in PLAIN_FIELDS},
+        "overall": round(supplier.overall, 2) if getattr(supplier, "overall", None) is not None else None,
         "account": {"holder": supplier.account_holder if full else "", "bank": supplier.account_bank if full else "",
                     "number": supplier.account_number if full else mask(supplier.account_number), "masked": not full,
                     "exists": bool(supplier.account_holder or supplier.account_bank or supplier.account_number)},
@@ -142,7 +144,7 @@ def order_detail(request, order):
     if FOLLOW_ORDER in codes:
         actions += ["choose_supplier"] if order.status in EDITABLE and CHANGE_ORDER in codes else []
         actions += ["submit_review"] if review.may_submit(order) else []
-        actions += ["record"] if order.status == OrderStatus.ACTIVE else []
+        actions += ["record"] if can_record(order) else []
     if can(request, PAY) and order.status in (OrderStatus.ACTIVE, OrderStatus.CANCELLED):
         actions += ["refund"]
     actions += [name for name, approved in (("review_approve", True), ("review_reject", False)) if review.may_review(request, order, approved=approved)]
@@ -162,7 +164,7 @@ def order_detail(request, order):
         "review": {"status": order.review, "label": order.get_review_display(), "files": [file_payload(row.file) for row in review.signed_files(order)],
                    "sent_by": order.review_sent_by.display_name if order.review_sent_by else "", "sent_at": order.review_sent_at,
                    "by": order.reviewed_by.display_name if order.reviewed_by else "", "at": order.reviewed_at, "reason": order.review_reason,
-                   "reviewers": list(BizReviewer.objects.order_by("created_at").values_list("employee__display_name", flat=True))},
+                   "reviewers": [person.display_name for person in reviewers_for(order)]},
         "problems": contract_problems(order) if order.status in EDITABLE else [], "duplicate_count": duplicates.count(), "allowed_actions": actions,
         "created_by": order.created_by.display_name if order.created_by else "", "created_at": order.created_at,
         **_money_and_goods(request, order, batches),

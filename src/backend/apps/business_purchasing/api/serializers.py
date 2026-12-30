@@ -12,6 +12,7 @@ from ..ledger import INVOICE_FILTERS, PAY_FILTERS
 from ..permissions import ORDER_ROLES
 from ..settings_services import readable_text
 from ..stages import STAGES
+from ..suppliers import ORDERINGS
 
 
 class CleanCharField(serializers.CharField):
@@ -54,6 +55,7 @@ class SupplierWriteSerializer(serializers.Serializer):
 class SupplierQuerySerializer(serializers.Serializer):
     q = serializers.CharField(required=False, allow_blank=True, max_length=100)
     is_disabled = serializers.BooleanField(required=False, allow_null=True, default=None)
+    ordering = serializers.ChoiceField(choices=ORDERINGS, required=False)
 
 
 class BuyerWriteSerializer(serializers.ModelSerializer):
@@ -313,7 +315,7 @@ class ApprovalFormSerializer(serializers.Serializer):
 
 class DingPersonSerializer(serializers.Serializer):
     employee_id = serializers.UUIDField()
-    mobile = serializers.RegexField(r"^(1\d{10}|\+\d{1,4}-\d{5,15})$", error_messages={"invalid": "手机号不对，要 11 位数字。"})
+    mobile = serializers.RegexField(r"^(1\d{10}|\+\d{1,4}-\d{5,15})$", allow_blank=True, default="", error_messages={"invalid": "手机号不对，要 11 位数字。"})
 
     def validate_employee_id(self, value):
         if not Employee.objects.filter(pk=value, archived_at__isnull=True).exists():

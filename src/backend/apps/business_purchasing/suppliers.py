@@ -1,6 +1,7 @@
 """外面工厂的资料。收款账户第一次谁都能录，录过以后只有有权限的人能改、能看全。"""
 from django.db import IntegrityError, transaction
-from django.db.models import Case, Q, When
+from django.db.models import Case, F, FloatField, Q, Value, When
+from django.db.models.functions import Coalesce, NullIf
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.core.api.concurrency import require_matching_etag
@@ -15,6 +16,15 @@ from .permissions import SUPPLIER_ACCOUNT, can
 ACCOUNT_FIELDS = ("account_holder", "account_bank", "account_number")
 PLAIN_FIELDS = ("full_name", "short_name", "address", "contact", "phone", "wechat", "factory_area", "strengths",
                 "quality", "price", "delivery", "cooperation", "remark", "is_disabled")
+
+
+RATINGS = ("quality", "price", "delivery", "cooperation")
+# 综合：四项里打过分的取平均，一项都没打的没有综合分
+_COUNT = sum((Coalesce(F(name) / F(name), 0) for name in RATINGS), Value(0))
+OVERALL = sum((Coalesce(F(name), 0) for name in RATINGS), Value(0)) * Value(1.0, output_field=FloatField()) / NullIf(_COUNT, 0)
+# 四项没打全的排在打全的后面，免得只打了一项五星的冲到最前
+_COMPLETE = Case(When(**{f"{name}__isnull": False for name in RATINGS}, then=1), default=0)
+ORDERINGS = [sign + name for name in ("overall", *RATINGS) for sign in ("-", "")]
 
 
 def clean_name(value):
@@ -34,8 +44,12 @@ def suppliers(filters=None):
                            | Q(contact__icontains=q) | Q(strengths__icontains=q) | Q(pinyin__contains=q.lower()))
     if filters.get("is_disabled") is not None:
         rows = rows.filter(is_disabled=filters["is_disabled"])
-    # 电话还没补的排后面，不挡着常用的
-    return rows.annotate(unfinished=Case(When(phone="", then=1), default=0)).order_by("unfinished", "-created_at", "-id")
+    # 没打过分的不管怎么排都在最后；一样的分，综合高的在前
+    ordering = filters.get("ordering") or "-overall"
+    field = F(ordering.lstrip("-"))
+    chosen = field.desc(nulls_last=True) if ordering.startswith("-") else field.asc(nulls_last=True)
+    rows = rows.annotate(overall=OVERALL, complete=_COMPLETE)
+    return rows.order_by(*(["-complete"] if field.name == "overall" else []), chosen, "-complete", F("overall").desc(nulls_last=True), "full_name", "id")
 
 
 def _snapshot(supplier):
@@ -103,6 +117,8 @@ def set_first_account(request, supplier, account):
     """申请付款时顺手补上收款账户；已经有的不动。"""
     if any(getattr(supplier, name) for name in ACCOUNT_FIELDS):
         raise ValidationError({"account": "这家供应商已经有收款账户了，请刷新页面。"})
+    if not all(account[name.removeprefix("account_")].strip() for name in ACCOUNT_FIELDS):
+        raise ValidationError({"account": "收款账户的户名、开户行、账号三样都要填。"})
     before = _snapshot(supplier)
     for name in ACCOUNT_FIELDS:
         setattr(supplier, name, account[name.removeprefix("account_")].strip())

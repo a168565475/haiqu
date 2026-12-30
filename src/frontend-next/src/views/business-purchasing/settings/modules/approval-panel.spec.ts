@@ -110,3 +110,19 @@ it('人员没核对上的，说是谁', async () => {
   expect(api.saveApprovalPeople).toHaveBeenCalledWith([{ employee_id: 'e1', mobile: '13800001111' }]);
   expect(JSON.stringify(warn.mock.calls)).toContain('业务甲');
 });
+
+it('从钉钉读人：对上的不用填手机号，没对上的说是谁', async () => {
+  const { wrapper, press } = await open(setting({ people: [] }));
+  const warn = vi.spyOn(ElMessage, 'warning').mockReturnValue({} as never);
+  const people = [{ employee_id: 'e1', name: '业务甲', mobile: '', found: true }];
+  vi.mocked(api.readApprovalPeople).mockResolvedValue({
+    ...setting({ people }),
+    missing: ['业务乙：钉钉里没有这个名字']
+  });
+  await press('从钉钉读取');
+  expect(JSON.stringify(warn.mock.calls)).toContain('业务乙');
+  expect(wrapper.text()).toContain('不用填');
+  vi.mocked(api.saveApprovalPeople).mockResolvedValue({ ...setting({ people }), missing: [] });
+  await press('保存人员');
+  expect(api.saveApprovalPeople).toHaveBeenCalledWith([{ employee_id: 'e1', mobile: '' }]);
+});

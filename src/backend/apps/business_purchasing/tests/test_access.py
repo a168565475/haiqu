@@ -59,5 +59,5 @@ class AccessTests(BusinessPurchasingCase):
         for code in BUSINESS_PURCHASING_PERMISSIONS:
             self.assertEqual(rows[code]["module_name"], "业务采购")
             self.assertTrue(rows[code]["available"], code)
-        self.assertEqual(rows["business_purchasing.view_bizorder"]["scopes"], ("OWN", "ALL"))
+        self.assertEqual(rows["business_purchasing.view_bizorder"]["scopes"], ("OWN", "TEAM", "ALL"))
         self.assertEqual(rows["business_purchasing.view_bizsupplier"]["scopes"], ("MODULE",))

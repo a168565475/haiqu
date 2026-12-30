@@ -82,7 +82,11 @@ export function useAccessDialog({ data, text, roleGrants, team, teamId, reload }
       values.description = role.value.description;
     }
     if (kind === 'employeeName' && employee) values.name = employee.display_name;
-    if (kind === 'editTeam' && team.value) values.name = team.value.name;
+    if (kind === 'editTeam' && team.value) {
+      values.name = team.value.name;
+      values.managerId = team.value.manager_id;
+    }
+    if (kind === 'members' && team.value) values.memberIds = [...team.value.member_ids];
     if (kind === 'newRole' || kind === 'copyRole') values.code = newCode('ROLE_');
     if (kind === 'newTeam') values.code = newCode('TEAM_');
     return values;
@@ -222,9 +226,10 @@ export function useAccessDialog({ data, text, roleGrants, team, teamId, reload }
       });
       teamId.value = added.id;
     },
-    editTeam: async () => team.value && api.updateTeam(team.value, { name: form.name.trim() }),
+    editTeam: async () =>
+      team.value && api.updateTeam(team.value, { name: form.name.trim(), manager_id: form.managerId }),
     teamStatus: async () => team.value && api.updateTeam(team.value, { is_active: !team.value.is_active }),
-    members: async () => team.value && api.addTeamMembers(team.value, form.memberIds)
+    members: async () => team.value && api.setTeamMembers(team.value, form.memberIds)
   };
 
   async function submit() {

@@ -29,7 +29,7 @@ const NUMBERS = { quantity: '数量', cartons: '件数', unit_price: '单价' } 
 type NumberColumn = keyof typeof NUMBERS;
 const batches = computed(() => (form.value.delivery_kind === 'BATCHES' ? form.value.batches : []));
 const columns = computed(() => ({
-  '--line-columns': `130px 76px 66px ${'104px '.repeat(batches.value.length)}112px 112px`
+  '--line-columns': `var(--w-color) var(--w-quantity) var(--w-cartons) ${'104px '.repeat(batches.value.length)}var(--w-price) var(--w-amount)`
 }));
 const money = (value: number) => (value ? formatAmount(value.toFixed(2), '') : '');
 const batchTotal = (index: number) =>

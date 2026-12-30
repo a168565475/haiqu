@@ -18,8 +18,9 @@ STAGES = {
     "TO_SIGN": ("待盖章", _NEW & Q(review=ReviewStatus.NONE)),
     "TO_REVIEW": ("待审核", _NEW & Q(review=ReviewStatus.PENDING)),
     "REJECTED": ("审核退回", _NEW & Q(review=ReviewStatus.REJECTED)),
-    "PAYABLE": ("可以付款", _RUNNING & (OLD | Q(review=ReviewStatus.APPROVED)) & _LEFT),
-    "RUNNING": ("进行中", _RUNNING & (OLD | Q(review=ReviewStatus.APPROVED)) & ~_LEFT),
+    "PAYABLE": ("可以付款", _NEW & Q(review=ReviewStatus.APPROVED) & _LEFT),
+    # 旧合同以前付过多少系统里没有，不说“可以付款”
+    "RUNNING": ("进行中", _RUNNING & (OLD | (Q(review=ReviewStatus.APPROVED) & ~_LEFT))),
     "COMPLETED": ("已完成", Q(status=OrderStatus.COMPLETED)),
     "CANCELLED": ("已取消", Q(status=OrderStatus.CANCELLED)),
 }
@@ -41,4 +42,4 @@ def stage(order, book):
         return order.status
     if not reviewed(order):
         return {ReviewStatus.PENDING: "TO_REVIEW", ReviewStatus.REJECTED: "REJECTED"}.get(order.review, "TO_SIGN")
-    return "PAYABLE" if book.available > 0 else "RUNNING"
+    return "PAYABLE" if book.available > 0 and needs_review(order) else "RUNNING"

@@ -28,7 +28,7 @@ from .serializers import (
     EmployeeRolesSerializer, GrantReplaceSerializer, RoleCreateSerializer,
     RoleSerializer, RoleUpdateSerializer,
     AccountCreateSerializer, AccountStatusSerializer, PasswordResetSerializer, UsernameSerializer,
-    TeamCreateSerializer, TeamUpdateSerializer, TeamMembersSerializer, TeamSerializer,
+    TeamCreateSerializer, TeamUpdateSerializer, TeamMembersSerializer, TeamMemberListSerializer, TeamSerializer,
 )
 
 class CatalogViewSet(AccessViewSet):
@@ -216,3 +216,10 @@ class SalesTeamViewSet(mixins.ListModelMixin, AccessViewSet):
         serializer = TeamMembersSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return self.respond(team_services.add_members(request, pk, serializer.validated_data["employee_ids"]))
+
+    @extend_schema(request=TeamMemberListSerializer, responses=TeamSerializer, parameters=[IF_MATCH])
+    @members.mapping.put
+    def set_members(self, request, pk=None):
+        serializer = TeamMemberListSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self.respond(team_services.set_members(request, pk, serializer.validated_data["employee_ids"]))

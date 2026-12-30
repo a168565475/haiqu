@@ -25,10 +25,15 @@ def _rows(kind):
     return rows.exclude(kind=AdjustmentKind.REFUND) if kind == "adjustment" else rows
 
 
+def can_record(order, kind="invoice"):
+    """旧合同导进来就算完成的，出货和发票照样能补。"""
+    return order.status == OrderStatus.ACTIVE or (bool(order.imported_from) and order.status == OrderStatus.COMPLETED and kind in ("shipment", "invoice"))
+
+
 def _lock(request, pk, kind):
     order = lock_order(request, pk, PAY if kind == "refund" else FOLLOW_ORDER)
-    allowed = {OrderStatus.ACTIVE, OrderStatus.CANCELLED} if kind == "refund" else {OrderStatus.ACTIVE}
-    if order.status not in allowed:
+    allowed = order.status in (OrderStatus.ACTIVE, OrderStatus.CANCELLED) if kind == "refund" else can_record(order, kind)
+    if not allowed:
         raise Conflict(f"订单{order.get_status_display()}，不能改{LABELS[kind]}。")
     return order
 

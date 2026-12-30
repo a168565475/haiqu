@@ -100,7 +100,7 @@ class SupplierViewSet(BaseViewSet):
 class SettingsViewSet(BaseViewSet):
     queryset = BuyerCompany.objects.none()
     serializer_class = BuyerWriteSerializer
-    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "approvers", "reviewers", "reminders", "send_reminders", "robot", "try_robot", "approval_form", "read_approval_form", "approval_people", "add_phrase", "phrase"), MANAGE_SETTINGS),
+    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "approvers", "reviewers", "reminders", "send_reminders", "robot", "try_robot", "approval_form", "read_approval_form", "approval_people", "read_approval_people", "add_phrase", "phrase"), MANAGE_SETTINGS),
                       "options": ANY}
 
     @action(detail=False, methods=["get"], url_path="settings")
@@ -206,6 +206,13 @@ class SettingsViewSet(BaseViewSet):
         """申请人的钉钉手机号；存完马上去钉钉核对。"""
         approvals.save_people(request, self.checked(DingPeopleSerializer, request.data)["people"])
         return self.reply({"missing": approvals.find_people(), **approvals.payload()})
+
+    @extend_schema(request=None)
+    @action(detail=False, methods=["post"], url_path="approval-people/read")
+    def read_approval_people(self, request):
+        """从钉钉通讯录读人，按姓名对上。"""
+        missing = approvals.read_people(request)
+        return self.reply({"missing": missing, **approvals.payload()})
 
     @extend_schema(request=None)
     @action(detail=False, methods=["post"], url_path="robot/test")

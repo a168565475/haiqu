@@ -1,9 +1,12 @@
 """导入以前的 Excel 合同。Excel 先在本机整理成一份 JSON（格式见 import_biz_contracts），这里只管建单。
 
-旧合同没有付款和出货记录，一律算“已完成”：能复制返单、看上次价，不提醒、不算欠款。
+旧合同没有付款和出货记录，状态按交期定（用户 2026-12-30 改定）：交期还没到的是进行中，过了的算已完成。
+已完成的旧合同不算欠款。
 条款用现在的，不用旧合同上的：旧的有一批把赔偿方向写反了，复制返单不能带过来。
 """
-from datetime import datetime, time
+import calendar
+import re
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.db import transaction
@@ -48,6 +51,55 @@ def check(rows):
     return ready, skipped, unknown
 
 
+def _after_signing(day, signed_on):
+    """跨年的常把年份写错，交期比签约还早；往后推到签约以后的那一年。推出来隔得太久的不猜，返回 None。"""
+    while day < signed_on:
+        day = day.replace(year=day.year + 1, day=min(day.day, calendar.monthrange(day.year + 1, day.month)[1]))
+    return day if day - signed_on <= timedelta(days=200) or day.year == signed_on.year else None
+
+
+def due_date(order):
+    """最后一批该在哪天交；没写日期的从文字里认，认不出来的按签约后 60 天算。"""
+    batches = [batch.delivery_on for batch in order.batches.all() if batch.delivery_on]
+    written = max(batches, default=None) or order.delivery_on
+    if written and written >= order.signed_on:
+        return written
+    if written and (moved := _after_signing(written, order.signed_on)):
+        return moved
+    if found := re.search(r"(20\d\d)年(\d{1,2})月", order.delivery_text):
+        year, month = int(found[1]), int(found[2])
+        if 1 <= month <= 12:
+            return date(year, month, 20 if "中旬" in order.delivery_text else calendar.monthrange(year, month)[1])
+    if found := re.search(r"(\d{1,3})天", order.delivery_text):
+        return order.signed_on + timedelta(days=int(found[1]))
+    return order.signed_on + timedelta(days=60)
+
+
+def real_status(order, today):
+    """（该是什么状态，交期要不要改成哪天）；年份写错的交期顺便改过来。"""
+    due, fixed = due_date(order), None
+    if order.delivery_on and order.delivery_kind != DeliveryKind.BATCHES and order.delivery_on < order.signed_on:
+        fixed = _after_signing(order.delivery_on, order.signed_on)
+    return (OrderStatus.ACTIVE if due >= today else OrderStatus.COMPLETED), fixed
+
+
+@transaction.atomic
+def settle(order, today):
+    """给一张旧合同定真实状态。返回改了没有。"""
+    status, fixed = real_status(order, today)
+    if status == order.status and not fixed:
+        return False
+    before = {"status": order.status, "delivery_on": str(order.delivery_on or "")}
+    order.status = status
+    if fixed:
+        note = f"旧合同上交期写的是 {order.delivery_on}，比签约还早，年份改成了 {fixed.year}。"
+        order.delivery_on, order.internal_note = fixed, "\n".join(filter(None, (order.internal_note, note)))
+    order.save()
+    write_audit_log(object_type="BIZ_ORDER", object_id=order.pk, action="IMPORT_STATUS", before_data=before,
+                    after_data={"order_no": order.order_no, "status": order.status, "delivery_on": str(order.delivery_on or "")})
+    return True
+
+
 @transaction.atomic
 def create(row, supplier, buyer, salesperson):
     template = current_template()
@@ -72,6 +124,7 @@ def create(row, supplier, buyer, salesperson):
     if order.delivery_kind == DeliveryKind.BATCHES:
         order.delivery_on = min(batch.delivery_on for batch in order.batches.all())
     order.save()
+    settle(order, timezone.localdate())
     # 按签约那天排，不把旧合同顶到新订单前面
     signed_at = timezone.make_aware(datetime.combine(order.signed_on, time(12)))
     BizOrder.objects.filter(pk=order.pk).update(created_at=signed_at)

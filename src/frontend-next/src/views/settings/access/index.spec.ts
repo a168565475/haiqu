@@ -19,7 +19,8 @@ const api = vi.hoisted(() => ({
   getDepartments: vi.fn(),
   setRoleDepartment: vi.fn(),
   assignRoles: vi.fn(),
-  addTeamMembers: vi.fn(),
+  setTeamMembers: vi.fn(),
+  updateTeam: vi.fn(),
   getScopeOptions: vi.fn(),
   saveGrants: vi.fn()
 }));
@@ -338,7 +339,7 @@ describe('角色权限按模块与行批量勾选', () => {
 });
 
 describe('企微成员进入现有员工角色分配', () => {
-  it('销售团队添加成员使用多选，仅提供业务部在职未分组员工并按ID提交', async () => {
+  it('销售团队改成员：已有的带出来，别的团队的写明在哪，存的是整份名单', async () => {
     api.getDepartments.mockResolvedValue([
       { id: 'business', unit_code: 'DEPT_BUSINESS', unit_name: '业务部', status: 'ACTIVE' }
     ]);
@@ -349,28 +350,61 @@ describe('企微成员进入现有员工角色分配', () => {
       { ...employee(4), department_ids: ['business'], team_id: 'another-team' },
       employee(5)
     ]);
+    const rest = { is_active: true, manager_id: 'boss', manager_name: '经理' };
     api.getTeams.mockResolvedValue([
-      { id: 'team', name: '业务团队', manager_name: '经理', member_ids: [], is_active: true, etag: 'team-v1' }
+      { ...rest, id: 'team', name: '业务团队', member_ids: [employee(1).id], etag: 'team-v1' },
+      { ...rest, id: 'another-team', name: '二组', member_ids: [employee(4).id], etag: 'other-v1' }
     ]);
     const { wrapper } = await render();
     await button(wrapper, '销售团队').trigger('click');
-    await button(wrapper, '＋ 添加未分组成员').trigger('click');
+    await button(wrapper, '修改成员').trigger('click');
     const select = wrapper.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '销售团队成员')!;
-    expect(select.props('multiple')).toBe(true);
-    expect(select.props('filterable')).toBe(true);
-    expect(select.findAllComponents(ElOption).map(item => item.props('value'))).toEqual([
-      employee(1).id,
-      employee(2).id
+    expect(select.props('modelValue')).toEqual([employee(1).id]);
+    expect(select.findAllComponents(ElOption).map(item => item.props('label'))).toEqual([
+      '同名员工',
+      '员工2',
+      '员工4（现在在二组）'
     ]);
-    expect(select.findAllComponents(ElOption).map(item => item.props('label'))).toEqual(['同名员工', '员工2']);
-    select.vm.$emit('update:modelValue', [employee(1).id, employee(2).id]);
+    select.vm.$emit('update:modelValue', [employee(2).id, employee(4).id]);
     await flushPromises();
+    expect(wrapper.text()).toContain('1 人会从原来的团队转过来');
     await button(wrapper, '确认保存').trigger('click');
     await flushPromises();
-    expect(api.addTeamMembers).toHaveBeenCalledExactlyOnceWith(
+    expect(api.setTeamMembers).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ id: 'team', etag: 'team-v1' }),
-      [employee(1).id, employee(2).id]
+      [employee(2).id, employee(4).id]
     );
+  });
+
+  it('换客户经理：保存前说清楚原来的人看不到了', async () => {
+    api.getDepartments.mockResolvedValue([
+      { id: 'business', unit_code: 'DEPT_BUSINESS', unit_name: '业务部', status: 'ACTIVE' }
+    ]);
+    api.getEmployees.mockResolvedValue([{ ...employee(2), department_ids: ['business'] }]);
+    api.getTeams.mockResolvedValue([
+      {
+        id: 'team',
+        name: '一组',
+        manager_id: 'boss',
+        manager_name: '老经理',
+        member_ids: [],
+        is_active: true,
+        etag: 'v1'
+      }
+    ]);
+    const { wrapper } = await render();
+    await button(wrapper, '销售团队').trigger('click');
+    await button(wrapper, '修改团队').trigger('click');
+    const select = wrapper.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '客户经理')!;
+    select.vm.$emit('update:modelValue', employee(2).id);
+    await flushPromises();
+    expect(wrapper.text()).toContain('老经理看不到了');
+    await button(wrapper, '确认保存').trigger('click');
+    await flushPromises();
+    expect(api.updateTeam).toHaveBeenCalledWith(expect.objectContaining({ id: 'team' }), {
+      name: '一组',
+      manager_id: employee(2).id
+    });
   });
   it('分配角色只列出当前两个部门的角色，已有跨部门角色保留', async () => {
     const current = {

@@ -36,14 +36,13 @@ export const businessPurchasingRoutes: RouteRecordRaw[] = [
   {
     path: '/business-purchasing/orders/:orderId',
     name: 'biz-order-detail',
-    component: () => import('@/views/business-purchasing/order-detail/index.vue'),
+    component: () => import('@/views/business-purchasing/order-edit/index.vue'),
     meta: meta('biz-orders', orders, { label: '详情' })
   },
   {
+    // 详情页就能改，老的编辑地址转过去
     path: '/business-purchasing/orders/:orderId/edit',
-    name: 'biz-order-edit',
-    component: () => import('@/views/business-purchasing/order-edit/index.vue'),
-    meta: meta('biz-orders', orders, { label: '编辑' })
+    redirect: to => ({ name: 'biz-order-detail', params: { orderId: to.params.orderId } })
   },
   {
     path: '/business-purchasing/samples',

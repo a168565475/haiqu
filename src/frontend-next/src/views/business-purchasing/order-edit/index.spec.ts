@@ -103,7 +103,26 @@ const content = {
   batches: [],
   attachments: []
 };
-const detail = { ...content, id: 'o1', status: 'DRAFT', problems: [], duplicate_count: 0, allowed_actions: ['edit'] };
+const detail = {
+  ...content,
+  id: 'o1',
+  status: 'DRAFT',
+  problems: [],
+  duplicate_count: 0,
+  allowed_actions: ['edit', 'generate', 'choose_supplier'],
+  row: { stage: 'NO_CONTRACT', stage_label: '待出合同', supplier_name: '一号', payment_label: '', delivery_on: null },
+  totals: { quantity: 100, cartons: '0', amount: '1000.00' },
+  people: { purchaser: null },
+  imported_from: '',
+  status_reason: '',
+  supplier_name: '一号工厂',
+  created_by: '业务甲',
+  created_at: '2026-12-30T01:00:00Z',
+  contracts: [],
+  contract_outdated: false,
+  changed_clauses: [],
+  review: { status: '', files: [], reviewers: [], sent_at: null, at: null, by: '', reason: '', sent_by: '' }
+};
 
 let wrapper: VueWrapper;
 async function open(params: object = {}) {
@@ -147,7 +166,7 @@ describe('录订单', () => {
       salesperson: 'e1',
       template_version: 't1'
     });
-    expect(router.replace).toHaveBeenCalledWith({ name: 'biz-order-edit', params: { orderId: 'o1' } });
+    expect(router.replace).toHaveBeenCalledWith({ name: 'biz-order-detail', params: { orderId: 'o1' } });
   });
 
   it('定金：填比例跟着总价变，填金额就固定；不限 20%、30%', async () => {
@@ -170,7 +189,7 @@ describe('录订单', () => {
     await quantity.setValue('200');
     expect([input('percent').element.value, input('deposit').element.value]).toEqual(['16.65', '333']);
     vi.mocked(api.updateBizOrder).mockResolvedValue({ data: detail, etag: 'e2' } as never);
-    await click('保存草稿');
+    await click('保存');
     expect(vi.mocked(api.updateBizOrder).mock.calls[0][1]).toMatchObject({
       deposit_overridden: true,
       deposit_amount: '333.00'
@@ -190,15 +209,18 @@ describe('录订单', () => {
     await open({ orderId: 'o1' });
     await input('order-no').setValue('T2');
     vi.mocked(api.updateBizOrder).mockRejectedValue({ isAxiosError: true, response: { status: 412, data: {} } });
-    await click('保存草稿');
+    await click('保存');
     expect(wrapper.find('[role="alert"]').text()).toContain('别人刚改过');
     expect(input('order-no').element.value).toBe('T2');
   });
 
   it('还差内容时列出来，不去生成', async () => {
-    await open({ orderId: 'o1' });
     const problems = [{ field: 'delivery_on', message: '交期比签约日期还早，请核对年份。' }];
-    vi.mocked(api.updateBizOrder).mockResolvedValue({ data: { ...detail, problems }, etag: 'e2' } as never);
+    vi.mocked(api.fetchBizOrder).mockResolvedValue({
+      data: { ...structuredClone(detail), problems },
+      etag: 'e'
+    } as never);
+    await open({ orderId: 'o1' });
     await click('生成合同');
     expect(wrapper.find('[data-testid="problems"]').text()).toContain('交期比签约日期还早');
     expect(api.generateBizContract).not.toHaveBeenCalled();
@@ -209,31 +231,76 @@ describe('录订单', () => {
       user: { is_superuser: false },
       hasPermission: (code: string) => !code.endsWith('follow_bizorder')
     });
-    const mine = { ...structuredClone(detail), supplier: null, delivery_on: null };
-    vi.mocked(api.fetchBizOrder).mockResolvedValue({ data: mine, etag: 'e' } as never);
-    await open({ orderId: 'o1' });
+    vi.mocked(api.createBizOrder).mockResolvedValue({
+      data: { ...detail, supplier: null, people: { purchaser: { id: 'e2', name: '中台乙' } } },
+      etag: 'e2'
+    } as never);
+    await open();
+    await input('order-no').setValue('T1');
     expect(wrapper.text()).toContain('由采购来选');
     expect(wrapper.find('[aria-label="供货单位"]').exists()).toBe(false);
     await click('交给采购');
-    expect(api.updateBizOrder).not.toHaveBeenCalled();
-    wrapper.unmount();
-    const ready = { ...mine, purchaser: 'e2', people: { purchaser: { id: 'e2', name: '中台乙' } } };
-    vi.mocked(api.fetchBizOrder).mockResolvedValue({ data: ready, etag: 'e' } as never);
-    await open({ orderId: 'o1' });
-    vi.mocked(api.updateBizOrder).mockResolvedValue({ data: ready, etag: 'e2' } as never);
+    expect(api.createBizOrder).not.toHaveBeenCalled();
+    wrapper
+      .findAllComponents({ name: 'ElSelect' })
+      .find(item => item.props('ariaLabel') === '采购')!
+      .vm.$emit('update:modelValue', 'e2');
+    await flushPromises();
     await click('交给采购');
-    expect(api.updateBizOrder).toHaveBeenCalled();
+    expect(vi.mocked(api.createBizOrder).mock.calls[0][0]).toMatchObject({ purchaser: 'e2', supplier: null });
     expect(api.generateBizContract).not.toHaveBeenCalled();
     expect(router.replace).toHaveBeenCalledWith({ name: 'biz-order-detail', params: { orderId: 'o1' } });
   });
 
-  it('没有问题就生成并去详情', async () => {
+  it('没改过直接生成，改过先存；生成完留在这一页', async () => {
     await open({ orderId: 'o1' });
-    vi.mocked(api.updateBizOrder).mockResolvedValue({ data: detail, etag: 'e2' } as never);
-    vi.mocked(api.generateBizContract).mockResolvedValue({ data: detail, etag: 'e3' } as never);
+    const made = { ...structuredClone(detail), row: { ...detail.row, stage: 'TO_SIGN', stage_label: '待盖章' } };
+    vi.mocked(api.generateBizContract).mockResolvedValue({ data: made, etag: 'e2' } as never);
     await click('生成合同');
-    expect(api.generateBizContract).toHaveBeenCalledWith('o1', 'e2');
-    expect(router.replace).toHaveBeenCalledWith({ name: 'biz-order-detail', params: { orderId: 'o1' } });
+    expect(api.updateBizOrder).not.toHaveBeenCalled();
+    expect(api.generateBizContract).toHaveBeenCalledWith('o1', 'e');
+    expect(wrapper.text()).toContain('待盖章');
+    expect(router.replace).not.toHaveBeenCalled();
+    await input('order-no').setValue('T2');
+    vi.mocked(api.updateBizOrder).mockResolvedValue({ data: detail, etag: 'e3' } as never);
+    await click('生成合同');
+    expect(api.generateBizContract).toHaveBeenLastCalledWith('o1', 'e3');
+  });
+
+  it('左边办事不动右边正在改的；放弃修改就回到存过的', async () => {
+    const active = {
+      ...structuredClone(detail),
+      allowed_actions: ['edit', 'submit_review'],
+      contracts: [{ version_number: 1, signed: [] }]
+    };
+    const picture = { id: 'f1', name: '章.png', content_type: 'image/png', url: '/f1' };
+    active.review = { ...active.review, files: [picture] as never };
+    vi.mocked(api.fetchBizOrder).mockResolvedValue({ data: active, etag: 'e' } as never);
+    await open({ orderId: 'o1' });
+    await input('order-no').setValue('T2');
+    vi.mocked(api.sendSignedContract).mockResolvedValue({ data: active, etag: 'e2' } as never);
+    await click('交经理审核');
+    expect(input('order-no').element.value).toBe('T2');
+    vi.mocked(api.updateBizOrder).mockResolvedValue({ data: active, etag: 'e3' } as never);
+    await click('保存');
+    expect(vi.mocked(api.updateBizOrder).mock.calls[0][2]).toBe('e2');
+    await input('order-no').setValue('T3');
+    await click('放弃修改');
+    expect(input('order-no').element.value).toBe('T1');
+  });
+
+  it('不能改的只看合同，没有保存', async () => {
+    const seen = {
+      ...structuredClone(detail),
+      allowed_actions: [],
+      buyer_name: '甲公司',
+      attachments: [],
+      paper: { clauses: [], footer: '', batches: [] }
+    };
+    vi.mocked(api.fetchBizOrder).mockResolvedValue({ data: seen, etag: 'e' } as never);
+    await open({ orderId: 'o1' });
+    expect(wrapper.find('[aria-label="合同内容"]').text()).toContain('甲公司');
+    expect(wrapper.findAll('button').some(item => item.text() === '保存')).toBe(false);
   });
 
   it('复制：光标在订单号，日期是今天，存成新单', async () => {
@@ -257,11 +324,11 @@ describe('录订单', () => {
   it('有格子不是数字、图片没传完时不保存', async () => {
     await open({ orderId: 'o1' });
     await wrapper.find('input[aria-label="数量"]').setValue('三百');
-    await click('保存草稿');
+    await click('保存');
     expect(wrapper.find('[role="alert"]').text()).toContain('有 1 格填的不是数字');
     await wrapper.find('input[aria-label="数量"]').setValue('300');
     uploading.value = 1;
-    await click('保存草稿');
+    await click('保存');
     expect(wrapper.find('[role="alert"]').text()).toContain('图片还在上传');
     expect(api.updateBizOrder).not.toHaveBeenCalled();
   });
@@ -349,7 +416,7 @@ describe('录订单', () => {
     body.element.textContent = '，箱唛已给。';
     await body.trigger('input');
     vi.mocked(api.updateBizOrder).mockResolvedValue({ data: detail, etag: 'e2' } as never);
-    await click('保存草稿');
+    await click('保存');
     const sent = vi.mocked(api.updateBizOrder).mock.calls[0][1] as typeof content;
     expect(sent.clauses[2]).toMatchObject({ body: '[[红大:{包装}]]，箱唛已给。', fill: '单个入袋，再入全盖纸箱' });
     expect(wrapper.text()).not.toContain('这条改过');
@@ -418,7 +485,7 @@ describe('录订单', () => {
     await quantities()[1].trigger('keydown', { key: 'ArrowUp' });
     expect(document.activeElement).toBe(quantities()[0].element);
     vi.mocked(api.updateBizOrder).mockResolvedValue({ data: detail, etag: 'e2' } as never);
-    await click('保存草稿');
+    await click('保存');
     const saved = vi.mocked(api.updateBizOrder).mock.calls[0][1] as { products: { lines: unknown[] }[] };
     expect(saved.products[0].lines).toHaveLength(1);
   });

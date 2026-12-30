@@ -23,7 +23,8 @@ SAID = {
     "needAuth": "这个人没有发起这张审批单的权限", "processInstanceInvalidParameter": "申请人或他的部门在钉钉里对不上",
     "userNotExist": "钉钉里没有这个人",
 }
-PEOPLE = {40104: "钉钉里没有这个手机号", 60121: "钉钉里没有这个手机号", 33012: "钉钉里没有这个人", 60011: "应用没有开“按手机号找员工”或“成员信息读”的权限"}
+PEOPLE = {40104: "钉钉里没有这个手机号", 60121: "钉钉里没有这个手机号", 33012: "钉钉里没有这个人", 60011: "应用没有开通讯录的权限",
+          50004: "这个部门不在应用的可见范围里"}
 _tokens = {}
 
 
@@ -121,6 +122,31 @@ class DingApp:
         departments = self._old("user/get", {"userid": user}).get("dept_id_list") or []
         first = departments[0] if departments else 1
         return user, "-1" if first == 1 else str(first)
+
+    def everyone(self):
+        """应用看得到的所有人：[(编号, 部门编号, 姓名)]。接口一次只给一个部门的，一层层往下读。"""
+        found, waiting, seen = {}, [1], set()
+        while waiting:
+            department = waiting.pop(0)
+            if department in seen or len(seen) >= 300:
+                continue
+            seen.add(department)
+            waiting += self._old("department/listsubid", {"dept_id": department}).get("dept_id_list") or []
+            cursor = 0
+            while cursor is not None:
+                page = self._members(department, cursor)
+                for row in page.get("list") or []:
+                    found.setdefault(str(row["userid"]), ("-1" if department == 1 else str(department), str(row.get("name") or "")))
+                cursor = page.get("next_cursor") if page.get("has_more") else None
+        return [(user, department, name) for user, (department, name) in found.items()]
+
+    def _members(self, department, cursor):
+        try:
+            return self._old("user/list", {"dept_id": department, "cursor": cursor, "size": 100})
+        except DingError as error:
+            if error.code == "50004":  # 不给应用看的部门跳过，别的照读
+                return {}
+            raise
 
     def read_form(self, process_code):
         result = self._new("GET", f"/workflow/forms/schemas/processCodes?{urlencode({'processCode': process_code})}").get("result") or {}

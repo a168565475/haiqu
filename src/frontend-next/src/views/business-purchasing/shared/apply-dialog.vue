@@ -39,7 +39,8 @@ async function submit() {
   if (!(amount.value > 0)) error.value = '请填写金额。';
   else if (current.limit !== undefined && amount.value > Number(current.limit))
     error.value = `最多还能申请 ${yuan(current.limit)}。`;
-  else if (!current.hasAccount && !form.number.trim()) error.value = '请填写供应商的收款账号。';
+  else if (!current.hasAccount && ![form.holder, form.bank, form.number].every(text => text.trim()))
+    error.value = '供应商收款的户名、开户行、账号三样都要填。';
   else error.value = '';
   if (error.value) return;
   saving.value = true;
@@ -78,8 +79,12 @@ defineExpose({ open });
           <ElInput v-model="form.number" maxlength="100" aria-label="收款账号" />
         </ElFormItem>
         <div class="grid grid-cols-2 gap-x-16px">
-          <ElFormItem label="户名"><ElInput v-model="form.holder" maxlength="255" /></ElFormItem>
-          <ElFormItem label="开户行"><ElInput v-model="form.bank" maxlength="255" /></ElFormItem>
+          <ElFormItem label="户名" required>
+            <ElInput v-model="form.holder" maxlength="255" aria-label="户名" />
+          </ElFormItem>
+          <ElFormItem label="开户行" required>
+            <ElInput v-model="form.bank" maxlength="255" aria-label="开户行" />
+          </ElFormItem>
         </div>
       </template>
       <ElFormItem label="说明">

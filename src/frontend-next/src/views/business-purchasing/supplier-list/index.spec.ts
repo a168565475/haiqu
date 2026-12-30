@@ -22,3 +22,20 @@ it('评分画成星星，没评过的不画', async () => {
   ]);
   wrapper.unmount();
 });
+
+it('默认按综合排，点表头换成单项，再点反过来', async () => {
+  vi.mocked(api.fetchBizSuppliers).mockResolvedValue({ data: [], meta: { total: 0, total_pages: 1 } } as never);
+  const { wrapper } = await mountListPage(SupplierList, '/list', []);
+  await flushPromises();
+  const orderings = () =>
+    vi.mocked(api.fetchBizSuppliers).mock.calls.map(([query]) => (query as { ordering: string }).ordering);
+  expect(orderings().at(-1)).toBe('-overall');
+  const header = wrapper.findAll('th').find(item => item.text().startsWith('价格'))!;
+  await header.trigger('click');
+  await flushPromises();
+  expect(orderings().at(-1)).toBe('-price');
+  await header.trigger('click');
+  await flushPromises();
+  expect(orderings().at(-1)).toBe('price');
+  wrapper.unmount();
+});

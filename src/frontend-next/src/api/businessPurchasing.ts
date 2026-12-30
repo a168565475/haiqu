@@ -162,6 +162,8 @@ export const saveApprovalForm = async (
 ) => (await apiClient.put<Data<ApprovalSetting>>(`${root}approval-form/`, body)).data.data;
 export const readApprovalForm = async () =>
   (await apiClient.post<Data<ApprovalSetting>>(`${root}approval-form/read/`)).data.data;
+export const readApprovalPeople = async () =>
+  (await apiClient.post<Data<ApprovalSetting & { missing: string[] }>>(`${root}approval-people/read/`)).data.data;
 export const saveApprovalPeople = async (people: { employee_id: string; mobile: string }[]) =>
   (await apiClient.put<Data<ApprovalSetting & { missing: string[] }>>(`${root}approval-people/`, { people })).data.data;
 export const fetchRobot = () => read<RobotSetting>('robot/');

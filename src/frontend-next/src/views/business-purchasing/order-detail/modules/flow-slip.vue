@@ -51,13 +51,18 @@ async function run(name: string, action: () => Promise<Versioned<OrderDetail>>, 
     working.value = '';
   }
 }
+/** 旧合同只存图，不用审核 */
+const old = computed(() => Boolean(props.order.imported_from));
+const changed = computed(
+  () => files.value.map(file => file.id).join() !== props.order.review.files.map(file => file.id).join()
+);
 function send() {
-  if (!files.value.length) {
+  if (!old.value && !files.value.length) {
     ElMessage.warning('先传供应商盖过章的合同图片。');
     return;
   }
   const ids = files.value.map(file => file.id);
-  run('send', () => sendSignedContract(props.order.id, ids, props.etag), '已交审核。');
+  run('send', () => sendSignedContract(props.order.id, ids, props.etag), old.value ? '盖章合同已保存。' : '已交审核。');
 }
 const approve = () => run('approve', () => reviewContract(props.order.id, props.etag), '审核通过。');
 async function reject() {
@@ -148,7 +153,9 @@ async function reject() {
           <template v-if="uploading">
             <FilePicker v-model="files" label="盖章合同" :limit="20" :pasting="uploading" large />
             <div class="buttons">
-              <ElButton type="primary" :loading="working === 'send'" @click="send">交经理审核</ElButton>
+              <ElButton v-if="!old || changed" type="primary" :loading="working === 'send'" @click="send">
+                {{ old ? '保存图片' : '交经理审核' }}
+              </ElButton>
               <ElButton v-if="replacing" @click="replacing = false">取消</ElButton>
             </div>
           </template>

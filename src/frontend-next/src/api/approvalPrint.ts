@@ -13,6 +13,8 @@ export async function syncApprovals(start: string, end: string, signal: AbortSig
   return (await apiClient.post<{ data: ApprovalSlip[] }>(root, { start, end }, { signal, timeout: 120000 })).data.data;
 }
 
-export async function printApprovals(numbers: string[]): Promise<Blob> {
-  return (await apiClient.post<Blob>(`${root}print/`, { numbers }, { responseType: 'blob', timeout: 120000 })).data;
+/** 带附件的头一次要从企业微信下载，慢一些 */
+export async function printApprovals(numbers: string[], attachments: boolean): Promise<Blob> {
+  const options = { responseType: 'blob', timeout: 120000 } as const;
+  return (await apiClient.post<Blob>(`${root}print/`, { numbers, attachments }, options)).data;
 }

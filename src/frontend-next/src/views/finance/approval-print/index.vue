@@ -13,7 +13,7 @@ import { useAuthStore } from '@/stores/auth';
 import { shanghaiDate } from '@/views/attendance/attendancePresentation';
 import ListNotice from '../shared/list-notice.vue';
 import NoAccess from '../shared/no-access.vue';
-import { MAX_DAYS, MAX_PRINT, useApprovals } from './use-approvals';
+import { MAX_DAYS, useApprovals } from './use-approvals';
 
 const auth = useAuthStore();
 const canPrint = computed(
@@ -31,6 +31,8 @@ const {
   syncing,
   error,
   syncError,
+  withFiles,
+  limit,
   printing,
   printError,
   filtered,
@@ -40,7 +42,7 @@ const {
   print
 } = useApprovals(canPrint);
 
-const ready = computed(() => !loading.value && selected.value.length > 0 && selected.value.length <= MAX_PRINT);
+const ready = computed(() => !loading.value && selected.value.length > 0 && selected.value.length <= limit.value);
 
 /** 选了一头以后，另一头只能在 31 天以内 */
 const picked = ref<Date>();
@@ -52,6 +54,7 @@ function onPick([from, to]: [Date, Date | null]) {
   picked.value = to ? undefined : from;
 }
 
+const types = ['报销', '付款', '零星采购', '采购', '借款'];
 const statuses: Record<string, StatusTone> = {
   审批中: 'waiting',
   已通过: 'done',
@@ -90,8 +93,7 @@ const money = (amount: string | null) =>
         />
         <ElSelect v-model="type" aria-label="审批类型" :empty-values="[null, undefined]">
           <ElOption value="" label="全部类型" />
-          <ElOption value="报销" label="报销" />
-          <ElOption value="付款" label="付款" />
+          <ElOption v-for="name in types" :key="name" :value="name" :label="name" />
         </ElSelect>
         <ElSelect v-model="status" aria-label="审批状态" :empty-values="[null, undefined]">
           <ElOption value="" label="全部审批状态" />
@@ -107,12 +109,13 @@ const money = (amount: string | null) =>
     </template>
     <template #actions>
       <span v-if="syncing && !loading" class="self-center text-secondary" role="status">正在更新…</span>
+      <ElCheckbox v-model="withFiles" class="!mr-0">附件一起打</ElCheckbox>
       <ElButton
         type="primary"
         :icon="Printer"
         :loading="printing"
         :disabled="!ready"
-        :title="selected.length > MAX_PRINT ? `一次最多打印 ${MAX_PRINT} 张` : undefined"
+        :title="selected.length > limit ? `一次最多打印 ${limit} 张` : undefined"
         @click="print"
       >
         打印（{{ selected.length }}）
@@ -132,13 +135,13 @@ const money = (amount: string | null) =>
       :loading="loading"
       :error="error"
       error-title="审批单读取失败"
-      aria-label="报销和付款审批单"
+      aria-label="审批单"
       @retry="load"
       @selection-change="selected = $event"
     >
       <ElTableColumn type="selection" width="48" align="center" fixed="left" :selectable="canChoose" />
       <ElTableColumn prop="id" label="审批编号" width="136" />
-      <ElTableColumn prop="type" label="类型" width="72" />
+      <ElTableColumn prop="type" label="类型" width="88" />
       <ElTableColumn prop="applicant" label="申请人" width="96" show-overflow-tooltip />
       <ElTableColumn prop="department" label="部门" min-width="140" show-overflow-tooltip />
       <ElTableColumn label="事由" min-width="180" show-overflow-tooltip>
@@ -146,6 +149,9 @@ const money = (amount: string | null) =>
       </ElTableColumn>
       <ElTableColumn label="金额" width="120" align="right">
         <template #default="{ row }">{{ money(row.amount) }}</template>
+      </ElTableColumn>
+      <ElTableColumn label="附件" width="64" align="right">
+        <template #default="{ row }">{{ row.attachments || '—' }}</template>
       </ElTableColumn>
       <ElTableColumn label="审批状态" width="104">
         <template #default="{ row }">
@@ -170,7 +176,7 @@ const money = (amount: string | null) =>
         </template>
       </ElTableColumn>
       <template #empty>
-        <strong class="text-ink font-600">{{ filtered ? '没有匹配的审批单' : '这几天没有报销或付款' }}</strong>
+        <strong class="text-ink font-600">{{ filtered ? '没有匹配的审批单' : '这几天没有审批单' }}</strong>
         <ElButton v-if="filtered" @click="clearFilters">清除筛选</ElButton>
       </template>
     </ListTable>

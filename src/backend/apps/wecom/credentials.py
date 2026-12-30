@@ -47,3 +47,16 @@ def decrypt_secret(ciphertext):
         return _fernet().decrypt(ciphertext.encode("ascii")).decode("utf-8")
     except (InvalidToken, UnicodeError) as exc:
         raise CredentialError() from exc
+
+
+@sensitive_variables()
+def encrypt_secret_bytes(content):
+    return _fernet().encrypt(content)
+
+
+@sensitive_variables()
+def decrypt_secret_bytes(content):
+    try:
+        return _fernet().decrypt(content)
+    except InvalidToken as exc:
+        raise CredentialError() from exc

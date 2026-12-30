@@ -1,4 +1,4 @@
-/** 企业微信里的报销、付款审批单 */
+/** 企业微信里的报销、付款、零星采购、采购、借款审批单 */
 export interface ApprovalSlip {
   /** 审批编号 */
   id: string;
@@ -7,6 +7,8 @@ export interface ApprovalSlip {
   department: string;
   reason: string;
   amount: string | null;
+  /** 附件个数，含审批意见和备注里的 */
+  attachments: number;
   submitted_at: number;
   /** 审批中、已通过、已驳回、已撤销…… */
   status: string;

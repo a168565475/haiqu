@@ -1,4 +1,4 @@
-"""审批单打印成 PDF：版式照企业微信自带的打印页，每张单从新的一页开始。"""
+"""审批单打印成 PDF：版式照企业微信自带的打印页，每张单从新的一页开始，附件跟在自己那张单后面。"""
 from html import escape
 from io import BytesIO
 from pathlib import Path
@@ -12,9 +12,12 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import Flowable, LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, TableStyle
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen.canvas import Canvas
+from reportlab.platypus import Flowable, Image, LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
 from .approval_client import SLIP_STATUSES, attachment_text, moment
+from .approval_files import MISSING, OTHER, PDF, PICTURE
 
 COMPANY = "浙江嗨趣休闲用品"
 FONT_DIR = Path(__file__).resolve().parent.parent / "procurement" / "fonts"
@@ -34,6 +37,10 @@ LINE = colors.Color(.4, .4, .4)
 # 长文字和附件各占一行；其余相邻两栏拼成一行
 WIDE = {"Textarea", "File", "Total", "Table", "BankAccount", "RelatedApproval", "Location"}
 SHORT = 18
+# 附件图片：横的占一行，竖的两张并排，一页放两行；特别长的截图自己占一页
+PICTURE_HEIGHT, LONG_HEIGHT = 124 * mm, 252 * mm
+LONG_SHAPE = 2.6
+MAX_PDF_PAGES = 20
 TALL = 150 * mm
 
 
@@ -197,7 +204,44 @@ def _foot(number, printed_by, printed_at):
     return table
 
 
-def _slip(slip, printed_by, printed_at):
+def _picture(entry, width, height):
+    wide, high = ImageReader(BytesIO(entry["content"])).getSize()
+    scale = min(width / wide, height / high)
+    return Image(BytesIO(entry["content"]), wide * scale, high * scale)
+
+
+def _picture_rows(pictures):
+    """按顺序排；竖的等下一张竖的来凑一行。"""
+    rows, waiting = [], None
+    for entry in pictures:
+        wide, high = ImageReader(BytesIO(entry["content"])).getSize()
+        if high > wide * LONG_SHAPE:
+            rows.append(([entry], LONG_HEIGHT))
+        elif wide >= high:
+            rows.append(([entry], PICTURE_HEIGHT))
+        elif waiting is None:
+            waiting = [entry]
+            rows.append((waiting, PICTURE_HEIGHT))
+        else:
+            waiting.append(entry)
+            waiting = None
+    return rows
+
+
+def _pictures(pictures):
+    story = []
+    for entries, height in _picture_rows(pictures):
+        width = WIDTH / len(entries)
+        table = LongTable([[_picture(entry, width - 4 * mm, height) for entry in entries],
+                           [_cell(entry["caption"], CENTER) for entry in entries]], colWidths=[width] * len(entries))
+        table.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                                   ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+                                   ("NOSPLIT", (0, 0), (-1, -1))]))
+        story.append(table)
+    return story
+
+
+def _slip(slip, printed_by, printed_at, files=()):
     basics = [[_cell("申请人", CENTER), _cell(slip["name"]), _cell("申请人部门", CENTER), _cell(slip["department"])],
               [_cell("提交时间", CENTER), _cell(f"{moment(slip['submitted_at']):%Y/%m/%d %H:%M}"),
                _cell("当前审批状态", CENTER), _cell(SLIP_STATUSES[slip["status"]])]]
@@ -205,16 +249,77 @@ def _slip(slip, printed_by, printed_at):
         SlipStart(slip["number"]), _cell(slip["type"], TITLE), Spacer(1, 4 * mm),
         _plain([[_cell(COMPANY), _cell(f"审批编号：{slip['number']}", RIGHT)]], (.5, .5)),
         _grid(basics, HALVES), _gap(), _heading("申请内容"), *_form(slip["blocks"]), *_process(slip), Spacer(1, 2 * mm),
-        _foot(slip["number"], printed_by, printed_at),
+        _foot(slip["number"], printed_by, printed_at), *_not_printed(files),
     ]
+
+
+def _not_printed(files):
+    reasons = {OTHER: "这种格式打不了", MISSING: "企业微信里已经没有了"}
+    lines = [f"{entry['caption']} {entry['name']}：{entry.get('reason') or reasons[entry['kind']]}"
+             for entry in files if entry["kind"] in reasons]
+    return [Spacer(1, 3 * mm), _cell("没有打出来的附件，请在企业微信里看：\n" + "\n".join(lines))] if lines else []
+
+
+def _build(story):
+    buffer = BytesIO()
+    side = (A4[0] - WIDTH) / 2
+    ApprovalDocument(buffer, pagesize=A4, leftMargin=side - 6, rightMargin=side - 6, topMargin=12 * mm,
+                     bottomMargin=14 * mm, title="企业微信审批单").build(story)
+    return buffer
 
 
 def approval_pdf(slips, *, printed_by, printed_at):
     story = []
     for slip in slips:
         story += [*([PageBreak()] if story else []), *_slip(slip, printed_by, printed_at)]
+    return _build(story).getvalue()
+
+
+def _caption_page(width, height, text):
     buffer = BytesIO()
-    side = (A4[0] - WIDTH) / 2
-    ApprovalDocument(buffer, pagesize=A4, leftMargin=side - 6, rightMargin=side - 6, topMargin=12 * mm,
-                     bottomMargin=14 * mm, title="企业微信审批单").build(story)
+    canvas = Canvas(buffer, pagesize=(width, height))
+    canvas.setFont("ApprovalText", 7)
+    canvas.drawString(5 * mm, 2.5 * mm, text)
+    canvas.save()
+    return buffer
+
+
+def _open_pdf(entry):
+    """打得开就返回各页，打不开或太长的记下原因，写在审批单下面。"""
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+    try:
+        reader = PdfReader(BytesIO(entry["content"]))
+        pages = [] if reader.is_encrypted and not reader.decrypt("") else list(reader.pages)
+        reason = "" if pages else "文件加了密码或是空的"
+    except (PyPdfError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError, NotImplementedError):
+        pages, reason = [], "文件打不开"
+    if len(pages) > MAX_PDF_PAGES:
+        pages, reason = [], f"有 {len(pages)} 页，超过 {MAX_PDF_PAGES} 页没有打"
+    if reason:
+        entry.update(kind=OTHER, reason=reason)
+    return pages
+
+
+def approval_pdf_with_files(slips, files_of, *, printed_by, printed_at):
+    """每张单后面跟着它的附件。files_of(slip) 按顺序给出附件。"""
+    from pypdf import PdfReader, PdfWriter
+    writer = PdfWriter()
+    for slip in slips:
+        files = files_of(slip)
+        for index, entry in enumerate(files, start=1):
+            entry["caption"] = f"{slip['number']} 附件 {index}/{len(files)}"
+        papers = [(entry, _open_pdf(entry)) for entry in files if entry["kind"] == PDF]
+        pictures = _pictures([entry for entry in files if entry["kind"] == PICTURE])
+        story = _slip(slip, printed_by, printed_at, files)
+        writer.append(PdfReader(_build([*story, *([PageBreak(), *pictures] if pictures else [])])))
+        for entry, pages in papers:
+            for source in pages:
+                page = writer.add_page(source)
+                if not page.rotation:
+                    box = page.mediabox
+                    note = PdfReader(_caption_page(float(box.width), float(box.height), entry["caption"])).pages[0]
+                    page.merge_translated_page(note, float(box.left), float(box.bottom))
+    buffer = BytesIO()
+    writer.write(buffer)
     return buffer.getvalue()

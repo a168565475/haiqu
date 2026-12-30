@@ -1,5 +1,6 @@
 """审批单打印。读过的加密存在 ERP，只向企业微信要新的和还没批完的；操作记录只记单号和谁打的。"""
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
@@ -14,7 +15,8 @@ from apps.access_control.module_policy import has_permission
 from apps.audit.models import AuditLog
 from apps.core.audit import write_audit_log
 from .approval_client import PAID, PASSED, PROCESSING, REVOKED, SHANGHAI, SLIP_STATUSES, TYPES, ApprovalClient, moment
-from .approval_pdf import approval_pdf
+from .approval_files import fetch
+from .approval_pdf import approval_pdf, approval_pdf_with_files
 from .client import CACHE_ERRORS, WeComError
 from .credentials import CredentialError, decrypt_secret, encrypt_secret
 from .journal_selectors import member_directory
@@ -27,6 +29,7 @@ BATCH = 100
 # 出纳常在通过以后才补“已付”的备注，实际见过隔将近一天的
 REMARKS_WITHIN = timedelta(days=3)
 CHECK_EVERY = timedelta(hours=1)
+FILE_WORKERS = 4  # 一边下载一边缩图，开多了占内存
 
 
 def require_approval_access(request):
@@ -115,7 +118,7 @@ def outdated(row, revoked):
     if not row.type:
         return False
     slip = opened(row)
-    if slip is None or row.status == PROCESSING or revoked and row.status != REVOKED:
+    if slip is None or "files" not in slip or row.status == PROCESSING or revoked and row.status != REVOKED:
         return True
     return (row.updated_at < moment(last_step(slip)) + REMARKS_WITHIN
             and timezone.now() - row.updated_at >= CHECK_EVERY)
@@ -140,12 +143,14 @@ def sync(config, start, end):
 
 def summary(slip, printed):
     fields = [block for block in slip["blocks"] if block["kind"] == "field"]
-    amounts = [row["amount"] for row in sorted(fields, key=lambda row: row["control"] != "Total")
+    amounts = [row["amount"] for row in sorted(slip["blocks"], key=lambda row: row.get("control") != "Total")
                if row.get("amount") is not None]
+    reasons = [row["text"] for row in fields if "事由" in row["title"]] or [
+        row["text"] for row in fields if row["control"] in ("Text", "Textarea")]
     done = slip["status"] in PRINTABLE
     return {
         "id": slip["number"], "type": slip["type"], "applicant": slip["name"], "department": slip["department"],
-        "reason": next((row["text"] for row in fields if "事由" in row["title"]), ""),
+        "reason": reasons[0] if reasons else "", "attachments": len(slip.get("files", [])),
         "amount": Decimal(amounts[0]) if amounts else None, "submitted_at": slip["submitted_at"],
         "status": SLIP_STATUSES.get(slip["status"], "其他"), "printable": done,
         "passed_at": last_step(slip) or None if done else None,
@@ -166,16 +171,33 @@ def saved_approvals(config, start, end):
 
 
 @sensitive_variables()
-def print_approvals(request, config, numbers):
+def files_for(config, slips):
+    """这些单子的附件，存过的直接用。返回按单子取附件的函数。"""
+    client = ApprovalClient(config)
+    ids = list(dict.fromkeys(media for slip in slips for media in slip.get("files", [])))
+    if not ids:
+        return lambda slip: []
+    with ThreadPoolExecutor(max_workers=FILE_WORKERS) as pool:
+        found = dict(zip(ids, pool.map(lambda media: fetch(client, media), ids), strict=True))
+    return lambda slip: [dict(found[media]) for media in slip.get("files", [])]
+
+
+@sensitive_variables()
+def print_approvals(request, config, numbers, attachments=False):
     rows = WeComApproval.objects.filter(corp_id=config.corp_id, number__in=numbers, type__in=TYPES, status__in=PRINTABLE)
     slips = {row.number: opened(row) for row in rows}
     missing = [number for number in numbers if not slips.get(number)]
     if missing:
-        raise ValidationError({"numbers": f"审批单 {'、'.join(missing)} 不是已通过的报销或付款，请重新查询后再选。"})
-    content = approval_pdf([slips[number] for number in numbers],
-                           printed_by=request.employee.display_name, printed_at=timezone.now())
+        raise ValidationError({"numbers": f"审批单 {'、'.join(missing)} 不是已通过的，请重新查询后再选。"})
+    chosen = [slips[number] for number in numbers]
+    printed = {"printed_by": request.employee.display_name, "printed_at": timezone.now()}
+    if attachments:
+        content = approval_pdf_with_files(chosen, files_for(config, chosen), **printed)
+    else:
+        content = approval_pdf(chosen, **printed)
     with transaction.atomic():
         for number in numbers:
             write_audit_log(**AUDIT, object_id=audit_id(config.corp_id, number), actor_employee=request.employee,
-                            after_data={"number": number, "type": slips[number]["type"]}, request=request)
+                            after_data={"number": number, "type": slips[number]["type"], "attachments": attachments},
+                            request=request)
     return content

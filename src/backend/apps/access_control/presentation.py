@@ -138,7 +138,7 @@ def presentation(code, permission, module):
         return {"resource": "wecom.workjournal", "resource_name": "工作日志（企微应用可见的全部汇报）",
                 "action": "view", "action_name": "查看工作日志", "label": "查看工作日志（企微应用可见的全部汇报）"}
     if code == "wecom.print_approval":
-        return {"resource": "wecom.approval", "resource_name": "企业微信审批单（报销、付款）",
+        return {"resource": "wecom.approval", "resource_name": "企业微信审批单（报销、付款、采购、借款）",
                 "action": "special", "action_name": "打印", "label": "企业微信审批单 · 打印"}
     if module == "attendance":
         actions = {"attendance.view_attendance": ("view", "查看考勤"),

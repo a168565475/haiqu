@@ -29,6 +29,7 @@ const slip = (id: string, more: Partial<ApprovalSlip> = {}): ApprovalSlip => ({
   department: '品质部',
   reason: '购买材料',
   amount: '1659.00',
+  attachments: 2,
   submitted_at: 1797004800 + Number(id),
   status: '已通过',
   printable: true,
@@ -147,9 +148,22 @@ it('按表格的顺序打印勾选的，打完标成已打印', async () => {
   await open();
   await choose('1', '3');
   await click(wrapper, '打印（2）');
-  expect(prints()).toEqual([{ numbers: ['3', '1'] }]);
+  expect(prints()).toEqual([{ numbers: ['3', '1'], attachments: false }]);
   expect(printPdf).toHaveBeenCalledOnce();
   expect(wrapper.text()).not.toContain('未打印');
+});
+
+it('附件默认不带，勾上才带；带附件一次最多 30 张', async () => {
+  latest = Array.from({ length: 31 }, (_, index) => slip(String(31 - index)));
+  stored = latest;
+  await open();
+  await choose('1');
+  await wrapper.find('.el-checkbox:not(.el-table *) input[type="checkbox"]').setValue(true);
+  await click(wrapper, '打印（1）');
+  expect(prints()).toEqual([{ numbers: ['1'], attachments: true }]);
+  await choose(...latest.map(row => row.id));
+  expect(button(wrapper, '打印（31）').attributes('title')).toBe('一次最多打印 30 张');
+  expect(button(wrapper, '打印（31）').attributes('disabled')).toBeDefined();
 });
 
 it('换了筛选要重新勾，不会把看不见的打出来', async () => {
@@ -161,7 +175,7 @@ it('换了筛选要重新勾，不会把看不见的打出来', async () => {
   expect(button(wrapper, '打印（0）').attributes('disabled')).toBeDefined();
   await choose('3');
   await click(wrapper, '打印（1）');
-  expect(prints()).toEqual([{ numbers: ['3'] }]);
+  expect(prints()).toEqual([{ numbers: ['3'], attachments: false }]);
 });
 
 it('能只看未打印的，筛不到时可以清除', async () => {
@@ -177,7 +191,7 @@ it('能只看未打印的，筛不到时可以清除', async () => {
 
 it('打印失败时说清是哪张，不标已打印', async () => {
   await open();
-  const reason = '审批单 1 不是已通过的报销或付款，请重新查询后再选。';
+  const reason = '审批单 1 不是已通过的，请重新查询后再选。';
   const body = JSON.stringify({ error: { message: reason } });
   // jsdom 的 Blob 没有 text()，浏览器都有，这里补上
   printing = async () => {

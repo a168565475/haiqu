@@ -23,6 +23,7 @@ from .selectors import get_config
 
 MAX_DAYS = 31
 MAX_PRINT = 100
+MAX_PRINT_WITH_FILES = 30
 ERRORS = {400: OpenApiResponse(description="日期或单号无效"),
           403: OpenApiResponse(description="未登录或没有打印审批单的权限"),
           502: OpenApiResponse(description="企业微信拒绝、不可用或审批数据不完整"),
@@ -46,8 +47,16 @@ class ApprovalPrintInput(StrictSerializer):
     numbers = serializers.ListField(child=serializers.RegexField(r"\A[0-9A-Za-z_-]{1,64}\Z"),
                                     min_length=1, max_length=MAX_PRINT)
 
+    attachments = serializers.BooleanField(default=False, help_text="附件跟在每张单后面一起打")
+
     def validate_numbers(self, value):
         return list(dict.fromkeys(value))
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if attrs["attachments"] and len(attrs["numbers"]) > MAX_PRINT_WITH_FILES:
+            raise serializers.ValidationError({"numbers": f"带附件时一次最多打 {MAX_PRINT_WITH_FILES} 张。"})
+        return attrs
 
 
 class ApprovalRow(serializers.Serializer):
@@ -56,6 +65,7 @@ class ApprovalRow(serializers.Serializer):
     applicant = serializers.CharField()
     department = serializers.CharField()
     reason = serializers.CharField(allow_blank=True)
+    attachments = serializers.IntegerField(help_text="附件个数，含审批意见和备注里的")
     amount = serializers.DecimalField(max_digits=20, decimal_places=2, allow_null=True)
     submitted_at = serializers.IntegerField()
     status = serializers.CharField(help_text="审批状态：审批中、已通过、已驳回等")
@@ -104,7 +114,7 @@ class ApprovalView(ApprovalEndpoint):
         return Response(ApprovalPage({"data": saved_approvals(config, **params)}).data)
 
     @extend_schema(parameters=[ApprovalQuery], responses={200: ApprovalPage, **ERRORS},
-                   description="ERP 里存着的报销、付款审批，按提交日期查，不向企业微信读取。")
+                   description="ERP 里存着的审批单，按提交日期查，不向企业微信读取。")
     def get(self, request):
         return self.rows(*self.parameters(request, ApprovalQuery, request.query_params))
 
@@ -123,6 +133,6 @@ class ApprovalPrintView(ApprovalEndpoint):
                    description="把存着的这些审批单合成一个 PDF，并记下谁打印了哪几张。")
     def post(self, request):
         config, params = self.parameters(request, ApprovalPrintInput, request.data)
-        content = print_approvals(request, config, params["numbers"])
+        content = print_approvals(request, config, **params)
         return HttpResponse(content, content_type="application/pdf",
                             headers={"Content-Disposition": 'inline; filename="approvals.pdf"'})

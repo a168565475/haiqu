@@ -1,20 +1,28 @@
 """审批单批量打印：读过的加密存下来，不重复读；记下谁打了哪几张。人名、卡号都是编的。"""
+import json
 from datetime import date, datetime, timedelta
 from datetime import timezone as dt_timezone
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
+from PIL import Image
+from reportlab.pdfgen.canvas import Canvas
 from rest_framework.test import APIClient, APITestCase
 
 from apps.access_control.catalog import catalog
 from apps.access_control.tests.test_resource_scopes import ScopedActorMixin
 from apps.audit.models import AuditLog
 from apps.wecom.approval_client import ELSEWHERE, form_blocks, money_text, process
+from apps.wecom.approval_files import prepared
 from apps.wecom.approval_pdf import DETAIL_URL, _qr
 from apps.wecom.approval_services import opened
 from apps.wecom.client import WeComError
+from apps.wecom.credentials import encrypt_secret
 from apps.wecom.models import WeComApproval, WeComBinding, WeComConfig, WeComDepartmentMapping, WeComDirectorySnapshot
 
 ROOT = "/api/v1/wecom/approvals/"
@@ -42,7 +50,7 @@ def expense_line(amount, note, files=2):
 
 
 EXPENSE = [choice("报销类型", "其他"), field("Textarea", "报销事由", text="购买材料"),
-           field("Table", "报销明细", children=[expense_line("659.00", "快递 109元 / 胶带 433元")])]
+           field("Table", "报销明细", stat_field=[{"id": "x"}], children=[expense_line("659.00", "快递 109元 / 胶带 433元")])]
 PAYMENT = [
     field("Textarea", "付款事由", text="临时工工资"), field("Money", "付款金额", new_money="5600"),
     choice("付款方式", "转账"), field("Date", "付款日期", date={"type": "day", "s_timestamp": str(SUBMITTED)}),
@@ -71,6 +79,22 @@ def slip(number="202612010001", name="报销", contents=EXPENSE, **values):
         **values}}
 
 
+def picture(wide, high, kind="JPEG"):
+    buffer = BytesIO()
+    Image.new("RGB", (wide, high), "gray").save(buffer, kind)
+    return buffer.getvalue()
+
+
+def paper(count):
+    buffer = BytesIO()
+    canvas = Canvas(buffer, pagesize=(595, 397))
+    for _ in range(count):
+        canvas.drawString(50, 200, "invoice")
+        canvas.showPage()
+    canvas.save()
+    return buffer.getvalue()
+
+
 def pages(content):
     return content.count(b"/Type /Page\n") or content.count(b"/Type /Page ")
 
@@ -84,13 +108,19 @@ class ApprovalFormTests(SimpleTestCase):
         self.assertEqual(money_text(Decimal("0")), "0.00元")
 
     def test_detail_table_adds_every_line_into_the_total(self):
-        blocks = form_blocks([field("Table", "报销明细", children=[
+        blocks = form_blocks([field("Table", "报销明细", stat_field=[{"id": "x"}], children=[
             expense_line("10.10", "一"), expense_line("", "没填金额", files=0), expense_line("20.20", "三")])])
         table, total = blocks
         self.assertEqual(table["heads"], ["发生时间", "费用金额", "费用说明", "附件"])
         self.assertEqual(table["rows"][0], ["2026/12/12", "10.10元（壹拾圆壹角）", "一", "2个附件"])
         self.assertEqual(table["rows"][1][1:], ["", "没填金额", ""])
         self.assertEqual((total["title"], total["text"]), ("总费用金额", "30.30元（叁拾圆叁角）"))
+
+    def test_table_without_a_total_in_the_template_is_not_added_up(self):
+        one, = form_blocks([field("Table", "采购明细", children=[expense_line("12.00", "一")])])
+        self.assertEqual(one["amount"], 12)
+        two, = form_blocks([field("Table", "采购明细", children=[expense_line("12.00", "一"), expense_line("3.00", "二")])])
+        self.assertNotIn("amount", two)
 
     def test_bank_account_keeps_the_whole_number(self):
         table = form_blocks(PAYMENT)[4]
@@ -99,6 +129,19 @@ class ApprovalFormTests(SimpleTestCase):
     def test_bank_account_left_empty_is_not_an_error(self):
         empty, odd = form_blocks([field("BankAccount", "收款账户", tips=[]), field("BankAccount", "收款账户", bank_account="?")])
         self.assertEqual((empty["kind"], empty["text"], odd["text"]), ("field", "", ELSEWHERE))
+
+    def test_pictures_are_turned_upright_and_shrunk(self):
+        exif = Image.Exif()
+        exif[274] = 6  # 手机竖着拍的：存成横的，另记要转 90 度
+        buffer = BytesIO()
+        Image.new("RGB", (4000, 3000), "gray").save(buffer, "JPEG", exif=exif)
+        kind, content = prepared("a.jpg", buffer.getvalue())
+        self.assertEqual((kind, Image.open(BytesIO(content)).size), ("picture", (1200, 1600)))
+        buffer = BytesIO()
+        Image.new("RGBA", (300, 200), (0, 0, 0, 0)).save(buffer, "PNG")  # 透明底印出来要是白的
+        picture_, = [Image.open(BytesIO(prepared("a.png", buffer.getvalue())[1]))]
+        self.assertGreater(min(picture_.getpixel((10, 10))), 250)
+        self.assertEqual(prepared("a.zip", b"PK"), ("other", b""))
 
     def test_qr_code_opens_this_slip(self):
         code, = _qr("202612010001").contents
@@ -192,7 +235,7 @@ class ApprovalApiTests(ScopedActorMixin, APITestCase):
             ("202612010004", "已驳回", False), ("202612010003", "审批中", False), ("202612010001", "已通过", True)])
         self.assertEqual(rows[-1], {
             "id": "202612010001", "type": "报销", "applicant": self.scope_employee.display_name, "department": "品质部",
-            "reason": "购买材料", "amount": "659.00", "submitted_at": SUBMITTED, "status": "已通过", "printable": True,
+            "reason": "购买材料", "attachments": 3, "amount": "659.00", "submitted_at": SUBMITTED, "status": "已通过", "printable": True,
             "passed_at": SUBMITTED + 3600, "printed_at": None, "printed_by": ""})
         self.assertIsNone(rows[1]["passed_at"])
 
@@ -294,6 +337,97 @@ class ApprovalApiTests(ScopedActorMixin, APITestCase):
         self.assertNotIn("6200", str([log.after_data for log in logs]))
         rows = self.client.get(ROOT, self.query).json()["data"]
         self.assertTrue(all(row["printed_at"] and row["printed_by"] == self.scope_employee.display_name for row in rows))
+
+    def test_purchases_and_loans_can_be_printed_too(self):
+        self.grant(CODE)
+        lines = [{"list": [field("Text", "物品名称", text="扳手"), field("Number", "数量", new_number="2"),
+                           field("Money", "金额", new_money="36")]}]
+        self.put(slip("202612010011", "采购", [field("Text", "采购", text="车间工具"), field("Table", "采购明细", children=lines)]),
+                 slip("202612010012", "零星采购", [field("Text", "申请事由", text="补货"), field("Table", "采购明细", children=lines)]),
+                 slip("202612010013", "借款", [field("Textarea", "借款事由", text="出差"), field("Money", "借款金额", new_money="500")]))
+        rows, _ = self.sync()
+        self.assertEqual({row["type"]: (row["reason"], row["amount"]) for row in rows},
+                         {"采购": ("车间工具", "36.00"), "零星采购": ("补货", "36.00"), "借款": ("出差", "500.00")})
+        response = self.client.post(PRINT, {"numbers": [row["id"] for row in rows]}, format="json")
+        self.assertEqual((response.status_code, pages(response.content)), (200, 3))
+
+    def with_files(self, **files):
+        """企业微信里的附件：编号 → （文件名，内容）。返回记下载了哪些的清单。"""
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.enterContext(override_settings(MEDIA_ROOT=folder.name))
+        self.folder, downloads = folder.name, []
+
+        def media(_client, media_id):
+            downloads.append(media_id)
+            if media_id not in files:
+                raise WeComError("APPROVAL_FILE_GONE", "没有了")
+            return files[media_id]
+        self.enterContext(patch("apps.wecom.approval_client.ApprovalClient.media", media))
+        return downloads
+
+    def test_attachments_follow_their_own_slip(self):
+        from pypdf import PdfReader
+        self.grant(CODE)
+        downloads = self.with_files(f0=("收据.jpg", picture(900, 1200)), f1=("截图.png", picture(1200, 700, "PNG")),
+                                    m=("付款.png", picture(400, 1600, "PNG")), one=("发票.pdf", paper(2)))
+        self.put(slip(), slip("202612010003", "付款", PAYMENT, comments=[]))
+        self.sync()
+        query = {"numbers": ["202612010001", "202612010003"], "attachments": True}
+        response = self.client.post(PRINT, query, format="json")
+        self.assertEqual(response.status_code, 200)
+        texts = ["".join(page.extract_text().split()) for page in PdfReader(BytesIO(response.content)).pages]
+        # 报销单、两张图一页、长截图一页，然后才是付款单和它的两页发票
+        self.assertEqual(len(texts), 6)
+        for index, words in enumerate(("审批编号：202612010001", "202612010001附件1/3", "202612010001附件3/3",
+                                       "审批编号：202612010003", "202612010003附件1/1", "202612010003附件1/1")):
+            self.assertIn(words, texts[index])
+        self.assertIn("202612010001附件2/3", texts[1])
+        self.assertEqual(sorted(downloads), ["f0", "f1", "m", "one"])
+        # 再打一次不重新下载，存在磁盘上的看不出内容
+        self.assertEqual(self.client.post(PRINT, query, format="json").status_code, 200)
+        self.assertEqual(len(downloads), 4)
+        stored = [path.read_bytes() for path in Path(self.folder).rglob("*") if path.is_file()]
+        self.assertEqual(len(stored), 4)
+        self.assertFalse(any(b"JFIF" in content or b"%PDF" in content for content in stored))
+
+    def test_attachments_that_cannot_be_printed_are_listed(self):
+        from pypdf import PdfReader
+        self.grant(CODE)
+        downloads = self.with_files(f0=("明细.xlsx", b"PK\x03\x04"), f1=("坏的.pdf", b"%PDF-1.4 broken"))
+        self.put(slip())
+        self.sync()
+        query = {"numbers": ["202612010001"], "attachments": True}
+        response = self.client.post(PRINT, query, format="json")
+        page, = PdfReader(BytesIO(response.content)).pages
+        text = "".join(page.extract_text().split())
+        for words in ("附件1/3明细.xlsx：这种格式打不了", "附件2/3坏的.pdf：文件打不开", "附件3/3：企业微信里已经没有了"):
+            self.assertIn(words, text)
+        self.client.post(PRINT, query, format="json")
+        self.assertEqual(sorted(downloads), ["f0", "f1", "m", "m"])  # 没拿到的下次再试
+
+    def test_failed_download_stops_the_print(self):
+        self.grant(CODE)
+        self.put(slip())
+        self.sync()
+        with patch("apps.wecom.approval_client.ApprovalClient.media", side_effect=WeComError("APPROVAL_FILE_FAILED", "附件没有下载下来")):
+            response = self.client.post(PRINT, {"numbers": ["202612010001"], "attachments": True}, format="json")
+        self.assertEqual(response.status_code, 502)
+        self.assertFalse(AuditLog.objects.filter(object_type="WECOM_APPROVAL").exists())
+        many = {"numbers": [str(n) for n in range(31)], "attachments": True}
+        self.assertEqual(self.client.post(PRINT, many, format="json").status_code, 400)
+
+    def test_slips_saved_before_attachments_are_read_once_more(self):
+        self.grant(CODE)
+        self.put(slip())
+        self.sync()
+        saved = WeComApproval.objects.get()
+        content = opened(saved)
+        del content["files"]
+        saved.content_ciphertext = encrypt_secret(json.dumps(content))
+        saved.save()
+        self.assertEqual(self.sync()[1], ["202612010001"])
+        self.assertEqual(self.sync()[1], [])
 
     def test_withdrawn_or_other_slips_are_not_printed(self):
         self.grant(CODE)

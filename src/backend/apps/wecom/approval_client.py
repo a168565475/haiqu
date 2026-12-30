@@ -3,9 +3,14 @@
 https://developer.work.weixin.qq.com/document/path/91816
 https://developer.work.weixin.qq.com/document/path/91983
 """
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from http.client import HTTPException
+from urllib.error import URLError
+from urllib.parse import urlencode
+from urllib.request import Request
 
 from django.views.decorators.debug import sensitive_variables
 
@@ -15,7 +20,7 @@ from .journal_client import SHANGHAI, field_value, journal_text, label
 PROCESSING, PASSED, REVOKED, PAID = 1, 2, 6, 10
 SLIP_STATUSES = {PROCESSING: "审批中", PASSED: "已通过", 3: "已驳回", 4: "已撤销", REVOKED: "通过后撤销", 7: "已删除", PAID: "已支付"}
 PAGE_SIZE = 100
-TYPES = ("报销", "付款")
+TYPES = ("报销", "付款", "零星采购", "采购", "借款")
 ELSEWHERE = "请在企业微信中查看此项"
 NODE_KINDS = {1: "审批", 3: "办理"}
 COPY_NODE = 2
@@ -106,15 +111,34 @@ def table_blocks(field):
         for cell in row:
             heads.setdefault(cell.get("id") or title_of(cell), title_of(cell))
     cells = [{cell.get("id") or title_of(cell): cell for cell in row} for row in children]
-    blocks = [{"kind": "table", "title": title_of(field), "heads": list(heads.values()),
-               "rows": [[field_text(row[key]) if key in row else "" for key in heads] for row in cells]}]
+    table = {"kind": "table", "title": title_of(field), "heads": list(heads.values()),
+             "rows": [[field_text(row[key]) if key in row else "" for key in heads] for row in cells]}
+    blocks = [table]
+    value = field.get("value") or {}
+    counted = value.get("stat_field") or value.get("sum_field")
     for key, name in heads.items():
-        amounts = [amount_of(row[key]) for row in cells if key in row]
-        if any(amount is not None for amount in amounts):
-            total = sum((amount for amount in amounts if amount is not None), Decimal(0))
+        amounts = [amount for row in cells if key in row and (amount := amount_of(row[key])) is not None]
+        if not amounts:
+            continue
+        if counted:
+            total = sum(amounts, Decimal(0))
             blocks.append({"kind": "field", "title": f"总{name}", "text": money_text(total),
                            "control": "Total", "amount": total})
+        elif len(cells) == 1:
+            # 模板没设合计的，不知道填的是单价还是总价，几行的不替他加
+            table.setdefault("amount", amounts[0])
     return blocks
+
+
+def attached(contents):
+    """表单里的附件，按填写的顺序。"""
+    found = []
+    for field in visible(contents):
+        value = field.get("value") or {}
+        found += [row["file_id"] for row in value.get("files") or [] if row.get("file_id")]
+        for row in value.get("children") or []:
+            found += attached(row.get("list") or [])
+    return found
 
 
 def bank_block(field):
@@ -141,6 +165,14 @@ def form_blocks(contents):
             blocks.append({"kind": "field", "title": title_of(field), "text": field_text(field),
                            "control": field.get("control"), "amount": amount_of(field)})
     return blocks
+
+
+def remark_files(info):
+    """审批意见和备注里的附件，比如出纳贴的付款截图。"""
+    nodes = (info.get("process_list") or {}).get("node_list") or []
+    opinions = [row.get("media_ids") for node in nodes for row in node.get("sub_node_list") or []] or [
+        row.get("media_id") for node in info.get("sp_record") or [] for row in node.get("details") or []]
+    return [media for ids in [*opinions, *(row.get("media_id") for row in info.get("comments") or [])] for media in ids or []]
 
 
 def _step(user_id, status, stamp, speech, files):
@@ -173,6 +205,7 @@ def process(info):
 
 class ApprovalClient(WeComClient):
     WORKERS = 8
+    MAX_FILE_BYTES = 30 * 1024 * 1024
 
     @sensitive_variables()
     def read(self, endpoint, payload):
@@ -207,7 +240,7 @@ class ApprovalClient(WeComClient):
 
     @sensitive_variables()
     def detail(self, number):
-        """不是报销、付款的只返回单号，内容不往外传。"""
+        """不在 TYPES 里的只返回单号，内容不往外传。"""
         info = self.read("getapprovaldetail", {"sp_no": number}).get("info")
         if (not isinstance(info, dict) or str(info.get("sp_no")) != number or not isinstance(info.get("sp_name"), str)
                 or type(info.get("sp_status")) is not int):
@@ -217,11 +250,13 @@ class ApprovalClient(WeComClient):
         try:
             applicant = info.get("applyer") or (info.get("batch_applyer") or [{}])[0]
             steps, copied = process(info)
+            contents = (info.get("apply_data") or {}).get("contents")
+            files = [*attached(contents), *remark_files(info)]
             return {
                 "number": number, "type": info["sp_name"].strip(), "status": info["sp_status"],
                 "submitted_at": int(info["apply_time"]), "user_id": applicant.get("userid") or "",
                 "department_id": int(applicant.get("partyid") or 0),
-                "blocks": form_blocks((info.get("apply_data") or {}).get("contents")),
+                "blocks": form_blocks(contents), "files": list(dict.fromkeys(files)),
                 "steps": steps, "copied": copied,
                 "comments": [{"user_id": (row.get("commentUserInfo") or {}).get("userid") or "",
                               "at": int(row.get("commenttime") or 0), "text": journal_text(row.get("commentcontent") or ""),
@@ -237,3 +272,35 @@ class ApprovalClient(WeComClient):
         self._access_token()  # 先取好凭据，免得几条线同时去取
         with ThreadPoolExecutor(max_workers=self.WORKERS) as pool:
             return list(pool.map(self.detail, numbers))
+
+    @sensitive_variables()
+    def media(self, media_id):
+        """下载一个附件，返回（文件名，内容）。https://developer.work.weixin.qq.com/document/path/90390"""
+        token = self._access_token()
+        for attempt in range(2):
+            request = Request(self.API_BASE_URL + "media/get?" + urlencode({"access_token": token, "media_id": media_id}))
+            try:
+                with self.opener.open(request, timeout=20) as response:
+                    name, content = response.headers.get_filename() or "", response.read(self.MAX_FILE_BYTES + 1)
+                    refused = not name and content.startswith(b"{")
+            except (URLError, OSError, HTTPException):
+                raise WeComError("APPROVAL_FILE_FAILED", "附件没有下载下来，请重试，或者先不带附件打印。") from None
+            if not refused:
+                break
+            try:
+                code = json.loads(content).get("errcode")
+            except (ValueError, AttributeError):
+                code = None
+            if attempt == 0 and code in (40014, 42001):
+                token = self._access_token(rejected_token=token)
+                continue
+            if code in (45009, 45033):
+                raise WeComError("APPROVAL_BUSY", "企业微信限制了读取次数，请过一分钟再试。")
+            raise WeComError("APPROVAL_FILE_GONE", "企业微信里已经没有这个附件。")
+        if len(content) > self.MAX_FILE_BYTES:
+            return name, b""
+        try:
+            name = name.encode("latin-1").decode("utf-8")  # 中文名按字节放在响应头里
+        except UnicodeError:
+            pass
+        return name, content

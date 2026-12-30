@@ -9,12 +9,13 @@ import { shanghaiDate } from '@/views/attendance/attendancePresentation';
 
 export const MAX_DAYS = 31;
 export const MAX_PRINT = 100;
+export const MAX_PRINT_WITH_FILES = 30;
 const DAY = 86400000;
 
 const daysAgo = (days: number) => shanghaiDate(new Date(Date.now() - days * DAY));
 const recent = (): [string, string] => [daysAgo(6), daysAgo(0)];
 
-/** 一段日期里的报销、付款：先显示 ERP 存着的，再向企业微信补新的；筛选在页面上做 */
+/** 一段日期里的审批单：先显示 ERP 存着的，再向企业微信补新的；筛选在页面上做 */
 export function useApprovals(canPrint: Ref<boolean>) {
   const auth = useAuthStore();
   const dates = ref<[string, string]>(recent());
@@ -28,6 +29,7 @@ export function useApprovals(canPrint: Ref<boolean>) {
   const syncing = ref(false);
   const error = ref('');
   const syncError = ref('');
+  const withFiles = ref(false);
   const printing = ref(false);
   const printError = ref('');
   let request: AbortController | undefined;
@@ -42,6 +44,7 @@ export function useApprovals(canPrint: Ref<boolean>) {
         (!text || [row.id, row.applicant, row.reason].some(value => value.toLowerCase().includes(text)))
     );
   });
+  const limit = computed(() => (withFiles.value ? MAX_PRINT_WITH_FILES : MAX_PRINT));
   const filtered = computed(() => Boolean(type.value || status.value || printed.value || keyword.value.trim()));
 
   /** 没有变化就不换，免得把刚勾的清掉 */
@@ -100,11 +103,11 @@ export function useApprovals(canPrint: Ref<boolean>) {
     const chosen = new Set(selected.value.map(row => row.id));
     // 按表格里的顺序打，不按勾选的先后
     const numbers = rows.value.filter(row => chosen.has(row.id)).map(row => row.id);
-    if (!numbers.length || numbers.length > MAX_PRINT || printing.value) return;
+    if (!numbers.length || numbers.length > limit.value || printing.value) return;
     printing.value = true;
     printError.value = '';
     try {
-      printPdf(await printApprovals(numbers));
+      printPdf(await printApprovals(numbers, withFiles.value));
       const mark = { printed_at: new Date().toISOString(), printed_by: auth.user?.display_name ?? '' };
       slips.value = slips.value.map(row => (chosen.has(row.id) ? { ...row, ...mark } : row));
     } catch (cause) {
@@ -129,6 +132,8 @@ export function useApprovals(canPrint: Ref<boolean>) {
     syncing,
     error,
     syncError,
+    withFiles,
+    limit,
     printing,
     printError,
     filtered,

@@ -25,6 +25,13 @@ def pickup_permission(request):
     return next((code for code in (DISPATCH_PERMISSION, PICKUP_PERMISSION) if has_permission(request, code)), None)
 
 
+def can_pickup(order, request):
+    """这张单上能不能登记拉货：没取消的丝印单，他办得了这张丝印，又有拉货或发料权限。和取拉货去向是同一条规矩。"""
+    return bool(order.is_plan and order.status != 'CANCELLED' and order.source_snapshot.get('screen_print_pieces')
+                and pickup_permission(request)
+                and saved_orders_for_permission(request, CUT_PIECE_PRINTING).filter(pk=order.pk).exists())
+
+
 def _offers(sewing, request, permission):
     """{丝印总单行: 现在最多能登记多少}。来源和上限同保存那一段（part_flow_services.dispatch_parts），给出去的数保存必收。"""
     try:

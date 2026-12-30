@@ -203,6 +203,24 @@ class NoPrintingTargetsTests(TargetsFixture, APITestCase):
 
 
 @override_settings(**flow.SETTINGS)
+class WarehouseTargetsTests(TargetsFixture, APITestCase):
+    """仓库有发料权限、没有丝印办理：从外发单详情打开丝印单，不该说能登记拉货。"""
+    codes = (flow.DISPATCH,)
+
+    def test_the_detail_and_the_targets_say_the_same(self):
+        detail = self.client.get(f"{BASE}{self.printing['id']}/", {'warehouse_stage': 'all'})
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertFalse(detail.data['data']['permissions']['can_pickup'])
+        self.targets(expected=403)
+        self.grant(CUT_PIECE_PRINTING, 'FOLLOWED')  # 办丝印，但只办本人跟的
+        self.assertFalse(self.client.get(f"{BASE}{self.printing['id']}/", {'warehouse_stage': 'all'}).data['data']['permissions']['can_pickup'])
+        self.targets(expected=404)
+        self.task.followers.add(self.scope_employee)
+        self.assertTrue(self.client.get(f"{BASE}{self.printing['id']}/", {'warehouse_stage': 'all'}).data['data']['permissions']['can_pickup'])
+        self.targets()
+
+
+@override_settings(**flow.SETTINGS)
 class InHouseSewingTests(TargetsFixture, APITestCase):
     sewing_assignment = part_flow.PartFlowPlanApiTests.sewing_assignment
 
@@ -289,3 +307,14 @@ class MergedPrintingTests(TargetsFixture, SewingGroupFixture, APITestCase):
             self.assertEqual([target['lines'][0]['component_identity'] for target in targets],
                              [str(self.parts[0].component_identity), str(self.second_piece.component_identity)])
             self.assertEqual({target['reason'] for target in targets}, {'没有可拉的'})
+
+    def test_the_detail_lists_every_colour_like_a_sewing_order_does(self):
+        """App 靠这几个字段知道一张合单有几个颜色、各是哪张。丝印单、车缝单给的一样。"""
+        needed = {'id', 'order_number', 'status', 'product_name', 'product_color_display', 'etag'}
+        for url, order in ((PRINT, self.printing), (BASE, self.sewing)):
+            for member in order['sewing_products']:
+                data = self.client.get(f"{url}{member['id']}/").data['data']
+                self.assertEqual(data['sewing_group_id'], order['id'])
+                self.assertEqual([row['id'] for row in data['sewing_products']], [row['id'] for row in order['sewing_products']])
+                for row in data['sewing_products']:
+                    self.assertLessEqual(needed, set(row))

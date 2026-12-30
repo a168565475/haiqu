@@ -20,6 +20,7 @@ from .ledger import order_ledger
 from .lookup import find_or_404
 from .models import BizOrder, BizPayment, BizSample, BizSupplier, OrderStatus, PaymentKind, PaymentStatus, RobotEvent, SampleRefund
 from .permissions import CHANGE_ORDER, PAY, VIEW_ORDER, can, is_approver, require, visible_orders, visible_samples
+from .stages import reviewed
 from .suppliers import set_first_account
 
 OPEN = (PaymentStatus.PENDING, PaymentStatus.APPROVED)
@@ -46,11 +47,7 @@ def _audit(request, payment, action, **data):
 def order_warnings(kind, order, book):
     """不拦，只告诉审批人。"""
     found = []
-    if not order.original_received_on:
-        found.append("正本合同还没收到")
     if kind == PaymentKind.BALANCE:
-        if book.invoice in ("MISSING", "PART"):
-            found.append("发票还没收齐")
         if not book.shipped:
             found.append("还没登记出货")
         elif book.difference and not book.adjusted:
@@ -82,6 +79,8 @@ def apply_for_order(request, pk, data):
         return
     if order.status != OrderStatus.ACTIVE:
         raise Conflict(f"订单{order.get_status_display()}，不能申请付款。")
+    if not reviewed(order):
+        raise Conflict("盖章合同审核通过以后，才能申请付款。")
     book = order_ledger(pk)
     if data["amount"] > book.available:
         waiting = f"，另有 {book.in_flight:,.2f} 已经申请" if book.in_flight else ""

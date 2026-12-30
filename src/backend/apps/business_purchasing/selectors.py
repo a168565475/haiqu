@@ -5,6 +5,7 @@ from .ledger import HISTORIC, INVOICE_FILTERS, PAY_FILTERS, with_ledger
 from .models import BizOrder, BizOrderLine, OrderStatus, PaymentStatus
 from .payments import loaded as loaded_payments
 from .permissions import ORDER_ROLES, visible_orders
+from .stages import STAGES
 
 
 def order_list(request, filters):
@@ -20,8 +21,10 @@ def order_list(request, filters):
         rows = rows.filter(original_received_on__isnull=False)
     elif filters.get("original") == "MISSING":
         rows = rows.filter(original_received_on__isnull=True).exclude(HISTORIC).exclude(status__in=[OrderStatus.DRAFT, OrderStatus.CANCELLED])
-    if filters.get("payment") or filters.get("invoice"):
+    if filters.get("payment") or filters.get("invoice") or filters.get("stage"):
         rows = with_ledger(rows)
+        if filters.get("stage"):
+            rows = rows.filter(STAGES[filters["stage"]][1])
         for name, choices in (("payment", PAY_FILTERS), ("invoice", INVOICE_FILTERS)):
             if filters.get(name):
                 rows = rows.filter(choices[filters[name]])

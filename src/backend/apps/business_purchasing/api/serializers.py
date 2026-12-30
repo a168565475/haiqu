@@ -11,6 +11,7 @@ from ..models import (
 from ..ledger import INVOICE_FILTERS, PAY_FILTERS
 from ..permissions import ORDER_ROLES
 from ..settings_services import readable_text
+from ..stages import STAGES
 
 
 class CleanCharField(serializers.CharField):
@@ -169,6 +170,7 @@ class OrderQuerySerializer(serializers.Serializer):
     salesperson = serializers.UUIDField(required=False)
     order_follower = serializers.UUIDField(required=False)
     status = serializers.ChoiceField(choices=OrderStatus.choices, required=False)
+    stage = serializers.ChoiceField(choices=list(STAGES), required=False)
     original = serializers.ChoiceField(choices=["RECEIVED", "MISSING"], required=False)
     payment = serializers.ChoiceField(choices=list(PAY_FILTERS), required=False)
     invoice = serializers.ChoiceField(choices=list(INVOICE_FILTERS), required=False)
@@ -180,9 +182,8 @@ class ReasonSerializer(serializers.Serializer):
     reason = text(500)
 
 
-class OriginalSerializer(serializers.Serializer):
-    received_on = serializers.DateField(allow_null=True)
-    file_ids = serializers.ListField(child=serializers.UUIDField(), max_length=10, default=list)
+class SignedContractSerializer(serializers.Serializer):
+    file_ids = serializers.ListField(child=serializers.UUIDField(), max_length=20)
 
 
 class LastPriceQuerySerializer(serializers.Serializer):

@@ -8,13 +8,15 @@ from .models import BuyerCompany, PaymentKind
 from .order_text import delivery_sentence
 from .payment_terms import payment_label
 from .pricing import order_totals
+from .shared_files import shared_url
 
 TEXT, NUMBER, DATE = {"TextField", "TextareaField"}, {"NumberField", "MoneyField"}, {"DDDateField"}
 SELECT, MULTI, TABLE = {"DDSelectField"}, {"DDMultiSelectField"}, {"TableField"}
-PERSON, DEPARTMENT = {"InnerContactField"}, {"DepartmentField"}
-FILLABLE = TEXT | NUMBER | DATE | SELECT | MULTI | PERSON | DEPARTMENT
+PERSON, DEPARTMENT, PHOTO = {"InnerContactField"}, {"DepartmentField"}, {"DDPhotoField"}
+FILLABLE = TEXT | NUMBER | DATE | SELECT | MULTI | PERSON | DEPARTMENT | PHOTO
 NOT_FIELDS = {"TextNote"}
-FIXED, BY_KIND, BY_BUYER, ME, MY_DEPARTMENT = "fixed", "by_kind", "by_buyer", "me", "my_department"
+SUITE = "DDBizSuite"  # 付款、请假这些成套的格子，钉钉不让从外面发
+FIXED, BY_KIND, BY_BUYER, ME, MY_DEPARTMENT, SIGNED = "fixed", "by_kind", "by_buyer", "me", "my_department", "signed_contract"
 # 键: (页面上的叫法, 是什么)
 SOURCES = {
     "order_no": ("订单编号", "text"), "kind": ("款项（定金或尾款）", "text"), "amount": ("这次申请的金额", "number"),
@@ -23,7 +25,7 @@ SOURCES = {
     "holder": ("收款户名", "text"), "bank": ("开户行", "text"), "number": ("收款账号", "text"),
     "buyer": ("购货单位", "text"), "product": ("品名", "text"), "quantity": ("数量", "number"),
     "terms": ("付款方式", "text"), "delivery": ("交期", "text"), "signed_on": ("签约日期", "date"), "today": ("申请日期", "date"),
-    "applicant": ("申请人", "text"), "note": ("申请时写的说明", "text"), "warnings": ("提醒（正本没收到这些）", "text"),
+    "applicant": ("申请人", "text"), "note": ("申请时写的说明", "text"), "warnings": ("提醒（比如还没登记出货）", "text"),
     "link": ("ERP 里这张订单的网址", "text"),
 }
 
@@ -46,6 +48,10 @@ def _options(props):
 
 def _field(item):
     component, props = str(item.get("componentName") or ""), item.get("props") or {}
+    if component == SUITE:
+        inside = [str((child.get("props") or {}).get("label") or "") for child in item.get("children") or [] if (child.get("props") or {}).get("required")]
+        return {"key": str(props.get("id") or SUITE), "name": "、".join(filter(None, inside)) or "成套的格子", "component": component, "required": True,
+                "options": [], "format": "", "fillable": False}
     if component in NOT_FIELDS or not props.get("id"):
         return None
     row = {"key": str(props["id"]), "name": str(props.get("label") or ""), "component": component, "required": bool(props.get("required")),
@@ -69,6 +75,8 @@ def allowed_sources(component):
         return [key for key, (_label, kind) in SOURCES.items() if kind == "date"]
     if component in SELECT | MULTI:
         return [FIXED, BY_KIND, BY_BUYER]
+    if component in PHOTO:
+        return [SIGNED]
     return [ME] if component in PERSON else [MY_DEPARTMENT] if component in DEPARTMENT else []
 
 
@@ -125,7 +133,9 @@ def problems(fields, mapping):
         return ["还没读取审批单。"]
     found = []
     for field in fields:
-        if field["component"] in TABLE:
+        if field["component"] == SUITE:
+            found.append(f"“{field['name']}”在钉钉成套的格子里，这种审批单 ERP 发不了，请管理员另建一张用普通格子的。")
+        elif field["component"] in TABLE:
             children = {f"{field['key']}/{child['key']}": child for child in field["children"]}
             used = field["required"] or any(key in mapping for key in children)
             for key, child in children.items():
@@ -141,7 +151,9 @@ def problems(fields, mapping):
     return found
 
 
-def erp_values(order, payment, book, employee, link):
+def erp_values(order, payment, book, employee):
+    from .review import signed_files
+    origin = erp_origin()
     payee = payment.payee
     totals = order_totals(order)
     return {
@@ -151,7 +163,8 @@ def erp_values(order, payment, book, employee, link):
         "buyer": order.buyer.full_name if order.buyer else "", "product": "、".join(row.name for row in order.products.all() if row.name),
         "quantity": totals["quantity"], "terms": payment_label(order.payment_term, deposit=order.deposit_amount, total=totals["amount"]) or order.payment_text,
         "delivery": delivery_sentence(order, list(order.batches.all())), "signed_on": order.signed_on, "today": timezone.localdate(),
-        "applicant": employee.display_name, "note": payment.note, "warnings": "；".join(payment.warnings), "link": link,
+        "applicant": employee.display_name, "note": payment.note, "warnings": "；".join(payment.warnings),
+        "link": f"{origin}/business-purchasing/orders/{order.pk}", SIGNED: [shared_url(row, origin) for row in signed_files(order)],
     }
 
 
@@ -167,8 +180,10 @@ def _value(field, rule, erp, order, payment):
         value = rule["choices"].get(str(order.buyer_id), "")
     else:
         value = erp[source]
-    if value in (None, ""):
+    if value in (None, "", []):
         return ""
+    if component in PHOTO:
+        return json.dumps(value)
     if component in MULTI:
         return json.dumps([value], ensure_ascii=False)
     if component in DATE:
@@ -210,7 +225,6 @@ def rendered(values, user, department):
     return result
 
 
-def order_link(order):
+def erp_origin():
     from apps.wecom.models import WeComConfig
-    config = WeComConfig.objects.first() or WeComConfig()
-    return f"{config.erp_origin.rstrip('/')}/business-purchasing/orders/{order.pk}"
+    return (WeComConfig.objects.first() or WeComConfig()).erp_origin.rstrip("/")

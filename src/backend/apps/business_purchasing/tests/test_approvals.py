@@ -9,7 +9,8 @@ from django.test import override_settings
 
 from apps.audit.models import AuditLog
 from apps.business_purchasing import approvals, ding_api
-from apps.business_purchasing.models import BizApproval, BizApprovalForm, BizDingPerson, BizOrder, BizPayment
+from apps.business_purchasing.models import BizApproval, BizApprovalForm, BizDingPerson, BizOrder, BizOrderAttachment, BizPayment
+from apps.files.models import BusinessFile
 
 from .support import ROOT
 from .test_money import TODAY, MoneyCase
@@ -146,6 +147,16 @@ class ApprovalTests(MoneyCase):
         self.assertEqual((read["enabled"], len(read["mapping"])), (False, len(MAPPING)))
         self.assertIn("发票照片", read["problems"][0])
 
+    def test_payment_suites_cannot_be_used(self):
+        """付款总额在钉钉的付款套件里：不能只看外面的格子就当能发，发出去会没有金额。"""
+        self.ready()
+        self.ding.items = [*ITEMS, {"componentName": "DDBizSuite", "props": {"id": "s1"}, "children": [
+            item("MoneyField", "s2", "付款总额"), item("InvoiceField", "s3", "发票", False)]}]
+        read = self.post(self.manager, "approval-form/read/").data["data"]
+        self.assertEqual((read["enabled"], read["fields"][-1]["name"], read["fields"][-1]["fillable"]), (False, "付款总额", False))
+        self.assertIn("另建一张", read["problems"][0])
+        self.assertEqual(self.save(enabled=True).status_code, 400)
+
     def test_people_are_checked_against_dingtalk(self):
         self.save(secret=SECRET)
         me = str(self.follower.employee.pk)
@@ -181,6 +192,25 @@ class ApprovalTests(MoneyCase):
         self.ding.calls.clear()
         self.again()
         self.assertEqual(self.ding.calls, [])
+
+    def test_signed_contract_goes_along_as_pictures(self):
+        self.ding.items = [*ITEMS, item("DDPhotoField", "f8", "盖章合同")]
+        mapping = {**MAPPING, "f8": {"source": "signed_contract"}}
+        self.save(secret=SECRET)
+        self.post(self.manager, "approval-form/read/")
+        self.put("approval-people/", {"people": [{"employee_id": str(self.follower.employee.pk), "mobile": "13800001111"}]})
+        self.assertEqual(self.save(enabled=True, mapping=mapping).status_code, 200)
+        pk = self.signed(self.follower)
+        self.assertIn("盖章合同", str(self.apply(self.follower, pk).data))
+        for name in ("一.png", "二.png"):
+            file = BusinessFile.objects.get(pk=self.upload(self.follower, name).data["data"]["id"])
+            BizOrderAttachment.objects.create(order_id=pk, file=file, use="SIGNED", contract_version=1)
+        self.assertEqual(self.apply(self.follower, pk).status_code, 200)
+        approvals.run()
+        values = {row["name"]: row["value"] for row in self.ding.instances["inst-1"]["formComponentValues"]}
+        urls = json.loads(values["盖章合同"])
+        self.assertEqual(len(urls), 2)
+        self.assertEqual(self.client.get(urlsplit(urls[0]).path).status_code, 200)
 
     def test_refused_or_revoked_in_dingtalk(self):
         self.ready()

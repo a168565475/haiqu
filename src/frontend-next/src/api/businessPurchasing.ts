@@ -103,11 +103,17 @@ export const changeBizOrder = async (
   change: 'complete' | 'cancel' | 'reopen',
   { reason, etag }: { reason: string; etag: string }
 ) => versioned(await apiClient.post<Data<OrderDetail>>(`${root}orders/${id}/${change}/`, { reason }, match(etag)));
-export const saveBizOriginal = async (
-  id: string,
-  body: { received_on: string | null; file_ids: string[] },
-  etag: string
-) => versioned(await apiClient.post<Data<OrderDetail>>(`${root}orders/${id}/original/`, body, match(etag)));
+export const sendSignedContract = async (id: string, fileIds: string[], etag: string) =>
+  versioned(
+    await apiClient.post<Data<OrderDetail>>(`${root}orders/${id}/signed-contract/`, { file_ids: fileIds }, match(etag))
+  );
+/** 不给原因就是通过，给了就是退回 */
+export const reviewContract = async (id: string, etag: string, reason?: string) =>
+  versioned(
+    reason === undefined
+      ? await apiClient.post<Data<OrderDetail>>(`${root}orders/${id}/review/approve/`, {}, match(etag))
+      : await apiClient.post<Data<OrderDetail>>(`${root}orders/${id}/review/reject/`, { reason }, match(etag))
+  );
 export const fetchLastPrices = (params: { product_name: string; supplier?: string; exclude_order?: string }) =>
   read<LastPrices>('orders/last-prices/', params);
 
@@ -139,6 +145,7 @@ export const saveReminderRule = async (body: Pick<ReminderRule, 'enabled' | 'del
   (await apiClient.put<Data<ReminderRule>>(`${root}reminders/`, body)).data.data;
 export const sendReminders = async () =>
   (await apiClient.post<Data<{ sent: number }>>(`${root}reminders/send/`)).data.data.sent;
+export const saveReviewers = (employee_ids: string[]) => apiClient.put(`${root}reviewers/`, { employee_ids });
 export const saveApprovers = (employee_ids: string[]) => apiClient.put(`${root}approvers/`, { employee_ids });
 
 export const fetchBizSamples = async (params: object) =>

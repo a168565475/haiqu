@@ -26,6 +26,7 @@ const suppliers = computed(() => {
   const usable = props.options.suppliers.filter(row => !row.is_disabled || row.id === form.value.supplier);
   return searchByPinyin(usable, keyword.value, row => [row.full_name, row.short_name]);
 });
+const chosenSupplier = computed(() => props.options.suppliers.find(row => row.id === form.value.supplier)?.full_name);
 /** 业务从业务员和客户经理里选，其他都从中台选 */
 const staffFor = (role: OrderRole) =>
   props.options.employees.filter(row => (role === 'salesperson' ? row.is_sales : row.is_middle));
@@ -71,7 +72,10 @@ onMounted(() => {
       </ElSelect>
     </div>
     <span class="sheet-label">供货单位</span>
-    <div v-bind="blank('supplier')" class="sheet-cell">
+    <div v-if="!can('follow_bizorder')" class="sheet-cell">
+      <span class="sheet-text" :class="{ 'text-secondary': !form.supplier }">{{ chosenSupplier || '由采购来选' }}</span>
+    </div>
+    <div v-else v-bind="blank('supplier')" class="sheet-cell">
       <ElSelect
         v-model="form.supplier"
         filterable

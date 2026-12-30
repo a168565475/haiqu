@@ -24,7 +24,7 @@ import './sheet.scss';
 const router = useRouter();
 const edit = useOrderEdit();
 const { orderId, loading, loadError, busy, saveError, problems, status, options, draft, totals } = edit;
-const { payment, missing, previewUrl, template, templateOutdated } = edit;
+const { payment, missing, handsOver, previewUrl, template, templateOutdated } = edit;
 const page = useTemplateRef<HTMLElement>('page');
 provideBlanks(missing);
 providePhrases(computed(() => options.value?.phrases ?? []));
@@ -64,6 +64,13 @@ const back = () =>
 
 /** 还有空没填就跳到第一个空，不急着提交 */
 async function generate() {
+  if (handsOver.value) {
+    // 别的空可以留给采购填，交给谁一定要定
+    const buyer = missing.value.find(row => row.key === 'purchaser');
+    if (!buyer) await edit.handOver();
+    else jump(buyer.key);
+    return;
+  }
   if (missing.value.length) {
     await nextTick();
     jump(missing.value[0].key);
@@ -216,7 +223,7 @@ onBeforeUnmount(edit.closePreview);
           :disabled="Boolean(busy)"
           @click="generate"
         >
-          生成合同
+          {{ handsOver ? '交给采购' : '生成合同' }}
         </ElButton>
       </footer>
       <AppWindowDialog v-model="previewing" title="合同预览" :width="1100" :height="760">

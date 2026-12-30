@@ -11,7 +11,8 @@ const SPECIAL: Record<string, string> = {
   by_kind: '定金和尾款分开选',
   by_buyer: '按购货单位分开选',
   me: '申请人本人',
-  my_department: '申请人的部门'
+  my_department: '申请人的部门',
+  signed_contract: '盖章合同的图片'
 };
 const sources = computed(() =>
   (props.setting.allowed[props.field.component] ?? []).map(key => ({

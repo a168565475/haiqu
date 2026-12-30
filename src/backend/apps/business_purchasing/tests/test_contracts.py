@@ -14,7 +14,7 @@ from apps.business_purchasing.emphasis import plain, runs
 from apps.business_purchasing.models import BizContractVersion, BizSupplier, StaffAlias
 from apps.files.models import BusinessFile
 
-from .support import FOLLOWER, OWN_ORDER, ROOT, BusinessPurchasingCase
+from .support import OWN_ORDER, ROOT, BusinessPurchasingCase
 
 
 def pages(pdf):
@@ -75,15 +75,10 @@ class ContractTests(BusinessPurchasingCase):
         first, snapshot = self.made()
         path = f"orders/{first.data['data']['id']}/"
         self.assertEqual(self.generate(first).data["data"]["contracts"][0]["version_number"], 1)
-        follower = self.person("跟单", FOLLOWER)
-        self.assertEqual(self.post(self.sales, f"{path}original/", {"received_on": None}, etag='"x"').status_code, 403)
-        received = self.post(follower, f"{path}original/", {"received_on": "2026-12-02"}, etag=self.sales.get(ROOT + path)["ETag"])
-        self.assertEqual(received.data["data"]["original"]["version_number"], 1)
-        changed = self.save(self.sales, received, order_no="T99")
+        changed = self.save(self.sales, self.sales.get(ROOT + path), order_no="T99")
         self.assertTrue(changed.data["data"]["contract_outdated"])
         again = self.generate(changed)
         self.assertEqual(([row["version_number"] for row in again.data["data"]["contracts"]], again.data["data"]["contract_outdated"]), ([2, 1], False))
-        self.assertIsNone(again.data["data"]["original"]["received_on"])
         self.assertEqual(BizContractVersion.objects.get(version_number=1).snapshot, snapshot)
 
     def test_internal_note_and_alias_do_not_outdate(self):
@@ -222,8 +217,3 @@ class ContractTests(BusinessPurchasingCase):
     def test_preview_works_on_a_barely_started_draft(self):
         response = self.post(self.sales, "orders/", {"order_no": "T1"})
         self.assertEqual(self.sales.get(f"{ROOT}orders/{response.data['data']['id']}/preview/").status_code, 200)
-
-    def test_original_needs_a_contract(self):
-        response = self.create_order(self.sales)
-        path = f"orders/{response.data['data']['id']}/original/"
-        self.assertEqual(self.post(self.person("跟单", FOLLOWER), path, {"received_on": "2026-12-02"}, etag=response["ETag"]).status_code, 409)

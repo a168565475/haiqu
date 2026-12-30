@@ -1,12 +1,12 @@
 """接口返回的样子。"""
 from apps.core.api.concurrency import etag_for_instance
 
-from .. import approvals, robot
-from ..contracts import contract_outdated
+from .. import approvals, review, robot
+from ..contracts import contract_outdated, contract_snapshot
 from ..deletion import may_delete
 from ..files import file_payload
 from ..ledger import is_historic, ledger
-from ..models import AdjustmentKind, AttachmentUse, BizOrder, OrderStatus, PaymentStatus
+from ..models import AdjustmentKind, AttachmentUse, BizOrder, BizReviewer, OrderStatus, PaymentStatus
 from ..order_checks import contract_problems
 from ..order_text import delivery_sentence
 from ..orders import CHANGES, EDITABLE
@@ -14,6 +14,7 @@ from ..payment_terms import payment_label
 from ..payments import loaded as loaded_payments, may_decide, may_resend, may_withdraw
 from ..permissions import CHANGE_ORDER, FOLLOW_ORDER, ORDER_ROLES, PAY, SUPPLIER_ACCOUNT, can, is_approver, visible_orders, visible_samples
 from ..pricing import order_totals
+from ..stages import STAGES, reviewed, stage
 from ..settings_services import current_template
 from ..suppliers import PLAIN_FIELDS, mask
 
@@ -53,7 +54,9 @@ def order_row(order):
     lines = [line for product in order.products.all() for line in product.lines.all() if not line.is_sample]
     names = [product.name for product in order.products.all() if product.name]
     totals, book = order_totals(order), ledger(order)
+    step = stage(order, book)
     return {
+        "stage": step, "stage_label": STAGES[step][0],
         "id": str(order.pk), "order_no": order.order_no, "status": order.status, "status_label": order.get_status_display(),
         "supplier_name": (order.supplier.short_name or order.supplier.full_name) if order.supplier else "",
         "supplier_full_name": order.supplier.full_name if order.supplier else "",
@@ -132,29 +135,34 @@ def order_detail(request, order):
     actions = []
     if CHANGE_ORDER in codes:
         actions += ["edit", "generate"] if order.status in EDITABLE else []
-        actions += ["apply"] if order.status == OrderStatus.ACTIVE else []
+        actions += ["apply"] if order.status == OrderStatus.ACTIVE and reviewed(order) else []
     actions += [name for name, (sources, *_rest, code) in CHANGES.items() if order.status in sources and code in codes]
     if CHANGE_ORDER in codes and may_delete(request, order.payments.all()):
         actions += ["delete"]
     if FOLLOW_ORDER in codes:
-        actions += ["original"] if order.status in (OrderStatus.ACTIVE, OrderStatus.COMPLETED) else []
+        actions += ["choose_supplier"] if order.status in EDITABLE and CHANGE_ORDER in codes else []
+        actions += ["submit_review"] if review.may_submit(order) else []
         actions += ["record"] if order.status == OrderStatus.ACTIVE else []
     if can(request, PAY) and order.status in (OrderStatus.ACTIVE, OrderStatus.CANCELLED):
         actions += ["refund"]
+    actions += [name for name, approved in (("review_approve", True), ("review_reject", False)) if review.may_review(request, order, approved=approved)]
     duplicates = visible_orders(request).filter(order_no=order.order_no, supplier=order.supplier_id).exclude(pk=order.pk).exclude(
         status=OrderStatus.CANCELLED) if order.order_no and order.supplier_id else BizOrder.objects.none()
     batches = list(order.batches.all())
-    totals = order_totals(order)
+    totals, paper = order_totals(order), contract_snapshot(order)
     return {
+        "paper": {name: paper[name] for name in ("clauses", "footer", "batches")},
         **order_content(order), "id": str(order.pk), "status": order.status, "status_label": order.get_status_display(),
-        "status_reason": order.status_reason, "row": order_row(order),
+        "status_reason": order.status_reason, "imported_from": order.imported_from, "row": order_row(order),
         "buyer_name": order.buyer.full_name if order.buyer else "", "supplier_name": order.supplier.full_name if order.supplier else "",
         "delivery_label": delivery_sentence(order, batches),
         "totals": {"quantity": totals["quantity"], "cartons": str(totals["cartons"]), "amount": str(totals["amount"])},
         "changed_clauses": changed_clauses(order), "contract_outdated": contract_outdated(order),
-        "contracts": [contract_row(version) for version in order.contracts.select_related("created_by")],
-        "original": {"received_on": order.original_received_on, "version_number": order.original_version_number,
-                     "files": [file_payload(row.file) for row in order.attachments.all() if row.use == AttachmentUse.SIGNED]},
+        "contracts": [contract_row(version, order.attachments.all()) for version in order.contracts.select_related("created_by")],
+        "review": {"status": order.review, "label": order.get_review_display(), "files": [file_payload(row.file) for row in review.signed_files(order)],
+                   "sent_by": order.review_sent_by.display_name if order.review_sent_by else "", "sent_at": order.review_sent_at,
+                   "by": order.reviewed_by.display_name if order.reviewed_by else "", "at": order.reviewed_at, "reason": order.review_reason,
+                   "reviewers": list(BizReviewer.objects.order_by("created_at").values_list("employee__display_name", flat=True))},
         "problems": contract_problems(order) if order.status in EDITABLE else [], "duplicate_count": duplicates.count(), "allowed_actions": actions,
         "created_by": order.created_by.display_name if order.created_by else "", "created_at": order.created_at,
         **_money_and_goods(request, order, batches),
@@ -188,7 +196,7 @@ def _unfinished(order, book):
     return [text for text, missing in (
         ("还没登记出货", not book.shipped), (f"出货比数量少 {-(book.difference or 0)}", bool(book.shipped) and book.difference < 0),
         (f"还欠供应商 {book.owing:,.2f}", book.owing > 0), (f"多付了供应商 {-book.owing:,.2f}", book.owing < 0),
-        ("发票还没收齐", book.invoice in ("MISSING", "PART")), ("正本合同还没收到", not order.original_received_on)) if missing]
+        ("发票还没收齐", book.invoice in ("MISSING", "PART")), ("盖章合同还没审核", not reviewed(order))) if missing]
 
 
 def payment_payload(request, payment):
@@ -248,6 +256,7 @@ def sample_payload(request, sample):
     }
 
 
-def contract_row(version):
-    return {"version_number": version.version_number, "created_at": version.created_at,
+def contract_row(version, attachments):
+    return {"signed": [file_payload(row.file) for row in attachments if row.use == AttachmentUse.SIGNED and row.contract_version == version.version_number],
+            "version_number": version.version_number, "created_at": version.created_at,
             "created_by": version.created_by.display_name if version.created_by else ""}

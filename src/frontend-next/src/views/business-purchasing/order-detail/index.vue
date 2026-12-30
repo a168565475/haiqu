@@ -1,33 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import {
-  changeBizOrder,
-  fetchBizOrder,
-  fetchContractFile,
-  generateBizContract,
-  saveBizOriginal
-} from '@/api/businessPurchasing';
+import { changeBizOrder, fetchBizOrder, fetchContractFile, generateBizContract } from '@/api/businessPurchasing';
 import { onPageReturn } from '@/composables/usePageActive';
 import { downloadBlob } from '@/utils/download';
-import { formatAmount, formatDate, formatDateTime, formatQuantity } from '@/utils/format';
+import { formatAmount, formatDate } from '@/utils/format';
 import { createPageTab } from '@/utils/pageTabs';
 import { usePageTabsStore } from '@/stores/pageTabs';
-import type { BizFile, OrderAction, OrderDetail, Versioned } from '@/types/businessPurchasing';
-import AppWindowDialog from '@/components/common/AppWindowDialog.vue';
+import type { OrderAction, OrderDetail, Versioned } from '@/types/businessPurchasing';
 import DetailHeader from '@/components/page/detail-header.vue';
-import FactList from '@/components/page/fact-list.vue';
-import PagePanel from '@/components/page/page-panel.vue';
 import PageState from '@/components/page/page-state.vue';
-import { ROLES } from '../order-edit/order-model';
 import { bizError, isStale, useBizAccess } from '../shared/biz-access';
 import { removeOrder } from '../shared/delete';
-import { RED_LABELS } from '../shared/emphasis';
 import FilePicker from '../shared/file-picker.vue';
-import { orderTone } from '../shared/order-status';
+import { stageTone } from '../shared/order-status';
 import { openAfterLoad } from '../shared/open-after-load';
-import RichView from '../shared/rich-view.vue';
+import ContractPaper from './modules/contract-paper.vue';
+import FlowSlip from './modules/flow-slip.vue';
 import OrderProgress from './modules/order-progress.vue';
 
 const route = useRoute();
@@ -43,7 +33,6 @@ const loadError = ref('');
 const busy = ref('');
 
 const can = (action: OrderAction) => order.value?.allowed_actions.includes(action) ?? false;
-const latest = computed(() => order.value?.contracts[0]);
 const menu = computed(() =>
   (
     [
@@ -57,18 +46,23 @@ const facts = computed(() => {
   const data = order.value;
   if (!data) return [];
   return [
-    { label: '购货单位', value: data.buyer_name },
-    { label: '供应商', value: data.supplier_name },
-    { label: '签约日期', value: formatDate(data.signed_on) },
-    { label: '交期', value: data.delivery_label },
-    { label: '付款方式', value: data.payment_term === 'OTHER' ? data.payment_text : data.row.payment_label },
-    { label: '定金', value: formatAmount(data.deposit_amount, '¥') },
-    { label: '价格', value: data.taxed ? '含税' : '不含税' },
-    { label: '改过的条款', value: data.changed_clauses.join('、') || '没有' },
-    { label: '备注', value: data.internal_note }
+    { label: '总金额', value: formatAmount(data.totals.amount, '¥') },
+    { label: '供应商', value: data.row.supplier_name || '还没选' },
+    { label: '交期', value: formatDate(data.row.delivery_on) },
+    { label: '付款方式', value: data.payment_term === 'OTHER' ? data.payment_text : data.row.payment_label || '—' },
+    ...(data.status_reason ? [{ label: '原因', value: data.status_reason }] : [])
   ];
 });
-const people = computed(() => ROLES.map(role => ({ label: role.label, value: order.value?.people[role.key]?.name })));
+/** 写给自己看的，不印在合同上 */
+const inside = computed(() => {
+  const data = order.value;
+  if (!data) return [];
+  return [
+    { label: '备注', value: data.internal_note },
+    { label: '改过的条款', value: data.changed_clauses.join('、') },
+    ...data.products.map(row => ({ label: `${row.name || '产品'}内部备注`, value: row.internal_note }))
+  ].filter(row => row.value);
+});
 
 function show(result: Versioned<OrderDetail>) {
   order.value = result.data;
@@ -93,8 +87,7 @@ async function run(name: string, action: () => Promise<void>) {
     await action();
   } catch (error) {
     if (isStale(error)) {
-      ElMessage.warning('别人刚改过这张订单，已经刷新，请看过再操作。');
-      await load();
+      await reload();
     } else ElMessage.error(bizError(error, '操作失败，请重试。'));
   } finally {
     busy.value = '';
@@ -155,21 +148,11 @@ async function choose(key: 'complete' | 'reopen' | 'cancel') {
   });
 }
 
-const originalVisible = ref(false);
-const original = reactive<{ received_on: string | null; files: BizFile[] }>({ received_on: null, files: [] });
-
-function openOriginal() {
-  original.received_on = order.value?.original.received_on ?? formatDate(new Date().toISOString());
-  original.files = [];
-  originalVisible.value = true;
+const editOrder = () => router.push({ name: 'biz-order-edit', params: { orderId } });
+async function reload() {
+  ElMessage.warning('别人刚改过这张订单，已经刷新，请看过再操作。');
+  await load();
 }
-
-const submitOriginal = (receivedOn: string | null) =>
-  run('original', async () => {
-    const body = { received_on: receivedOn, file_ids: original.files.map(file => file.id) };
-    show(await saveBizOriginal(orderId, body, etag.value));
-    originalVisible.value = false;
-  });
 
 onMounted(load);
 onPageReturn(load);
@@ -180,13 +163,12 @@ onPageReturn(load);
     <section v-if="order" class="h-full flex-col gap-12px overflow-auto" aria-label="订单详情">
       <DetailHeader
         :title="order.order_no || '未填订单号'"
-        :status="{ label: order.row.historic ? '旧合同' : order.status_label, tone: orderTone[order.status] }"
-        :facts="[
-          { label: '总金额', value: formatAmount(order.totals.amount, '¥') },
-          { label: '数量', value: formatQuantity(order.totals.quantity) },
-          { label: '交期', value: formatDate(order.row.delivery_on) },
-          ...(order.status_reason ? [{ label: '原因', value: order.status_reason }] : [])
-        ]"
+        :status="
+          order.row.historic
+            ? { label: '旧合同', tone: 'neutral' }
+            : { label: order.row.stage_label, tone: stageTone[order.row.stage] }
+        "
+        :facts="facts"
       >
         <template #actions>
           <ElButton v-if="access('change_bizorder')" type="danger" plain @click="remove">删除</ElButton>
@@ -206,174 +188,90 @@ onPageReturn(load);
           >
             复制
           </ElButton>
-          <ElButton v-if="can('edit')" @click="router.push({ name: 'biz-order-edit', params: { orderId } })">
-            修改
-          </ElButton>
+          <ElButton v-if="can('edit')" @click="editOrder">修改</ElButton>
         </template>
       </DetailHeader>
 
-      <OrderProgress
-        v-if="order.status !== 'DRAFT' && !order.row.historic"
-        :order="order"
-        @changed="show"
-        @original="openOriginal"
-      />
-
-      <PagePanel v-if="!order.row.historic" title="合同" flush>
-        <template #actions>
-          <span v-if="latest && order.contract_outdated" class="text-danger" data-testid="outdated">
-            订单已改，合同还是第 {{ latest.version_number }} 版
-          </span>
-          <ElButton
-            v-if="can('generate') && (!latest || order.contract_outdated)"
-            type="primary"
-            :loading="busy === 'generate'"
-            @click="generate"
-          >
-            {{ latest ? '重新生成' : '生成合同' }}
-          </ElButton>
-        </template>
-        <ElTable v-if="order.contracts.length" :data="order.contracts" row-key="version_number">
-          <ElTableColumn label="版本" width="100">
-            <template #default="{ row }">第 {{ row.version_number }} 版</template>
-          </ElTableColumn>
-          <ElTableColumn label="生成时间" width="160">
-            <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
-          </ElTableColumn>
-          <ElTableColumn label="生成人" prop="created_by" width="120" />
-          <ElTableColumn label="下载" min-width="180">
-            <template #default="{ row }">
-              <ElButton
-                link
-                type="primary"
-                :loading="busy === `pdf${row.version_number}`"
-                @click="download(row.version_number, 'pdf')"
-              >
-                PDF
-              </ElButton>
-              <ElButton
-                link
-                type="primary"
-                :loading="busy === `xlsx${row.version_number}`"
-                @click="download(row.version_number, 'xlsx')"
-              >
-                Excel
-              </ElButton>
-            </template>
-          </ElTableColumn>
-        </ElTable>
-      </PagePanel>
-
-      <div class="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-12px">
-        <PagePanel title="订单资料"><FactList :facts="facts" :label-width="84" /></PagePanel>
-        <PagePanel title="负责人"><FactList :facts="people" :label-width="84" /></PagePanel>
+      <div class="desk" :class="{ 'is-old': order.row.historic }">
+        <div class="min-w-0">
+          <ContractPaper :order="order" />
+          <section v-if="inside.length || order.attachments.length" class="inside" aria-label="不印在合同上的">
+            <h2 class="font-600">不印在合同上</h2>
+            <dl>
+              <template v-for="row in inside" :key="row.label">
+                <dt>{{ row.label }}</dt>
+                <dd class="whitespace-pre-wrap">{{ row.value }}</dd>
+              </template>
+              <template v-if="order.attachments.length">
+                <dt>附件</dt>
+                <dd><FilePicker :model-value="order.attachments" label="附件" readonly /></dd>
+              </template>
+            </dl>
+          </section>
+        </div>
+        <aside v-if="!order.row.historic" class="slip-paper" aria-label="流转单">
+          <FlowSlip
+            v-if="!order.imported_from"
+            :order="order"
+            :etag="etag"
+            :busy="busy"
+            @changed="show"
+            @stale="reload"
+            @supplier="editOrder"
+            @generate="generate"
+            @download="download"
+          />
+          <OrderProgress v-if="order.status !== 'DRAFT'" :order="order" @changed="show" />
+        </aside>
       </div>
-
-      <PagePanel title="产品" flush>
-        <table class="goods">
-          <thead>
-            <tr>
-              <th>品名</th>
-              <th>规格</th>
-              <th>颜色</th>
-              <th class="is-number">数量</th>
-              <th class="is-number">件数</th>
-              <th class="is-number">单价</th>
-              <th class="is-number">金额</th>
-            </tr>
-          </thead>
-          <tbody v-for="product in order.products" :key="product.id ?? ''">
-            <tr v-for="(line, index) in product.lines" :key="line.key">
-              <td v-if="index === 0" :rowspan="product.lines.length">
-                <strong class="font-600">{{ product.name }}</strong>
-                <FilePicker
-                  v-if="product.images.length"
-                  :model-value="product.images"
-                  class="mt-8px"
-                  label="产品图片"
-                  readonly
-                />
-              </td>
-              <td v-if="index === 0" :rowspan="product.lines.length">
-                <p v-for="row in product.specs" :key="row.label" class="whitespace-pre-wrap">
-                  <span :class="RED_LABELS.has(row.label) ? 'is-red' : 'text-secondary'">{{ row.label }}</span>
-                  <RichView class="ml-4px" :text="row.value" />
-                </p>
-                <p v-if="product.note">
-                  <span class="text-secondary">备注</span>
-                  {{ product.note }}
-                </p>
-                <p v-if="product.internal_note">
-                  <span class="text-secondary">内部备注</span>
-                  {{ product.internal_note }}
-                </p>
-              </td>
-              <td class="whitespace-pre-wrap">{{ line.color || '—' }}</td>
-              <td class="is-number">{{ formatQuantity(line.quantity) }}</td>
-              <td class="is-number">{{ formatQuantity(line.cartons) }}</td>
-              <td class="is-number">{{ line.is_sample ? '样品' : formatAmount(line.unit_price, '') }}</td>
-              <td class="is-number">{{ line.is_sample ? '—' : formatAmount(line.amount, '') }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </PagePanel>
-
-      <PagePanel v-if="order.attachments.length" title="附件">
-        <FilePicker :model-value="order.attachments" label="附件" readonly />
-      </PagePanel>
-
-      <AppWindowDialog v-model="originalVisible" title="登记正本合同" :width="480">
-        <ElForm label-position="top" @submit.prevent>
-          <ElFormItem label="收到日期">
-            <ElDatePicker v-model="original.received_on" value-format="YYYY-MM-DD" :clearable="false" />
-          </ElFormItem>
-          <ElFormItem label="扫描件">
-            <FilePicker v-model="original.files" label="扫描件" kind="document" :pasting="originalVisible" />
-          </ElFormItem>
-        </ElForm>
-        <template #footer>
-          <ElButton
-            v-if="order.original.received_on"
-            class="mr-auto"
-            :loading="busy === 'original'"
-            @click="submitOriginal(null)"
-          >
-            改回未收到
-          </ElButton>
-          <ElButton @click="originalVisible = false">取消</ElButton>
-          <ElButton type="primary" :loading="busy === 'original'" @click="submitOriginal(original.received_on)">
-            保存
-          </ElButton>
-        </template>
-      </AppWindowDialog>
     </section>
   </PageState>
 </template>
 
 <style scoped lang="scss">
-.text-danger {
-  color: var(--erp-color-danger);
+// 左边是合同，右边别着流转单；窗口窄了流转单放到上面，先看到轮到谁
+.desk {
+  display: grid;
+  align-items: start;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 380px;
+
+  &.is-old {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
-.goods {
-  width: 100%;
-  border-collapse: collapse;
+.slip-paper {
+  // 往下看条款时流转单不走，按钮一直在
+  position: sticky;
+  top: 0;
+  border: 1px solid var(--erp-color-border-strong);
+  background: var(--erp-color-surface);
+}
 
-  th,
-  td {
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--erp-color-border);
-    text-align: left;
-    vertical-align: top;
+.inside {
+  padding: 16px 2px 8px;
+
+  dl {
+    display: grid;
+    gap: 6px 12px;
+    grid-template-columns: max-content minmax(0, 1fr);
+    margin-top: 8px;
   }
 
-  th {
-    font-weight: 500;
-    background: var(--erp-color-elevated);
+  dt {
+    color: var(--erp-color-text-secondary);
+  }
+}
+
+@media (max-width: 1280px) {
+  .desk {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .is-number {
-    text-align: right;
+  .slip-paper {
+    position: static;
+    order: -1;
   }
 }
 </style>

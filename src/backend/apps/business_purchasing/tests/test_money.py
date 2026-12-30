@@ -5,7 +5,7 @@ from uuid import uuid4
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from apps.business_purchasing.models import BizApprover, BizPayment, BizSupplier
+from apps.business_purchasing.models import BizApprover, BizOrder, BizPayment, BizSupplier
 from apps.core.api.concurrency import etag_for_instance
 
 from .support import FINANCE, FOLLOWER, OWN_ORDER, PNG, ROOT, BusinessPurchasingCase
@@ -64,7 +64,7 @@ class OrderMoneyTests(MoneyCase):
         row = self.row(pk)
         self.assertEqual((row["owing"], row["balance"], str(row["balance_paid_on"])), ("0.00", "3999.80", TODAY))
         detail = self.order(self.follower, pk)
-        self.assertEqual(detail["unfinished"], ["出货比数量少 3", "正本合同还没收到"])
+        self.assertEqual(detail["unfinished"], ["出货比数量少 3"])
         response = self.follower.get(f"{ROOT}orders/{pk}/")
         self.assertEqual(self.post(self.follower, f"orders/{pk}/complete/", etag=response["ETag"]).status_code, 200)
         self.assertEqual(self.record(self.follower, pk, "shipment", shipped_on=TODAY, quantity=1).status_code, 409)
@@ -153,6 +153,7 @@ class OrderMoneyTests(MoneyCase):
         created = self.create_order(self.follower, signed_on="2026-01-01")
         pk = created.data["data"]["id"]
         self.post(self.follower, f"orders/{pk}/contracts/", etag=created["ETag"])
+        BizOrder.objects.update(review="APPROVED")
         self.apply(self.follower, pk, "BALANCE", "5001")
         current = self.follower.get(f"{ROOT}orders/{pk}/")
         products = [{**product, "image_ids": [], "lines": [{**line, "color_image_id": None} for line in product["lines"]]} for product in current.data["data"]["products"]]

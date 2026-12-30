@@ -11,16 +11,17 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.access_control.models import RoleActionGrant
-from apps.business_purchasing.models import BizSupplier, BuyerCompany
+from apps.business_purchasing.models import BizOrder, BizSupplier, BuyerCompany
 from apps.business_purchasing.permissions import APP
 from apps.business_purchasing.settings_services import save_template
 from apps.organizations.models import Employee, EmployeeRoleAssignment, RoleProfile
 
 ROOT = "/api/v1/business-purchasing/"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=")
-ALL_ORDER = {"view_bizorder": "ALL", "change_bizorder": "ALL"}
-OWN_ORDER = {"view_bizorder": "OWN", "change_bizorder": "OWN"}
-FOLLOWER = {**ALL_ORDER, "follow_bizorder": "ALL"}
+ALL_ORDER = {"view_bizorder": "ALL", "change_bizorder": "ALL", "follow_bizorder": "ALL"}
+SALES_ORDER = {"view_bizorder": "OWN", "change_bizorder": "OWN"}
+OWN_ORDER = {**SALES_ORDER, "follow_bizorder": "OWN"}  # 采购：只管自己的单子，能选供应商
+FOLLOWER = ALL_ORDER
 FINANCE = {"view_bizorder": "ALL", "pay_bizpayment": "MODULE"}
 SUPPLIER = {"view_bizsupplier": "MODULE", "change_bizsupplier": "MODULE"}
 
@@ -108,7 +109,7 @@ class BusinessPurchasingCase(TestCase):
         """在上次读到的内容上改几项再存。"""
         data = response.data["data"]
         body = {name: data[name] for name in (
-            "order_no", "buyer", "supplier", "salesperson", "signed_on", "delivery_kind", "delivery_on", "delivery_days",
+            "order_no", "buyer", "supplier", "salesperson", "purchaser", "order_follower", "inspector", "signed_on", "delivery_kind", "delivery_on", "delivery_days",
             "delivery_ready_on", "delivery_text", "payment_term", "payment_text", "deposit_overridden", "deposit_amount", "taxed",
             "internal_note", "template_version", "clauses", "batches")}
         body["products"] = [{**{k: product[k] for k in ("id", "name", "specs", "note", "internal_note")},
@@ -120,11 +121,13 @@ class BusinessPurchasingCase(TestCase):
         etag = changes.pop("etag", response["ETag"])
         return self.post(client, f"orders/{data['id']}/", {**body, **changes}, etag=etag, method="put")
 
-    def signed(self, client, **changes):
-        """一张已经生成合同、进行中的订单；总金额 5001，定金 1000.20，数量 503。"""
+    def signed(self, client, *, reviewed=True, **changes):
+        """一张已经生成合同、盖章合同也审过了的订单；总金额 5001，定金 1000.20，数量 503。"""
         order = self.create_order(client, **{"signed_on": "2026-01-01", **changes})
         done = self.post(client, f"orders/{order.data['data']['id']}/contracts/", etag=order["ETag"])
         self.assertEqual(done.status_code, 200, done.data)
+        if reviewed:
+            BizOrder.objects.filter(pk=done.data["data"]["id"]).update(review="APPROVED")
         return done.data["data"]["id"]
 
     def order(self, client, pk):

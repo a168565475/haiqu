@@ -1,5 +1,7 @@
+from django.urls import re_path
 from rest_framework.routers import SimpleRouter
 
+from ..shared_files import SharedContractView
 from .views import FileViewSet, OrderViewSet, PaymentViewSet, SampleViewSet, SettingsViewSet, SupplierViewSet
 
 UUID = "[0-9a-f-]{36}"
@@ -14,4 +16,7 @@ router.register("samples", SampleViewSet, basename="biz-sample")
 router.register("files", FileViewSet, basename="biz-file")
 router.register("", SettingsViewSet, basename="biz-settings")
 
-urlpatterns = router.urls
+urlpatterns = [
+    re_path(rf"^shared/(?P<pk>{UUID})-(?P<signature>[0-9a-f]{{40}})(?P<extension>\.[a-z]{{3,4}})$", SharedContractView.as_view(), name="biz-shared-contract"),
+    *router.urls,
+]

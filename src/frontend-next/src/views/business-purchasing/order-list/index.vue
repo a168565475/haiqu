@@ -16,7 +16,7 @@ import ListTable from '@/components/list/list-table.vue';
 import StatusTag from '@/components/list/status-tag.vue';
 import { bizError, useBizAccess } from '../shared/biz-access';
 import { removeOrder } from '../shared/delete';
-import { STATUS_OPTIONS, orderTone } from '../shared/order-status';
+import { STAGE_OPTIONS, stageTone } from '../shared/order-status';
 import { invoiceLabels, invoiceTone } from '../shared/payment-status';
 
 const router = useRouter();
@@ -31,6 +31,7 @@ const list = useListPage<
     salesperson: string;
     order_follower: string;
     status: string;
+    stage: string;
     original: string;
     payment: string;
     invoice: string;
@@ -44,6 +45,7 @@ const list = useListPage<
     salesperson: '',
     order_follower: '',
     status: '',
+    stage: '',
     original: '',
     payment: '',
     invoice: '',
@@ -126,8 +128,8 @@ onMounted(async () => {
         <ElSelect v-model="draft.order_follower" clearable filterable aria-label="跟单" placeholder="跟单：全部">
           <ElOption v-for="row in middle" :key="row.id" :label="row.name" :value="row.id" />
         </ElSelect>
-        <ElSelect v-model="draft.status" clearable aria-label="状态" placeholder="状态：全部">
-          <ElOption v-for="row in STATUS_OPTIONS" :key="row.value" :label="row.label" :value="row.value" />
+        <ElSelect v-model="draft.stage" clearable aria-label="走到哪一步" placeholder="走到哪：全部">
+          <ElOption v-for="row in STAGE_OPTIONS" :key="row.value" :label="row.label" :value="row.value" />
         </ElSelect>
         <ElSelect v-model="draft.original" clearable aria-label="正本合同" placeholder="正本：全部">
           <ElOption label="已收到" value="RECEIVED" />
@@ -169,6 +171,12 @@ onMounted(async () => {
       <ElTableColumn label="订单编号" min-width="120" fixed="left">
         <template #default="{ row }">
           <CellLink :to="{ name: 'biz-order-detail', params: { orderId: row.id } }" :text="row.order_no || '未填'" />
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="状态" width="112">
+        <template #default="{ row }">
+          <StatusTag v-if="row.historic" label="旧合同" tone="neutral" />
+          <StatusTag v-else :label="row.stage_label" :tone="stageTone[(row as OrderRow).stage]" />
         </template>
       </ElTableColumn>
       <ElTableColumn label="供应商" prop="supplier_full_name" min-width="180" show-overflow-tooltip />
@@ -229,12 +237,6 @@ onMounted(async () => {
       <ElTableColumn label="发货数据" width="90" align="right">
         <template #default="{ row }">
           <span :class="{ 'is-off': row.difference && row.status !== 'CANCELLED' }">{{ row.difference ?? '—' }}</span>
-        </template>
-      </ElTableColumn>
-      <ElTableColumn label="状态" width="90">
-        <template #default="{ row }">
-          <StatusTag v-if="row.historic" label="旧合同" tone="neutral" />
-          <StatusTag v-else :label="row.status_label" :tone="orderTone[(row as OrderRow).status]" />
         </template>
       </ElTableColumn>
       <ElTableColumn label="备注" prop="internal_note" min-width="160" show-overflow-tooltip />

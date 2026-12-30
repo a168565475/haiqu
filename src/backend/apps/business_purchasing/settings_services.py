@@ -11,7 +11,7 @@ from apps.organizations.models import Employee
 
 from .files import claim_file
 from .lookup import find_or_404
-from .models import BizApprover, BizReminderRule, BuyerCompany, ContractTemplate, ContractTemplateVersion, StaffAlias
+from .models import BizApprover, BizReminderRule, BizReviewer, BuyerCompany, ContractTemplate, ContractTemplateVersion, StaffAlias
 from .payment_terms import TERMS
 from .suppliers import clean_name
 
@@ -158,15 +158,23 @@ def save_aliases(rows, employee, request=None):
                     after_data={"count": len(wanted)}, request=request)
 
 
-@transaction.atomic
 def save_approvers(employee_ids, employee, request=None):
+    _save_names(BizApprover, "BIZ_APPROVER", employee_ids, employee, request)
+
+
+def save_reviewers(employee_ids, employee, request=None):
+    _save_names(BizReviewer, "BIZ_REVIEWER", employee_ids, employee, request)
+
+
+@transaction.atomic
+def _save_names(model, object_type, employee_ids, employee, request):
     people = list(Employee.objects.filter(pk__in=employee_ids, archived_at__isnull=True, status="ACTIVE"))
     if len(people) != len(set(employee_ids)):
         raise ValidationError("有员工不存在或已停用，请刷新后重试。")
-    BizApprover.objects.exclude(employee__in=people).delete()
+    model.objects.exclude(employee__in=people).delete()
     for person in people:
-        BizApprover.objects.get_or_create(employee=person)
-    write_audit_log(object_type="BIZ_APPROVER", object_id=employee.pk, action="UPDATE", actor_employee=employee, request=request,
+        model.objects.get_or_create(employee=person)
+    write_audit_log(object_type=object_type, object_id=employee.pk, action="UPDATE", actor_employee=employee, request=request,
                     after_data={"employees": sorted(person.display_name for person in people)})
 
 

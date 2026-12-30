@@ -43,6 +43,7 @@ const payments = computed(() => {
       ]
     : [];
 });
+const waited = (days: number) => (days ? `等了 ${days} 天` : '今天的');
 const orders = (query: Record<string, string>) => ({ name: 'biz-orders', query });
 </script>
 
@@ -83,16 +84,31 @@ const orders = (query: Record<string, string>) => ({ name: 'biz-orders', query }
           </div>
         </PagePanel>
         <PagePanel title="合同要处理的" flush>
-          <div class="columns is-contract">
+          <div class="columns is-contract is-four">
             <OrderColumn
-              title="正本还没收到"
-              :count="summary.originals.count"
-              :rows="summary.originals.rows"
-              :to="orders({ original: 'MISSING' })"
+              title="待选供应商"
+              :count="summary.no_supplier.count"
+              :rows="summary.no_supplier.rows"
+              :to="orders({ stage: 'NO_SUPPLIER' })"
             >
-              <template #mark="{ row }">{{ row.days ? `等了 ${row.days} 天` : '今天出的' }}</template>
+              <template #mark="{ row }">{{ waited(row.days) }}</template>
             </OrderColumn>
-            <OrderColumn title="改过，合同没重出" :count="summary.changed.count" :rows="summary.changed.rows" />
+            <OrderColumn
+              title="待盖章"
+              :count="summary.unsigned.count"
+              :rows="summary.unsigned.rows"
+              :to="orders({ stage: 'TO_SIGN' })"
+            >
+              <template #mark="{ row }">{{ row.note || waited(row.days ?? 0) }}</template>
+            </OrderColumn>
+            <OrderColumn
+              title="待审核"
+              :count="summary.reviewing.count"
+              :rows="summary.reviewing.rows"
+              :to="orders({ stage: 'TO_REVIEW' })"
+            >
+              <template #mark="{ row }">{{ waited(row.days) }}</template>
+            </OrderColumn>
             <OrderColumn
               title="草稿"
               :count="summary.drafts.count"
@@ -162,6 +178,10 @@ const orders = (query: Record<string, string>) => ({ name: 'biz-orders', query }
 
   &.is-contract {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  &.is-four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 

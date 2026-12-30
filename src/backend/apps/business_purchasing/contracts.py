@@ -4,7 +4,6 @@ import json
 import re
 
 from django.db import transaction
-from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.core.api.concurrency import require_matching_etag
@@ -12,13 +11,13 @@ from apps.core.api.exceptions import Conflict
 from apps.files.models import BusinessFile
 
 from .emphasis import replace
-from .files import claim_file, file_path
-from .models import AttachmentUse, BizContractVersion, BizOrder, BizOrderAttachment, OrderStatus, StaffAlias
+from .files import file_path
+from .models import AttachmentUse, BizContractVersion, BizOrder, OrderStatus, ReviewStatus, StaffAlias
 from .order_checks import contract_problems
 from .order_text import chinese_date, delivery_sentence
 from .orders import EDITABLE, _audit, loaded, lock_order
 from .payment_terms import payment_clause
-from .permissions import FOLLOW_ORDER, ORDER_ROLES
+from .permissions import ORDER_ROLES
 from .pricing import order_totals
 from .settings_services import PACKING
 
@@ -111,29 +110,11 @@ def generate_contract(request, pk):
         created_by=request.employee)
     order.status = OrderStatus.ACTIVE
     order.original_received_on = order.original_version_number = None
+    order.review, order.review_reason = ReviewStatus.NONE, ""  # 换了一版，要重新盖章、重新审核
+    order.reviewed_by = order.reviewed_at = None
     order.save()
     _audit(request, order, "GENERATE_CONTRACT", version_number=version.version_number)
     return version
-
-
-@transaction.atomic
-def save_original(request, pk, received_on, file_ids):
-    """登记正本收到了；日期给空就是撤回。扫描件一直留着。"""
-    order = lock_order(request, pk, FOLLOW_ORDER)
-    require_matching_etag(request, order)
-    latest = order.contracts.first()
-    if order.status == OrderStatus.DRAFT or order.status == OrderStatus.CANCELLED:
-        raise Conflict("合同还没生成，不能登记正本。" if order.status == OrderStatus.DRAFT else "订单已取消，不能登记正本。")
-    if received_on and received_on > timezone.localdate():
-        raise ValidationError({"received_on": "收到日期不能晚于今天。"})
-    order.original_received_on = received_on
-    order.original_version_number = latest.version_number if latest and received_on else None
-    order.save()
-    for file_id in file_ids:
-        file = claim_file(request, file_id, "扫描件", image=False)
-        BizOrderAttachment.objects.update_or_create(order=order, file=file, defaults={"use": AttachmentUse.SIGNED})
-    _audit(request, order, "ORIGINAL", received_on=str(received_on or ""))
-    return loaded(BizOrder.objects).get(pk=order.pk)
 
 
 def snapshot_images(snapshot):

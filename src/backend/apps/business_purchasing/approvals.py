@@ -56,7 +56,7 @@ def check_applicant(employee):
 
 def submit(form, payment, order, book, employee):
     """跟付款申请一起存下来。order 要带着产品、购货单位。"""
-    erp = approval_form.erp_values(order, payment, book, employee, approval_form.order_link(order))
+    erp = approval_form.erp_values(order, payment, book, employee)
     values = approval_form.fill(form.fields, form.mapping, erp, order, payment)
     BizApproval.objects.create(payment=payment, process_code=form.process_code, applicant=employee, values=values)
 
@@ -266,7 +266,7 @@ def resend(payment, order, book):
         form = ready_form()
         if form is None:
             raise Conflict("钉钉审批没打开，请撤回以后重新申请。")
-        erp = approval_form.erp_values(order, payment, book, approval.applicant, approval_form.order_link(order))
+        erp = approval_form.erp_values(order, payment, book, approval.applicant)
         _save(approval, process_code=form.process_code, values=approval_form.fill(form.fields, form.mapping, erp, order, payment))
     _save(approval, status=ApprovalStatus.WAITING, attempts=0, next_attempt_at=None, error="")
 

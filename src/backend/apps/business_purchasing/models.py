@@ -39,7 +39,16 @@ class PaymentTerm(models.TextChoices):
 class AttachmentUse(models.TextChoices):
     APPENDIX = "APPENDIX", "印在合同后面"
     ARCHIVE = "ARCHIVE", "只存档"
-    SIGNED = "SIGNED", "正本扫描件"
+    SIGNED = "SIGNED", "盖章合同"
+
+
+class ReviewStatus(models.TextChoices):
+    """供应商盖过章的合同，业务部经理审没审。换一版合同就从头来。"""
+
+    NONE = "", "还没交审核"
+    PENDING = "PENDING", "待审核"
+    APPROVED = "APPROVED", "审核通过"
+    REJECTED = "REJECTED", "审核退回"
 
 
 class PhraseKind(models.TextChoices):
@@ -206,6 +215,12 @@ class BizOrder(TimeStampedModel):
     original_received_on = models.DateField(null=True, blank=True)
     original_version_number = models.PositiveIntegerField(null=True, blank=True)
     status_reason = models.CharField(max_length=500, blank=True)
+    review = models.CharField(max_length=20, choices=ReviewStatus.choices, default=ReviewStatus.NONE, blank=True)
+    review_sent_by = _employee()
+    review_sent_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = _employee()
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_reason = models.CharField("退回原因", max_length=500, blank=True)
     # 从哪份旧 Excel 合同导进来的；自己录的是空的
     imported_from = models.CharField(max_length=255, blank=True, default="")
 
@@ -214,7 +229,7 @@ class BizOrder(TimeStampedModel):
         ordering = ["-created_at", "-id"]
         default_permissions = ()
         permissions = [("view_bizorder", "查看订单"), ("change_bizorder", "新建和修改订单"),
-                       ("follow_bizorder", "登记正本、完成订单")]
+                       ("follow_bizorder", "选供应商、上传盖章合同、完成订单")]
         indexes = [models.Index(fields=["status", "delivery_on"], name="biz_order_status_delivery"),
                    models.Index(fields=["supplier", "-created_at"], name="biz_order_supplier_recent")]
         constraints = [
@@ -298,6 +313,8 @@ class BizOrderAttachment(TimeStampedModel):
     file = models.ForeignKey(FILE, on_delete=models.PROTECT, related_name="+")
     use = models.CharField(max_length=20, choices=AttachmentUse.choices, default=AttachmentUse.ARCHIVE)
     position = models.PositiveSmallIntegerField(default=0)
+    # 盖章合同是哪一版的；别的附件是空的
+    contract_version = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         db_table = "biz_order_attachment"
@@ -380,6 +397,16 @@ class BizApprover(TimeStampedModel):
 
     class Meta:
         db_table = "biz_approver"
+        default_permissions = ()
+
+
+class BizReviewer(TimeStampedModel):
+    """谁审盖章合同，任一人通过就行；超级管理员也能审。"""
+
+    employee = models.OneToOneField(EMPLOYEE, on_delete=models.CASCADE, related_name="+")
+
+    class Meta:
+        db_table = "biz_reviewer"
         default_permissions = ()
 
 

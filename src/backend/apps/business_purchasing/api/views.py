@@ -14,13 +14,13 @@ from apps.core.api.pagination import StandardPageNumberPagination
 from apps.core.api.permissions import HasActiveEmployee
 from apps.organizations.models import Employee
 
-from .. import approvals, deletion, files, orders, payments, phrases, records, reminders, robot, samples, selectors, settings_services, suppliers
+from .. import approvals, deletion, files, orders, payments, phrases, records, reminders, review, robot, samples, selectors, settings_services, suppliers
 from ..contract_pdf import build_contract_pdf
 from ..contract_xlsx import build_contract_xlsx
-from ..contracts import contract_filename, contract_snapshot, generate_contract, save_original, snapshot_images
+from ..contracts import contract_filename, contract_snapshot, generate_contract, snapshot_images
 from ..export import ORDER_COLUMNS, SAMPLE_COLUMNS, build_sheet
 from ..lookup import find_or_404
-from ..models import BizApprover, BizPhrase, BizSample, BizSupplier, BuyerCompany, PaymentStatus, PaymentTerm, StaffAlias
+from ..models import BizApprover, BizPhrase, BizReviewer, BizSample, BizSupplier, BuyerCompany, PaymentStatus, PaymentTerm, StaffAlias
 from ..order_checks import contract_problems
 from ..pinyin import search_pinyin
 from ..permissions import (
@@ -33,8 +33,8 @@ from ..workbench import workbench
 from . import output
 from .serializers import (
     RECORD_SERIALIZERS, AliasesWriteSerializer, ApplyPaymentSerializer, ApprovalFormSerializer, DingPeopleSerializer, ApplySampleFeeSerializer, ApproversSerializer, BuyerWriteSerializer,
-    LastPriceQuerySerializer, OrderQuerySerializer, OrderWriteSerializer, OriginalSerializer, PaymentQuerySerializer, PaySerializer, PhraseSerializer,
-    ReasonSerializer, ReminderRuleSerializer, RobotSerializer, SampleQuerySerializer, SampleWriteSerializer, SupplierQuerySerializer, SupplierWriteSerializer, TemplateWriteSerializer,
+    LastPriceQuerySerializer, OrderQuerySerializer, OrderWriteSerializer, PaymentQuerySerializer, PaySerializer, PhraseSerializer,
+    ReasonSerializer, ReminderRuleSerializer, RobotSerializer, SampleQuerySerializer, SampleWriteSerializer, SignedContractSerializer, SupplierQuerySerializer, SupplierWriteSerializer, TemplateWriteSerializer,
     UploadSerializer,
 )
 
@@ -100,7 +100,7 @@ class SupplierViewSet(BaseViewSet):
 class SettingsViewSet(BaseViewSet):
     queryset = BuyerCompany.objects.none()
     serializer_class = BuyerWriteSerializer
-    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "approvers", "reminders", "send_reminders", "robot", "try_robot", "approval_form", "read_approval_form", "approval_people", "add_phrase", "phrase"), MANAGE_SETTINGS),
+    permission_map = {**dict.fromkeys(("overview", "buyers", "buyer", "template", "aliases", "approvers", "reviewers", "reminders", "send_reminders", "robot", "try_robot", "approval_form", "read_approval_form", "approval_people", "add_phrase", "phrase"), MANAGE_SETTINGS),
                       "options": ANY}
 
     @action(detail=False, methods=["get"], url_path="settings")
@@ -113,6 +113,7 @@ class SettingsViewSet(BaseViewSet):
             "aliases": [{"employee_id": str(row.employee_id), "name": row.employee.display_name, "alias": row.alias} for row in aliases],
             "phrases": [phrases.phrase_payload(row) for row in BizPhrase.objects.all()],
             "approvers": [str(pk) for pk in BizApprover.objects.values_list("employee_id", flat=True)],
+            "reviewers": [str(pk) for pk in BizReviewer.objects.values_list("employee_id", flat=True)],
             # 审批人不一定是业务部的，全公司都能选
             "everyone": [{"id": str(pk), "name": name, "pinyin": search_pinyin(name)} for pk, name in Employee.objects.filter(
                 archived_at__isnull=True, status="ACTIVE").order_by("display_name").values_list("pk", "display_name")],
@@ -149,6 +150,13 @@ class SettingsViewSet(BaseViewSet):
     @action(detail=False, methods=["put"])
     def approvers(self, request):
         settings_services.save_approvers(self.checked(ApproversSerializer, request.data)["employee_ids"], request.employee, request)
+        return self.reply({"saved": True})
+
+    @extend_schema(request=ApproversSerializer)
+    @action(detail=False, methods=["put"])
+    def reviewers(self, request):
+        """谁审盖章合同。"""
+        settings_services.save_reviewers(self.checked(ApproversSerializer, request.data)["employee_ids"], request.employee, request)
         return self.reply({"saved": True})
 
     @extend_schema(request=ReminderRuleSerializer)
@@ -266,7 +274,8 @@ class OrderViewSet(BaseViewSet):
     permission_map = {
         **dict.fromkeys(("list", "retrieve", "contract_pdf", "contract_xlsx", "last_prices", "workbench", "export"), VIEW_ORDER),
         **dict.fromkeys(("create", "update", "destroy", "copy", "cancel", "contracts", "preview", "payments"), CHANGE_ORDER),
-        **dict.fromkeys(("complete", "reopen", "original"), FOLLOW_ORDER),
+        **dict.fromkeys(("complete", "reopen", "signed_contract"), FOLLOW_ORDER),
+        **dict.fromkeys(("review_approve", "review_reject"), VIEW_ORDER),
         **dict.fromkeys(("add_record", "remove_record"), (FOLLOW_ORDER, PAY)),
     }
 
@@ -296,7 +305,10 @@ class OrderViewSet(BaseViewSet):
     @action(detail=True, methods=["get"], url_path="copy")
     def copy(self, request, pk=None):
         """给出一份没保存的新单内容；原单不动。"""
-        return self.reply(output.order_content(self.find(request, pk, CHANGE_ORDER), copying=True))
+        content = output.order_content(self.find(request, pk, CHANGE_ORDER), copying=True)
+        if not can(request, FOLLOW_ORDER):
+            content["supplier"] = None  # 供应商由采购来选
+        return self.reply(content)
 
     @extend_schema(request=ReasonSerializer)
     @action(detail=True, methods=["post"])
@@ -319,11 +331,24 @@ class OrderViewSet(BaseViewSet):
         generate_contract(request, pk)
         return self.show(self.find(request, pk))
 
-    @extend_schema(request=OriginalSerializer)
-    @action(detail=True, methods=["post"])
-    def original(self, request, pk=None):
-        data = self.checked(OriginalSerializer, request.data)
-        return self.show(save_original(request, pk, data["received_on"], data["file_ids"]))
+    @extend_schema(request=SignedContractSerializer)
+    @action(detail=True, methods=["post"], url_path="signed-contract")
+    def signed_contract(self, request, pk=None):
+        """传供应商盖过章的合同，交经理审核。"""
+        review.submit(request, pk, self.checked(SignedContractSerializer, request.data)["file_ids"])
+        return self.show(self.find(request, pk))
+
+    @extend_schema(request=None)
+    @action(detail=True, methods=["post"], url_path="review/approve")
+    def review_approve(self, request, pk=None):
+        review.decide(request, pk, approved=True)
+        return self.show(self.find(request, pk))
+
+    @extend_schema(request=ReasonSerializer)
+    @action(detail=True, methods=["post"], url_path="review/reject")
+    def review_reject(self, request, pk=None):
+        review.decide(request, pk, approved=False, reason=self.checked(ReasonSerializer, request.data)["reason"])
+        return self.show(self.find(request, pk))
 
     @action(detail=True, methods=["get"])
     def preview(self, request, pk=None):

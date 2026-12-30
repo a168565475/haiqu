@@ -12,9 +12,9 @@ import FilePicker from '../../shared/file-picker.vue';
 import { paymentTone, yuan } from '../../shared/payment-status';
 import RecordDialog from './record-dialog.vue';
 
-/** 一张订单走到哪了：钱付了多少、货出了多少、票和正本收到没 */
+/** 流转单下半截：钱付了多少、货出了多少、票收到没 */
 const props = defineProps<{ order: OrderDetail }>();
-const emit = defineEmits<{ changed: [result: Versioned<OrderDetail>]; original: [] }>();
+const emit = defineEmits<{ changed: [result: Versioned<OrderDetail>] }>();
 const applyDialog = useTemplateRef<InstanceType<typeof ApplyDialog>>('applyDialog');
 const recordDialog = useTemplateRef<InstanceType<typeof RecordDialog>>('recordDialog');
 const busy = ref('');
@@ -211,54 +211,17 @@ async function remove(kind: RecordKind, id: string, text: string) {
         <ElButton v-if="can('record')" @click="recordDialog?.open('invoice')">登记发票</ElButton>
       </footer>
     </section>
-
-    <section aria-label="正本合同">
-      <header>
-        <h2>正本合同</h2>
-        <strong v-if="order.original.received_on" class="is-done">收到了</strong>
-        <strong v-else class="is-none">没收到</strong>
-      </header>
-      <p v-if="order.original.received_on" class="minor">
-        {{ formatDate(order.original.received_on) }}
-        <template v-if="order.original.version_number">第 {{ order.original.version_number }} 版</template>
-      </p>
-      <FilePicker
-        v-if="order.original.files.length"
-        class="px-16px py-6px"
-        :model-value="order.original.files"
-        label="扫描件"
-        readonly
-      />
-      <footer>
-        <ElButton v-if="can('original')" @click="emit('original')">
-          {{ order.original.received_on ? '修改' : '登记收到' }}
-        </ElButton>
-      </footer>
-    </section>
     <ApplyDialog ref="applyDialog" />
     <RecordDialog ref="recordDialog" :order="order" @saved="emit('changed', $event)" />
   </section>
 </template>
 
 <style scoped lang="scss">
-.progress {
-  display: grid;
-  flex: none;
-  grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr));
-  overflow: hidden;
-  border: 1px solid var(--erp-color-border);
-  border-radius: var(--erp-radius-surface);
-  background: var(--erp-color-surface);
+.progress > section {
+  padding-bottom: 12px;
 
-  > section {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    padding-bottom: 14px;
-
-    + section {
-      border-left: 1px solid var(--erp-color-border);
-    }
+  + section {
+    border-top: 1px solid var(--erp-color-border);
   }
 }
 
@@ -270,13 +233,11 @@ header {
   padding: 12px 16px 4px;
 
   h2 {
-    font-size: 15px;
     font-weight: 600;
     line-height: 24px;
   }
 
   strong {
-    font-size: 16px;
     font-weight: 600;
   }
 }
@@ -345,25 +306,10 @@ footer {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: auto;
   padding: 10px 16px 0;
 
   .el-button {
     margin-left: 0;
-  }
-}
-
-@media (max-width: 1300px) {
-  .progress {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-
-    > section:nth-child(3) {
-      border-left: 0;
-    }
-
-    > section:nth-child(n + 3) {
-      border-top: 1px solid var(--erp-color-border);
-    }
   }
 }
 </style>

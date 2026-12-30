@@ -9,7 +9,7 @@ from apps.business_purchasing.payment_terms import payment_label
 from apps.business_purchasing.pricing import line_amount
 from apps.business_purchasing.settings_services import save_template
 
-from .support import ALL_ORDER, FOLLOWER, OWN_ORDER, ROOT, BusinessPurchasingCase, template_content
+from .support import ALL_ORDER, FOLLOWER, OWN_ORDER, ROOT, SALES_ORDER, BusinessPurchasingCase, template_content
 
 
 class PricingTests(SimpleTestCase):
@@ -151,8 +151,8 @@ class OrderTests(BusinessPurchasingCase):
         active = self.post(self.sales, f"{path}contracts/", etag=response["ETag"])
         self.assertEqual(active.data["data"]["status"], "ACTIVE")
         self.assertEqual(self.save(self.sales, active, supplier=None).status_code, 400)
-        self.assertEqual(active.data["data"]["allowed_actions"], ["edit", "generate", "apply", "cancel", "delete"])
-        self.assertEqual(self.post(self.sales, f"{path}complete/", etag=active["ETag"]).status_code, 403)
+        self.assertEqual(active.data["data"]["allowed_actions"], ["edit", "generate", "complete", "cancel", "delete", "choose_supplier", "submit_review", "record"])
+        self.assertEqual(self.post(self.person("业务丙", SALES_ORDER), f"{path}complete/", etag=active["ETag"]).status_code, 403)
         done = self.post(boss, f"{path}complete/", etag=active["ETag"])
         self.assertEqual(self.save(self.sales, done).status_code, 409)
         self.assertEqual(self.post(boss, f"{path}reopen/", etag=done["ETag"]).status_code, 400)

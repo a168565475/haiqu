@@ -22,7 +22,8 @@ vi.mock('vue-router', async original => ({
   useRoute: () => route,
   useRouter: () => router
 }));
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { is_superuser: true }, hasPermission: () => true }) }));
+const auth = vi.hoisted(() => ({ user: { is_superuser: true }, hasPermission: (_code: string) => true }));
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }));
 vi.mock('@/api/businessPurchasing');
 
 const options = {
@@ -121,6 +122,7 @@ const click = async (text: string) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  Object.assign(auth, { user: { is_superuser: true }, hasPermission: () => true });
   setActivePinia(createPinia());
   openAfterLoad.clear();
   uploading.value = 0;
@@ -200,6 +202,29 @@ describe('录订单', () => {
     await click('生成合同');
     expect(wrapper.find('[data-testid="problems"]').text()).toContain('交期比签约日期还早');
     expect(api.generateBizContract).not.toHaveBeenCalled();
+  });
+
+  it('业务员：不选供应商，定好采购就交过去；采购没定先跳到采购', async () => {
+    Object.assign(auth, {
+      user: { is_superuser: false },
+      hasPermission: (code: string) => !code.endsWith('follow_bizorder')
+    });
+    const mine = { ...structuredClone(detail), supplier: null, delivery_on: null };
+    vi.mocked(api.fetchBizOrder).mockResolvedValue({ data: mine, etag: 'e' } as never);
+    await open({ orderId: 'o1' });
+    expect(wrapper.text()).toContain('由采购来选');
+    expect(wrapper.find('[aria-label="供货单位"]').exists()).toBe(false);
+    await click('交给采购');
+    expect(api.updateBizOrder).not.toHaveBeenCalled();
+    wrapper.unmount();
+    const ready = { ...mine, purchaser: 'e2', people: { purchaser: { id: 'e2', name: '中台乙' } } };
+    vi.mocked(api.fetchBizOrder).mockResolvedValue({ data: ready, etag: 'e' } as never);
+    await open({ orderId: 'o1' });
+    vi.mocked(api.updateBizOrder).mockResolvedValue({ data: ready, etag: 'e2' } as never);
+    await click('交给采购');
+    expect(api.updateBizOrder).toHaveBeenCalled();
+    expect(api.generateBizContract).not.toHaveBeenCalled();
+    expect(router.replace).toHaveBeenCalledWith({ name: 'biz-order-detail', params: { orderId: 'o1' } });
   });
 
   it('没有问题就生成并去详情', async () => {

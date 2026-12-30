@@ -33,8 +33,7 @@ const order = (changes: object = {}) =>
     batch_progress: [],
     invoices: [],
     adjustments: [],
-    original: { received_on: null, version_number: null, files: [] },
-    allowed_actions: ['apply', 'record', 'refund', 'original'],
+    allowed_actions: ['apply', 'record', 'refund'],
     ...changes
   }) as unknown as OrderDetail;
 

@@ -28,7 +28,9 @@ const summary = {
   active: { count: 3, amount: '15003.00' },
   deliveries: [row('T1', '2026-12-26'), { ...row('T2', '2027-01-05'), batch: 2, batch_count: 3 }, row('T3')],
   changed: { count: 0, rows: [] },
-  originals: { count: 1, rows: [{ ...row('T1'), days: 12 }] },
+  no_supplier: { count: 1, rows: [{ ...row('T5'), days: 0 }] },
+  unsigned: { count: 1, rows: [{ ...row('T1'), days: 12, note: '' }] },
+  reviewing: { count: 0, rows: [] },
   drafts: { count: 1, rows: [{ ...row(''), id: 'd1', updated_at: '2026-12-28T02:00:00Z' }] },
   payments: { pending: { count: 2, amount: '1300.20' }, approved: { count: 0, amount: '0' } },
   uninvoiced: { count: 1, rows: [{ ...row('T5'), days: 4 }] },
@@ -64,7 +66,7 @@ describe('采购工作台', () => {
     expect(column('过了交期')).toContain('过 3 天');
     expect(column('7 天内')).toContain('2/3 批');
     expect(column('还没起算')).toContain('T3');
-    expect(column('正本还没收到')).toContain('等了 12 天');
+    expect(column('待盖章')).toContain('等了 12 天');
     expect(column('付款')).toContain('1,300.20');
     expect(column('出了货，票没收齐')).toContain('出货 4 天');
     expect(wrapper.find('section[aria-label="样品费该退"] li a').attributes('data-to')).toContain('"sample":"y1"');

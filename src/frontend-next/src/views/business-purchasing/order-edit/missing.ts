@@ -8,7 +8,7 @@ export interface Missing {
 }
 
 /** 合同上还空着的地方，边填边算；真正能不能生成以后端检查为准 */
-export function missingBlanks(draft: Draft): Missing[] {
+export function missingBlanks(draft: Draft, choosesSupplier = true): Missing[] {
   const found: Missing[] = [];
   const need = (missing: boolean, key: string, label: string) => {
     if (missing) found.push({ key, label });
@@ -17,7 +17,9 @@ export function missingBlanks(draft: Draft): Missing[] {
   need(!draft.salesperson, 'salesperson', '业务');
   need(!draft.signed_on, 'signed_on', '日期');
   need(!draft.buyer, 'buyer', '购货单位');
-  need(!draft.supplier, 'supplier', '供货单位');
+  // 供应商由采购来选；业务员只要定好交给哪个采购
+  if (choosesSupplier) need(!draft.supplier, 'supplier', '供货单位');
+  else need(!draft.purchaser, 'purchaser', '采购');
   if (!draft.products.length) need(true, 'products', '产品');
   draft.products.forEach(product => {
     need(!product.name.trim(), `name:${product.key}`, '品名');

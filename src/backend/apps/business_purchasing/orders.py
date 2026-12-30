@@ -14,11 +14,12 @@ from .ledger import order_ledger, with_ledger
 from .lookup import find_or_404
 from .models import (
     AttachmentUse, BizBatchQuantity, BizOrder, BizOrderAttachment, BizOrderBatch, BizOrderLine, BizOrderProduct,
-    BizOrderProductImage, DeliveryKind, OrderStatus, PaymentTerm,
+    BizOrderProductImage, DeliveryKind, OrderStatus, PaymentTerm, ReviewStatus,
 )
+from .notices import tell
 from .order_text import delivery_date
 from .payment_terms import default_deposit
-from .permissions import CHANGE_ORDER, FOLLOW_ORDER, ORDER_ROLES, visible_orders
+from .permissions import CHANGE_ORDER, FOLLOW_ORDER, ORDER_ROLES, can, visible_orders
 from .phrases import order_phrases, remember
 from .pricing import line_amount, order_totals
 from .settings_services import clean_clauses, current_template
@@ -129,7 +130,7 @@ def _save_attachments(request, order, rows, known):
     order.attachments.exclude(use=AttachmentUse.SIGNED).exclude(file_id__in=wanted).delete()
     for position, (file_id, use) in enumerate(wanted.items()):
         if use == AttachmentUse.SIGNED or signed.filter(file_id=file_id).exists():
-            raise ValidationError("正本扫描件请在订单详情里登记。")
+            raise ValidationError("盖章合同请在订单详情里传。")
         # 印在合同后面的只能是图片，PDF 只能存档
         file = claim_file(request, file_id, "印在合同后面的附件" if use == AttachmentUse.APPENDIX else "附件",
                           image=use == AttachmentUse.APPENDIX, known=known)
@@ -143,6 +144,24 @@ def _check_payments(order, supplier_before):
     book = order_ledger(order.pk)
     if book.in_flight and book.in_flight > book.owing:
         raise Conflict(f"还有 {book.in_flight:,.2f} 的付款申请没办完，比改完以后欠的 {book.owing:,.2f} 还多，请先撤回申请。")
+
+
+def _keep_supplier(request, order, data):
+    """供应商由采购来选；业务员存单子时，原来是谁还是谁。"""
+    if can(request, FOLLOW_ORDER):
+        return
+    if data["supplier"] and data["supplier"].pk != order.supplier_id:
+        raise ValidationError({"supplier": "供应商由采购来选。"})
+    data["supplier"] = order.supplier
+
+
+def _restart_review(request, order):
+    """合同内容改了，原来盖的章、审的都不算了。"""
+    from .contracts import contract_outdated
+    if order.review != ReviewStatus.NONE and contract_outdated(order):
+        order.review, order.review_reason, order.reviewed_by, order.reviewed_at = ReviewStatus.NONE, "", None, None
+        order.save()
+        _audit(request, order, "REVIEW_RESET")
 
 
 def _check_not_blank(data):
@@ -165,7 +184,8 @@ def save_order(request, data, pk=None):
         if order.status not in EDITABLE:
             raise Conflict(f"订单{order.get_status_display()}，不能再改。")
     creating = pk is None
-    supplier_before = order.supplier_id
+    supplier_before, purchaser_before = order.supplier_id, order.purchaser_id
+    _keep_supplier(request, order, data)
     known = set() if creating else order_file_ids(order)
     written = set() if creating else order_phrases(order)
     order.order_no = order_no_text(data["order_no"])
@@ -204,8 +224,11 @@ def save_order(request, data, pk=None):
     order.save()
     if not creating:
         _check_payments(order, supplier_before)
+        _restart_review(request, order)
     remember(order_phrases(order) - written)
     _audit(request, order, "CREATE" if creating else "UPDATE", amount=str(order_totals(order)["amount"]))
+    if order.supplier is None and order.purchaser_id != purchaser_before:
+        tell([order.purchaser], order, "ASSIGN", f"{order.order_no or '新订单'} 等你选供应商", f"{request.employee.display_name} 建的", skip=request.employee, once=True)
     return loaded(BizOrder.objects).get(pk=order.pk)
 
 

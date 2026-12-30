@@ -17,7 +17,7 @@ import { formatDate } from '@/utils/format';
 import { createPageTab } from '@/utils/pageTabs';
 import { usePageTabsStore } from '@/stores/pageTabs';
 import type { BizOptions, BizSupplier, OrderContent, OrderDetail, TemplateContent } from '@/types/businessPurchasing';
-import { bizError, isConflict, isStale } from '../shared/biz-access';
+import { bizError, isConflict, isStale, useBizAccess } from '../shared/biz-access';
 import { openAfterLoad } from '../shared/open-after-load';
 import { uploading } from '../shared/uploads';
 import type { DeliveryReading } from './delivery-text';
@@ -79,7 +79,10 @@ export function useOrderEdit() {
   watch([payment, () => totals.value.amount], () => {
     if (draft.value) Object.assign(draft.value, writePayment(payment.value, totals.value.amount));
   });
-  const missing = computed(() => (draft.value ? missingBlanks(draft.value) : []));
+  const choosesSupplier = useBizAccess()('follow_bizorder');
+  /** 业务员填好交给采购；采购选好供应商才出合同 */
+  const handsOver = computed(() => !choosesSupplier && !draft.value?.supplier);
+  const missing = computed(() => (draft.value ? missingBlanks(draft.value, choosesSupplier) : []));
 
   function show({ template: used, ...content }: OrderContent) {
     template.value = used ?? undefined;
@@ -221,6 +224,14 @@ export function useOrderEdit() {
       if (saved && !(await settle('preview'))) await openPreview(saved.id);
     });
 
+  const handOver = () =>
+    run('generate', async () => {
+      const saved = await persist();
+      if (!saved) return;
+      ElMessage.success(`已交给${saved.people.purchaser?.name ?? '采购'}。`);
+      await leaveTo('biz-order-detail');
+    });
+
   const generate = () =>
     run('generate', async () => {
       const saved = await persist();
@@ -297,6 +308,8 @@ export function useOrderEdit() {
     totals,
     payment,
     missing,
+    handsOver,
+    handOver,
     applyDelivery,
     previewUrl,
     load,

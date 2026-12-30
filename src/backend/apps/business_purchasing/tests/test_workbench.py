@@ -57,20 +57,26 @@ class WorkbenchTests(BusinessPurchasingCase):
 
     def test_money_and_invoices(self):
         order = self.make(self.boss, "T1").data["data"]["id"]
+        BizOrder.objects.update(review="APPROVED")
         self.post(self.boss, f"orders/{order}/payments/", {"kind": "DEPOSIT", "amount": "1000.20"})
         self.post(self.boss, f"orders/{order}/records/shipment/", {"shipped_on": str(self.today - timedelta(days=4)), "quantity": 503})
         board = self.board(self.boss)
         self.assertEqual(board["payments"]["pending"], {"count": 1, "amount": "1000.20"})
         self.assertEqual((board["uninvoiced"]["count"], board["uninvoiced"]["rows"][0]["days"], board["deliveries"]), (1, 4, []))
 
-    def test_originals_and_changed_contracts(self):
+    def test_who_is_each_order_waiting_for(self):
         order = self.make(self.boss, "T1")
+        self.post(self.boss, "orders/", {"order_no": "T0", "purchaser": str(self.boss.employee.pk)})
+        self.post(self.boss, "orders/", {"order_no": "T00"})
         board = self.board(self.boss)
-        self.assertEqual((board["originals"]["count"], board["originals"]["rows"][0]["days"], board["changed"]["count"]), (1, 0, 0))
+        self.assertEqual([board[name]["count"] for name in ("no_supplier", "unsigned", "reviewing", "drafts")], [1, 1, 0, 1])
+        self.assertEqual((board["unsigned"]["rows"][0]["days"], board["unsigned"]["rows"][0]["note"]), (0, ""))
         BizOrder.objects.filter(pk=order.data["data"]["id"]).update(order_no="T1A", updated_at=timezone.now() + timedelta(minutes=1))
-        self.assertEqual(self.board(self.boss)["changed"]["rows"][0]["order_no"], "T1A")
-        BizOrder.objects.update(original_received_on=self.today)
-        self.assertEqual(self.board(self.boss)["originals"], {"count": 0, "rows": []})
+        self.assertEqual(self.board(self.boss)["unsigned"]["rows"][0]["note"], "合同改过，要重出")
+        BizOrder.objects.filter(order_no="T1A").update(order_no="T1", review="REJECTED")
+        self.assertEqual(self.board(self.boss)["unsigned"]["rows"][0]["note"], "审核退回")
+        BizOrder.objects.filter(order_no="T1").update(review="PENDING", review_sent_at=timezone.now())
+        self.assertEqual([self.board(self.boss)[name]["count"] for name in ("unsigned", "reviewing")], [0, 1])
 
     def test_spend_counts_signed_orders_only(self):
         self.make(self.boss, "T1")

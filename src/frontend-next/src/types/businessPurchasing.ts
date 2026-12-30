@@ -150,6 +150,8 @@ export interface BizSettings {
   aliases: StaffAlias[];
   phrases: Phrase[];
   approvers: string[];
+  /** 谁审盖章合同 */
+  reviewers: string[];
   everyone: { id: string; name: string; pinyin: string }[];
 }
 
@@ -178,8 +180,23 @@ export type OrderStatus = 'DRAFT' | 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
 export type DeliveryKind = 'DATE' | 'AFTER_READY' | 'BATCHES' | 'TEXT';
 export type AttachmentUse = 'APPENDIX' | 'ARCHIVE';
 
+/** 走到哪一步，和后端 stages.py 一致 */
+export type OrderStage =
+  | 'DRAFT'
+  | 'NO_SUPPLIER'
+  | 'NO_CONTRACT'
+  | 'TO_SIGN'
+  | 'TO_REVIEW'
+  | 'REJECTED'
+  | 'PAYABLE'
+  | 'RUNNING'
+  | 'COMPLETED'
+  | 'CANCELLED';
+
 export interface OrderRow extends Record<OrderRole, string> {
   id: string;
+  stage: OrderStage;
+  stage_label: string;
   order_no: string;
   status: OrderStatus;
   status_label: string;
@@ -337,13 +354,27 @@ export interface OrderContent extends Record<OrderRole, string | null> {
 }
 
 export type OrderAction =
-  'edit' | 'generate' | 'delete' | 'complete' | 'cancel' | 'reopen' | 'original' | 'apply' | 'record' | 'refund';
+  | 'edit'
+  | 'generate'
+  | 'delete'
+  | 'complete'
+  | 'cancel'
+  | 'reopen'
+  | 'choose_supplier'
+  | 'submit_review'
+  | 'review_approve'
+  | 'review_reject'
+  | 'apply'
+  | 'record'
+  | 'refund';
 
 export interface OrderDetail extends OrderContent, OrderProgress {
   id: string;
   status: OrderStatus;
   status_label: string;
   status_reason: string;
+  /** 从哪份旧 Excel 导进来的，自己录的是空的 */
+  imported_from: string;
   row: OrderRow;
   buyer_name: string;
   supplier_name: string;
@@ -351,8 +382,21 @@ export interface OrderDetail extends OrderContent, OrderProgress {
   totals: { quantity: number; cartons: string; amount: string };
   changed_clauses: string[];
   contract_outdated: boolean;
-  contracts: { version_number: number; created_at: string; created_by: string }[];
-  original: { received_on: string | null; version_number: number | null; files: BizFile[] };
+  contracts: { version_number: number; created_at: string; created_by: string; signed: BizFile[] }[];
+  /** 印在合同上的条款，空都填好了 */
+  paper: { clauses: { key: string; title: string; body: string }[]; footer: string; batches: string[] };
+  /** 供应商盖过章的合同审到哪了 */
+  review: {
+    status: '' | 'PENDING' | 'APPROVED' | 'REJECTED';
+    label: string;
+    files: BizFile[];
+    sent_by: string;
+    sent_at: string | null;
+    by: string;
+    at: string | null;
+    reason: string;
+    reviewers: string[];
+  };
   /** 生成合同前还差什么 */
   problems: { field: string; message: string }[];
   duplicate_count: number;
@@ -400,8 +444,10 @@ export interface BizWorkbench {
   own_only: boolean;
   active: { count: number; amount: string };
   deliveries: WorkbenchDelivery[];
-  changed: Listed<WorkbenchOrder>;
-  originals: Listed<WorkbenchOrder & { days: number | null }>;
+  no_supplier: Listed<WorkbenchOrder & { days: number }>;
+  /** 等盖章的，退回和改过的也在里面，note 说是哪种 */
+  unsigned: Listed<WorkbenchOrder & { days: number | null; note: string }>;
+  reviewing: Listed<WorkbenchOrder & { days: number }>;
   drafts: Listed<WorkbenchOrder & { updated_at: string }>;
   payments: Record<'pending' | 'approved', { count: number; amount: string }>;
   uninvoiced: Listed<WorkbenchOrder & { days: number }>;

@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, useTemplateRef } from 'vue';
-import { fetchBizOptions, fetchBizSettings, saveAliases, saveApprovers, saveTemplate } from '@/api/businessPurchasing';
+import {
+  fetchBizOptions,
+  fetchBizSettings,
+  saveAliases,
+  saveApprovers,
+  saveReviewers,
+  saveTemplate
+} from '@/api/businessPurchasing';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import type {
   BizOptions,
@@ -34,16 +41,18 @@ const buyers = ref<BuyerCompany[]>([]);
 const phrases = ref<Phrase[]>([]);
 const aliases = ref<StaffAlias[]>([]);
 const approvers = ref<string[]>([]);
+const reviewers = ref<string[]>([]);
 const everyone = ref<BizSettings['everyone']>([]);
 const options = ref<BizOptions>();
 const version = ref(0);
 const content = ref<TemplateContent>(newTemplate());
 /** 条款和代号分开存，存了一样，另一样没存的照样提醒 */
 const saved = reactive({ content: '', aliases: '', approvers: '' });
+const names = () => JSON.stringify([reviewers.value, approvers.value]);
 const unsaved = computed(() => ({
   content: saved.content !== JSON.stringify(content.value),
   aliases: saved.aliases !== JSON.stringify(aliases.value),
-  approvers: saved.approvers !== JSON.stringify(approvers.value)
+  approvers: saved.approvers !== names()
 }));
 useUnsavedChanges(
   () => unsaved.value,
@@ -61,13 +70,14 @@ async function load() {
     phrases.value = settings.phrases;
     aliases.value = settings.aliases;
     approvers.value = settings.approvers;
+    reviewers.value = settings.reviewers;
     everyone.value = settings.everyone;
     options.value = choices;
     version.value = settings.template?.version_number ?? 0;
     content.value = settings.template?.content ?? newTemplate();
     saved.content = JSON.stringify(content.value);
     saved.aliases = JSON.stringify(aliases.value);
-    saved.approvers = JSON.stringify(approvers.value);
+    saved.approvers = names();
   } catch (error) {
     loadError.value = bizError(error, '设置加载失败，请重试。');
   } finally {
@@ -91,8 +101,8 @@ const submitAliases = () =>
 
 const submitApprovers = () =>
   run(async () => {
-    await saveApprovers(approvers.value);
-    saved.approvers = JSON.stringify(approvers.value);
+    await Promise.all([saveReviewers(reviewers.value), saveApprovers(approvers.value)]);
+    saved.approvers = names();
   }, '审批人已保存。');
 
 onMounted(load);
@@ -110,7 +120,7 @@ onMounted(load);
             <ElTabPane label="付款方式" name="payment" />
             <ElTabPane label="购货单位" name="buyers" />
             <ElTabPane label="负责人代号" name="aliases" />
-            <ElTabPane label="付款审批人" name="approvers" />
+            <ElTabPane label="审批人" name="approvers" />
             <ElTabPane label="提醒" name="reminders" />
             <ElTabPane label="钉钉群" name="robot" />
             <ElTabPane label="钉钉审批" name="approval" />
@@ -153,7 +163,12 @@ onMounted(load);
           <RemindersPanel v-else-if="tab === 'reminders'" />
           <RobotPanel v-else-if="tab === 'robot'" />
           <ApprovalPanel v-else-if="tab === 'approval'" :everyone="everyone" :buyers="buyers" />
-          <ApproversPanel v-else-if="tab === 'approvers'" v-model="approvers" :everyone="everyone" />
+          <ApproversPanel
+            v-else-if="tab === 'approvers'"
+            v-model="approvers"
+            v-model:reviewers="reviewers"
+            :everyone="everyone"
+          />
           <AliasesPanel v-else v-model="aliases" :employees="options?.employees ?? []" />
         </div>
       </div>

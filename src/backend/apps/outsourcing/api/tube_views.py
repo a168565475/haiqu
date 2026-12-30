@@ -79,7 +79,7 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
             '车缝另含 active_sewing_plan：未安排为 null；已安排返回 id 和 order_number，无原单查看权限时两者为 null。',
         parameters=[OpenApiParameter('category', str, location=OpenApiParameter.QUERY, enum=['tube', 'cutting'], default='tube'),
             OpenApiParameter('for_creation', bool, location=OpenApiParameter.QUERY, default=False,
-                description='只返回当前建单工艺尚无有效总单的产品；全部产品已安排的任务不返回。')])
+                description='只返回还能建单的产品：车缝看有没有没人做的部位，其余看当前工艺有没有有效总单。')])
     @action(detail=False, methods=['get'])
     def options(self, request):
         for_creation = serializers.BooleanField().run_validation(request.query_params.get('for_creation', False))
@@ -207,8 +207,8 @@ class TubeOutsourcingOrderViewSet(viewsets.GenericViewSet):
         if context.get('part_flow'):
             if data.get('is_plan') and context.get('sewing_inputs'):
                 from ..sewing_assignments import internal_sewing_factory_id
-                own_id = internal_sewing_factory_id()
-                context['internal_sewing_factory_id'] = str(own_id) if own_id else None
+                own_id = str(internal_sewing_factory_id())
+                context['factories'] = [row for row in context['factories'] if row['id'] != own_id]
             if data.get('plan_id') and 'sewing_part_assignments' in plan.source_snapshot:
                 external = {str(value) for value in plan.lines.values_list('component_identity', flat=True)}
                 context['rows'] = [row for row in context['rows'] if row['component_identity'] in external]

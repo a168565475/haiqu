@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.boms.models import BomLine, BomSection
-from apps.outsourcing.models import TubeOutsourcingOrder
+from apps.outsourcing.models import OutsourcingFactory, TubeOutsourcingLine, TubeOutsourcingOrder
 from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.reference_data.models import ProductionUnit
 from apps.workshop_config.models import Craft, Operation, Workshop
@@ -34,16 +34,19 @@ class InternalSewingAssignmentTests(APITestCase):
         ProductionScheduleProductCraft.objects.create(schedule_product=self.schedule_product, craft=self.external,
             craft_type_snapshot="EXTERNAL", craft_name_snapshot=self.external.name)
 
-    def save_assignment(self, internal):
-        return TubeOutsourcingOrder.objects.create(order_number="WGA-OUT", schedule_product=self.schedule_product,
+    def outsource(self, *parts):
+        order = TubeOutsourcingOrder.objects.create(order_number="WGA-OUT", schedule_product=self.schedule_product,
             product_line=self.product_line, bom=self.bom, craft=self.external, source_kind="CUTTING", is_plan=True,
             planned_dispatch_date=timezone.localdate(), expected_return_date=timezone.localdate(),
             client_request_id=uuid4(), created_by_employee=self.employee, updated_by_employee=self.employee,
-            source_snapshot={"part_flow": True, "sewing_inputs": True, "internal_sewing_part_count": len(internal),
-                "sewing_part_assignments": {"internal": [
-                    {"component_identity": str(part.component_identity), "bom_line_id": str(part.pk),
-                     "part_name": part.part_name, "quantity": 100, "unit": "套", "unit_price": "9.0000"}
-                    for part in internal], "has_external": True}})
+            source_snapshot={"part_flow": True, "sewing_inputs": True,
+                "sewing_part_assignments": {"internal": [], "has_external": True}})
+        factory = OutsourcingFactory.objects.create(factory_number="WGA-OUT", name="外面的车缝厂", processing_type="车缝",
+            created_by_employee=self.employee, updated_by_employee=self.employee)
+        for part in parts:
+            TubeOutsourcingLine.objects.create(order=order, bom_line=part, component_identity=part.component_identity,
+                factory=factory, quantity=100, unit_price=1)
+        return order
 
     def scheme_payload(self):
         return {"product_line_id": str(self.product_line.pk), "schedule_product_id": str(self.schedule_product.pk),
@@ -52,29 +55,60 @@ class InternalSewingAssignmentTests(APITestCase):
                 "bom_line_id": str(part.pk), "display_name": part.part_name, "counting_mode": "SET",
                 "declared_price": "2", "status": "ACTIVE"} for part in self.parts]}
 
-    def test_pending_and_external_only_hide_sewing_and_reject_new_wages(self):
+    def test_sewing_can_price_before_any_outsourcing_order(self):
         self.add_external_craft()
-        for stage in ("pending", "all_external"):
-            if stage == "all_external":
-                self.save_assignment([])
-            with self.subTest(stage=stage):
-                context = self.client.get(self.api + "context/", {"schedule_product_id": self.schedule_product.pk})
-                self.assertEqual(context.status_code, 200, context.data)
-                crafts = {row["id"] for row in context.data["data"]["crafts"]}
-                self.assertNotIn(str(self.internal.pk), crafts)
-                self.assertIn(str(self.craft.pk), crafts)
-                plans = self.client.get(reverse("production-schedule-item-list"),
-                                        {"category": "SEWING", "schedule_product_id": self.schedule_product.pk})
-                self.assertEqual(plans.status_code, 200, plans.data)
-                self.assertEqual(plans.data["data"], [])
-                mobile = self.client.get(reverse("workshop-mobile-plan", args=[self.schedule_product.pk]),
-                                         {"workshop_id": self.sewing_shop.pk, "plan_category": "SEWING"})
-                self.assertEqual(mobile.status_code, 404, mobile.data)
-                form = self.client.get(self.api + "wage-schemes/mobile-form/",
-                                       {"schedule_product_id": self.schedule_product.pk, "craft_id": self.internal.pk})
-                self.assertEqual(form.status_code, 404, form.data)
-                response = self.client.post(self.api + "wage-schemes/", self.scheme_payload(), format="json")
-                self.assertEqual(response.status_code, 400, response.data)
+        context = self.client.get(self.api + "context/", {"schedule_product_id": self.schedule_product.pk})
+        self.assertIn(str(self.internal.pk), {row["id"] for row in context.data["data"]["crafts"]})
+        plans = self.client.get(reverse("production-schedule-item-list"),
+                                {"category": "SEWING", "schedule_product_id": self.schedule_product.pk})
+        self.assertEqual(len(plans.data["data"]), 1)
+        response = self.client.post(self.api + "wage-schemes/", self.scheme_payload(), format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+
+    def test_outsourced_part_leaves_the_sewing_choices(self):
+        self.add_external_craft()
+        self.outsource(self.parts[1])
+        context = self.client.get(self.api + "context/", {"schedule_product_id": self.schedule_product.pk})
+        names = [row["name"] for row in context.data["data"]["bom_items"] if row["component_kind"] == "SEWN_PART"]
+        self.assertEqual(names, ["坐垫"])
+        payload = self.scheme_payload()
+        response = self.client.post(self.api + "wage-schemes/", payload, format="json")
+        self.assertEqual(response.status_code, 409, response.data)
+        self.assertIn("“靠背”已经开了外发单", str(response.data))
+        payload["lines"] = payload["lines"][:1]
+        self.assertEqual(self.client.post(self.api + "wage-schemes/", payload, format="json").status_code, 201)
+
+    def test_voided_part_does_not_block_the_draft_after_it_is_outsourced(self):
+        self.add_external_craft()
+        payload = self.scheme_payload()
+        payload["lines"][1]["status"] = "VOID"
+        created = self.client.post(self.api + "wage-schemes/", payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        self.outsource(self.parts[1])
+        scheme = created.data["data"]
+        submitted = self.client.post(f"{self.api}wage-schemes/{scheme['id']}/submit/", {}, format="json", HTTP_IF_MATCH=created["ETag"])
+        self.assertEqual(submitted.status_code, 200, submitted.data)
+
+    def test_external_only_hides_sewing_and_rejects_new_wages(self):
+        self.add_external_craft()
+        self.outsource(*self.parts)
+        context = self.client.get(self.api + "context/", {"schedule_product_id": self.schedule_product.pk})
+        self.assertEqual(context.status_code, 200, context.data)
+        crafts = {row["id"] for row in context.data["data"]["crafts"]}
+        self.assertNotIn(str(self.internal.pk), crafts)
+        self.assertIn(str(self.craft.pk), crafts)
+        plans = self.client.get(reverse("production-schedule-item-list"),
+                                {"category": "SEWING", "schedule_product_id": self.schedule_product.pk})
+        self.assertEqual(plans.status_code, 200, plans.data)
+        self.assertEqual(plans.data["data"], [])
+        mobile = self.client.get(reverse("workshop-mobile-plan", args=[self.schedule_product.pk]),
+                                 {"workshop_id": self.sewing_shop.pk, "plan_category": "SEWING"})
+        self.assertEqual(mobile.status_code, 404, mobile.data)
+        form = self.client.get(self.api + "wage-schemes/mobile-form/",
+                               {"schedule_product_id": self.schedule_product.pk, "craft_id": self.internal.pk})
+        self.assertEqual(form.status_code, 404, form.data)
+        response = self.client.post(self.api + "wage-schemes/", self.scheme_payload(), format="json")
+        self.assertEqual(response.status_code, 400, response.data)
 
     def test_same_sewn_part_name_with_different_pieces_has_separate_wage_basis(self):
         from apps.workshop_reporting.services import bom_options_for_product_line
@@ -98,7 +132,7 @@ class InternalSewingAssignmentTests(APITestCase):
     def test_mixed_assignment_filters_previously_approved_scheme_and_preserves_wage(self):
         scheme = reporting_fixture.WorkshopReportingApiTests.create_approved_scheme(self).data["data"]
         self.add_external_craft()
-        self.save_assignment([self.parts[0]])
+        self.outsource(self.parts[1])
         query = {"product_line_id": self.product_line.pk, "schedule_product_id": self.schedule_product.pk,
                  "workshop_id": self.sewing_shop.pk, "craft_id": self.internal.pk, "production_date": timezone.localdate()}
         context = self.client.get(self.api + "work-reports/price-context/", query)

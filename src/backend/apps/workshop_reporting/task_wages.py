@@ -150,10 +150,12 @@ def _source_payloads(products, data, versions):
                     if line.bom_component_kind_snapshot == "SEWN_PART"}
     for number, item in enumerate(data["lines"], 1):
         ids = item.get("bom_line_ids") or ([item["bom_line_id"]] if item.get("bom_line_id") else [])
+        if item.get("status") == "VOID" and sewing_items and any(str(pk) not in source_map for pk in ids):
+            continue  # 作废的部位后来外发了，不用再留
         try:
             matches = [source_map[str(pk)] for pk in ids]
         except KeyError as exc:
-            raise ValidationError({"lines": f"第 {number} 行 BOM 或厂内加工范围已变化，请重新选择。"}) from exc
+            raise ValidationError({"lines": f"第 {number} 行 BOM 改过或已经外发了，请重新选。"}) from exc
         applicable = set().union(*matches) if matches else by_product.keys()
         if not matches and len({product.unit_id for product in products}) > 1:
             raise ValidationError({"lines": f"第 {number} 行适用的订单产品单位不同，请核对工序的计量范围。"})
@@ -288,7 +290,7 @@ def check_group_components(versions):
     for member in versions:
         catalog = {row["component_identity"]: row for row in bom_options_for_product_line(
             member.product_line_id, schedule_product_id=member.schedule_product_id)}
-        lines = list(member.lines.all())
+        lines = [line for line in member.lines.all() if line.status == "ACTIVE" or line.bom_component_kind_snapshot != "SEWN_PART"]
         groups = wage_line_cutting_components(lines)
         for line in lines:
             components = groups.get(line.pk, [])
@@ -397,7 +399,7 @@ def task_report_requirements(scheme, production_date):
             sewing.get(str(line.bom_component_identity_snapshot)) != line.required_quantity_snapshot
             for line in member.lines.all() if line.status == "ACTIVE"
         ):
-            raise Conflict("本厂车缝的部位或数量已变化，请先核对整单工价。")
+            raise Conflict("车缝要做的部位或数量变了，请先核对整单工价。")
         counted = set()
         for line, required in active_report_requirements(member.lines.all(), sewing):
             if required is None:

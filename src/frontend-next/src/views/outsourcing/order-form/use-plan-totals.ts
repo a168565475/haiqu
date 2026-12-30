@@ -50,7 +50,7 @@ export function usePlanTotals(state: FormState, parts: { catalog: Catalog; lines
     if (!combined.value && !partFlow.value) {
       return `${numberText(entered.value.reduce((sum, row) => sum + Number(row.quantity), 0))} ${quantityUnit}`;
     }
-    const items = planEntries.value.map(({ row }) => ({ unit: rowUnit(row), quantity: Number(row.quantity) }));
+    const items = planEntries.value.map(row => ({ unit: rowUnit(row), quantity: Number(row.quantity) }));
     return (
       sumByUnit(items)
         .map(([unit, quantity]) => `${numberText(quantity)} ${unit}`)
@@ -60,14 +60,12 @@ export function usePlanTotals(state: FormState, parts: { catalog: Catalog; lines
   const totalArea = computed(() =>
     cutting
       ? null
-      : sumOutsourcingAreas(planEntries.value.map(({ row }) => outsourcingLineArea(row.quantity, row.unit_area_sqm)))
+      : sumOutsourcingAreas(planEntries.value.map(row => outsourcingLineArea(row.quantity, row.unit_area_sqm)))
   );
   const plannedAmount = computed(() => {
     if (feesDeferred.value) return null;
     return sumOutsourcingAmounts(
-      planEntries.value
-        .filter(line => !line.internal)
-        .map(({ row }) => outsourcingLineAmount(row.quantity, row.unitPrice, row.priceUnit, row.unit_area_sqm))
+      planEntries.value.map(row => outsourcingLineAmount(row.quantity, row.unitPrice, row.priceUnit, row.unit_area_sqm))
     );
   });
   const factoryCount = computed(

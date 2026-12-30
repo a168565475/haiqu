@@ -1,4 +1,5 @@
 """登记拉货要看的：这张丝印单的裁片能送到哪张车缝单、各能拉多少；上一笔登记上没有。"""
+from collections import defaultdict
 from decimal import Decimal
 
 from django.db import transaction
@@ -62,7 +63,27 @@ def _sewing_orders(product_line_ids, request, permission):
         is_plan=True, product_line_id__in=product_line_ids, craft__outsourcing_code='SEWING', source_snapshot__sewing_inputs=True,
     ).exclude(status='CANCELLED').select_related('sewing_group').prefetch_related('lines').annotate(
         has_members=Exists(TubeOutsourcingOrder.objects.filter(sewing_group_id=OuterRef('pk')))).order_by('created_at', 'pk')
-    return {order.product_line_id: order for order in orders}
+    result = defaultdict(list)
+    for order in orders:
+        result[order.product_line_id].append(order)
+    return result
+
+
+def _pieces(sewing):
+    return {piece['component_identity'] for line in sewing.lines.all() for piece in line.snapshot.get('pieces', [])}
+
+
+def _destinations(printing, orders, request, permission):
+    """一款的部位可以分几张车缝单外发：一张单一个去向，各列自己要的那几片。"""
+    if len(orders) < 2:
+        return [_target(printing, orders[0] if orders else None, request, permission)]
+    printed = {str(line.component_identity) for line in printing.lines.all()}
+    needed = [order for order in orders if _pieces(order) & printed] or orders[:1]
+    targets = [_target(printing, order, request, permission) for order in needed]
+    for order, target in zip(needed, targets):
+        pieces = _pieces(order)
+        target['lines'] = [line for line in target['lines'] if line['component_identity'] in pieces]
+    return targets
 
 
 def _target(printing, sewing, request, permission):
@@ -95,13 +116,14 @@ def _target(printing, sewing, request, permission):
 
 
 def pickup_targets(order, request, permission):
-    """丝印单里一款产品一个去向，按任务单行号排；他打不开的那一款不出现。"""
+    """丝印单里一款产品一张车缝单一个去向，按任务单行号排；他打不开的那一款不出现。"""
     printings = list(sewing_group_orders(order).filter(pk__in=visible_group_plans(request, CUT_PIECE_PRINTING).values('pk'))
                      .select_related('product_line__production_task').prefetch_related('lines')
                      .order_by('product_line__line_number', 'pk'))
     sewing = _sewing_orders([printing.product_line_id for printing in printings], request, permission)
     return {'today': str(timezone.localdate()),
-            'targets': [_target(printing, sewing.get(printing.product_line_id), request, permission) for printing in printings]}
+            'targets': [target for printing in printings
+                        for target in _destinations(printing, sewing[printing.product_line_id], request, permission)]}
 
 
 @transaction.atomic

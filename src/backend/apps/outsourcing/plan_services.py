@@ -94,7 +94,36 @@ def plan_source_context(*, schedule_product, source_kind, zone, craft, for_plan=
                 'component_source_materials': row.get('component_source_materials'),
                 'unit_area_sqm': row.get('unit_area_sqm'),
                 'blockers': row['blockers']} for row in context['rows']]}))
+        if context.get('sewing_inputs'):
+            _leave_out_taken_parts(context, schedule_product.product_line_id)
     return context
+
+
+def _leave_out_taken_parts(context, product_line_id):
+    """已经有人做的部位不列。版本在这之前算好，别的部位被人选走不影响本次保存。"""
+    from .sewing_assignments import taken_sewing_parts
+    taken = taken_sewing_parts([product_line_id])[product_line_id]
+    if not taken:
+        return
+    context['rows'] = [row for row in context['rows'] if row['component_identity'] not in taken]
+    context['inputs'] = [row for row in context['inputs'] if row['parent_component_identity'] not in taken]
+    if not context['rows'] and not context['blockers']:
+        context['blockers'] = ['这款的车缝部位都已经有人做了。']
+    context['ready'] = not context['blockers'] and any(not row['blockers'] for row in context['rows'])
+
+
+def _require_free_parts(product_line_id, selected, bom_lines):
+    from .sewing_assignments import OUTSOURCED, SEWING, taken_sewing_parts
+    taken = taken_sewing_parts([product_line_id])[product_line_id]
+    names = {OUTSOURCED: {}, SEWING: {}}
+    for line in bom_lines:
+        owner = line.component_kind == 'SEWN_PART' and taken.get(str(line.component_identity))
+        if owner and str(line.component_identity) in selected:
+            names[owner][line.part_name] = None
+    reasons = [f'“{"、".join(parts)}”{text}' for parts, text in (
+        (names[SEWING], '车缝已经在做'), (names[OUTSOURCED], '已经开过外发单')) if parts]
+    if reasons:
+        raise Conflict('，'.join(reasons) + '，请刷新后重新选。')
 
 
 def _plan_product(request, data, permission):
@@ -172,13 +201,15 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
         .select_related('section').order_by('pk').select_for_update(of=('self',))}
     product_line, product, craft = _plan_product(request, data, permission)
     zone = source_zone(data['source_kind'], data.get('zone_id'))
+    selected_components = {str(row['component_identity']) for row in data['lines']}
+    if craft.outsourcing_code == 'SEWING':
+        _require_free_parts(product_line.pk, selected_components, bom_lines.values())
     context = plan_source_context(schedule_product=product, source_kind=data['source_kind'], zone=zone, craft=craft, for_plan=True,
                                   printing_line=product_line if permission == CUT_PIECE_PRINTING else None)
     if bool(context.get('screen_print_pieces')) != (permission == CUT_PIECE_PRINTING):
         raise PermissionDenied('请选择对应的委外建单入口。')
     if any(row.get('unit_price') is None for row in data['lines']):
         raise ValidationError({'lines': '每个委外计划部件都须填写加工单价。'})
-    selected_components = {str(row['component_identity']) for row in data['lines']}
     if any(row['component_identity'] in selected_components and KILOGRAM_TUBE_PROCESSING_MESSAGE in row['blockers']
            for row in context['rows']):
         raise ValidationError({'lines': KILOGRAM_TUBE_PROCESSING_MESSAGE})
@@ -186,7 +217,8 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
         raise ValidationError({'lines': '；'.join(context['blockers']) or '当前BOM部件或实物身份不完整。'})
     if not preview and data['source_revision'] != context['source_revision']:
         raise Conflict('BOM或加工身份已变化，请刷新后重新保存。')
-    if TubeOutsourcingOrder.objects.filter(is_plan=True, product_line=product_line, craft=craft).exclude(status='CANCELLED').exists():
+    if not context.get('sewing_inputs') and TubeOutsourcingOrder.objects.filter(
+            is_plan=True, product_line=product_line, craft=craft).exclude(status='CANCELLED').exists():
         raise ValidationError({'detail': '该产品与工艺已有有效委外总单，请在原总单登记发货或补料。'})
     requested_materials = data.get('materials', [])
     if requested_materials and craft.outsourcing_code == 'SEWING':
@@ -227,7 +259,6 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
                 'factory_name': factories[entered['factory_id']].name})
     rows = {row['component_identity']: row for row in context['rows']}
     lines = []
-    internal_parts = []
     own_factory_id = None
     if context.get('sewing_inputs'):
         from .sewing_assignments import internal_sewing_factory_id
@@ -251,17 +282,7 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
         if line_return is None and data['expected_return_date'] != latest_return:
             line_return = data['expected_return_date']
         if entered['factory_id'] == own_factory_id:
-            required = int(Decimal(row['order_required']))
-            if entered['quantity'] != required:
-                raise ValidationError({'lines': f'本厂负责整个“{row["part_name"]}”部位，计划数量应为 {required}。'})
-            internal_parts.append({
-                'component_identity': row['component_identity'], 'bom_line_id': row['bom_line_id'],
-                'part_name': row['part_name'], 'unit': row['unit'], 'quantity': required,
-                'factory_id': str(own_factory_id), 'factory_name': snapshot['factory_name'],
-                **({'expected_return_date': str(line_return)} if line_return else {}),
-                'unit_price': str(entered['unit_price']),
-            })
-            continue
+            raise ValidationError({'lines': f'“{row["part_name"]}”在本厂做就不用开外发单，不选它就行。'})
         explicit_price_unit = 'price_unit' in entered
         bom_line = bom_lines[row['bom_line_id']]
         if data['source_kind'] not in CUTTING_SOURCES:
@@ -277,11 +298,8 @@ def _create_plan_product(data, request, permission, payload_hash, latest_return,
             unit_area_sqm=unit_area, unit_price=entered.get('unit_price'),
             stock_quantity=None, input_identity=_json(row['input_identity']), snapshot=_json(snapshot)))
     if context.get('sewing_inputs'):
-        context['sewing_part_assignments'] = {'internal': internal_parts, 'has_external': bool(lines),
+        context['sewing_part_assignments'] = {'internal': [], 'has_external': True,
                                               'internal_factory_id': str(own_factory_id) if own_factory_id else None}
-        if internal_parts and not product.crafts.filter(removed_at__isnull=True, craft_type_snapshot='INTERNAL',
-                                                       plan_category='SEWING').exists():
-            raise ValidationError({'lines': '该产品未安排厂内车缝，请在生产排产中补选厂内车缝后再保存本厂部位。'})
     if preview:
         return product, craft, context['source_revision'], lines
     order = TubeOutsourcingOrder.objects.create(is_plan=True, sewing_group=group, order_number=next_business_number('OUTSOURCING_ORDER'),

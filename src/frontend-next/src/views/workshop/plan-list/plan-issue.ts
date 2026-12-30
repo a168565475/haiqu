@@ -1,7 +1,7 @@
 import type { PlanCategory, ScheduleItem } from '@/types/productionScheduling';
 import type { WorkshopPlanTask } from '../workshopPlanTasks';
 
-/** 车缝计划里数量为 0 的款没有分给本厂的部位 */
+/** 车缝计划里数量为 0 的款，部位都已外发 */
 export const hasWork = (category: string, row: ScheduleItem) => category !== 'SEWING' || row.planned_quantity > 0;
 
 /** 一张任务单能领料的款，以及带进领料页的参数 */

@@ -37,7 +37,7 @@ export function usePlanPayload(state: FormState, parts: { catalog: Catalog; line
 
   function buildPayload(): TubeOrderInput {
     const included = preparedGroups.value.map(productInput);
-    const latestDate = parts.terms.planEntries.value.reduce((latest, { row }) => {
+    const latestDate = parts.terms.planEntries.value.reduce((latest, row) => {
       const date = lineDate(row);
       return date > latest ? date : latest;
     }, '');

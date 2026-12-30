@@ -10,25 +10,20 @@ import type { PlanLines } from './use-plan-lines';
 export function useSharedTerms(state: FormState, parts: { catalog: Catalog; lines: PlanLines; focus: FieldFocus }) {
   const { rows, defaultFactory, returnDate } = state;
   const { combined, productGroups } = parts.catalog;
-  const { editorGroups, internalPart, lineDate, rowDisabled, selectPartFactory } = parts.lines;
+  const { editorGroups, lineDate, rowDisabled } = parts.lines;
 
   const hasQuantity = (row: PlanEntry) => (wholeTubeQuantity(row.quantity) || 0) > 0;
   const entered = computed(() => rows.value.filter(hasQuantity));
-  const planEntries = computed(() => {
-    if (!combined.value) return entered.value.map(row => ({ row, internal: internalPart(row) }));
-    return productGroups.value.flatMap(({ draft }) =>
-      (draft?.rows ?? [])
-        .filter(hasQuantity)
-        .map(row => ({ row, internal: row.factoryId === draft!.context.internal_sewing_factory_id }))
-    );
-  });
+  const planEntries = computed(() =>
+    combined.value ? productGroups.value.flatMap(({ draft }) => (draft?.rows ?? []).filter(hasQuantity)) : entered.value
+  );
 
   /** 各行一致才显示，不一致留空 */
   function sharedLineValue(read: (row: PlanEntry) => string, preset: string) {
     const [first] = planEntries.value;
     if (!first) return preset;
-    const value = read(first.row);
-    return planEntries.value.every(({ row }) => read(row) === value) ? value : '';
+    const value = read(first);
+    return planEntries.value.every(row => read(row) === value) ? value : '';
   }
   const sharedFactory = computed(() => sharedLineValue(row => row.factoryId, defaultFactory.value));
   const sharedDate = computed(() => sharedLineValue(lineDate, returnDate.value));
@@ -40,16 +35,15 @@ export function useSharedTerms(state: FormState, parts: { catalog: Catalog; line
     );
   });
 
-  function eachEditableRow(apply: (row: PlanEntry, group: (typeof editorGroups.value)[number]) => void) {
+  function eachEditableRow(apply: (row: PlanEntry) => void) {
     for (const group of editorGroups.value) {
-      group.rows.filter(row => !rowDisabled(row, group)).forEach(row => apply(row, group));
+      group.rows.filter(row => !rowDisabled(row, group)).forEach(apply);
     }
   }
   function applyDefaultFactory(value: string) {
     defaultFactory.value = value || '';
-    eachEditableRow((row, group) => {
-      if (Number(row.quantity) > 0) selectPartFactory(row, defaultFactory.value, group.context);
-      else row.factoryId = '';
+    eachEditableRow(row => {
+      row.factoryId = Number(row.quantity) > 0 ? defaultFactory.value : '';
     });
     if (value) parts.focus.focusReturnDate();
   }

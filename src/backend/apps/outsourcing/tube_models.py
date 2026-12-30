@@ -75,7 +75,9 @@ class TubeOutsourcingOrder(TimeStampedModel):
             # 独立外发单已退役：只允许委外总单及总单下的实际发货批次。
             models.CheckConstraint(condition=Q(is_plan=True) | Q(plan__isnull=False), name='tube_order_plan_or_batch'),
             models.CheckConstraint(condition=Q(sewing_group__isnull=True) | Q(is_plan=True), name='tube_sewing_group_plan'),
-            models.UniqueConstraint(fields=['product_line', 'craft'], condition=Q(is_plan=True) & ~Q(status='CANCELLED'), name='tube_active_plan_unique'),
+            models.UniqueConstraint(fields=['product_line', 'craft'], name='tube_active_plan_unique',
+                # 车缝按部位占用，同一款可以分几张单外发
+                condition=Q(is_plan=True) & ~Q(status='CANCELLED') & ~Q(source_snapshot__contains={'sewing_inputs': True})),
             models.CheckConstraint(condition=Q(stock_mode='PUBLIC_V2'), name='tube_order_public_mode'),
             models.CheckConstraint(condition=Q(source_kind__in=TubeSourceKind.values), name='tube_order_source_valid'),
             models.CheckConstraint(condition=Q(status__in=['PENDING_DISPATCH', 'PROCESSING', 'COMPLETED', 'CANCELLED']),

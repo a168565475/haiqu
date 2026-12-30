@@ -18,6 +18,7 @@ from . import test_part_flow_plan_api as part_flow
 from . import test_pickup_flow as flow
 from .test_part_flow_plan_api import BASE
 from .test_sewing_group import SewingGroupFixture
+from .test_sewing_part_owner import PartOwnerFixture
 
 PRINT = '/api/v1/cut-piece-printing-orders/'
 
@@ -337,3 +338,19 @@ class MergedPrintingTests(TargetsFixture, SewingGroupFixture, APITestCase):
                 self.assertEqual([row['id'] for row in data['sewing_products']], [row['id'] for row in order['sewing_products']])
                 for row in data['sewing_products']:
                     self.assertLessEqual(needed, set(row))
+
+
+@override_settings(**flow.SETTINGS)
+class SeveralSewingOrdersTests(PartOwnerFixture, TargetsFixture, APITestCase):
+    """同一款的部位分两张车缝单外发：只给要这一片的那张。"""
+
+    def create_sewing(self):
+        self.add_parts()
+        order = self.outsource(self.part).data['data']
+        self.assertEqual(self.outsource(self.bag).status_code, 201)
+        return order
+
+    def test_the_order_that_needs_the_piece_is_the_target(self):
+        target = self.only_target()
+        self.assertEqual((target['plan_id'], target['available'], target['total']), (self.sewing['id'], True, 12))
+        self.assertEqual(self.send(target, 12).status_code, 200)

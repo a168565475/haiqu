@@ -82,21 +82,6 @@ class SewingSetCandidateApiTests(PartFlowPlanFixture, APITestCase):
         piece = self.parts[0]
         piece.pieces_per_part = 3
         piece.save(update_fields=["pieces_per_part"])
-        self.factory.name = "本厂"
-        self.factory.save(update_fields=["name"])
-        today = str(timezone.localdate())
-        plan = {"schedule_product_id": str(self.schedule_product.pk), "craft_id": str(self.external_sewing.pk),
-                "source_kind": "CUTTING", "is_plan": True}
-        plan_url = "/api/v1/tube-outsourcing-orders/"
-        context = self.client.get(plan_url + "source-context/", {**plan, "is_plan": "true"})
-        self.assertEqual(context.status_code, 200, context.data)
-        assigned = self.client.post(plan_url, {**plan, "source_revision": context.data["data"]["source_revision"],
-            "client_request_id": str(uuid4()), "planned_dispatch_date": today, "expected_return_date": today,
-            "lines": [{"component_identity": str(self.part.component_identity), "factory_id": str(self.factory.pk),
-                       "quantity": str(self.product_line.quantity * 2), "unit_price": "2"}]}, format="json")
-        self.assertEqual(assigned.status_code, 201, assigned.data)
-        self.assertEqual(assigned.data["data"]["internal_sewing_parts"][0]["component_identity"], str(self.part.component_identity))
-
         identity = build_semi_finished_identity(bom_line=piece, completed_craft=self.cut_craft, unit=self.piece_unit)
         credit_public_stock(identity=identity, zone=self.semi_zone, quantity=30, source_type="TEST_SET_PIECES",
                             source_id=uuid4(), source_line_id=uuid4(), actor_employee=self.employee)

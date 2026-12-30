@@ -302,7 +302,7 @@ def _resolve_source(product_line_id, workshop_id, schedule_product_id, craft_ids
                 raise ValidationError({"schedule_product_id": "请选择有效的车缝排产产品。"})
             schedule_product = matches[0]
         if not internal_sewing_products().filter(pk=schedule_product.pk).exists():
-            raise ValidationError({"craft_ids": "当前车缝任务没有已分配给本厂的部位。"})
+            raise ValidationError({"craft_ids": "这款的车缝部位都已经外发了。"})
     if schedule_product and ProductionScheduleProductCraft.objects.filter(
         schedule_product=schedule_product, removed_at__isnull=True, craft_id__in=[item.pk for item in crafts]
     ).count() != len(crafts):
@@ -528,6 +528,13 @@ def _work_item_for_line(*, product_line, workshop, craft_map, item, basis, previ
     return work_item, craft, operation
 
 
+def _reject_outsourced_part(product_line_id, item):
+    from apps.outsourcing.sewing_assignments import OUTSOURCED, taken_sewing_parts
+    part = BomLine.objects.filter(pk=item.get("bom_line_id"), section__bom__product_line_id=product_line_id).first()
+    if part and taken_sewing_parts([product_line_id])[product_line_id].get(str(part.component_identity)) == OUTSOURCED:
+        raise Conflict(f"“{part.part_name}”已经开了外发单，请刷新后重新选。")
+
+
 def _replace_scheme_lines(scheme, items, crafts, *, preview=False):
     if scheme_was_used(scheme):
         raise Conflict("已有报工引用的方案不能修改明细，请发起变更版本。")
@@ -556,6 +563,10 @@ def _replace_scheme_lines(scheme, items, crafts, *, preview=False):
         craft = craft_map.get(item["craft_id"])
         if not craft:
             raise ValidationError({"lines": "明细包含无效工艺。"})
+        if sewing_product_id and str(item.get("bom_line_id")) not in bom_options:
+            if item.get("status") == WageSchemeLineStatus.VOID:  # 作废的部位后来外发了，不用再留
+                continue
+            _reject_outsourced_part(scheme.product_line_id, item)
         basis = _line_counting_basis(
             craft=craft, item=item, bom_options=bom_options, order_quantity=order_quantity,
         )
@@ -645,6 +656,8 @@ def _refresh_scheme_required_quantities(scheme, *, preview=False):
             options_by_component.get(str(line.bom_component_identity_snapshot))
             if line.bom_component_identity_snapshot else None
         )
+        if sewing_product_id and not bom_option and line.status == WageSchemeLineStatus.VOID:
+            continue
         components = cutting_components.get(line.pk, [])
         group = [
             options_by_component.get(component["component_identity"], {}).get("id")
@@ -1130,7 +1143,7 @@ def _validated_work_report_lines(*, schedule_product, requested_scheme, data, ex
         from apps.outsourcing.sewing_assignments import sewing_part_scope
         sewing_scope = sewing_part_scope(schedule_product.pk)
         if sewing_scope == {}:
-            raise ValidationError({"schedule_product_id": "当前车缝任务没有已分配给本厂的部位。"})
+            raise ValidationError({"schedule_product_id": "这款的车缝部位都已经外发了。"})
     if scheme.task_group_id:
         from .task_wages import task_report_requirements
         requirements, valid_lines = task_report_requirements(scheme, data["production_date"])

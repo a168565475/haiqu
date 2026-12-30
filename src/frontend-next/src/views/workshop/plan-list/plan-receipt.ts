@@ -52,6 +52,6 @@ export function clothEntry({ members }: WorkshopPlanTask, category: string, pend
   const available = members.some(row => !blockReason(row) && (hasWork(category, row) || !inProduction(row)));
   return {
     query: { schedule_id: members[0]!.schedule_id, plan_category: category },
-    reason: available ? undefined : blockReason(members[0]!) || '尚无分配给本厂的部位'
+    reason: available ? undefined : blockReason(members[0]!) || '这款的车缝部位都已外发'
   };
 }

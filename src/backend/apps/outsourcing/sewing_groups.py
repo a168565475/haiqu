@@ -50,13 +50,10 @@ def group_detail(order, request, *, permission=VIEW_PERMISSION):
 
 
 def group_can_cancel(order, request):
-    from .sewing_assignments import internal_sewing_assignment_in_use
     from .plan_models import SewingGroupRecord
     group = sewing_group_orders(order)
     allowed = filter_crafts(saved_orders_for_permission(request, CANCEL_PERMISSION), request, CANCEL_PERMISSION)
     if group.exclude(pk__in=allowed.values('pk')).exists() or group.exclude(status='PENDING_DISPATCH').exists():
         return False
-    if group.filter(dispatch_batches__isnull=False).exists() or SewingGroupRecord.objects.filter(
-            order_id=order.sewing_group_id or order.pk).exists():
-        return False
-    return not any(internal_sewing_assignment_in_use(member) for member in group)
+    return not (group.filter(dispatch_batches__isnull=False).exists() or SewingGroupRecord.objects.filter(
+        order_id=order.sewing_group_id or order.pk).exists())

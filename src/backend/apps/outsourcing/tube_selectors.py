@@ -287,9 +287,9 @@ def tube_options(request, *, category='tube', permission=VIEW_PERMISSION, for_cr
     if for_creation:
         entry_craft = {'tube': 'POWDER_COATING', 'cutting': 'SEWING', 'screen_printing': 'SCREEN_PRINTING'}[category]
         crafts = crafts.filter(outsourcing_code=entry_craft)
-        # 保存时按任务产品及工艺查重，已完成的总单也占用该组合。
-        planned_products = TubeOutsourcingOrder.objects.filter(is_plan=True, craft__in=crafts).exclude(
-            status='CANCELLED').values('product_line_id')
+        # 保存时按任务产品及工艺查重，已完成的总单也占用该组合。车缝按部位查，见 creatable_bom_products。
+        planned_products = TubeOutsourcingOrder.objects.none().values('product_line_id') if category == 'cutting' else (
+            TubeOutsourcingOrder.objects.filter(is_plan=True, craft__in=crafts).exclude(status='CANCELLED').values('product_line_id'))
     printing_craft_ids = [str(craft.pk) for craft in crafts] if printing else []
     latest_bom = Bom.objects.filter(archived_at__isnull=True).only('product_line_id', 'status',
         'order_quantity', 'product_color_name_snapshot', 'product_color_code_snapshot').order_by('-version_number', '-pk')[:1]

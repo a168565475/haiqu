@@ -7,10 +7,9 @@ import { cellText, numberText } from '../plan-text';
 import type { PlanEntry } from '../plan-types';
 import PlanGrid from './plan-grid.vue';
 
-const { confirmColumns, entered, partFlow, rowUnit, lineDate, internalPart, factoryName } = useTubeOrderFormContext();
+const { confirmColumns, entered, partFlow, rowUnit, lineDate, factoryName } = useTubeOrderFormContext();
 
 function amountText(row: PlanEntry) {
-  if (partFlow.value && internalPart(row)) return '—';
   return formatOutsourcingMoney(outsourcingLineAmount(row.quantity, row.unitPrice, row.priceUnit, row.unit_area_sqm));
 }
 function text(row: PlanEntry, key: string) {

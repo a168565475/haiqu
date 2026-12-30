@@ -319,10 +319,9 @@ export function sewingContext(scheduleId: string): TubeSourceContext {
     part_flow: true,
     sewing_inputs: true,
     fees_deferred: false,
-    internal_sewing_factory_id: 'own',
     factories: [
       { id: 'factory', name: '外厂甲' },
-      { id: 'own', name: '本厂' },
+      { id: 'other-factory', name: '外厂丙' },
       { id: 'second-factory', name: '外厂乙' }
     ],
     rows: [{ ...row, part_name: '座布', unit: '个', order_required: '10' }]

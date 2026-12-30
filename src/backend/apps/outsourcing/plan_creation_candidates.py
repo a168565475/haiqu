@@ -43,6 +43,11 @@ def creatable_bom_products(candidates, craft):
         pieces = BomLine.objects.select_related('section', 'parent_part', 'fabric_source_line__section')
         lines = lines.prefetch_related(Prefetch('cut_pieces', queryset=pieces))
     lines = list(lines.select_related('section__bom', 'parent_part', 'fabric_source_line__section'))
+    if not printing:
+        from .sewing_assignments import outsourceable_sewing_products, taken_sewing_parts
+        free, taken = outsourceable_sewing_products(boms.values()), taken_sewing_parts(boms.values())
+        lines = [line for line in lines if boms[line.section.bom_id] in free
+                 and not (line.component_kind and str(line.component_identity) in taken[boms[line.section.bom_id]])]
     legacy_keys = Counter((line.section.bom_id, line.component_identity) for line in lines if not line.component_kind)
     duplicate_boms = {bom_id for (bom_id, _), count in legacy_keys.items() if count > 1}
     units = {unit.unit_name: unit for unit in ProductionUnit.objects.filter(status='ACTIVE', archived_at__isnull=True)}

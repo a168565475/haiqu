@@ -14,7 +14,7 @@ import PlanEditor from './plan-editor.vue';
 import ProductCell from './product-cell.vue';
 
 const props = defineProps<{ line: PlanLine; group: LineGroup; column: PlanColumn; span?: CellSpan }>();
-const { mixedBomFormats, sewingPlan, rowUnit, rowDisabled, internalPart, selectSewingPart } = useTubeOrderFormContext();
+const { mixedBomFormats, sewingPlan, rowUnit, rowDisabled, selectSewingPart } = useTubeOrderFormContext();
 
 const editableKeys = ['select_piece', 'quantity', 'factory', 'return_date', 'price_unit', 'unit_price'];
 const row = computed(() => props.line.row);
@@ -24,7 +24,7 @@ const merged = computed(() => (fabric.value && fabric.value.members.length > 1 ?
 const amountText = computed(() => {
   const { quantity, unitPrice, priceUnit, unit_area_sqm: area } = row.value;
   const planned = fabric.value ? fabric.value.quantity : quantity.trim();
-  if (!planned || internalPart(row.value, props.group.context)) return '—';
+  if (!planned) return '—';
   return formatOutsourcingMoney(
     fabric.value ? fabric.value.amount : outsourcingLineAmount(quantity, unitPrice, priceUnit, area)
   );

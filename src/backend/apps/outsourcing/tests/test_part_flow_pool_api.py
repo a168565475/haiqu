@@ -18,7 +18,7 @@ from apps.material_issues.public_semi_requirements import public_semi_requiremen
 from apps.production_scheduling.models import ProductionScheduleProductCraft
 from apps.reference_data.models import ProductCategory, ProductionUnit
 from apps.workshop_config.models import Craft, Workshop
-from apps.outsourcing.models import OutsourcingFactory, OutsourcingFactoryCraft, TubeOutsourcingInput
+from apps.outsourcing.models import OutsourcingFactoryCraft, TubeOutsourcingInput
 from . import test_part_flow_plan_api as plan_fixture
 
 BASE = plan_fixture.BASE
@@ -63,10 +63,6 @@ class PartFlowPoolApiTests(D1Fixture, APITestCase):
             defaults={'name': '本厂车缝', 'workshop': self.sewing_workshop})
         ProductionScheduleProductCraft.objects.create(schedule_product=self.schedule_product, craft=sewing,
             plan_category='SEWING', craft_type_snapshot='INTERNAL', craft_name_snapshot=sewing.name)
-        own_factory = OutsourcingFactory.objects.create(factory_number='POOL-INTERNAL', name='本厂',
-            processing_type='车缝', created_by_employee=self.employee, updated_by_employee=self.employee)
-        OutsourcingFactoryCraft.objects.create(factory=own_factory, craft=self.external_sewing,
-            craft_name_snapshot=self.external_sewing.name)
         own_part = BomLine.objects.create(section=self.part.section, line_number=4, component_kind='SEWN_PART',
             part_name='本厂部位', unit=self.part.unit, parts_per_product=1)
         original = self.parts[0]
@@ -74,10 +70,7 @@ class PartFlowPoolApiTests(D1Fixture, APITestCase):
             parent_part=own_part, pieces_per_part=original.pieces_per_part, part_name=original.part_name,
             unit=original.unit, category=original.category, material=original.material, specification=original.specification,
             fabric_source_line=original.fabric_source_line)
-        order = self.create_part_plan(source='PUBLIC_PIECE', additional_lines=[{
-            'component_identity': str(own_part.component_identity), 'quantity': str(int(self.product_line.quantity)),
-            'factory_id': str(own_factory.pk), 'unit_price': '1.20',
-        }])
+        order = self.create_part_plan(source='PUBLIC_PIECE')
         identities = [build_semi_finished_identity(bom_line=piece, completed_craft=self.cut_craft,
             unit=self.piece_unit) for piece in [*self.parts, own_piece]]
         self.assertEqual(len({identity['identity_key'] for identity in identities}), 1)

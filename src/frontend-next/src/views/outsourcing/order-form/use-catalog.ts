@@ -17,7 +17,7 @@ export function useCatalog(state: FormState) {
     return allTasks
       .map(item => ({
         ...item,
-        products: item.products.filter(option => option.craft_ids?.includes(id) && !option.active_sewing_plan)
+        products: item.products.filter(option => option.craft_ids?.includes(id))
       }))
       .filter(item => item.products.length);
   });
@@ -48,14 +48,8 @@ export function useCatalog(state: FormState) {
     return `${pendingCraft || '车缝'}外发单`;
   });
 
-  /** 车缝先列本厂，其余顺序不变 */
-  function productFactories(sourceContext: TubeSourceContext | null) {
-    const available = sourceContext?.factories || options.value?.factories || [];
-    if (!sewingEntry) return available;
-    const ownId = sourceContext?.internal_sewing_factory_id;
-    const own = available.find(item => (ownId ? item.id === ownId : item.name === '本厂'));
-    return own && own !== available[0] ? [own, ...available.filter(factory => factory !== own)] : available;
-  }
+  const productFactories = (sourceContext: TubeSourceContext | null) =>
+    sourceContext?.factories || options.value?.factories || [];
   const factories = computed(() => productFactories(context.value));
   const factoryName = (id: string) => factories.value.find(item => item.id === id)?.name || '—';
 

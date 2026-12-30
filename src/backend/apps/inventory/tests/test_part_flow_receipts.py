@@ -87,31 +87,31 @@ class PartFlowReceiptTests(PartFlowReceiptFixture, APITestCase):
         invalid, _ = self.submit('SEWING', self.parts[0], 1)
         self.assertEqual(invalid.status_code, 400, invalid.data)
 
-    def test_unassigned_mixed_sewing_keeps_cutting_but_has_no_internal_pieces_or_outputs(self):
+    def test_sewing_can_work_before_any_outsourcing_order(self):
         ProductionScheduleProductCraft.objects.create(schedule_product=self.schedule_product,
             craft=self.external_sewing, craft_type_snapshot='EXTERNAL', craft_name_snapshot=self.external_sewing.name)
-        query = {'schedule_product_id': str(self.schedule_product.pk), 'plan_category': 'SEWING'}
-        self.assertEqual(self.client.get(self.url + 'preview/', query).status_code, 404)
+        self.assertEqual([row['bom_line_id'] for row in self.preview('SEWING')['lines']], [str(self.part.pk)])
         self.assertEqual(len(self.preview('CUTTING')['lines']), len(self.parts))
         rows, _ = public_semi_requirement_rows(self.task.pk, self.product_line.pk, plan_category='SEWING')
-        self.assertFalse(any(row['component_kind'] == 'CUT_PIECE' for row in rows))
-        invalid, _ = self.submit('SEWING', self.part, 1, etag='"unassigned"')
-        self.assertEqual(invalid.status_code, 404, invalid.data)
+        self.assertEqual({row['material_name'] for row in rows if row['component_kind'] == 'CUT_PIECE'},
+                         {piece.part_name for piece in self.parts})
 
     def test_internal_receipt_and_pick_list_use_assigned_parent(self):
-        from apps.outsourcing.models import TubeOutsourcingOrder
+        from apps.outsourcing.models import OutsourcingFactory, TubeOutsourcingLine, TubeOutsourcingOrder
         external = BomLine.objects.create(section=self.part.section, line_number=10,
             component_kind='SEWN_PART', part_name='外厂靠背', unit='个', parts_per_product=1)
         piece = self.parts[0]
         piece.parent_part = external
         piece.save(update_fields=['parent_part'])
-        TubeOutsourcingOrder.objects.create(order_number='RK-SEW-MIX', schedule_product=self.schedule_product,
+        order = TubeOutsourcingOrder.objects.create(order_number='RK-SEW-MIX', schedule_product=self.schedule_product,
             product_line=self.product_line, bom=self.bom, craft=self.external_sewing, source_kind='CUTTING',
             is_plan=True, planned_dispatch_date=timezone.localdate(), expected_return_date=timezone.localdate(),
             client_request_id=uuid.uuid4(), created_by_employee=self.employee, updated_by_employee=self.employee,
             source_snapshot={'part_flow': True, 'sewing_inputs': True, 'sewing_part_assignments': {
-                'internal': [{'component_identity': str(self.part.component_identity), 'quantity': 100}],
-                'has_external': True}})
+                'internal': [], 'has_external': True}})
+        TubeOutsourcingLine.objects.create(order=order, bom_line=external, component_identity=external.component_identity,
+            factory=OutsourcingFactory.objects.create(factory_number='RK-OUT', name='入库测试外厂', processing_type='车缝',
+                created_by_employee=self.employee, updated_by_employee=self.employee), quantity=100, unit_price=1, input_identity={}, snapshot={})
         self.assertEqual([row['bom_line_id'] for row in self.preview('SEWING')['lines']], [str(self.part.pk)])
         rows, _ = public_semi_requirement_rows(self.task.pk, self.product_line.pk, plan_category='SEWING')
         names = {row['material_name'] for row in rows if row['component_kind'] == 'CUT_PIECE'}

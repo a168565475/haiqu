@@ -26,7 +26,7 @@ interface PowderItem {
 
 /** 喷塑几款一起外发时，同一种管材并成一行填合计，再按各款需求分配 */
 export function usePowderLines(state: FormState, lines: PlanLines) {
-  const { editorGroups, lineDate, changeQuantity, selectPartFactory } = lines;
+  const { editorGroups, lineDate, changeQuantity } = lines;
   const showPowderProducts = ref(false);
 
   function summarize(items: PowderItem[]) {
@@ -77,7 +77,9 @@ export function usePowderLines(state: FormState, lines: PlanLines) {
       line.items.every(item => item.group.factories.some(other => other.id === factory.id))
     );
   const changePowderFactory = (line: PowderRow, value: string) =>
-    line.items.forEach(({ row, group }) => selectPartFactory(row, value, group.context));
+    line.items.forEach(({ row }) => {
+      row.factoryId = value;
+    });
   const changePowderDate = (line: PowderRow, value: string | null) =>
     line.items.forEach(({ row }) => {
       row.returnDate = value || '';

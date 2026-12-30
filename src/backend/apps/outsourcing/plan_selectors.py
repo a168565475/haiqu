@@ -15,7 +15,6 @@ from .tube_kinds import CUTTING_SOURCES
 from .tube_prices import internal_part_amount, line_area_data, line_price_data, part_plan_figures
 from .part_flow_prices import receipt_price_data, receipt_amount_summary
 from .printed_pieces import processor_transfer_quantities
-from .sewing_assignments import internal_sewing_assignment_in_use
 from .fabric_plan_groups import legacy_fabric_part_keys, saved_fabric_plan_key, sewing_specification
 from .component_source_snapshots import frozen_component_source_materials
 from .tube_selectors import (CANCEL_PERMISSION, DISPATCH_PERMISSION, RETURN_PERMISSION, VIEW_PERMISSION,
@@ -236,7 +235,7 @@ def plan_detail_data(order, data, request):
                 except (APIException, Http404):  # 这一项权限管不到本单，按没有算
                     continue
                 permissions[field] = field != 'can_cancel' or (not order.dispatch_batches.exists()
-                    and (assignment is None or (order.status == 'PENDING_DISPATCH' and not internal_sewing_assignment_in_use(order))))
+                    and (assignment is None or order.status == 'PENDING_DISPATCH'))
     if assignment is not None and not assignment['has_external']:
         permissions.update(can_dispatch=False, can_receive=False, can_edit_quantity=False)
     permissions.update(can_correct_dispatch=permissions['can_dispatch'], can_correct_receive=permissions['can_receive'])

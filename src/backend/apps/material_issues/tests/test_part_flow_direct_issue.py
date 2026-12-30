@@ -110,12 +110,12 @@ class PartFlowDirectIssueTests(receipt_fixture.PartFlowReceiptTests):
         return self.client.post(f"{self.issue_url}{pending.data['data']['id']}/confirm-issue/",
             {'request_id': request_id or str(uuid.uuid4())}, format='json', HTTP_IF_MATCH=etag or pending['ETag'])
 
-    def test_sewing_task_cannot_bypass_unassigned_or_fully_outsourced_parts(self):
+    def test_sewing_task_takes_material_until_every_part_is_outsourced(self):
         self.schedule_external_sewing()
         scope = {'production_task_id': str(self.task.pk), 'workshop_id': str(self.sewing_workshop.pk),
                  'issue_scope': 'TASK_SEWING'}
         path = self.issue_url + 'requirements/'
-        self.assertEqual(self.client.get(path, scope).status_code, 400)
+        self.assertEqual(self.client.get(path, scope).status_code, 200)
         self.create_part_plan()
         self.assertEqual(self.client.get(path, scope).status_code, 400)
 

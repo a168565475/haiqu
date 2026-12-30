@@ -252,13 +252,13 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         return response.data['data']
 
-    def sewing_assignment(self, *, external=False, schedule_internal=True):
-        if schedule_internal:
-            craft, _ = Craft.objects.get_or_create(plan_category='SEWING', defaults={
-                'craft_type': 'INTERNAL', 'name': '本厂车缝工艺', 'workshop': self.workshop})
-            ProductionScheduleProductCraft.objects.get_or_create(schedule_product=self.schedule_product,
-                craft=craft, defaults={'craft_type_snapshot': 'INTERNAL', 'craft_name_snapshot': craft.name,
-                                       'plan_category': 'SEWING'})
+    def sewing_assignment(self, *, external=False):
+        """以前开单时选了“本厂”的旧单：现在开不出来了，用新单改成那时存的样子。"""
+        craft, _ = Craft.objects.get_or_create(plan_category='SEWING', defaults={
+            'craft_type': 'INTERNAL', 'name': '本厂车缝工艺', 'workshop': self.workshop})
+        ProductionScheduleProductCraft.objects.get_or_create(schedule_product=self.schedule_product,
+            craft=craft, defaults={'craft_type_snapshot': 'INTERNAL', 'craft_name_snapshot': craft.name,
+                                   'plan_category': 'SEWING'})
         own = type(self.factory).objects.get(pk=self.factory.pk)
         own.pk, own.factory_number, own.name = uuid.uuid4(), 'PFT-OWN', '本厂'
         own.save(force_insert=True)
@@ -266,20 +266,32 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
                                                craft_name_snapshot=self.external_sewing.name)
         quantity = int(self.product_line.quantity)
         rows = [{'component_identity': str(self.part.component_identity), 'quantity': quantity,
-                 'factory_id': str(own.pk), 'unit_price': '2.25'}]
+                 'factory_id': str(self.factory.pk), 'unit_price': '2.25'}]
         if external:
             other = BomLine.objects.create(section=self.part.section, line_number=5, component_kind='SEWN_PART',
                                            part_name='外袋', unit=self.part.unit, parts_per_product=1)
             self.parts[1].parent_part = other
             self.parts[1].save(update_fields=['parent_part'])
-            rows.append({'component_identity': str(other.component_identity), 'quantity': quantity,
-                         'factory_id': str(self.factory.pk), 'unit_price': '1.50'})
+            rows = [{'component_identity': str(other.component_identity), 'quantity': quantity,
+                     'factory_id': str(self.factory.pk), 'unit_price': '1.50'}]
         context = self.part_context()
-        return self.client.post(BASE, {'is_plan': True, 'client_request_id': str(uuid.uuid4()),
+        response = self.client.post(BASE, {'is_plan': True, 'client_request_id': str(uuid.uuid4()),
             'source_revision': context['source_revision'], 'schedule_product_id': str(self.schedule_product.pk),
             'source_kind': 'CUTTING', 'craft_id': str(self.external_sewing.pk),
             'planned_dispatch_date': str(timezone.localdate()), 'expected_return_date': str(timezone.localdate()),
             'lines': rows}, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        order = TubeOutsourcingOrder.objects.get(pk=response.data['data']['id'])
+        if not external:
+            order.lines.all().delete()
+        order.source_snapshot['sewing_part_assignments'] = {
+            'has_external': external, 'internal_factory_id': str(own.pk), 'internal': [{
+                'component_identity': str(self.part.component_identity), 'bom_line_id': str(self.part.pk),
+                'part_name': self.part.part_name, 'unit': self.part.unit, 'quantity': quantity,
+                'factory_id': str(own.pk), 'factory_name': own.name, 'unit_price': '2.25'}]}
+        order.save(update_fields=['source_snapshot'])
+        response.data = {'data': self.client.get(BASE + str(order.pk) + '/').data['data']}
+        return response
 
     def assert_workshop_figures(self, order, quantity, amount, *, dispatch_required):
         listed = self.client.get('/api/v1/unified-outsourcing-orders/', {'search': order['order_number']})
@@ -384,21 +396,16 @@ class PartFlowPlanApiTests(PartFlowPlanFixture, APITestCase):
         self.assertIsNone(self.active_sewing_plan())
         self.assertEqual(cancelled.data['data']['status'], 'CANCELLED')
 
-    def test_used_internal_sewing_assignment_cannot_cancel(self):
+    def test_old_order_can_cancel_after_sewing_started(self):
         from apps.material_issues.models import MaterialIssueAuditEvent
         order = self.sewing_assignment(external=True).data['data']
         MaterialIssueAuditEvent.objects.create(issue=self.fabric_issue, action='CREATED', issue_version=2,
             actor_employee=self.employee, snapshot={'plan_source': {'plan_category': 'SEWING'}})
         detail = self.client.get(BASE + order['id'] + '/').data['data']
-        self.assertFalse(detail['permissions']['can_cancel'])
+        self.assertTrue(detail['permissions']['can_cancel'])
         result = self.client.post(BASE + order['id'] + '/cancel/', {'client_request_id': str(uuid.uuid4())},
                                   format='json', HTTP_IF_MATCH=order['etag'])
-        self.assertEqual(result.status_code, 409, result.data)
-
-    def test_internal_assignment_requires_scheduled_internal_sewing(self):
-        response = self.sewing_assignment(schedule_internal=False)
-        self.assertEqual(response.status_code, 400, response.data)
-        self.assertIn('补选厂内车缝', str(response.data))
+        self.assertEqual(result.status_code, 200, result.data)
 
     @override_settings(ACCESS_MANAGEMENT_ENABLED=True, MODULE_ACCESS_ENABLED=True,
         SALES_ACCESS_ENABLED=True, ACCESS_RESOURCE_SCOPES_ENABLED=True)

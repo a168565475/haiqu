@@ -510,7 +510,7 @@ class MaterialIssueViewSet(viewsets.GenericViewSet):
         if not issue_id and plan_category == 'SEWING':
             from apps.outsourcing.sewing_assignments import sewing_part_scope
             if sewing_part_scope(product_line_id=product_line_id) == {}:
-                raise ValidationError({"plan_category": "当前产品没有已分给本厂的车缝部位，可在车间委外加工中核对分工。"})
+                raise ValidationError({"plan_category": "这款的车缝部位都已经外发了，不用领料。"})
         from ..scopes import cutting_source_line_ids, raw_line_allowed_for_plan, semi_plan_category, visible_new_issue_requirements
         cutting_sources = cutting_source_line_ids(product_line_id)
         source_plan_category = semi_plan_category(workshop.name, plan_category)

@@ -166,7 +166,7 @@ class SewingGroupTests(SewingGroupFixture, APITestCase):
             row = result.data['data'][0]
             self.assertEqual((row['product_count'], row['id']), (2, group['id']))
         new_payload = {**payload, 'client_request_id': str(uuid4())}
-        self.assertEqual(self.client.post(BASE, new_payload, format='json').status_code, 400)
+        self.assertEqual(self.client.post(BASE, new_payload, format='json').status_code, 409)
         self.assertEqual(TubeOutsourcingOrder.objects.filter(is_plan=True).count(), 2)
         change = self.client.patch(BASE + group['id'] + '/plan-quantity/',
             {'lines': [{'order_line_id': group['lines'][0]['id'], 'quantity': 95}]},
@@ -190,12 +190,22 @@ class SewingGroupTests(SewingGroupFixture, APITestCase):
         factory = self.duplicate(self.factory, name='本厂', factory_number='GROUP-INTERNAL')
         OutsourcingFactoryCraft.objects.create(factory=factory, craft=self.external_sewing, craft_name_snapshot=self.external_sewing.name)
         payload = self.group_payload()
-        payload['products'][0]['lines'][0]['factory_id'] = str(factory.pk)
         internal_due = str(timezone.localdate() + timedelta(days=1))
         payload['products'][0]['lines'][0]['expected_return_date'] = internal_due
         response = self.client.post(BASE, payload, format='json')
         self.assertEqual(response.status_code, 201, response.data)
-        group = response.data['data']
+        # 以前合单时第一款选了“本厂”的旧单。
+        first = TubeOutsourcingOrder.objects.get(pk=response.data['data']['id'])
+        line = first.lines.get()
+        first.source_snapshot['sewing_part_assignments'] = {
+            'has_external': False, 'internal_factory_id': str(factory.pk), 'internal': [{
+                'component_identity': str(line.component_identity), 'bom_line_id': str(line.bom_line_id),
+                'part_name': self.part.part_name, 'unit': self.part.unit, 'quantity': line.quantity,
+                'factory_id': str(factory.pk), 'factory_name': factory.name, 'unit_price': str(line.unit_price),
+                'expected_return_date': internal_due}]}
+        first.lines.all().delete()
+        first.save(update_fields=['source_snapshot'])
+        group = self.client.get(BASE + str(first.pk) + '/').data['data']
         self.assertEqual(group['internal_sewing_parts'][0]['expected_return_date'], internal_due)
         visible = group['sewing_products'][1]['id']
         workshop = self.client.get('/api/v1/unified-outsourcing-orders/', {'search': group['order_number']})

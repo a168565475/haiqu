@@ -691,11 +691,6 @@ describe('原管材表单复用裁片模式', () => {
   it('车缝回车选单后展开产品但不勾选，手选多款后选厂和回货日期跳过未勾选部位', async () => {
     routing.query = { category: 'cutting' };
     const config = threeColorOptions();
-    config.tasks[0]!.products.push({
-      ...config.tasks[0]!.products[0]!,
-      id: 'planned',
-      active_sewing_plan: { id: 'plan', order_number: 'WF-1' }
-    });
     config.tasks.unshift({ ...config.tasks[0]!, id: 'other', task_number: 'SC-other' });
     vi.mocked(api.fetchTubeOptions).mockResolvedValue(config);
     vi.mocked(api.fetchTubeSource).mockImplementation(async params => sewingContext(params.schedule_product_id!));
@@ -925,7 +920,7 @@ describe('原管材表单复用裁片模式', () => {
     expect(lines()).toHaveLength(2);
     sources[0]!.material = 'PVC';
     sources[1]!.material = 'PE';
-    second.factoryId = 'own';
+    second.factoryId = 'other-factory';
     expect(lines()).toHaveLength(2);
     second.factoryId = 'factory';
     second.blockers = ['不可选'];
@@ -953,7 +948,7 @@ describe('原管材表单复用裁片模式', () => {
     const first = groups[0]!.rows[0]!;
     first.unitPrice = '0.80';
     expect(lengths()).toEqual([3]);
-    first.factoryId = 'own';
+    first.factoryId = 'other-factory';
     expect(lengths()).toEqual([1, 2]);
     first.factoryId = 'factory';
     first.returnDate = '2099-10-15';
@@ -1190,66 +1185,6 @@ describe('原管材表单复用裁片模式', () => {
       }
     }
   );
-  it('选本厂自动带回整部位数量，本厂记录单价不计入计划加工金额', async () => {
-    const config = cuttingOptions();
-    config.crafts = [{ id: 'sewing-craft', name: '车缝', outsourcing_code: 'SEWING' }];
-    vi.mocked(api.fetchTubeOptions).mockResolvedValue(config);
-    vi.mocked(api.fetchTubeSource).mockResolvedValue({
-      ...cuttingContext(),
-      part_flow: true,
-      sewing_inputs: true,
-      source_kind: 'CUTTING',
-      craft_id: 'sewing-craft',
-      fees_deferred: false,
-      internal_sewing_factory_id: 'own',
-      factories: [
-        { id: 'own', name: '本厂' },
-        { id: 'factory', name: '外厂' }
-      ],
-      rows: [
-        { ...row, part_name: '床面', order_required: '10', unit: '个' },
-        { ...row, component_identity: 'bag', part_name: '外袋', order_required: '20', unit: '个' }
-      ]
-    });
-    const { wrapper, vm } = await mountPage(true);
-    try {
-      vm.rows[0]!.quantity = '2';
-      vm.rows[0]!.unitPrice = '9';
-      vm.rows[1]!.factoryId = 'factory';
-      vm.rows[1]!.unitPrice = '1.50';
-      wrapper
-        .findAllComponents(ElSelect)
-        .find(select => select.attributes('aria-label') === '床面加工厂')!
-        .vm.$emit('update:modelValue', 'own');
-      await flushPromises();
-      expect(vm.rows[0]!.quantity).toBe('10');
-      expect(wrapper.get('input[aria-label="床面外发个数"]').attributes('disabled')).toBeDefined();
-      expect(Number(vm.plannedAmount)).toBe(30);
-      const bulk = wrapper
-        .findAllComponents(ElSelect)
-        .find(select => select.attributes('aria-label') === '统一加工厂')!;
-      bulk.vm.$emit('update:modelValue', 'factory');
-      const back = wrapper.get('input[aria-label="外袋外发个数"]');
-      await back.setValue('0');
-      const dates = wrapper.findAllComponents({ name: 'ElDatePicker' });
-      const bagDate = dates.find(picker => picker.attributes('aria-label') === '外袋预计回货日期')!;
-      bagDate.vm.$emit('update:modelValue', '2099-10-10');
-      dates
-        .find(picker => picker.attributes('aria-label') === '统一预计回货日期')!
-        .vm.$emit('update:modelValue', '2099-10-23');
-      bulk.vm.$emit('update:modelValue', 'own');
-      expect(vm.rows.map(item => [item.quantity, item.factoryId])).toEqual([
-        ['10', 'own'],
-        ['0', '']
-      ]);
-      expect(Number(vm.plannedAmount)).toBe(0);
-      await back.setValue('2');
-      expect(vm.rows[1]).toMatchObject({ quantity: '20', factoryId: 'own' });
-      expect(bagDate.props('modelValue')).toBe('2099-10-23');
-    } finally {
-      wrapper.unmount();
-    }
-  });
   it('新车缝主表和保存确认拆分多来源列，部位规格独立且单价计算和保存不变', async () => {
     routing.query.source_kind = 'CUTTING';
     const config = cuttingOptions();
@@ -1543,7 +1478,6 @@ describe('原管材表单复用裁片模式', () => {
     const request = vi.mocked(api.createTubeOrder).mock.calls[0]![0];
     wrapper.unmount();
     const afterSubmit = cuttingOptions();
-    afterSubmit.tasks[0]!.products[0]!.active_sewing_plan = { id: 'plan', order_number: 'WF-004' };
     vi.mocked(api.fetchTubeOptions).mockResolvedValue(afterSubmit);
     const restored = await mountPage();
     expect(restored.vm.pending).toEqual(request);
@@ -1609,10 +1543,6 @@ describe('原管材表单复用裁片模式', () => {
       await flushPromises();
       const firstFactory = wrapper.get('#tube-items tbody tr').findComponent(ElSelect);
       await firstFactory.get('.el-select__wrapper').trigger('click');
-      const firstFactoryList = document.getElementById(
-        firstFactory.get('input[role="combobox"]').attributes('aria-controls')!
-      )!;
-      expect(firstFactoryList.querySelector('[role="option"]')?.textContent?.trim()).toBe('本厂');
       await firstFactory.get('input[role="combobox"]').trigger('keydown', { code: 'Escape' });
       const defaultFactory = wrapper.get('.plan-defaults .el-select');
       await defaultFactory.get('.el-select__wrapper').trigger('click');
@@ -1639,14 +1569,13 @@ describe('原管材表单复用裁片模式', () => {
         await flushPromises();
       }
       expect(field.get('.el-select__selection').text().trim()).toBe('已选 3 项');
-      expect(wrapper.text()).not.toContain('本厂部位的单价仅作记录');
       expect(wrapper.find('[role="tablist"][aria-label="产品计划明细"]').exists()).toBe(false);
       const table = wrapper.findAll('#tube-items table');
       expect(table).toHaveLength(1);
       const rows = table[0]!.findAll('tbody tr');
       expect(rows).toHaveLength(3);
-      const factoryNames = ['外厂甲', '本厂', '外厂乙'];
-      const factoryIds = ['factory', 'own', 'second-factory'];
+      const factoryNames = ['外厂甲', '外厂丙', '外厂乙'];
+      const factoryIds = ['factory', 'other-factory', 'second-factory'];
       for (const [i, color] of sewingColors.entries()) {
         const line = rows.find(item => item.text().includes(color.product_color_display))!;
         const factory = line.findComponent(ElSelect);
@@ -1660,19 +1589,16 @@ describe('原管材表单复用裁片模式', () => {
         await factory.get('.el-select__wrapper').trigger('click');
         const choices = document.getElementById(factory.get('input[role="combobox"]').attributes('aria-controls')!)!;
         const entries = [...choices.querySelectorAll<HTMLElement>('[role="option"]')];
-        expect(entries.map(option => option.textContent?.trim())).toEqual(['本厂', '外厂甲', '外厂乙']);
+        expect(entries.map(option => option.textContent?.trim())).toEqual(factoryNames);
         entries.find(option => option.textContent?.trim() === factoryNames[i])!.click();
         await flushPromises();
         const quantity = line.get<HTMLInputElement>('input[aria-label$="个数"]');
-        if (i === 1) {
-          expect(quantity.element.disabled).toBe(true);
-          expect(quantity.element.value).toBe('10');
-        } else await quantity.setValue(String(4 + i));
+        await quantity.setValue(String(4 + i));
         await line.get('input[aria-label$="加工单价"]').setValue(String(i + 1));
       }
       const vm = pageOf(wrapper);
-      expect(wrapper.get('.plan-footer').text()).toContain('20 个');
-      expect(vm.plannedAmount).toBe('22.00');
+      expect(wrapper.get('.plan-footer').text()).toContain('15 个');
+      expect(vm.plannedAmount).toBe('32.00');
       vm.checkDispatch();
       await flushPromises();
       expect(wrapper.findAll('.confirm-table tbody tr')).toHaveLength(3);
@@ -1690,7 +1616,7 @@ describe('原管材表单复用裁片模式', () => {
             {
               component_identity: 'front',
               factory_id: factoryIds[i],
-              quantity: i === 1 ? '10' : String(4 + i),
+              quantity: String(4 + i),
               unit_price: String(i + 1),
               expected_return_date: dates[i]
             }
@@ -2119,55 +2045,6 @@ describe('原管材表单复用裁片模式', () => {
     expect(values('生产任务单')).toEqual(['task']);
     expect(values('产品')).toEqual(['product']);
     wrapper.unmount();
-  });
-  it('车缝剔除已安排的颜色及任务，剩余一个颜色也等手选后才加载', async () => {
-    const config = cuttingOptions();
-    const task = config.tasks[0]!;
-    const product = task.products[0]!;
-    task.products = [
-      { ...product, active_sewing_plan: { id: 'plan', order_number: 'WF-004' } },
-      {
-        ...product,
-        id: 'hidden',
-        schedule_product_id: 'hidden-schedule',
-        line_number: 2,
-        active_sewing_plan: { id: null, order_number: null }
-      },
-      {
-        ...product,
-        id: 'available',
-        schedule_product_id: 'available-schedule',
-        line_number: 3,
-        active_sewing_plan: null
-      }
-    ];
-    config.tasks.push({ ...task, id: 'planned-task', products: task.products.slice(0, 2) });
-    vi.mocked(api.fetchTubeOptions).mockResolvedValue(config);
-    const wrapper = shallowMount(OrderFormPage, {
-      global: { plugins: [ElementPlus], renderStubDefaultSlot: true, stubs: pageParts }
-    });
-    try {
-      await flushPromises();
-      const tasks = wrapper.findAllComponents(ElSelect).find(item => item.attributes('aria-label') === '生产任务单')!;
-      expect(tasks.findAllComponents({ name: 'ElOption' }).map(option => option.props('value'))).toEqual(['task']);
-      expect(api.fetchTubeSource).not.toHaveBeenCalled();
-      tasks.vm.$emit('update:modelValue', 'task');
-      await flushPromises();
-      const select = wrapper.findAllComponents(ElSelect).find(item => item.attributes('aria-label') === '产品')!;
-      expect(select.props('modelValue')).toEqual([]);
-      const choices = select.findAllComponents({ name: 'ElOption' });
-      expect(choices.map(option => option.props('value'))).toEqual(['available']);
-      expect(api.fetchTubeSource).not.toHaveBeenCalled();
-      select.vm.$emit('update:modelValue', ['available']);
-      await flushPromises();
-      expect(select.props('modelValue')).toEqual(['available']);
-      expect(api.fetchTubeSource).toHaveBeenCalledTimes(1);
-      expect(api.fetchTubeSource).toHaveBeenCalledWith(
-        expect.objectContaining({ schedule_product_id: 'available-schedule' })
-      );
-    } finally {
-      wrapper.unmount();
-    }
   });
   it.each(['车缝', '丝印', '管材'])('%s下拉可按成品色、色号和编码搜索并查看规格材质，底栏填写整单备注', async entry => {
     const config = cuttingOptions();

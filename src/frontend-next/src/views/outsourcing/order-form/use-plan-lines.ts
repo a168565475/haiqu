@@ -50,8 +50,6 @@ export function usePlanLines(state: FormState, catalog: Catalog) {
 
   const rowUnit = (row: TubeSourceRow) => row.unit || entry.quantityUnit;
   const lineDate = (row: PlanEntry) => row.returnDate ?? returnDate.value;
-  const internalPart = (row: PlanEntry, sourceContext = context.value) =>
-    Boolean(row.factoryId && row.factoryId === sourceContext?.internal_sewing_factory_id);
 
   function rowDisabled(row: PlanEntry, group: EditorGroup) {
     // 几款分行填写时，一款还在读取不影响先填其他款；合并成一行的必须等全部读完。
@@ -60,16 +58,12 @@ export function usePlanLines(state: FormState, catalog: Catalog) {
     return blocked || !canCreate.value || Boolean(group.loadError) || !group.context?.ready || row.blockers.length > 0;
   }
 
-  function selectPartFactory(row: PlanEntry, id: string, sourceContext = context.value) {
-    row.factoryId = id;
-    if (internalPart(row, sourceContext) && row.omittedQuantity === undefined) row.quantity = row.order_required;
-  }
   function changeQuantity(row: PlanEntry, value: string, sourceContext: TubeSourceContext | null) {
     const entering = !(Number(row.quantity) > 0) && Number(value) > 0;
     delete row.omittedQuantity;
     row.quantity = value;
     const usable = sourceContext?.factories.some(factory => factory.id === defaultFactory.value);
-    if (entering && !row.factoryId && usable) selectPartFactory(row, defaultFactory.value, sourceContext);
+    if (entering && !row.factoryId && usable) row.factoryId = defaultFactory.value;
   }
   function selectSewingPart(row: PlanEntry, selected: boolean, sourceContext: TubeSourceContext | null) {
     if (!selected) {
@@ -77,10 +71,7 @@ export function usePlanLines(state: FormState, catalog: Catalog) {
       row.quantity = '';
       return;
     }
-    const quantity = internalPart(row, sourceContext)
-      ? row.order_required
-      : (row.omittedQuantity ?? row.order_required);
-    changeQuantity(row, quantity, sourceContext);
+    changeQuantity(row, row.omittedQuantity ?? row.order_required, sourceContext);
   }
   function selectPrintPiece(row: PlanEntry, selected: boolean, availableFactories = factories.value) {
     const usable = selected && availableFactories.some(item => item.id === defaultFactory.value);
@@ -134,7 +125,7 @@ export function usePlanLines(state: FormState, catalog: Catalog) {
         returnDate: stored?.expected_return_date ?? old?.returnDate ?? null
       };
       const fresh = !stored && !old && Number(line.quantity) > 0;
-      if (usable && fresh && !row.blockers.length) selectPartFactory(line, defaultFactory.value, result);
+      if (usable && fresh && !row.blockers.length) line.factoryId = defaultFactory.value;
       return line;
     });
   }
@@ -162,9 +153,7 @@ export function usePlanLines(state: FormState, catalog: Catalog) {
     fabricPlan,
     rowUnit,
     lineDate,
-    internalPart,
     rowDisabled,
-    selectPartFactory,
     changeQuantity,
     selectSewingPart,
     selectPrintPiece,

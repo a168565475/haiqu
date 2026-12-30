@@ -27,6 +27,7 @@ const order = (changes: object = {}) =>
     people: {},
     money: { available: '0', paid: '0' },
     payments: [],
+    shipments: [],
     problems: [],
     unfinished: [],
     steps: Object.fromEntries(STEPS.map(key => [key, { state: 'done', note: '', percent: null, late: false }])),

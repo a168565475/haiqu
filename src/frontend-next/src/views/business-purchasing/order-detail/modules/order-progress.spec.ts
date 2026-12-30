@@ -139,6 +139,37 @@ describe('订单走到哪了', () => {
     expect([id, kind, sent.body.batch, sent.body.quantity]).toEqual(['o1', 'shipment', 'b2', 180]);
   });
 
+  it('出货记录：一次一条，写着累计；和交期排在一起，过了交期没出齐的标出来', async () => {
+    const shipment = (id: string, shipped_on: string, quantity: number, note = '') => ({
+      id,
+      shipped_on,
+      quantity,
+      batch: null,
+      note,
+      by: '跟单甲'
+    });
+    const shipments = [shipment('s1', '2026-01-10', 200), shipment('s2', '2026-02-03', 100, '第二车')];
+    open({ shipments, row: { shipped: 300, difference: -203, invoice: 'MISSING', delivery_on: '2026-01-31' } });
+    expect(labels()).toContain('出货记录');
+    await act('出货记录');
+    const line = [...document.querySelectorAll('[aria-label="出货记录"] li')];
+    expect(line.map(item => item.textContent?.replace(/\s+/g, ''))).toEqual([
+      '2026-01-10出200累计200跟单甲登记删除',
+      '2026-01-31交期，要出503，还差203',
+      '2026-02-03出100累计300第二车，跟单甲登记删除'
+    ]);
+    expect(line[1].className).toContain('is-late');
+  });
+
+  it('登记完一次出货，接着看出货记录', async () => {
+    open();
+    expect(labels()).not.toContain('出货记录');
+    await act('登记出货');
+    vi.mocked(api.addOrderRecord).mockResolvedValue({ data: order(), etag: 'e' });
+    await press('保存');
+    expect(document.querySelector('[role="dialog"][aria-label="出货记录 T1"]')).not.toBeNull();
+  });
+
   it('扣款记成负数，要写原因', async () => {
     open();
     await act('扣款、加款');
@@ -152,7 +183,7 @@ describe('订单走到哪了', () => {
   });
 
   it('出少了标出来；付清、不含税、取消的说法对', async () => {
-    open({ row: { shipped: 500, difference: -3, invoice: 'UNTAXED' }, taxed: false });
+    open({ row: { shipped: 500, difference: -3, invoice: 'UNTAXED', delivery_on: null }, taxed: false });
     await press('出货');
     expect(body()).toMatch(/还差\s*3/);
     await press('收票');

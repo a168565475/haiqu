@@ -299,7 +299,8 @@ export interface OrderProgress {
   >;
   has_account: boolean;
   payments: Payment[];
-  shipments: { id: string; shipped_on: string; quantity: number; batch: number | null; note: string }[];
+  /** 出一次货一条，先出的在前；by 是谁登记的 */
+  shipments: { id: string; shipped_on: string; quantity: number; batch: number | null; note: string; by: string }[];
   batch_progress: { id: string; delivery_on: string | null; quantity: number; shipped: number }[];
   invoices: { id: string; received_on: string; amount: string; files: BizFile[] }[];
   adjustments: {

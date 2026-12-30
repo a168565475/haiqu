@@ -12,6 +12,7 @@ import { paymentTermOf, paymentTone, yuan } from '../../shared/payment-status';
 import SlipCell from '../../shared/slip-cell.vue';
 import SlipSheet from '../../shared/slip-sheet.vue';
 import { isLive } from './flow';
+import ShipmentLine from './shipment-line.vue';
 
 /** 钱付了多少、货出了多少、票收到没，一次看一样 */
 const props = defineProps<{ order: OrderDetail; only: 'pay' | 'ship' | 'invoice' }>();
@@ -34,7 +35,6 @@ const adjusted = (row: OrderDetail['adjustments'][number]) => {
   return Number(row.amount) < 0 ? '扣款' : '加款';
 };
 const INVOICES = { UNTAXED: '不含税', RECEIVED: '收齐了', PART: '收到一部分', MISSING: '没收到' };
-const difference = computed(() => props.order.row.difference ?? 0);
 async function run(name: string, action: () => Promise<Versioned<OrderDetail>>) {
   if (busy.value) return;
   busy.value = name;
@@ -140,65 +140,12 @@ async function remove(kind: RecordKind, id: string, text: string) {
       </table>
     </template>
 
-    <template v-if="only === 'ship'">
-      <SlipSheet label="出货">
-        <SlipCell label="订单数量">{{ formatQuantity(order.totals.quantity) }}</SlipCell>
-        <SlipCell label="已出">{{ formatQuantity(order.row.shipped) }}</SlipCell>
-        <SlipCell :label="difference > 0 ? '多出' : '还差'" wide>
-          <strong :class="{ 'is-off': difference > 0 }">
-            {{ formatQuantity(order.row.shipped ? Math.abs(difference) : order.totals.quantity) }}
-          </strong>
-        </SlipCell>
-      </SlipSheet>
-      <table v-if="order.batch_progress.length" class="ledger">
-        <thead>
-          <tr>
-            <th>分批</th>
-            <th>交期</th>
-            <th class="is-number">数量</th>
-            <th class="is-number">已出</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(batch, index) in order.batch_progress" :key="batch.id">
-            <td>第 {{ index + 1 }} 批</td>
-            <td>{{ formatDate(batch.delivery_on) }}</td>
-            <td class="is-number">{{ formatQuantity(batch.quantity) }}</td>
-            <td class="is-number">{{ formatQuantity(batch.shipped) }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <table v-if="order.shipments.length" class="ledger">
-        <thead>
-          <tr>
-            <th>出货日期</th>
-            <th class="is-number">数量</th>
-            <th v-if="order.batch_progress.length">分批</th>
-            <th>备注</th>
-            <th v-if="can('record')">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in order.shipments" :key="row.id">
-            <td>{{ formatDate(row.shipped_on) }}</td>
-            <td class="is-number">{{ formatQuantity(row.quantity) }}</td>
-            <td v-if="order.batch_progress.length">{{ row.batch ? `第 ${row.batch} 批` : '—' }}</td>
-            <td>{{ row.note || '—' }}</td>
-            <td v-if="can('record')">
-              <ElButton
-                size="small"
-                aria-label="删掉这次出货"
-                @click="
-                  remove('shipment', row.id, `${formatDate(row.shipped_on)} 出货 ${formatQuantity(row.quantity)}`)
-                "
-              >
-                删除
-              </ElButton>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </template>
+    <ShipmentLine
+      v-if="only === 'ship'"
+      :order="order"
+      :removable="can('record')"
+      @remove="row => remove('shipment', row.id, `${formatDate(row.shipped_on)} 出货 ${formatQuantity(row.quantity)}`)"
+    />
 
     <template v-if="only === 'invoice'">
       <SlipSheet label="发票">

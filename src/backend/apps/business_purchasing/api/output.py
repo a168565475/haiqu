@@ -195,13 +195,14 @@ def order_detail(request, order):
 
 def _money_and_goods(request, order, batches):
     book = ledger(order)
-    shipments = list(order.shipments.all())
+    shipments = list(order.shipments.select_related("created_by"))
     numbers = {batch.pk: index for index, batch in enumerate(batches, 1)}
     return {
         "money": {name: str(getattr(book, name)) for name in ("goods", "adjusted", "payable", "paid", "refunded", "owing", "in_flight", "available", "invoiced")},
         "has_account": bool(order.supplier and order.supplier.account_number),
         "payments": [payment_payload(request, row) for row in loaded_payments(order.payments.all())],
-        "shipments": [{"id": str(row.pk), "shipped_on": row.shipped_on, "quantity": row.quantity, "batch": numbers.get(row.batch_id), "note": row.note}
+        "shipments": [{"id": str(row.pk), "shipped_on": row.shipped_on, "quantity": row.quantity, "batch": numbers.get(row.batch_id), "note": row.note,
+                       "by": row.created_by.display_name if row.created_by else ""}
                       for row in shipments],
         "batch_progress": [{"id": str(batch.pk), "delivery_on": batch.delivery_on, "quantity": sum(row.quantity for row in batch.quantities.all()),
                             "shipped": sum(row.quantity for row in shipments if row.batch_id == batch.pk)} for batch in batches],

@@ -71,7 +71,9 @@ const visible = computed({
     if (!open) shown.value = undefined;
   }
 });
-const title = computed(() => STEPS.find(step => step.key === shown.value)?.label ?? '');
+const title = computed(() =>
+  shown.value === 'ship' ? '出货记录' : (STEPS.find(step => step.key === shown.value)?.label ?? '')
+);
 const paperStep = computed(() => (['supplier', 'contract'] as const).find(key => key === shown.value));
 const contractCheck = useTemplateRef<InstanceType<typeof ContractCheck>>('contractCheck');
 /** 盖章、审核是同一张：左边图，右边对着看 */
@@ -117,6 +119,11 @@ const paymentActions = computed<MenuItem[]>(() =>
   })
 );
 const record = (kind: RecordKind) => recordDialog.value?.open(kind);
+/** 登记完出货，就看着出货记录：累计多少、还差多少 */
+function recorded(result: Versioned<OrderDetail>, kind: RecordKind) {
+  emit('changed', result);
+  if (kind === 'shipment') shown.value = 'ship';
+}
 
 const signedLabel = computed(() => {
   if (old.value) return '存盖章合同';
@@ -146,6 +153,7 @@ const actions = computed<MenuItem[]>(() => {
     { key: 'deposit', label: '申请定金', when: canApplyDeposit(order), run: () => apply('DEPOSIT') },
     { key: 'balance', label: '申请尾款', when: canApply(order), run: () => apply('BALANCE') },
     { key: 'shipment', label: '登记出货', when: can('record'), run: () => record('shipment') },
+    { key: 'shipments', label: '出货记录', when: order.shipments.length > 0, run: () => look('ship') },
     { key: 'invoice', label: '登记发票', when: can('record') && order.taxed, run: () => record('invoice') },
     { key: 'adjustment', label: '扣款、加款', when: can('record') && live, run: () => record('adjustment') },
     {
@@ -233,7 +241,7 @@ defineExpose({ actions, downloads });
   />
   <ApplyDialog ref="applyDialog" />
   <PaymentDialog ref="paymentDialog" @saved="refresh" />
-  <RecordDialog ref="recordDialog" :order="order" @saved="emit('changed', $event)" />
+  <RecordDialog ref="recordDialog" :order="order" @saved="recorded" />
 </template>
 
 <style scoped lang="scss">

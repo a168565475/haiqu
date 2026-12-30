@@ -128,6 +128,7 @@ const detail = {
   contracts: [],
   contract_outdated: false,
   payments: [],
+  shipments: [],
   changed_clauses: [],
   review: { status: '', files: [], reviewers: [], sent_at: null, at: null, by: '', reason: '', sent_by: '' },
   steps: Object.fromEntries(

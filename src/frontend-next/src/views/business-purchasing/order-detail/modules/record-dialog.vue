@@ -12,7 +12,7 @@ import SlipSheet from '../../shared/slip-sheet.vue';
 
 /** 登记出货、发票、扣款加款、供应商退款 */
 const props = defineProps<{ order: OrderDetail }>();
-const emit = defineEmits<{ saved: [result: Versioned<OrderDetail>] }>();
+const emit = defineEmits<{ saved: [result: Versioned<OrderDetail>, kind: RecordKind] }>();
 const TITLES: Record<RecordKind, string> = {
   shipment: '登记出货',
   invoice: '登记发票',
@@ -91,7 +91,7 @@ async function submit() {
   if (error.value || !sent) return;
   saving.value = true;
   try {
-    emit('saved', await addOrderRecord(props.order.id, kind.value, { body: sent, key }));
+    emit('saved', await addOrderRecord(props.order.id, kind.value, { body: sent, key }), kind.value);
     visible.value = false;
   } catch (cause) {
     if (isConflict(cause)) key = newSubmitKey();

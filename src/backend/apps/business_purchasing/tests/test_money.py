@@ -170,7 +170,7 @@ class OrderMoneyTests(MoneyCase):
         self.assertEqual(self.record(self.follower, pk, "shipment", shipped_on=TODAY, quantity=1).status_code, 400)
         batch = self.order(self.follower, pk)["batches"][0]["id"]
         done = self.record(self.follower, pk, "shipment", shipped_on=TODAY, quantity=3, batch=batch).data["data"]
-        self.assertEqual((done["shipments"][0]["batch"], done["batch_progress"][0]["shipped"]), (1, 3))
+        self.assertEqual((done["shipments"][0]["batch"], done["shipments"][0]["by"], done["batch_progress"][0]["shipped"]), (1, "跟单甲", 3))
         current = self.follower.get(f"{ROOT}orders/{pk}/")
         self.assertEqual(self.save(self.follower, current, batches=[]).status_code, 409)
         self.assertEqual(self.save(self.follower, current, delivery_kind="DATE", delivery_on="2027-02-01").status_code, 409)

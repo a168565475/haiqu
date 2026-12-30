@@ -165,6 +165,29 @@ extension AppTester on WidgetTester {
     }
   }
 
+  /// 切到后台，再切回来。
+  Future<void> background() async {
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      binding.handleAppLifecycleStateChanged(state);
+    }
+    await pump();
+  }
+
+  Future<void> foreground() async {
+    for (final state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle();
+  }
+
   ProviderContainer get container =>
       ProviderScope.containerOf(element(find.byType(ErpApp)));
 }

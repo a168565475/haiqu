@@ -281,8 +281,8 @@ class AppSpace {
   double get goRight => 8;
   double get goY => 10;
   double get goArrow => 4;
-  double get goNumber => 6;
-  double get goAside => 12;
+  double get goNumber => 10;
+  double get goAside => 16;
   double get suggestionX => 14;
   double get suggestionY => 7;
   double get suggestionEdge => 2;

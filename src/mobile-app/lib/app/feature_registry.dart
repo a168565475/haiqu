@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/assistant/module.dart';
 import '../features/outsourcing/module.dart';
 import '../features/wages/module.dart';
 import 'web_paths.dart';
@@ -87,5 +88,5 @@ class FeatureRegistry {
 
 /// 加一个功能，就在这里加一个模块。
 final featureRegistryProvider = Provider<FeatureRegistry>(
-  (ref) => FeatureRegistry([outsourcingModule, wagesModule]),
+  (ref) => FeatureRegistry([outsourcingModule, wagesModule, assistantModule]),
 );

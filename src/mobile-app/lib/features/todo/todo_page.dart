@@ -3,13 +3,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/feature_registry.dart';
 import '../../app/routes.dart';
+import '../../core/clock.dart';
 import '../../core/strings.dart';
 import '../../design/components/components.dart';
 import 'strings.dart';
 import 'todo_api.dart';
 import 'todo_controller.dart';
-
-final clockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 
 class TodoPage extends ConsumerWidget {
   const TodoPage({super.key});

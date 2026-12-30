@@ -19,6 +19,7 @@ class ListRow extends StatelessWidget {
     this.side = '',
     this.tone = '',
     this.wrap = false,
+    this.plainSide = false,
     this.onTap,
   });
 
@@ -41,6 +42,9 @@ class ListRow extends StatelessWidget {
 
   /// 小字写不下时换行，不省略，如退回的原因。
   final bool wrap;
+
+  /// 右边的灰字里，数字也用普通的字，如“10:12”。
+  final bool plainSide;
   final VoidCallback? onTap;
 
   @override
@@ -74,7 +78,8 @@ class ListRow extends StatelessWidget {
   Widget _side(BuildContext context) {
     final tokens = context.tokens;
     final spans = [
-      for (final part in splitNumbers(side))
+      for (final part
+          in plainSide ? [(text: side, isNumber: false)] : splitNumbers(side))
         if (part.isNumber) ...[
           TextSpan(text: part.text, style: tokens.text.sideNumber),
           WidgetSpan(child: SizedBox(width: tokens.space.sideNumber)),

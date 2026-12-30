@@ -10,7 +10,6 @@ import 'package:erp/features/auth/login_page.dart';
 import 'package:erp/features/todo/todo_page.dart';
 import 'package:erp/features/update/update_page.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../support/app.dart';
 import '../support/fake_adapter.dart';
@@ -23,28 +22,6 @@ List<String> tabs(WidgetTester tester) => [
 
 Finder tab(String label) =>
     find.descendant(of: find.byType(AppTabBar), matching: find.text(label));
-
-Future<void> background(WidgetTester tester) async {
-  for (final state in [
-    AppLifecycleState.inactive,
-    AppLifecycleState.hidden,
-    AppLifecycleState.paused,
-  ]) {
-    tester.binding.handleAppLifecycleStateChanged(state);
-  }
-  await tester.pump();
-}
-
-Future<void> foreground(WidgetTester tester) async {
-  for (final state in [
-    AppLifecycleState.hidden,
-    AppLifecycleState.inactive,
-    AppLifecycleState.resumed,
-  ]) {
-    tester.binding.handleAppLifecycleStateChanged(state);
-  }
-  await tester.settle();
-}
 
 void main() {
   testWidgets('with assistant false there are three tabs', (tester) async {
@@ -73,7 +50,10 @@ void main() {
   testWidgets('assistant true without the module still has three tabs', (
     tester,
   ) async {
-    await tester.openApp(signedInServer(who: person(assistant: true)));
+    await tester.openApp(
+      signedInServer(who: person(assistant: true)),
+      overrides: [withModules([])],
+    );
     expect(tabs(tester), ['待办', '工作台', '我的']);
   });
 
@@ -106,8 +86,8 @@ void main() {
     expect(server.count(todo), 1);
     expect(server.count(devices), 1);
 
-    await background(tester);
-    await foreground(tester);
+    await tester.background();
+    await tester.foreground();
     expect(server.count(todo), 2);
     expect(server.count(devices), 2);
   });
@@ -117,12 +97,12 @@ void main() {
   ) async {
     final server = signedInServer();
     await tester.openApp(server);
-    await background(tester);
+    await tester.background();
     server
       ..replace(todo, FakeReply(401, json: errorBody('没登录')))
       ..replace(devices, FakeReply(401, json: errorBody('没登录')))
       ..replace(config, configReply());
-    await foreground(tester);
+    await tester.foreground();
     expect(find.byType(LoginPage), findsOneWidget);
   });
 
@@ -131,9 +111,9 @@ void main() {
   ) async {
     final server = signedInServer();
     await tester.openApp(server);
-    await background(tester);
+    await tester.background();
     server.replace(config, configReply(min: '2.0.0', person: person()));
-    await foreground(tester);
+    await tester.foreground();
     expect(find.byType(UpdatePage), findsOneWidget);
   });
 
@@ -184,8 +164,8 @@ void main() {
       expect(tester.takeException(), isStateError);
       expect(told, ['broken', 'fine']);
       expect(find.byType(TodoPage), findsOneWidget);
-      await background(tester);
-      await foreground(tester);
+      await tester.background();
+      await tester.foreground();
       expect(told, ['broken', 'fine']);
     });
 
@@ -303,8 +283,8 @@ void main() {
     server
       ..replace(todo, FakeReply(403, json: errorBody('没有权限')))
       ..replace(me, signedOutReply);
-    await background(tester);
-    await foreground(tester);
+    await tester.background();
+    await tester.foreground();
     expect(find.byType(LoginPage), findsOneWidget);
   });
 

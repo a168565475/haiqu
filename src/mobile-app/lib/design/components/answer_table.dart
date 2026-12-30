@@ -107,11 +107,16 @@ class AnswerTableCard extends StatelessWidget {
     final tokens = context.tokens;
     // 两列之间的空一人一半。
     final half = tokens.space.page / 2;
+    final right = index == table.head.length - 1 ? tokens.space.page : half;
     return Container(
-      constraints: BoxConstraints(minHeight: height),
+      constraints: BoxConstraints(
+        minHeight: height,
+        // 靠右的几列，隔得和单子明细表里一样开。
+        minWidth: index == 0 ? 0 : tokens.size.tableNumber + right - half,
+      ),
       padding: EdgeInsets.only(
         left: index == 0 ? tokens.space.page : half,
-        right: index == table.head.length - 1 ? tokens.space.page : half,
+        right: right,
       ),
       alignment: index == 0 ? Alignment.centerLeft : Alignment.centerRight,
       child: AnswerWords(

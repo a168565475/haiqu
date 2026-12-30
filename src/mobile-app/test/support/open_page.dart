@@ -17,8 +17,13 @@ extension PageTester on WidgetTester {
     FakeAdapter server,
     Widget page, {
     Map<String, String> stored = const {},
+    List<Override> overrides = const [],
   }) async {
-    await openApp(server, stored: stored, overrides: [_only(page)]);
+    await openApp(
+      server,
+      stored: stored,
+      overrides: [_only(page), ...overrides],
+    );
     await _push();
   }
 
